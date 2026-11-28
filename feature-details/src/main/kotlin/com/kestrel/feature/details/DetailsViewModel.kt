@@ -4,6 +4,7 @@ package com.kestrel.feature.details
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.kestrel.domain.model.AppCustomizeSettings
 import com.kestrel.domain.model.Episode
 import com.kestrel.domain.model.LibraryEntry
 import com.kestrel.domain.model.MediaDetails
@@ -38,6 +39,7 @@ data class DetailsUiState(
     val errorMessage: String? = null,
     val selectedSeason: Int? = null,
     val libraryEntry: LibraryEntry? = null,
+    val appCustomize: AppCustomizeSettings = AppCustomizeSettings(),
     val isResolvingLinks: Boolean = false,
     val resolvingEpisode: Episode? = null,
     val resolvedLinks: ResolvedLinks? = null,
@@ -76,7 +78,16 @@ class DetailsViewModel @Inject constructor(
     private var autoPlayedInCurrentSearch: Boolean = false
 
     init {
+        observeAppCustomize()
         load()
+    }
+
+    private fun observeAppCustomize() {
+        viewModelScope.launch {
+            settingsRepository.appCustomizeSettings.collectLatest { custom ->
+                _uiState.update { it.copy(appCustomize = custom) }
+            }
+        }
     }
 
     fun load() {
@@ -291,7 +302,6 @@ class DetailsViewModel @Inject constructor(
                         )
                         _uiState.update { it.copy(autoPlayEvent = it.autoPlayEvent + 1) }
                     } else if (autoPlayedInCurrentSearch && update.allStreams.isNotEmpty()) {
-                        // Stream newly discovered servers into active Player session for instant fallback / source switching.
                         playbackSessionManager.updateSession { current ->
                             if (current.details.id == details.id && current.selectedEpisode?.id == targetEpisode?.id) {
                                 current.copy(links = links)

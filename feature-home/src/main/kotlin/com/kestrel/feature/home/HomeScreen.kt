@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.feature.home
 
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,6 +20,9 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
@@ -27,20 +30,24 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,13 +55,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
@@ -63,22 +70,24 @@ import com.kestrel.core.designsystem.GlassChip
 import com.kestrel.core.designsystem.GlassCircleButton
 import com.kestrel.core.designsystem.KestrelBackdrop
 import com.kestrel.core.designsystem.KestrelBackground
-import com.kestrel.core.designsystem.KestrelCard
 import com.kestrel.core.designsystem.KestrelTheme
-import com.kestrel.core.designsystem.LocalGlassState
 import com.kestrel.core.designsystem.MediaPosterCard
 import com.kestrel.core.designsystem.SectionHeader
-import com.kestrel.core.designsystem.glassPanel
-import com.kestrel.core.designsystem.glassSource
-import com.kestrel.core.designsystem.kestrelNavClearance
-import com.kestrel.core.designsystem.rememberGlassState
+import com.kestrel.core.designsystem.StreamingServiceGlyph
 import com.kestrel.core.designsystem.rememberKestrelImageRequest
+import com.kestrel.domain.model.AppCustomizeSettings
 import com.kestrel.domain.model.MediaSummary
 import com.kestrel.domain.model.MediaType
+import com.kestrel.domain.model.StreamingServiceFilter
+import com.kestrel.domain.model.UiLayoutMode
 import kotlinx.coroutines.delay
+
+enum class HomeFeedFilter { ALL, MOVIES, SERIES, ANIME }
 
 @Composable
 fun HomeScreen(
+    feedFilter: HomeFeedFilter = HomeFeedFilter.ALL,
+    customizeSettings: AppCustomizeSettings = AppCustomizeSettings(),
     onOpenExtensions: () -> Unit,
     onOpenMedia: (MediaSummary) -> Unit = {},
     modifier: Modifier = Modifier,
@@ -86,147 +95,274 @@ fun HomeScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val colors = KestrelTheme.colors
-    val navClearance = kestrelNavClearance()
-    val heroHeight = (LocalConfiguration.current.screenHeightDp * 0.60f).dp
-    val homeGlass = rememberGlassState()
+    var selectedService by remember { mutableStateOf(StreamingServiceFilter.ALL) }
 
-    val heroItems = remember(state.rows) {
-        state.rows
-            .flatMap { it.items }
+    val filteredRows = remember(state.rows, feedFilter, selectedService) {
+        state.rows.mapNotNull { row ->
+            val items = row.items.filter { item ->
+                val matchesTab = when (feedFilter) {
+                    HomeFeedFilter.ALL -> true
+                    HomeFeedFilter.MOVIES -> item.type == MediaType.MOVIE
+                    HomeFeedFilter.SERIES -> item.type == MediaType.TV_SERIES
+                    HomeFeedFilter.ANIME -> item.type == MediaType.ANIME || item.type == MediaType.OVA
+                }
+                val matchesSvc = if (selectedService == StreamingServiceFilter.ANIME) {
+                    item.type == MediaType.ANIME
+                } else true
+                matchesTab && matchesSvc
+            }
+            if (items.isEmpty()) null else row.copy(items = items)
+        }
+    }
+
+    val heroItems = remember(filteredRows) {
+        filteredRows.flatMap { it.items }
             .filter { !it.posterUrl.isNullOrBlank() }
             .distinctBy { "${it.providerId}:${it.id}" }
             .take(8)
     }
 
+    val isModern = customizeSettings.uiLayoutMode == UiLayoutMode.MODERN_HUB
+    val heroHeight = if (customizeSettings.tallHeroHeader) {
+        (LocalConfiguration.current.screenHeightDp * 0.62f).dp
+    } else {
+        (LocalConfiguration.current.screenHeightDp * 0.50f).dp
+    }
+
     KestrelBackground(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .then(if (isModern) Modifier.background(Color.Black) else Modifier),
         style = KestrelBackdrop.Dark
     ) {
-        if (state.providers.isEmpty()) {
-            if (state.isLoading) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(bottom = navClearance),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator(color = colors.accentAmber)
-                }
-            } else {
-                EmptyStateView(
-                    icon = Icons.Outlined.Explore,
-                    title = "No active sources",
-                    description = "Kestrel ships with zero built-in content. Install and enable a CloudStream .cs3, Nuvio, or Stremio repository in Extensions to browse catalogs.",
-                    actionLabel = "Manage Extensions",
-                    onAction = onOpenExtensions,
-                    modifier = Modifier
-                        .statusBarsPadding()
-                        .padding(bottom = navClearance)
-                )
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .glassSource(homeGlass),
-                contentPadding = PaddingValues(bottom = navClearance),
-                verticalArrangement = Arrangement.spacedBy(22.dp)
-            ) {
-                if (heroItems.isNotEmpty()) {
-                    item(key = "hero", contentType = "hero") {
-                        HeroCarousel(
-                            items = heroItems,
-                            height = heroHeight,
-                            onOpen = onOpenMedia
-                        )
-                    }
-                } else {
-                    item(key = "top_spacer", contentType = "spacer") {
-                        Spacer(
-                            modifier = Modifier
-                                .statusBarsPadding()
-                                .height(68.dp)
-                        )
-                    }
-                }
+        if (state.providers.isEmpty() && !state.isLoading) {
+            EmptyStateView(
+                icon = Icons.Outlined.Refresh,
+                title = "No active sources",
+                description = "Install and enable a CloudStream .cs3, Nuvio, or Stremio repository in Settings.",
+                actionLabel = "Manage Plugins",
+                onAction = onOpenExtensions,
+                modifier = Modifier.statusBarsPadding()
+            )
+            return@KestrelBackground
+        }
 
-                if (state.providerErrors.isNotEmpty()) {
-                    item(key = "provider_errors", contentType = "error_banner") {
-                        KestrelCard(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 20.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.ErrorOutline,
-                                    contentDescription = null,
-                                    tint = colors.statusWarning,
-                                    modifier = Modifier.size(18.dp)
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 136.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp)
+        ) {
+            if (heroItems.isNotEmpty()) {
+                item(key = "hero") {
+                    val pagerState = rememberPagerState(pageCount = { heroItems.size })
+                    LaunchedEffect(heroItems.size) {
+                        if (heroItems.size > 1) {
+                            while (true) {
+                                delay(5800)
+                                pagerState.animateScrollToPage((pagerState.currentPage + 1) % heroItems.size)
+                            }
+                        }
+                    }
+                    Box(modifier = Modifier.fillMaxWidth().height(heroHeight)) {
+                        HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
+                            val item = heroItems[page]
+                            val req = rememberKestrelImageRequest(item.posterUrl, item.posterHeaders, 1080, 1440)
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                if (req != null) {
+                                    AsyncImage(
+                                        model = req,
+                                        contentDescription = item.title,
+                                        contentScale = ContentScale.Crop,
+                                        alignment = Alignment.TopCenter,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            Brush.verticalGradient(
+                                                0f to Color(0xAA000000),
+                                                0.30f to Color.Transparent,
+                                                0.55f to Color(0x66000000),
+                                                0.88f to Color(0xEE000000),
+                                                1f to Color.Black
+                                            )
+                                        )
                                 )
-                                Text(
-                                    text = state.providerErrors.joinToString("\n"),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = colors.textSecondary
+                                Column(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .padding(horizontal = 24.dp)
+                                        .padding(bottom = 36.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    if (isModern) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(Color.Black.copy(alpha = 0.55f))
+                                                .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                                                .padding(horizontal = 12.dp, vertical = 4.dp)
+                                        ) {
+                                            Text(
+                                                text = when (feedFilter) {
+                                                    HomeFeedFilter.SERIES -> "FEATURED SERIES"
+                                                    HomeFeedFilter.ANIME -> "TRENDING"
+                                                    else -> "NOW STREAMING"
+                                                },
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                letterSpacing = 1.2.sp,
+                                                color = Color.White
+                                            )
+                                        }
+                                    }
+
+                                    Text(
+                                        text = item.title.uppercase(),
+                                        fontSize = 30.sp,
+                                        lineHeight = 34.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = Color.White,
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+
+                                    Text(
+                                        text = listOfNotNull(item.type.name, item.year?.toString()).joinToString(" • "),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = Color.White.copy(alpha = 0.82f)
+                                    )
+
+                                    if (isModern) {
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .height(44.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color.White)
+                                                    .clickable { onOpenMedia(item) }
+                                                    .padding(horizontal = 24.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Icon(Icons.Outlined.PlayArrow, null, tint = Color.Black, modifier = Modifier.size(18.dp))
+                                                Text("Play", color = Color.Black, fontWeight = FontWeight.Bold)
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(44.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color.White.copy(alpha = 0.16f))
+                                                    .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                                                    .clickable { onOpenMedia(item) },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(Icons.Outlined.Add, "Watchlist", tint = Color.White)
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(44.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color.White.copy(alpha = 0.16f))
+                                                    .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                                                    .clickable { onOpenMedia(item) },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(Icons.Outlined.Info, "Details", tint = Color.White)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 10.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.10f))
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            repeat(heroItems.size) { index ->
+                                val active = pagerState.currentPage == index
+                                Box(
+                                    modifier = Modifier
+                                        .height(6.dp)
+                                        .width(if (active) 20.dp else 6.dp)
+                                        .clip(CircleShape)
+                                        .background(if (active) Color.White else Color.White.copy(alpha = 0.35f))
                                 )
                             }
                         }
                     }
                 }
+            }
 
-                if (state.isLoading && state.rows.isEmpty()) {
-                    item(key = "loading_rows", contentType = "loading") {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(260.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            CircularProgressIndicator(color = colors.accentAmber)
-                        }
-                    }
-                } else if (state.rows.isEmpty()) {
-                    item(key = "empty_rows", contentType = "empty") {
-                        Box(modifier = Modifier.height(260.dp)) {
-                            EmptyStateView(
-                                icon = Icons.Outlined.Explore,
-                                title = "No catalog rows returned",
-                                description = "Active providers returned no items for this selection. Try refreshing or switching sources."
-                            )
-                        }
-                    }
-                } else {
-                    itemsIndexed(
-                        items = state.rows,
-                        key = { index, row -> "${row.id}_$index" },
-                        contentType = { _, _ -> "catalog_row" }
-                    ) { _, row ->
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            SectionHeader(
-                                title = row.title,
-                                modifier = Modifier.padding(horizontal = 20.dp),
-                                trailing = {
-                                    GlassCircleButton(
-                                        icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                        contentDescription = "Only ${row.providerName}",
-                                        onClick = { viewModel.selectProvider(row.providerId) },
-                                        diameter = 36.dp,
-                                        modifier = Modifier.padding(start = 12.dp)
+            // Streaming Service Icons Row (Feature #1)
+            if (isModern && feedFilter == HomeFeedFilter.ALL && customizeSettings.showStreamingServices) {
+                item(key = "streaming_services_bar") {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        items(StreamingServiceFilter.entries) { svc ->
+                            val active = selectedService == svc
+                            Row(
+                                modifier = Modifier
+                                    .height(40.dp)
+                                    .clip(CircleShape)
+                                    .background(if (active) Color(0xFF282932) else Color(0xFF17171B))
+                                    .border(
+                                        1.dp,
+                                        if (active) Color.White.copy(alpha = 0.32f) else Color.White.copy(alpha = 0.08f),
+                                        CircleShape
                                     )
-                                }
-                            )
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 20.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    .clickable { selectedService = svc }
+                                    .padding(horizontal = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                itemsIndexed(
-                                    items = row.items,
-                                    key = { idx, item -> "${item.id}_$idx" },
-                                    contentType = { _, _ -> "poster_card" }
-                                ) { _, item ->
+                                StreamingServiceGlyph(service = svc, tint = Color.White)
+                                Text(
+                                    text = svc.label,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (state.isLoading && filteredRows.isEmpty()) {
+                item(key = "loading") {
+                    Box(modifier = Modifier.fillMaxWidth().height(220.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = colors.accentAmber)
+                    }
+                }
+            } else {
+                itemsIndexed(filteredRows, key = { idx, row -> "${row.id}_$idx" }) { idx, row ->
+                    val useLandscapeCards = isModern && idx % 2 == 0
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        SectionHeader(title = row.title, modifier = Modifier.padding(horizontal = 16.dp))
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            itemsIndexed(row.items, key = { i, item -> "${item.id}_$i" }) { _, item ->
+                                if (useLandscapeCards) {
+                                    LandscapeCatalogCard(item = item, onClick = { onOpenMedia(item) })
+                                } else {
                                     MediaPosterCard(
                                         title = item.title,
                                         posterUrl = item.posterUrl,
@@ -241,231 +377,217 @@ fun HomeScreen(
                     }
                 }
             }
+        }
 
-            // Floating liquid-glass source chips + refresh, always accessible over content.
-            CompositionLocalProvider(LocalGlassState provides homeGlass) {
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        LazyRow(
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(start = 20.dp, end = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            item(key = "all_sources", contentType = "chip") {
-                                GlassChip(
-                                    text = "All",
-                                    selected = state.selectedProviderId == null,
-                                    onClick = { viewModel.selectProvider(null) }
-                                )
-                            }
-                            itemsIndexed(state.providers, key = { idx, p -> "${p.providerId}_$idx" }, contentType = { _, _ -> "chip" }) { _, provider ->
-                                GlassChip(
-                                    text = provider.name,
-                                    selected = state.selectedProviderId == provider.providerId,
-                                    onClick = { viewModel.selectProvider(provider.providerId) }
-                                )
-                            }
-                        }
-                        GlassCircleButton(
-                            icon = Icons.Outlined.Refresh,
-                            contentDescription = "Refresh Catalogs",
-                            onClick = viewModel::refreshCatalogs,
-                            tint = colors.accentAmber,
-                            modifier = Modifier.padding(end = 20.dp)
-                        )
-                    }
-                    if (state.isLoading && state.rows.isNotEmpty()) {
-                        LinearProgressIndicator(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 20.dp),
-                            color = colors.accentAmber,
-                            trackColor = Color.Transparent
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun HeroCarousel(
-    items: List<MediaSummary>,
-    height: Dp,
-    onOpen: (MediaSummary) -> Unit
-) {
-    val pagerState = rememberPagerState(pageCount = { items.size })
-    LaunchedEffect(items.size) {
-        if (items.size > 1) {
-            while (true) {
-                delay(5500)
-                val next = (pagerState.currentPage + 1) % items.size
-                pagerState.animateScrollToPage(next)
-            }
-        }
-    }
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(height)
-    ) {
-        HorizontalPager(
-            state = pagerState,
-            modifier = Modifier.fillMaxSize()
-        ) { page ->
-            HeroPage(item = items[page], onOpen = onOpen)
-        }
-        Row(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            repeat(items.size) { index ->
-                val active = pagerState.currentPage == index
-                val dotWidth by animateDpAsState(
-                    targetValue = if (active) 26.dp else 7.dp,
-                    label = "heroDotWidth"
-                )
-                Box(
-                    modifier = Modifier
-                        .height(7.dp)
-                        .width(dotWidth)
-                        .clip(CircleShape)
-                        .background(if (active) Color.White else Color.White.copy(alpha = 0.4f))
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun HeroPage(
-    item: MediaSummary,
-    onOpen: (MediaSummary) -> Unit
-) {
-    val colors = KestrelTheme.colors
-    val request = rememberKestrelImageRequest(item.posterUrl, item.posterHeaders, 900, 1350)
-    val metaText = listOfNotNull(item.type.heroLabel(), item.year?.toString()).joinToString("  \u2022  ")
-    val rating = item.rating?.takeIf { it > 0.0 }
-    Box(modifier = Modifier.fillMaxSize()) {
-        if (request != null) {
-            AsyncImage(
-                model = request,
-                contentDescription = item.title,
-                contentScale = ContentScale.Crop,
-                alignment = Alignment.TopCenter,
-                modifier = Modifier.fillMaxSize()
-            )
-        }
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0f to Color(0x99000000),
-                        0.28f to Color.Transparent,
-                        0.5f to Color(0x55090B10),
-                        0.85f to Color(0xEE090B10),
-                        1f to Color(0xFF090B10)
-                    )
-                )
-        )
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(horizontal = 28.dp)
-                .padding(bottom = 44.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Text(
-                text = item.title,
-                style = TextStyle(
-                    fontSize = 32.sp,
-                    lineHeight = 36.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = (-0.5).sp
-                ),
-                color = Color.White,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
+        // Classic Kestrel top provider filter chips when CLASSIC_KESTREL is selected in App Customize
+        if (!isModern) {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (metaText.isNotBlank()) {
-                    Text(
-                        text = metaText,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Color.White.copy(alpha = 0.9f),
-                        maxLines = 1
-                    )
-                }
-                if (rating != null) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(colors.accentAmber)
-                            .padding(horizontal = 6.dp, vertical = 1.dp)
-                    ) {
-                        Text(
-                            text = "\u2605 " + "%.1f".format(rating),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = Color(0xFF1A1300),
-                            maxLines = 1
+                LazyRow(
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(start = 20.dp, end = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    item {
+                        GlassChip(
+                            text = "All",
+                            selected = state.selectedProviderId == null,
+                            onClick = { viewModel.selectProvider(null) }
+                        )
+                    }
+                    items(state.providers, key = { it.providerId }) { p ->
+                        GlassChip(
+                            text = p.name,
+                            selected = state.selectedProviderId == p.providerId,
+                            onClick = { viewModel.selectProvider(p.providerId) }
                         )
                     }
                 }
-            }
-            Box(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .glassPanel(
-                        cornerRadius = 26.dp,
-                        tint = Color.White.copy(alpha = 0.18f),
-                        rimColor = Color.White,
-                        rimAlpha = 0.65f,
-                        state = null
-                    )
-                    .clickable { onOpen(item) }
-                    .padding(horizontal = 36.dp, vertical = 12.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "View Details",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White,
-                    maxLines = 1
+                GlassCircleButton(
+                    icon = Icons.Outlined.Refresh,
+                    contentDescription = "Refresh Catalogs",
+                    onClick = viewModel::refreshCatalogs,
+                    tint = colors.accentAmber,
+                    modifier = Modifier.padding(end = 20.dp)
                 )
             }
         }
     }
 }
 
-private fun MediaType.heroLabel(): String = when (this) {
-    MediaType.MOVIE -> "Movie"
-    MediaType.TV_SERIES -> "Series"
-    MediaType.ANIME -> "Anime"
-    MediaType.LIVE -> "Live"
-    MediaType.OVA -> "OVA"
-    MediaType.CARTOON -> "Cartoon"
-    MediaType.DOCUMENTARY -> "Documentary"
-    MediaType.OTHER -> "Other"
+@Composable
+private fun LandscapeCatalogCard(
+    item: MediaSummary,
+    onClick: () -> Unit
+) {
+    val req = rememberKestrelImageRequest(item.posterUrl, item.posterHeaders, 640, 360)
+    Column(
+        modifier = Modifier
+            .width(232.dp)
+            .clickable(onClick = onClick)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color(0xFF141418))
+                .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(14.dp))
+        ) {
+            if (req != null) {
+                AsyncImage(
+                    model = req,
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            item.rating?.takeIf { it > 0 }?.let { r ->
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color.Black.copy(alpha = 0.72f))
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Text("%.1f".format(r), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(item.title, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        item.year?.let {
+            Text(it.toString(), color = Color.White.copy(alpha = 0.52f), fontSize = 11.sp)
+        }
+    }
+}
+
+@Composable
+fun ProviderSelectorSheet(
+    providers: List<ProviderOption>,
+    selectedProviderId: String?,
+    onSelectProvider: (String?) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(providers, query) {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) providers else providers.filter { it.name.lowercase().contains(q) }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = Color(0xE60A0C15)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Select Provider", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        Text("Choose a dedicated provider or search across all installed plugins", fontSize = 12.sp, color = Color.White.copy(alpha = 0.6f))
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color.White.copy(alpha = 0.12f))
+                            .clickable { onSelectProvider(null) }
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Text("All Plugins (Global)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                    }
+                }
+
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text("Filter providers...") },
+                    leadingIcon = { Icon(Icons.Outlined.Search, null) },
+                    trailingIcon = if (query.isNotEmpty()) {
+                        {
+                            Icon(Icons.Outlined.Close, null, modifier = Modifier.clickable { query = "" })
+                        }
+                    } else null,
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(2),
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(filtered, key = { it.providerId }) { provider ->
+                        val active = provider.providerId == selectedProviderId
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(if (active) Color(0x338B5CF6) else Color.White.copy(alpha = 0.05f))
+                                .border(
+                                    1.dp,
+                                    if (active) Color(0xFFA78BFA) else Color.White.copy(alpha = 0.12f),
+                                    RoundedCornerShape(16.dp)
+                                )
+                                .clickable { onSelectProvider(provider.providerId) }
+                                .padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0xFF4F46E5)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(provider.name.take(1).uppercase(), color = Color.White, fontWeight = FontWeight.Bold)
+                            }
+                            Text(
+                                text = provider.name,
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.16f))
+                            .clickable(onClick = onDismiss)
+                            .padding(horizontal = 20.dp, vertical = 10.dp)
+                    ) {
+                        Text("Close", color = Color.White, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+    }
 }

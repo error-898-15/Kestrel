@@ -10,8 +10,10 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.kestrel.domain.model.AppCustomizeSettings
 import com.kestrel.domain.model.MangaReaderSettings
 import com.kestrel.domain.model.PlayerOrientationMode
+import com.kestrel.domain.model.ProfilesState
 import com.kestrel.domain.model.ServerSearchSettings
 import com.kestrel.domain.repository.SettingsRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -38,6 +40,8 @@ class AppPreferences @Inject constructor(
         val SEEDED_DEFAULT_REPO_URLS = stringSetPreferencesKey("seeded_default_repo_urls")
         val SEEDED_MANGA_REPO_URLS = stringSetPreferencesKey("seeded_manga_repo_urls")
         val MANGA_READER_SETTINGS = stringPreferencesKey("manga_reader_settings_json")
+        val APP_CUSTOMIZE_SETTINGS = stringPreferencesKey("app_customize_settings_json")
+        val PROFILES_STATE = stringPreferencesKey("profiles_state_json")
     }
 
     val disclaimerAccepted: Flow<Boolean> = context.kestrelDataStore.data.map { prefs ->
@@ -66,6 +70,28 @@ class AppPreferences @Inject constructor(
             runCatching {
                 json.decodeFromString(ServerSearchSettings.serializer(), raw)
             }.getOrDefault(ServerSearchSettings())
+        }
+    }
+
+    override val appCustomizeSettings: Flow<AppCustomizeSettings> = context.kestrelDataStore.data.map { prefs ->
+        val raw = prefs[Keys.APP_CUSTOMIZE_SETTINGS]
+        if (raw.isNullOrBlank()) {
+            AppCustomizeSettings()
+        } else {
+            runCatching {
+                json.decodeFromString(AppCustomizeSettings.serializer(), raw)
+            }.getOrDefault(AppCustomizeSettings())
+        }
+    }
+
+    override val profilesState: Flow<ProfilesState> = context.kestrelDataStore.data.map { prefs ->
+        val raw = prefs[Keys.PROFILES_STATE]
+        if (raw.isNullOrBlank()) {
+            ProfilesState()
+        } else {
+            runCatching {
+                json.decodeFromString(ProfilesState.serializer(), raw)
+            }.getOrDefault(ProfilesState())
         }
     }
 
@@ -168,6 +194,36 @@ class AppPreferences @Inject constructor(
                 ?: ServerSearchSettings()
             val updated = transform(current)
             prefs[Keys.SERVER_SEARCH_SETTINGS] = json.encodeToString(ServerSearchSettings.serializer(), updated)
+        }
+    }
+
+    override suspend fun updateAppCustomizeSettings(
+        transform: (AppCustomizeSettings) -> AppCustomizeSettings
+    ) {
+        context.kestrelDataStore.edit { prefs ->
+            val current = prefs[Keys.APP_CUSTOMIZE_SETTINGS]
+                ?.takeIf { it.isNotBlank() }
+                ?.let { raw ->
+                    runCatching { json.decodeFromString(AppCustomizeSettings.serializer(), raw) }.getOrNull()
+                }
+                ?: AppCustomizeSettings()
+            val updated = transform(current)
+            prefs[Keys.APP_CUSTOMIZE_SETTINGS] = json.encodeToString(AppCustomizeSettings.serializer(), updated)
+        }
+    }
+
+    override suspend fun updateProfilesState(
+        transform: (ProfilesState) -> ProfilesState
+    ) {
+        context.kestrelDataStore.edit { prefs ->
+            val current = prefs[Keys.PROFILES_STATE]
+                ?.takeIf { it.isNotBlank() }
+                ?.let { raw ->
+                    runCatching { json.decodeFromString(ProfilesState.serializer(), raw) }.getOrNull()
+                }
+                ?: ProfilesState()
+            val updated = transform(current)
+            prefs[Keys.PROFILES_STATE] = json.encodeToString(ProfilesState.serializer(), updated)
         }
     }
 }
