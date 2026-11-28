@@ -12,6 +12,7 @@ import com.kestrel.domain.repository.CatalogRepository
 import com.kestrel.pluginhost.nuvio.CinemetaCatalogClient
 import com.kestrel.pluginhost.nuvio.CinemetaCatalogItem
 import com.kestrel.pluginhost.nuvio.CinemetaMetaDetail
+import com.kestrel.pluginhost.nuvio.CinemetaVideoItem
 import com.kestrel.pluginhost.nuvio.NuvioCatalogProfile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -27,6 +28,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.security.MessageDigest
@@ -550,6 +552,15 @@ class DefaultStreamingCatalogClient @Inject constructor(
             )
         )
     }
+
+    private fun JsonObject.str(key: String): String? =
+        (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull?.takeIf { it.isNotBlank() }
+
+    private fun JsonObject.primitiveStr(key: String): String? =
+        (this[key] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() && it != "null" }
+
+    private fun JsonObject.strList(key: String): List<String> =
+        (this[key] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
 
     private fun get(url: String): String {
         val req = Request.Builder()

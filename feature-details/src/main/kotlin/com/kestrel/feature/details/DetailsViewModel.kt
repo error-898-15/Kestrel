@@ -9,13 +9,13 @@ import com.kestrel.domain.model.LibraryEntry
 import com.kestrel.domain.model.MediaDetails
 import com.kestrel.domain.model.MediaSummary
 import com.kestrel.domain.model.MediaType
+import com.kestrel.domain.model.PlaybackStartMode
 import com.kestrel.domain.model.ProviderServerProgress
 import com.kestrel.domain.model.ResolvedLinks
 import com.kestrel.domain.model.ServerSearchTarget
 import com.kestrel.domain.model.StreamSource
 import com.kestrel.domain.playback.PlaybackSession
 import com.kestrel.domain.playback.PlaybackSessionManager
-import com.kestrel.domain.playback.PlaybackStartMode
 import com.kestrel.domain.repository.CatalogRepository
 import com.kestrel.domain.repository.LibraryRepository
 import com.kestrel.domain.repository.SettingsRepository
@@ -73,10 +73,16 @@ class DetailsViewModel @Inject constructor(
     private var autoPlayedInCurrentSearch = false
     private var lastOnlyOriginProvider = false
 
+    private var libraryObserverJob: Job? = null
+
     init {
         load()
-        viewModelScope.launch {
-            libraryRepository.observeEntry(MediaDetails.generateId(providerId, url)).collect { entry ->
+    }
+
+    private fun observeLibraryEntry(mediaId: String) {
+        libraryObserverJob?.cancel()
+        libraryObserverJob = viewModelScope.launch {
+            libraryRepository.observeEntry(mediaId).collect { entry ->
                 _uiState.update { it.copy(libraryEntry = entry) }
             }
         }
@@ -88,6 +94,7 @@ class DetailsViewModel @Inject constructor(
             val result = catalogRepository.loadDetails(providerId, url)
             result.fold(
                 onSuccess = { details ->
+                    observeLibraryEntry(details.id)
                     val seasons = details.seasons.map { it.season }.sorted()
                     val defaultSeason = seasons.firstOrNull() ?: details.episodes.firstOrNull()?.season ?: 1
                     val firstEp = details.episodes.firstOrNull()
@@ -182,7 +189,6 @@ class DetailsViewModel @Inject constructor(
         settings: com.kestrel.domain.model.ServerSearchSettings
     ) {
         val searchTarget = ServerSearchTarget(
-            mediaId = details.id,
             originProviderId = details.providerId,
             title = details.title,
             year = details.year,
@@ -363,6 +369,7 @@ class DetailsViewModel @Inject constructor(
 
     override fun onCleared() {
         resolutionJob?.cancel()
+        libraryObserverJob?.cancel()
         super.onCleared()
     }
 

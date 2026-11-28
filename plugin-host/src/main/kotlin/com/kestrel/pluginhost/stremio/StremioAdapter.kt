@@ -117,8 +117,8 @@ class StremioAdapter(
             } else {
                 null
             }
-            val richCm = if (id.startsWith("tt", ignoreCase = true) && cinemetaCatalogClient != null) {
-                runCatching { cinemetaCatalogClient.fetchMeta(type, id) }.getOrNull()
+            val richCm = if (id.startsWith("tt", ignoreCase = true)) {
+                runCatching { cinemetaCatalogClient?.fetchMeta(type, id) }.getOrNull()
             } else null
 
             val meta = addonMeta ?: if (richCm == null && id.startsWith("tt", ignoreCase = true)) {

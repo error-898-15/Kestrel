@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.pluginhost.nuvio
 
+import com.kestrel.domain.model.ActorCredit
 import com.kestrel.domain.model.MediaType
+import com.kestrel.domain.model.TrailerInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -34,7 +36,11 @@ data class CinemetaCatalogItem(
     val releaseInfo: String?,
     val imdbRating: String?,
     val moviedbId: String?,
-    val sourceKind: String = "cinemeta"
+    val sourceKind: String = "cinemeta",
+    val background: String? = null,
+    val logo: String? = null,
+    val description: String? = null,
+    val genres: List<String> = emptyList()
 )
 
 data class CinemetaCatalogSection(
@@ -66,7 +72,13 @@ data class CinemetaMetaDetail(
     val imdbRating: String?,
     val genres: List<String>,
     val cast: List<String>,
-    val videos: List<CinemetaVideoItem>
+    val videos: List<CinemetaVideoItem>,
+    val director: String? = null,
+    val trailers: List<TrailerInfo> = emptyList(),
+    val castCredits: List<ActorCredit> = emptyList(),
+    val recommendations: List<CinemetaCatalogItem> = emptyList(),
+    val contentRating: String? = null,
+    val showStatus: String? = null
 )
 
 data class ResolvedExternalIds(
@@ -318,6 +330,38 @@ class CinemetaCatalogClient @Inject constructor(
         }
         val resolvedId = metaObj.str("id") ?: id
         val resolvedTitle = metaObj.str("name") ?: id
+        val trailers = buildList<TrailerInfo> {
+            (metaObj["trailerStreams"] as? JsonArray).orEmpty().forEach { el ->
+                val o = el as? JsonObject ?: return@forEach
+                val yt = o.str("ytId") ?: return@forEach
+                add(
+                    TrailerInfo(
+                        url = "https://www.youtube.com/watch?v=$yt",
+                        title = o.str("title") ?: "$resolvedTitle Trailer",
+                        thumbnailUrl = "https://img.youtube.com/vi/$yt/hqdefault.jpg"
+                    )
+                )
+            }
+            (metaObj["trailers"] as? JsonArray).orEmpty().forEachIndexed { idx, el ->
+                val o = el as? JsonObject ?: return@forEachIndexed
+                val yt = o.str("source") ?: return@forEachIndexed
+                if (none { it.url.endsWith(yt) }) {
+                    add(
+                        TrailerInfo(
+                            url = "https://www.youtube.com/watch?v=$yt",
+                            title = if (idx == 0) "$resolvedTitle Trailer" else (o.str("type") ?: "Trailer ${idx + 1}"),
+                            thumbnailUrl = "https://img.youtube.com/vi/$yt/hqdefault.jpg"
+                        )
+                    )
+                }
+            }
+        }
+        val castCredits = ((metaObj["app_extras"] as? JsonObject)?.get("cast") as? JsonArray).orEmpty()
+            .mapNotNull { el ->
+                val o = el as? JsonObject ?: return@mapNotNull null
+                val actorName = o.str("name") ?: return@mapNotNull null
+                ActorCredit(name = actorName, role = o.str("character"), imageUrl = o.str("photo"))
+            }
         val resolvedYear = (metaObj.str("releaseInfo") ?: metaObj.primitiveStr("year"))?.take(4)?.toIntOrNull()
         val resolvedTypeStr = metaObj.str("type") ?: type
         var moviedbId = metaObj.primitiveStr("moviedb_id")
@@ -344,7 +388,13 @@ class CinemetaCatalogClient @Inject constructor(
             imdbRating = metaObj.primitiveStr("imdbRating"),
             genres = metaObj.strList("genres"),
             cast = metaObj.strList("cast"),
-            videos = videos
+            videos = videos,
+            director = metaObj.strList("director").takeIf { it.isNotEmpty() }?.joinToString(", ")
+                ?: metaObj.str("director"),
+            trailers = trailers,
+            castCredits = castCredits,
+            contentRating = metaObj.str("certification") ?: metaObj.str("contentRating"),
+            showStatus = metaObj.str("status")
         )
         metaCache[key] = detail
         return detail
@@ -353,8 +403,8 @@ class CinemetaCatalogClient @Inject constructor(
     suspend fun fetchAniListMeta(type: String, id: String): CinemetaMetaDetail? {
         val aniId = id.toIntOrNull() ?: return null
         val query = """
-            query ($mediaId: Int) {
-              Media (id: $mediaId) {
+            query (${'$'}id: Int) {
+              Media(id: ${'$'}id, type: ANIME) {
                 id
                 title { romaji english native }
                 coverImage { extraLarge large }
@@ -365,24 +415,23 @@ class CinemetaCatalogClient @Inject constructor(
                 averageScore
                 genres
                 episodes
-                streamingEpisodes { title url thumbnail }
               }
             }
-        """.trimIndent().replace("\$mediaId", "id")
+        """.trimIndent()
         val payload = JsonObject(mapOf("query" to JsonPrimitive(query), "variables" to JsonObject(mapOf("id" to JsonPrimitive(aniId)))))
         val raw = runCatching { postJson(ANILIST_URL, payload) }.getOrNull() ?: return null
         val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return null
         val data = root["data"] as? JsonObject ?: return null
-        val media = data["media"] as? JsonObject ?: return null
+        val media = data["Media"] as? JsonObject ?: return null
         val titleObj = media["title"] as? JsonObject
         val title = titleObj?.str("english") ?: titleObj?.str("romaji") ?: "Anime $aniId"
         val coverObj = media["coverImage"] as? JsonObject
         val poster = coverObj?.str("extraLarge") ?: coverObj?.str("large")
-        val banner = media->str("bannerImage")
-        val desc = media->str("description")?.let { Jsoup.parse(it).text() }
-        val score = media->intVal("averageScore")
+        val banner = media.str("bannerImage")
+        val desc = media.str("description")?.let { Jsoup.parse(it).text() }
+        val score = media.intVal("averageScore")
         val score10 = score?.let { (it / 10.0).toString() }
-        val epCount = media->intVal("episodes") ?: 12
+        val epCount = media.intVal("episodes") ?: 12
         val videos = (1..epCount).map { epNum ->
             CinemetaVideoItem(
                 id = "ani:$aniId:$epNum",
@@ -402,10 +451,10 @@ class CinemetaCatalogClient @Inject constructor(
             background = banner,
             logo = null,
             description = desc,
-            releaseInfo = media->primitiveStr("seasonYear"),
-            runtime = media->intVal("duration")?.toString(),
+            releaseInfo = media.primitiveStr("seasonYear"),
+            runtime = media.intVal("duration")?.toString(),
             imdbRating = score10,
-            genres = media->strList("genres"),
+            genres = media.strList("genres"),
             cast = emptyList(),
             videos = videos
         )
@@ -710,7 +759,7 @@ class CinemetaCatalogClient @Inject constructor(
     private suspend fun searchImdbSuggestionId(title: String, year: Int?, isMovie: Boolean): String? {
         val slug = cleanSearchTitle(title)
         if (slug.isBlank()) return null
-        val firstChar = slug.firstOrNull()?.takeIf { it.isLetterOrDigit() } ?: 'x'
+        val firstChar = slug.firstOrNull()?.takeIf { it.isLetterOrDigit() }?.lowercaseChar() ?: 'x'
         val url = "https://v3.sg.media-imdb.com/suggestion/$firstChar/${URLEncoder.encode(slug, "UTF-8")}.json"
         val raw = runCatching { get(url) }.getOrNull() ?: return null
         val arr = runCatching { json.parseToJsonElement(raw).jsonObject["d"] as? JsonArray }.getOrNull()
@@ -744,9 +793,9 @@ class CinemetaCatalogClient @Inject constructor(
 
     private suspend fun searchAniList(query: String, page: Int): List<CinemetaCatalogItem> {
         val gql = """
-            query (${pageVar}: Int, ${searchVar}: String) {
-              Page(page: ${pageVar}, perPage: 20) {
-                media(search: ${searchVar}, type: ANIME) {
+            query (${'$'}page: Int, ${'$'}search: String) {
+              Page(page: ${'$'}page, perPage: 20) {
+                media(search: ${'$'}search, type: ANIME) {
                   id
                   title { romaji english }
                   coverImage { large }
@@ -757,13 +806,11 @@ class CinemetaCatalogClient @Inject constructor(
               }
             }
         """.trimIndent()
-            .replace("\$pageVar", "page")
-            .replace("\$searchVar", "search")
         val payload = JsonObject(mapOf("query" to JsonPrimitive(gql), "variables" to JsonObject(mapOf("page" to JsonPrimitive(page), "search" to JsonPrimitive(query)))))
         val raw = runCatching { postJson(ANILIST_URL, payload) }.getOrNull() ?: return emptyList()
         val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return emptyList()
         val data = root["data"] as? JsonObject ?: return emptyList()
-        val pageObj = data["page"] as? JsonObject ?: return emptyList()
+        val pageObj = data["Page"] as? JsonObject ?: return emptyList()
         val mediaList = pageObj["media"] as? JsonArray ?: return emptyList()
         return mediaList.mapNotNull { el ->
             val m = el as? JsonObject ?: return@mapNotNull null
@@ -771,9 +818,9 @@ class CinemetaCatalogClient @Inject constructor(
             val tObj = m["title"] as? JsonObject
             val name = tObj?.str("english") ?: tObj?.str("romaji") ?: "Anime $id"
             val poster = (m["coverImage"] as? JsonObject)?.str("large")
-            val banner = m->str("bannerImage")
-            val year = m->primitiveStr("seasonYear")
-            val score = m->intVal("averageScore")?.let { (it / 10.0).toString() }
+            val banner = m.str("bannerImage")
+            val year = m.primitiveStr("seasonYear")
+            val score = m.intVal("averageScore")?.let { (it / 10.0).toString() }
             CinemetaCatalogItem(
                 id = id,
                 type = "anime",
@@ -782,6 +829,7 @@ class CinemetaCatalogClient @Inject constructor(
                 releaseInfo = year,
                 imdbRating = score,
                 moviedbId = null,
+                background = banner,
                 sourceKind = "anilist"
             )
         }
@@ -809,6 +857,7 @@ class CinemetaCatalogClient @Inject constructor(
                 releaseInfo = year,
                 imdbRating = score,
                 moviedbId = null,
+                background = banner,
                 sourceKind = "kitsu"
             )
         }
@@ -821,9 +870,9 @@ class CinemetaCatalogClient @Inject constructor(
         page: Int
     ): List<CinemetaCatalogItem> {
         val gql = """
-            query (${pageVar}: Int, ${sortVar}: [MediaSort], ${statusVar}: MediaStatus, ${formatVar}: MediaFormat) {
-              Page(page: ${pageVar}, perPage: 20) {
-                media(sort: ${sortVar}, status: ${statusVar}, format: ${formatVar}, type: ANIME) {
+            query (${'$'}page: Int, ${'$'}sort: [MediaSort], ${'$'}status: MediaStatus, ${'$'}format: MediaFormat) {
+              Page(page: ${'$'}page, perPage: 20) {
+                media(sort: ${'$'}sort, status: ${'$'}status, format: ${'$'}format, type: ANIME) {
                   id
                   title { romaji english }
                   coverImage { large }
@@ -834,10 +883,6 @@ class CinemetaCatalogClient @Inject constructor(
               }
             }
         """.trimIndent()
-            .replace("\$pageVar", "page")
-            .replace("\$sortVar", "sort")
-            .replace("\$statusVar", "status")
-            .replace("\$formatVar", "format")
         val vars = buildMap {
             put("page", JsonPrimitive(page))
             put("sort", JsonArray(listOf(JsonPrimitive(sort))))
@@ -848,7 +893,7 @@ class CinemetaCatalogClient @Inject constructor(
         val raw = runCatching { postJson(ANILIST_URL, payload) }.getOrNull() ?: return emptyList()
         val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return emptyList()
         val data = root["data"] as? JsonObject ?: return emptyList()
-        val pageObj = data["page"] as? JsonObject ?: return emptyList()
+        val pageObj = data["Page"] as? JsonObject ?: return emptyList()
         val mediaList = pageObj["media"] as? JsonArray ?: return emptyList()
         return mediaList.mapNotNull { el ->
             val m = el as? JsonObject ?: return@mapNotNull null
@@ -856,9 +901,9 @@ class CinemetaCatalogClient @Inject constructor(
             val tObj = m["title"] as? JsonObject
             val name = tObj?.str("english") ?: tObj?.str("romaji") ?: "Anime $id"
             val poster = (m["coverImage"] as? JsonObject)?.str("large")
-            val banner = m->str("bannerImage")
-            val year = m->primitiveStr("seasonYear")
-            val score = m->intVal("averageScore")?.let { (it / 10.0).toString() }
+            val banner = m.str("bannerImage")
+            val year = m.primitiveStr("seasonYear")
+            val score = m.intVal("averageScore")?.let { (it / 10.0).toString() }
             CinemetaCatalogItem(
                 id = id,
                 type = "anime",
@@ -867,6 +912,7 @@ class CinemetaCatalogClient @Inject constructor(
                 releaseInfo = year,
                 imdbRating = score,
                 moviedbId = null,
+                background = banner,
                 sourceKind = "anilist"
             )
         }
@@ -935,7 +981,135 @@ class CinemetaCatalogClient @Inject constructor(
         return listOf(CinemetaCatalogSection(id = "tmdb_niche_$page", title = titleText, items = items))
     }
 
-    private fun get(url: String): String {
+    // ---- row / pool helpers -------------------------------------------------------------------
+
+    private fun selectPoolForNiche(niche: NuvioNiche, types: Set<MediaType>): List<RowDescriptor> {
+        val base = when (niche) {
+            NuvioNiche.ANIME -> ANIME_POOL
+            NuvioNiche.BOLLYWOOD_HINDI, NuvioNiche.SOUTH_INDIAN -> INDIAN_POOL
+            NuvioNiche.ASIAN_DRAMA -> ASIAN_DRAMA_POOL
+            else -> GENERAL_POOL
+        }
+        return filterBySupportedTypes(base, types)
+            .ifEmpty { filterBySupportedTypes(GENERAL_POOL, types) }
+            .ifEmpty { GENERAL_POOL }
+    }
+
+    private fun filterBySupportedTypes(pool: List<RowDescriptor>, types: Set<MediaType>): List<RowDescriptor> {
+        if (types.isEmpty()) return pool
+        return pool.filter { d ->
+            d.mediaType in types ||
+                (d.mediaType == MediaType.ANIME && (MediaType.TV_SERIES in types || MediaType.MOVIE in types)) ||
+                (d.mediaType == MediaType.TV_SERIES && MediaType.ANIME in types)
+        }
+    }
+
+    private fun <T> rotatedWindow(pool: List<T>, size: Int, offset: Int): List<T> {
+        if (pool.isEmpty() || size <= 0) return emptyList()
+        val take = size.coerceAtMost(pool.size)
+        val start = offset % pool.size
+        return List(take) { i -> pool[(start + i) % pool.size] }
+    }
+
+    private suspend fun fetchRowDescriptors(
+        descriptors: List<RowDescriptor>,
+        page: Int
+    ): List<CinemetaCatalogSection> = coroutineScope {
+        descriptors.map { d ->
+            async {
+                runCatching {
+                    val items = fetchRowItems(d, page)
+                    if (items.isEmpty()) null else CinemetaCatalogSection(id = d.id, title = d.title, items = items)
+                }.getOrNull()
+            }
+        }.awaitAll().filterNotNull()
+    }
+
+    private suspend fun fetchRowItems(d: RowDescriptor, page: Int): List<CinemetaCatalogItem> = when (d.source) {
+        FeedSource.CINEMETA ->
+            fetchStremioCatalogEndpoint(stremioCatalogUrl(CINEMETA_BASE_URL, d, page), "cinemeta")
+        FeedSource.INDIASTREAMS ->
+            fetchStremioCatalogEndpoint(stremioCatalogUrl(INDIASTREAMS_BASE_URL, d, page), "cinemeta")
+        FeedSource.KITSU ->
+            fetchStremioCatalogEndpoint(stremioCatalogUrl(KITSU_BASE_URL, d, page), "kitsu")
+        FeedSource.ANILIST_TRENDING -> fetchAniListCatalog("TRENDING_DESC", null, null, page)
+        FeedSource.ANILIST_POPULAR -> fetchAniListCatalog("POPULARITY_DESC", null, null, page)
+        FeedSource.ANILIST_SCORE -> fetchAniListCatalog("SCORE_DESC", null, null, page)
+        FeedSource.ANILIST_AIRING -> fetchAniListCatalog("POPULARITY_DESC", "RELEASING", null, page)
+        FeedSource.ANILIST_NEW -> fetchAniListCatalog("START_DATE_DESC", "RELEASING", null, page)
+        FeedSource.ANILIST_MOVIE_POPULAR -> fetchAniListCatalog("POPULARITY_DESC", null, "MOVIE", page)
+        FeedSource.ANILIST_MOVIE_SCORE -> fetchAniListCatalog("SCORE_DESC", null, "MOVIE", page)
+    }
+
+    private fun stremioCatalogUrl(base: String, d: RowDescriptor, page: Int): String {
+        val extras = buildList {
+            d.genre?.let { add("genre=${encode(it)}") }
+            if (page > 1) add("skip=${(page - 1) * STREMIO_PAGE_SIZE}")
+        }
+        val extraPath = if (extras.isEmpty()) "" else "/" + extras.joinToString("&")
+        return "$base/catalog/${d.catalogType}/${d.catalogId}$extraPath.json"
+    }
+
+    private suspend fun fetchStremioCatalogEndpoint(url: String, sourceKind: String): List<CinemetaCatalogItem> {
+        val cached = endpointCache[url]
+        if (cached != null && System.currentTimeMillis() - cached.fetchedAtMs < CACHE_TTL_MS) {
+            return cached.items
+        }
+        val raw = get(url)
+        val root = json.parseToJsonElement(raw).jsonObject
+        val metas = root["metas"] as? JsonArray ?: return emptyList()
+        val items = metas.mapNotNull { el ->
+            val obj = el as? JsonObject ?: return@mapNotNull null
+            val rawId = obj.str("id") ?: obj.str("imdb_id") ?: return@mapNotNull null
+            val itemName = obj.str("name") ?: return@mapNotNull null
+            CinemetaCatalogItem(
+                id = if (sourceKind == "kitsu") rawId.removePrefix("kitsu:") else rawId,
+                type = obj.str("type") ?: "movie",
+                name = itemName,
+                poster = obj.str("poster"),
+                releaseInfo = obj.str("releaseInfo") ?: obj.primitiveStr("year"),
+                imdbRating = obj.primitiveStr("imdbRating"),
+                moviedbId = obj.primitiveStr("moviedb_id"),
+                sourceKind = sourceKind,
+                background = obj.str("background"),
+                logo = obj.str("logo"),
+                description = obj.str("description"),
+                genres = obj.strList("genres").ifEmpty { obj.strList("genre") }
+            )
+        }.take(30)
+        if (items.isNotEmpty()) {
+            endpointCache[url] = CachedEndpoint(System.currentTimeMillis(), items)
+        }
+        return items
+    }
+
+    // ---- id / title helpers ---------------------------------------------------------------------
+
+    /** Maps an AniList / Kitsu / IMDb id to (tmdbId, imdbId) through the ARM id-mapping service. */
+    private suspend fun resolveArmIds(source: String, id: String): Pair<String?, String?> {
+        val key = "$source:$id"
+        armTmdbCache[key]?.let { return it }
+        val url = "https://arm.haglund.dev/api/v2/ids?source=${encode(source)}&id=${encode(id)}"
+        val raw = runCatching { get(url) }.getOrNull() ?: return null to null
+        val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return null to null
+        val tmdb = root.primitiveStr("themoviedb")?.takeIf { it.all(Char::isDigit) }
+        val imdb = root.primitiveStr("imdb")?.takeIf { it.startsWith("tt", ignoreCase = true) }
+        val result: Pair<String?, String?> = tmdb to imdb
+        if (tmdb != null || imdb != null) armTmdbCache[key] = result
+        return result
+    }
+
+    private fun cleanSearchTitle(raw: String): String =
+        raw.replace(Regex("\\[[^\\]]*]|\\([^)]*\\)"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+
+    private fun normalizeTitle(raw: String): String =
+        raw.lowercase(Locale.US)
+            .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
+            .trim()
+
+    private suspend fun get(url: String): String = withContext(Dispatchers.IO) {
         val req = Request.Builder()
             .url(url)
             .header("User-Agent", USER_AGENT)
@@ -944,11 +1118,24 @@ class CinemetaCatalogClient @Inject constructor(
             .build()
         okHttpClient.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) error("HTTP ${resp.code} from $url")
-            return resp.body?.string().orEmpty()
+            resp.body?.string().orEmpty()
         }
     }
 
-    private fun postJson(url: String, jsonBody: JsonObject): String {
+    private suspend fun getHtml(url: String): String = withContext(Dispatchers.IO) {
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", USER_AGENT)
+            .header("Accept", "text/html,application/xhtml+xml,*/*")
+            .get()
+            .build()
+        okHttpClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) error("HTTP ${resp.code} from $url")
+            resp.body?.string().orEmpty()
+        }
+    }
+
+    private suspend fun postJson(url: String, jsonBody: JsonObject): String = withContext(Dispatchers.IO) {
         val body = json.encodeToString(JsonObject.serializer(), jsonBody)
             .toRequestBody("application/json; charset=utf-8".toMediaType())
         val request = Request.Builder()
@@ -959,7 +1146,7 @@ class CinemetaCatalogClient @Inject constructor(
             .build()
         okHttpClient.newCall(request).execute().use { resp ->
             if (!resp.isSuccessful) error("HTTP ${resp.code} from $url")
-            return resp.body?.string().orEmpty()
+            resp.body?.string().orEmpty()
         }
     }
 
@@ -984,6 +1171,7 @@ class CinemetaCatalogClient @Inject constructor(
         private const val KITSU_BASE_URL = "https://anime-kitsu.strem.fun"
         private const val ANILIST_URL = "https://graphql.anilist.co"
         private const val CACHE_TTL_MS = 5 * 60 * 1000L
+        private const val STREMIO_PAGE_SIZE = 50
         private const val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
 

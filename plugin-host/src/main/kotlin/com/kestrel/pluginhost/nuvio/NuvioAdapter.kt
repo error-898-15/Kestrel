@@ -246,11 +246,23 @@ class NuvioAdapter(
                 if (f.exists()) f.readText() else null
             } ?: error("Nuvio scraper script missing")
 
+            val target = parseStreamTarget(data)
+            val tmdbId = target.directTmdbId ?: catalogClient.resolveExternalIds(
+                title = "",
+                mediaType = if (target.isMovie) MediaType.MOVIE else MediaType.TV_SERIES,
+                rawMediaUrl = target.idHint,
+                originDataUrl = data,
+                tmdbApiKey = buildProfile().customTmdbApiKey
+            ).tmdbId ?: error("Could not resolve a TMDB id for this title")
+
             val out = engine.executeGetStreams(
                 pluginId = pluginId,
                 scraperId = plugin.internalName,
                 scriptCode = scriptCode,
-                itemDataToken = data
+                tmdbId = tmdbId,
+                mediaType = if (target.isMovie) "movie" else "tv",
+                season = target.season,
+                episode = target.episode
             )
             val sources = mutableListOf<StreamSource>()
             val subtitles = mutableListOf<SubtitleTrack>()
@@ -302,6 +314,62 @@ class NuvioAdapter(
                 subtitles = subtitles.distinctBy { it.url }
             )
         }
+
+    private data class StreamTarget(
+        val isMovie: Boolean,
+        val directTmdbId: String?,
+        val idHint: String?,
+        val season: Int?,
+        val episode: Int?
+    )
+
+    /**
+     * Episode / play tokens look like "movie::tt0111161", "series::tt0944947:1:2",
+     * "anime::ani:21:5", "anime::kitsu:7442:3" or "series::<tmdbId>".
+     */
+    private fun parseStreamTarget(data: String): StreamTarget {
+        val type = data.substringBefore("::", missingDelimiterValue = "movie").lowercase()
+        val rawId = data.substringAfter("::", missingDelimiterValue = data)
+        val isMovie = type == "movie"
+        val parts = rawId.split(":")
+        return when {
+            rawId.startsWith("ani:", ignoreCase = true) -> StreamTarget(
+                isMovie = false,
+                directTmdbId = null,
+                idHint = "anilist:${parts.getOrNull(1).orEmpty()}",
+                season = 1,
+                episode = parts.getOrNull(2)?.toIntOrNull() ?: 1
+            )
+            rawId.startsWith("kitsu:", ignoreCase = true) -> StreamTarget(
+                isMovie = false,
+                directTmdbId = null,
+                idHint = "kitsu:${parts.getOrNull(1).orEmpty()}",
+                season = 1,
+                episode = parts.getOrNull(2)?.toIntOrNull() ?: 1
+            )
+            rawId.startsWith("tmdb:", ignoreCase = true) -> StreamTarget(
+                isMovie = isMovie,
+                directTmdbId = parts.getOrNull(1)?.takeIf { it.isNotEmpty() && it.all(Char::isDigit) },
+                idHint = null,
+                season = if (isMovie) null else parts.getOrNull(2)?.toIntOrNull(),
+                episode = if (isMovie) null else parts.getOrNull(3)?.toIntOrNull()
+            )
+            rawId.isNotEmpty() && rawId.all(Char::isDigit) -> StreamTarget(
+                isMovie = isMovie,
+                directTmdbId = rawId,
+                idHint = null,
+                season = null,
+                episode = null
+            )
+            else -> StreamTarget(
+                isMovie = isMovie,
+                directTmdbId = null,
+                idHint = parts.firstOrNull(),
+                season = if (isMovie) null else parts.getOrNull(1)?.toIntOrNull(),
+                episode = if (isMovie) null else parts.getOrNull(2)?.toIntOrNull()
+            )
+        }
+    }
 
     private fun mapCatalogItem(item: CinemetaCatalogItem): MediaSummary {
         val url = when (item.sourceKind) {

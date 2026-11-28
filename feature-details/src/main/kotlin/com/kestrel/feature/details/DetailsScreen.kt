@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -70,6 +71,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -79,6 +81,7 @@ import com.kestrel.core.designsystem.CertificationBadge
 import com.kestrel.core.designsystem.EmptyStateView
 import com.kestrel.core.designsystem.GlassChip
 import com.kestrel.core.designsystem.GlassCircleButton
+import com.kestrel.core.designsystem.ImdbRatingBadge
 import com.kestrel.core.designsystem.KestrelPrimaryButton
 import com.kestrel.core.designsystem.KestrelBackdrop
 import com.kestrel.core.designsystem.KestrelBackground
@@ -95,6 +98,7 @@ import com.kestrel.domain.model.ActorCredit
 import com.kestrel.domain.model.Episode
 import com.kestrel.domain.model.MediaDetails
 import com.kestrel.domain.model.MediaSummary
+import com.kestrel.domain.model.MediaType
 import com.kestrel.domain.model.ProviderServerProgress
 import com.kestrel.domain.model.SeasonInfo
 import com.kestrel.domain.model.StreamSource
@@ -794,10 +798,9 @@ private fun CinematicHeroSection(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     KestrelPrimaryButton(
-                        text = if (hasResume) "Resume" else "Play",
-                        icon = Icons.Outlined.PlayArrow,
+                        text = if (isResolving) "Searching…" else if (hasResume) "Resume" else "Play",
                         onClick = onPlay,
-                        isLoading = isResolving,
+                        enabled = !isResolving,
                         modifier = Modifier.weight(1f)
                     )
 
@@ -824,14 +827,13 @@ private fun CinematicHeroSection(
 @Composable
 private fun MetadataStrip(details: MediaDetails) {
     val colors = KestrelTheme.colors
+    val contentRating = details.contentRating
+    val rating = details.rating
+    val duration = details.durationMinutes
     val items = buildList {
         add(details.providerName)
         add(details.type.heroLabel())
-        if (details.tags.isNotEmpty()) {
-            addAll(details.tags.take(2))
-        } else if (details.genres.isNotEmpty()) {
-            addAll(details.genres.take(2))
-        }
+        addAll(details.tags.take(2))
         details.year?.let { add(it.toString()) }
     }
 
@@ -840,13 +842,13 @@ private fun MetadataStrip(details: MediaDetails) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (!details.contentRating.isNullOrBlank()) {
-            CertificationBadge(rating = details.contentRating!!)
+        if (!contentRating.isNullOrBlank()) {
+            CertificationBadge(label = contentRating)
         }
-        if (details.rating != null && details.rating > 0.0) {
-            ImdbRatingBadge(rating = details.rating)
+        if (rating != null && rating > 0.0) {
+            ImdbRatingBadge(rating = rating)
         }
-        if (details.durationMinutes != null && details.durationMinutes > 0) {
+        if (duration != null && duration > 0) {
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(6.dp))
@@ -885,7 +887,7 @@ private fun CastAvatarCard(actor: ActorCredit, headers: Map<String, String>) {
                 .size(68.dp)
                 .clip(CircleShape)
                 .background(colors.surfaceHigh)
-                .border(1.5dp, colors.borderStrong, CircleShape),
+                .border(1.5.dp, colors.borderStrong, CircleShape),
             contentAlignment = Alignment.Center
         ) {
             if (req != null) {
@@ -1168,5 +1170,195 @@ private fun InfoRow(label: String, value: String) {
     ) {
         Text(text = label, style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
         Text(text = value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = colors.textPrimary)
+    }
+}
+
+private fun MediaType.heroLabel(): String = when (this) {
+    MediaType.MOVIE -> "Movie"
+    MediaType.TV_SERIES -> "Series"
+    MediaType.ANIME -> "Anime"
+    MediaType.LIVE -> "Live"
+    MediaType.OVA -> "OVA"
+    MediaType.CARTOON -> "Cartoon"
+    MediaType.DOCUMENTARY -> "Documentary"
+    MediaType.OTHER -> "Other"
+}
+
+@Composable
+private fun SourcePickerSheet(
+    title: String,
+    episode: Episode?,
+    streams: List<StreamSource>,
+    providers: List<ProviderServerProgress>,
+    selectedProviderId: String?,
+    isResolving: Boolean,
+    completedCount: Int,
+    totalCount: Int,
+    linkError: String?,
+    onSelectFilter: (String?) -> Unit,
+    onRefresh: () -> Unit,
+    onSelect: (StreamSource) -> Unit
+) {
+    val colors = KestrelTheme.colors
+    val visibleStreams = if (selectedProviderId == null) {
+        streams
+    } else {
+        streams.filter { it.providerId == selectedProviderId }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp)
+            .padding(bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (episode != null) {
+                    Text(
+                        text = "S${episode.season ?: 1} E${episode.episodeNumber ?: 1}: ${episode.name}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            GlassCircleButton(
+                icon = Icons.Outlined.Refresh,
+                contentDescription = "Refresh streams",
+                onClick = onRefresh,
+                diameter = 40.dp
+            )
+        }
+
+        if (isResolving) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                    color = colors.accentAmber
+                )
+                Text(
+                    text = if (totalCount > 0) "Searching servers… $completedCount/$totalCount" else "Searching servers…",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.textSecondary
+                )
+            }
+        }
+
+        if (providers.isNotEmpty()) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item {
+                    ServerFilterChip(
+                        label = "All (${streams.size})",
+                        selected = selectedProviderId == null,
+                        onClick = { onSelectFilter(null) }
+                    )
+                }
+                items(providers, key = { it.providerId }) { p ->
+                    val count = p.streams.size
+                    ServerFilterChip(
+                        label = if (p.isFetching) "${p.providerName} …" else "${p.providerName} ($count)",
+                        selected = selectedProviderId == p.providerId,
+                        onClick = { onSelectFilter(p.providerId) }
+                    )
+                }
+            }
+        }
+
+        if (visibleStreams.isEmpty()) {
+            if (!isResolving) {
+                Text(
+                    text = linkError ?: "No streams found yet.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (linkError != null) Color(0xFFFF6B6B) else colors.textSecondary
+                )
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                itemsIndexed(visibleStreams) { _, stream ->
+                    KestrelCard(
+                        onClick = { onSelect(stream) },
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(14.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = stream.extractorName,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = colors.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${stream.providerName}  •  ${stream.qualityLabel}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colors.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Outlined.PlayArrow,
+                                contentDescription = "Play",
+                                tint = colors.accentAmber
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ServerFilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val colors = KestrelTheme.colors
+    val shape = RoundedCornerShape(50)
+    Box(
+        modifier = Modifier
+            .clip(shape)
+            .background(if (selected) colors.accentAmberDim else colors.surfaceHigh)
+            .border(1.dp, if (selected) colors.accentAmber else colors.borderSubtle, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (selected) colors.accentAmber else colors.textSecondary,
+            maxLines = 1
+        )
     }
 }
