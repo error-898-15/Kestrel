@@ -44,12 +44,25 @@ data class StremioAddonManifest(
 )
 
 @Serializable
+data class StremioTrailerDto(
+    val source: String? = null,
+    val type: String? = null
+)
+
+@Serializable
+data class StremioTrailerStreamDto(
+    val title: String? = null,
+    val ytId: String? = null
+)
+
+@Serializable
 data class StremioMetaPreview(
     val id: String = "",
     val type: String = "movie",
     val name: String = "",
     val poster: String? = null,
     val background: String? = null,
+    val logo: String? = null,
     val description: String? = null,
     val releaseInfo: String? = null,
     val imdbRating: String? = null,
@@ -79,12 +92,18 @@ data class StremioMetaDetail(
     val name: String = "",
     val poster: String? = null,
     val background: String? = null,
+    val logo: String? = null,
     val description: String? = null,
     val releaseInfo: String? = null,
     val runtime: String? = null,
     val imdbRating: String? = null,
     val genres: List<String> = emptyList(),
     val cast: List<String> = emptyList(),
+    val director: JsonElement? = null,
+    val status: String? = null,
+    val certification: String? = null,
+    val trailers: List<StremioTrailerDto> = emptyList(),
+    val trailerStreams: List<StremioTrailerStreamDto> = emptyList(),
     val videos: List<StremioVideoEntry> = emptyList()
 )
 

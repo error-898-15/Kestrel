@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.data.repository
 
+import android.content.Context
 import com.kestrel.core.di.IoDispatcher
+import com.kestrel.domain.model.ActorCredit
+import com.kestrel.domain.model.CatalogRow
 import com.kestrel.data.local.PluginDao
 import com.kestrel.data.local.toDomain
 import com.kestrel.data.local.toEntity
@@ -21,6 +24,7 @@ import com.kestrel.domain.repository.CatalogRepository
 import com.kestrel.domain.repository.PluginRuntimeLoader
 import com.kestrel.domain.repository.ProviderCatalogResult
 import com.kestrel.domain.repository.ProviderSearchResult
+import com.kestrel.pluginhost.catalog.DefaultStreamingCatalogClient
 import com.kestrel.pluginhost.nuvio.CinemetaCatalogClient
 import com.kestrel.pluginhost.nuvio.NuvioNiche
 import com.kestrel.pluginhost.nuvio.ResolvedExternalIds
@@ -41,7 +45,11 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -49,15 +57,18 @@ import kotlin.math.abs
 
 @Singleton
 class CatalogRepositoryImpl @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val pluginDao: PluginDao,
     private val installer: PluginInstaller,
     private val runtimeLoader: PluginRuntimeLoader,
+    private val defaultStreamingCatalogClient: DefaultStreamingCatalogClient,
     private val cinemetaCatalogClient: CinemetaCatalogClient,
     private val providerSettingsStore: ProviderSettingsStore,
     private val json: Json,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher
 ) : CatalogRepository {
 
+    private val memoryCatalogCache = ConcurrentHashMap<String, List<CatalogRow>>()
     private val syncMutex = Mutex()
     @Volatile
     private var syncedOnce = false
@@ -70,7 +81,6 @@ class CatalogRepositoryImpl @Inject constructor(
         syncMutex.withLock {
             if (!force && syncedOnce) return@withContext
             val allPlugins = pluginDao.observeAll().first().map { it.toDomain(json) }
-
             allPlugins.forEach { plugin ->
                 if (plugin.repoType != RepoType.STREMIO &&
                     (plugin.installState == PluginInstallState.INSTALLED ||
@@ -106,6 +116,54 @@ class CatalogRepositoryImpl @Inject constructor(
         }
     }
 
+    override fun getCachedHomeCatalogs(category: String): List<CatalogRow> {
+        val key = category.lowercase(Locale.US)
+        memoryCatalogCache[key]?.let { if (it.isNotEmpty()) return it }
+        val cacheFile = File(context.cacheDir, "home_catalog_cache_$key.json")
+        if (!cacheFile.exists()) return emptyList()
+        val decoded = runCatching {
+            json.decodeFromString(ListSerializer(CatalogRow.serializer()), cacheFile.readText())
+        }.getOrNull().orEmpty()
+        if (decoded.isNotEmpty()) {
+            memoryCatalogCache[key] = decoded
+        }
+        return decoded
+    }
+
+    private fun saveCachedHomeCatalogs(category: String, rows: List<CatalogRow>) {
+        if (rows.isEmpty()) return
+        val key = category.lowercase(Locale.US)
+        memoryCatalogCache[key] = rows
+        runCatching {
+            val cacheFile = File(context.cacheDir, "home_catalog_cache_$key.json")
+            cacheFile.writeText(json.encodeToString(ListSerializer(CatalogRow.serializer()), rows))
+        }
+    }
+
+    override fun fetchDefaultStreamingCatalogsStream(category: String): Flow<ProviderCatalogResult> = channelFlow {
+        val key = category.lowercase(Locale.US)
+        val collected = ArrayList<CatalogRow>()
+        defaultStreamingCatalogClient.streamCatalogs(key).collect { row ->
+            collected.add(row)
+            send(
+                ProviderCatalogResult(
+                    providerId = CatalogRepository.INTERNAL_STREAMING_PROVIDER_ID,
+                    providerName = "",
+                    rows = listOf(row),
+                    errorMessage = null
+                )
+            )
+        }
+        if (collected.isNotEmpty()) {
+            saveCachedHomeCatalogs(key, collected)
+        }
+    }.flowOn(ioDispatcher)
+
+    override suspend fun fetchTrendingSearches(): List<com.kestrel.domain.model.MediaSummary> =
+        withContext(ioDispatcher) {
+            defaultStreamingCatalogClient.fetchTrendingSearches()
+        }
+
     override fun fetchHomeCatalogsStream(
         providerFilterId: String?,
         page: Int
@@ -114,7 +172,6 @@ class CatalogRepositoryImpl @Inject constructor(
         val matching = runtimeLoader.activeProviders.first()
             .filter { it.hasCatalog }
             .filter { providerFilterId == null || it.providerId == providerFilterId }
-
         val providers = if (providerFilterId == null) {
             val seenNuvioNiches = HashSet<NuvioNiche>()
             matching.filter { provider ->
@@ -134,7 +191,6 @@ class CatalogRepositoryImpl @Inject constructor(
         } else {
             matching
         }
-
         val semaphore = Semaphore(MAX_CONCURRENT_PROVIDERS)
         supervisorScope {
             providers.forEach { provider ->
@@ -167,9 +223,23 @@ class CatalogRepositoryImpl @Inject constructor(
         syncEnabledPlugins(force = false)
         val providers = runtimeLoader.activeProviders.first()
         val semaphore = Semaphore(MAX_CONCURRENT_PROVIDERS)
-
         supervisorScope {
-            providers.map { provider ->
+            val defaultJob = if (page == 1) {
+                async {
+                    val items = runCatching { defaultStreamingCatalogClient.searchCatalog(query.trim()) }
+                        .getOrDefault(emptyList())
+                    if (items.isNotEmpty()) {
+                        ProviderSearchResult(
+                            providerId = CatalogRepository.INTERNAL_STREAMING_PROVIDER_ID,
+                            providerName = "Movies, Series & Anime",
+                            items = items,
+                            errorMessage = null
+                        )
+                    } else null
+                }
+            } else null
+
+            val providerResults = providers.map { provider ->
                 async {
                     semaphore.withPermit {
                         val result = provider.search(query.trim(), page)
@@ -182,17 +252,74 @@ class CatalogRepositoryImpl @Inject constructor(
                     }
                 }
             }.awaitAll()
+
+            listOfNotNull(defaultJob?.await()) + providerResults
         }
     }
 
     override suspend fun loadDetails(providerId: String, url: String): Result<MediaDetails> =
         withContext(ioDispatcher) {
+            if (providerId == CatalogRepository.INTERNAL_STREAMING_PROVIDER_ID) {
+                return@withContext defaultStreamingCatalogClient.loadRichDetails(url)
+            }
             if (runtimeLoader.getProvider(providerId) == null) {
                 syncEnabledPlugins(force = true)
             }
             val provider = runtimeLoader.getProvider(providerId)
                 ?: return@withContext Result.failure(IllegalStateException("Provider unavailable"))
-            provider.load(url)
+            val result = provider.load(url)
+            val loaded = result.getOrNull() ?: return@withContext result
+            val needsEnrich = loaded.actors.isEmpty() ||
+                loaded.trailers.isEmpty() ||
+                loaded.logoUrl.isNullOrBlank() ||
+                loaded.recommendations.isEmpty()
+            if (!needsEnrich || loaded.title.isBlank()) {
+                return@withContext result
+            }
+            val enriched = withTimeoutOrNull(3_200L) {
+                runCatching {
+                    val ids = cinemetaCatalogClient.resolveExternalIds(
+                        title = loaded.title,
+                        year = loaded.year,
+                        mediaType = loaded.type,
+                        rawMediaUrl = loaded.url,
+                        originDataUrl = loaded.playDataUrl
+                    )
+                    val imdb = ids.imdbId?.takeIf { it.startsWith("tt", ignoreCase = true) }
+                        ?: return@runCatching loaded
+                    val cmType = if (loaded.type == MediaType.MOVIE) "movie" else "series"
+                    val cm = cinemetaCatalogClient.fetchMeta(cmType, imdb) ?: return@runCatching loaded
+                    loaded.copy(
+                        backdropUrl = loaded.backdropUrl ?: cm.background ?: loaded.posterUrl,
+                        logoUrl = loaded.logoUrl ?: cm.logo,
+                        director = loaded.director ?: cm.director,
+                        rating = loaded.rating ?: cm.imdbRating?.toDoubleOrNull(),
+                        contentRating = loaded.contentRating ?: cm.contentRating,
+                        showStatus = loaded.showStatus ?: cm.showStatus,
+                        tags = loaded.tags.ifEmpty { cm.genres },
+                        actors = loaded.actors.ifEmpty {
+                            cm.castCredits.ifEmpty { cm.cast.map { ActorCredit(name = it) } }
+                        },
+                        trailers = loaded.trailers.ifEmpty { cm.trailers },
+                        recommendations = loaded.recommendations.ifEmpty {
+                            cm.recommendations.map { rec ->
+                                com.kestrel.domain.model.MediaSummary(
+                                    id = "${loaded.providerId}:rec:${rec.id}",
+                                    providerId = CatalogRepository.INTERNAL_STREAMING_PROVIDER_ID,
+                                    providerName = "",
+                                    title = rec.name,
+                                    url = "${rec.type}::${rec.id}",
+                                    type = if (rec.type.equals("movie", ignoreCase = true)) MediaType.MOVIE else MediaType.TV_SERIES,
+                                    posterUrl = rec.poster,
+                                    year = rec.releaseInfo?.take(4)?.toIntOrNull(),
+                                    rating = rec.imdbRating?.toDoubleOrNull()
+                                )
+                            }
+                        }
+                    )
+                }.getOrNull()
+            }
+            Result.success(enriched ?: loaded)
         }
 
     override suspend fun resolveLinks(providerId: String, dataUrl: String): Result<ResolvedLinks> =
@@ -212,8 +339,13 @@ class CatalogRepositoryImpl @Inject constructor(
     ): Flow<MultiServerResolutionUpdate> = channelFlow {
         syncEnabledPlugins(force = false)
         val allActive = runtimeLoader.activeProviders.first()
-        val originProvider = allActive.firstOrNull { it.providerId == target.originProviderId }
-            ?: runtimeLoader.getProvider(target.originProviderId)
+        val isInternalOrigin = target.originProviderId == CatalogRepository.INTERNAL_STREAMING_PROVIDER_ID
+        val originProvider = if (isInternalOrigin) {
+            null
+        } else {
+            allActive.firstOrNull { it.providerId == target.originProviderId }
+                ?: runtimeLoader.getProvider(target.originProviderId)
+        }
 
         val candidates = if (onlyOriginProvider) {
             listOfNotNull(originProvider)
@@ -339,7 +471,6 @@ class CatalogRepositoryImpl @Inject constructor(
 
         var completedCount = 0
         val semaphore = Semaphore(MAX_CONCURRENT_SERVER_SEARCH)
-
         supervisorScope {
             candidates.forEach { provider ->
                 launch {
@@ -351,7 +482,6 @@ class CatalogRepositoryImpl @Inject constructor(
                             ?: settings.globalSearchTimeoutSec
                     }
                     val timeoutMs = timeoutSec.coerceIn(5, 120) * 1000L
-
                     val result = semaphore.withPermit {
                         withTimeoutOrNull(timeoutMs) {
                             resolveForSingleProvider(
@@ -362,7 +492,6 @@ class CatalogRepositoryImpl @Inject constructor(
                             )
                         } ?: Result.failure(IllegalStateException("Timed out after ${timeoutSec}s"))
                     }
-
                     val update = stateMutex.withLock {
                         completedCount++
                         val resolved = result.getOrNull()
@@ -416,7 +545,6 @@ class CatalogRepositoryImpl @Inject constructor(
                 val token = buildNuvioDataToken(idToUse, target)
                 provider.getLinks(token, timeoutMs)
             }
-
             RepoType.STREMIO -> {
                 val imdbId = externalIds.imdbId?.takeIf { it.isNotBlank() }
                     ?: return Result.success(ResolvedLinks())
@@ -432,7 +560,6 @@ class CatalogRepositoryImpl @Inject constructor(
                 }
                 provider.getLinks("$stremioType::$stremioId", timeoutMs)
             }
-
             RepoType.CLOUDSTREAM,
             RepoType.VEGA,
             RepoType.ZANGETSU,
@@ -443,14 +570,11 @@ class CatalogRepositoryImpl @Inject constructor(
                     .replace(Regex("\\s+"), " ")
                     .trim()
                 if (query.isBlank()) return Result.success(ResolvedLinks())
-
                 val searchResults = provider.search(query, 1).getOrDefault(emptyList())
                 val bestMatch = pickBestSummaryMatch(searchResults, query, target.year, target.mediaType)
                     ?: return Result.success(ResolvedLinks())
-
                 val loaded = provider.load(bestMatch.url).getOrNull()
                     ?: return Result.success(ResolvedLinks())
-
                 val linkData = if (loaded.episodes.isNotEmpty()) {
                     val s = target.season ?: 1
                     val e = target.episode ?: 1

@@ -1,21 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.app.navigation
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoStories
-import androidx.compose.material.icons.filled.Bookmarks
-import androidx.compose.material.icons.filled.Explore
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.Bookmarks
 import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Tv
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -27,12 +29,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.nestedscroll.nestedscroll
 import androidx.compose.ui.unit.dp
-import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -45,84 +46,48 @@ import com.kestrel.core.designsystem.GlassNavItem
 import com.kestrel.feature.details.DetailsScreen
 import com.kestrel.feature.home.HomeScreen
 import com.kestrel.feature.library.LibraryScreen
+import com.kestrel.feature.manga.MangaScreen
 import com.kestrel.feature.manga.MangaDetailsScreen
 import com.kestrel.feature.manga.MangaReaderScreen
-import com.kestrel.feature.manga.MangaScreen
 import com.kestrel.feature.player.PlayerScreen
 import com.kestrel.feature.search.SearchScreen
 import com.kestrel.feature.settings.SettingsDestination
 import com.kestrel.feature.settings.SettingsScreen
 import java.net.URLEncoder
 
-sealed class KestrelRoute(
-    val route: String,
-    val label: String,
-    val icon: ImageVector,
-    val selectedIcon: ImageVector
-) {
-    data object Home : KestrelRoute(
-        route = "home",
-        label = "Discover",
-        icon = Icons.Outlined.Explore,
-        selectedIcon = Icons.Filled.Explore
-    )
-
-    data object Search : KestrelRoute(
-        route = "search",
-        label = "Search",
-        icon = Icons.Outlined.Search,
-        selectedIcon = Icons.Filled.Search
-    )
-
-    data object Manga : KestrelRoute(
-        route = "manga",
-        label = "Manga",
-        icon = Icons.Outlined.AutoStories,
-        selectedIcon = Icons.Filled.AutoStories
-    )
-
-    data object Library : KestrelRoute(
-        route = "library",
-        label = "Library",
-        icon = Icons.Outlined.Bookmarks,
-        selectedIcon = Icons.Filled.Bookmarks
-    )
-
-    data object Settings : KestrelRoute(
-        route = "settings",
-        label = "Settings",
-        icon = Icons.Outlined.Settings,
-        selectedIcon = Icons.Filled.Settings
-    )
+sealed class KestrelRoute(val route: String, val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector, val selectedIcon: androidx.compose.ui.graphics.vector.ImageVector) {
+    object Home : KestrelRoute("home", "Home", Icons.Outlined.Explore, Icons.Outlined.Explore)
+    object Movies : KestrelRoute("movies", "Movies", Icons.Outlined.Movie, Icons.Outlined.Movie)
+    object Series : KestrelRoute("series", "Series", Icons.Outlined.Tv, Icons.Outlined.Tv)
+    object Manga : KestrelRoute("manga", "Manga", Icons.Outlined.AutoStories, Icons.Outlined.AutoStories)
+    object Library : KestrelRoute("library", "Library", Icons.Outlined.Bookmarks, Icons.Outlined.Bookmarks)
+    object Search : KestrelRoute("search", "Search", Icons.Outlined.Search, Icons.Outlined.Search)
+    object Settings : KestrelRoute("settings", "Settings", Icons.Outlined.Explore, Icons.Outlined.Explore)
 }
 
 private val TopLevelRoutes = listOf(
     KestrelRoute.Home,
-    KestrelRoute.Search,
+    KestrelRoute.Movies,
+    KestrelRoute.Series,
     KestrelRoute.Manga,
     KestrelRoute.Library,
-    KestrelRoute.Settings
+    KestrelRoute.Search
 )
 
-private fun detailsRoute(providerId: String, url: String): String {
+fun detailsRoute(providerId: String, url: String): String {
     val encProvider = URLEncoder.encode(providerId, "UTF-8")
     val encUrl = URLEncoder.encode(url, "UTF-8")
     return "details?providerId=$encProvider&url=$encUrl"
 }
 
-private fun mangaDetailsRoute(extensionId: String, sourceId: String, mangaUrl: String): String {
+fun mangaDetailsRoute(extensionId: String, sourceId: String, mangaUrl: String): String {
     val encExt = URLEncoder.encode(extensionId, "UTF-8")
     val encSource = URLEncoder.encode(sourceId, "UTF-8")
-    val encUrl = URLEncoder.encode(mangaUrl, "UTF-8")
-    return "manga_details?extensionId=$encExt&sourceId=$encSource&mangaUrl=$encUrl"
+    val encManga = URLEncoder.encode(mangaUrl, "UTF-8")
+    return "manga_details?extensionId=$encExt&sourceId=$encSource&mangaUrl=$encManga"
 }
 
-private fun mangaReaderRoute(
-    extensionId: String,
-    sourceId: String,
-    mangaUrl: String,
-    chapterUrl: String
-): String {
+fun mangaReaderRoute(extensionId: String, sourceId: String, mangaUrl: String, chapterUrl: String): String {
     val encExt = URLEncoder.encode(extensionId, "UTF-8")
     val encSource = URLEncoder.encode(sourceId, "UTF-8")
     val encManga = URLEncoder.encode(mangaUrl, "UTF-8")
@@ -135,10 +100,13 @@ fun KestrelAppShell() {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
+
     val selectedIndex = TopLevelRoutes.indexOfFirst { route ->
         currentDestination?.hierarchy?.any { it.route == route.route } == true
     }
+
     val showBottomBar = selectedIndex >= 0
+
     val navItems = remember {
         TopLevelRoutes.map { route ->
             GlassNavItem(
@@ -148,6 +116,7 @@ fun KestrelAppShell() {
             )
         }
     }
+
     var pendingSettingsDestination by remember { mutableStateOf<SettingsDestination?>(null) }
     var settingsNavNonce by remember { mutableIntStateOf(0) }
     var navBarCollapsed by remember { mutableStateOf(false) }

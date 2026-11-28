@@ -143,7 +143,7 @@ class CinemetaCatalogClient @Inject constructor(
     private val endpointCache = ConcurrentHashMap<String, CachedEndpoint>()
     private val metaCache = ConcurrentHashMap<String, CinemetaMetaDetail>()
     private val armTmdbCache = ConcurrentHashMap<String, Pair<String?, String?>>()
-    private val externalIdCache = ConcurrentHashMap<String, ResolvedExternalIds>() // key -> (tmdbId, imdbId)
+    private val externalIdCache = ConcurrentHashMap<String, ResolvedExternalIds>()
 
     @Volatile
     private var cachedDefaultCatalogs: CachedCatalogs? = null
@@ -157,7 +157,6 @@ class CinemetaCatalogClient @Inject constructor(
     ): NuvioNiche {
         val text = "$internalName $displayName $description".lowercase()
         val lang = language.trim().lowercase()
-
         if (ANIME_KEYWORDS.any { it in text } ||
             (supportedTypes == setOf(MediaType.ANIME))
         ) {
@@ -199,7 +198,6 @@ class CinemetaCatalogClient @Inject constructor(
         ) {
             return cached.sections
         }
-
         val niche = classifyNiche(
             internalName = profile.internalName,
             displayName = profile.displayName,
@@ -207,7 +205,6 @@ class CinemetaCatalogClient @Inject constructor(
             language = profile.language,
             supportedTypes = profile.supportedTypes
         )
-
         val tmdbKey = profile.customTmdbApiKey?.trim()?.takeIf { it.isNotEmpty() }
         if (tmdbKey != null && safePage <= 5) {
             val tmdbSections = runCatching {
@@ -218,21 +215,16 @@ class CinemetaCatalogClient @Inject constructor(
                 return tmdbSections
             }
         }
-
         val pool = selectPoolForNiche(niche, profile.supportedTypes)
         val offset = (profile.providerId.hashCode() and 0x7fffffff)
         val windowSize = if (pool.size <= 4) pool.size else 4
         val selected = rotatedWindow(pool, windowSize, offset)
-
         var sections = fetchRowDescriptors(selected, safePage)
-
-        // Fallback to general Cinemeta pool if a regional feed (e.g. IndiaStreams) fails or has no page > 1.
         if (sections.isEmpty()) {
             val fallbackPool = filterBySupportedTypes(GENERAL_POOL, profile.supportedTypes)
             val fallbackSelected = rotatedWindow(fallbackPool, fallbackPool.size.coerceAtMost(4), offset)
             sections = fetchRowDescriptors(fallbackSelected, safePage)
         }
-
         if (sections.isNotEmpty()) {
             providerCatalogCache[cacheKey] = CachedCatalogs(System.currentTimeMillis(), sections)
         }
@@ -244,7 +236,6 @@ class CinemetaCatalogClient @Inject constructor(
         if (cached != null && System.currentTimeMillis() - cached.fetchedAtMs < CACHE_TTL_MS && cached.sections.isNotEmpty()) {
             return cached.sections
         }
-
         val descriptors = listOf(
             RowDescriptor("movie:top", MediaType.MOVIE, "Popular Movies", FeedSource.CINEMETA, "movie", "top"),
             RowDescriptor("series:top", MediaType.TV_SERIES, "Popular Series", FeedSource.CINEMETA, "series", "top"),
@@ -272,7 +263,6 @@ class CinemetaCatalogClient @Inject constructor(
             language = profile.language,
             supportedTypes = profile.supportedTypes
         )
-
         if (niche == NuvioNiche.ANIME) {
             val animeResults = coroutineScope {
                 val aniDeferred = async { runCatching { searchAniList(trimmed, page) }.getOrDefault(emptyList()) }
@@ -283,7 +273,6 @@ class CinemetaCatalogClient @Inject constructor(
             }
             if (animeResults.isNotEmpty()) return animeResults
         }
-
         if (page > 1) return emptyList()
         return search(trimmed)
     }
@@ -309,14 +298,12 @@ class CinemetaCatalogClient @Inject constructor(
     suspend fun fetchMeta(type: String, id: String): CinemetaMetaDetail? {
         val key = "$type:$id"
         metaCache[key]?.let { return it }
-
         val encodedType = encode(type)
         val encodedId = encode(id)
         val raw = runCatching { get("$CINEMETA_BASE_URL/meta/$encodedType/$encodedId.json") }.getOrNull()
             ?: return null
         val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return null
         val metaObj = root["meta"] as? JsonObject ?: return null
-
         val videos = (metaObj["videos"] as? JsonArray).orEmpty().mapNotNull { el ->
             val v = el as? JsonObject ?: return@mapNotNull null
             val vid = v.str("id") ?: return@mapNotNull null
@@ -329,7 +316,6 @@ class CinemetaCatalogClient @Inject constructor(
                 overview = v.str("overview")
             )
         }
-
         val resolvedId = metaObj.str("id") ?: id
         val resolvedTitle = metaObj.str("name") ?: id
         val resolvedYear = (metaObj.str("releaseInfo") ?: metaObj.primitiveStr("year"))?.take(4)?.toIntOrNull()
@@ -344,17 +330,16 @@ class CinemetaCatalogClient @Inject constructor(
                 tmdbApiKey = null
             )
         }
-
         val detail = CinemetaMetaDetail(
             id = resolvedId,
             moviedbId = moviedbId,
-            type = metaObj.str("type") ?: type,
-            name = metaObj.str("name") ?: id,
+            type = resolvedTypeStr,
+            name = resolvedTitle,
             poster = metaObj.str("poster"),
             background = metaObj.str("background"),
             logo = metaObj.str("logo"),
             description = metaObj.str("description"),
-            releaseInfo = metaObj.str("releaseInfo") ?: metaObj.primitiveStr("year"),
+            releaseInfo = metaObj.str("releaseInfo"),
             runtime = metaObj.str("runtime"),
             imdbRating = metaObj.primitiveStr("imdbRating"),
             genres = metaObj.strList("genres"),
@@ -365,179 +350,107 @@ class CinemetaCatalogClient @Inject constructor(
         return detail
     }
 
-    suspend fun fetchKitsuMeta(type: String, kitsuToken: String): CinemetaMetaDetail? {
-        val numericId = kitsuToken.removePrefix("kitsu:").trim()
-        val key = "kitsu:$numericId"
-        metaCache[key]?.let { return it }
-
-        val (armTmdb, armImdb) = resolveArmIds("kitsu", numericId)
-
-        val encodedId = encode("kitsu:$numericId")
-        val raw = runCatching { get("$KITSU_BASE_URL/meta/anime/$encodedId.json") }.getOrNull()
-        val metaObj = raw?.let { runCatching { json.parseToJsonElement(it).jsonObject["meta"] as? JsonObject }.getOrNull() }
-
-        val imdbId = metaObj?.str("imdb_id") ?: armImdb
-        if (!imdbId.isNullOrBlank()) {
-            val cinemetaType = if (metaObj?.str("animeType").equals("movie", ignoreCase = true) || type == "movie") "movie" else "series"
-            val cm = fetchMeta(cinemetaType, imdbId)
-            if (cm != null) {
-                val merged = if (cm.moviedbId.isNullOrBlank() && !armTmdb.isNullOrBlank()) {
-                    cm.copy(moviedbId = armTmdb)
-                } else cm
-                metaCache[key] = merged
-                return merged
-            }
-        }
-
-        if (metaObj == null) return null
-        val videos = (metaObj["videos"] as? JsonArray).orEmpty().mapIndexedNotNull { idx, el ->
-            val v = el as? JsonObject ?: return@mapIndexedNotNull null
-            val vid = v.str("id") ?: return@mapIndexedNotNull null
-            CinemetaVideoItem(
-                id = vid,
-                title = v.str("title") ?: v.str("name"),
-                season = v.intVal("season") ?: 1,
-                episode = v.intVal("episode") ?: v.intVal("number") ?: (idx + 1),
-                thumbnail = v.str("thumbnail"),
-                overview = v.str("overview")
-            )
-        }
-        val detail = CinemetaMetaDetail(
-            id = metaObj.str("id") ?: "kitsu:$numericId",
-            moviedbId = armTmdb,
-            type = if (metaObj.str("animeType").equals("movie", ignoreCase = true)) "movie" else "series",
-            name = metaObj.str("name") ?: kitsuToken,
-            poster = metaObj.str("poster"),
-            background = metaObj.str("background"),
-            logo = metaObj.str("logo"),
-            description = metaObj.str("description"),
-            releaseInfo = metaObj.str("releaseInfo") ?: metaObj.primitiveStr("year"),
-            runtime = metaObj.str("runtime"),
-            imdbRating = metaObj.primitiveStr("imdbRating"),
-            genres = metaObj.strList("genres"),
-            cast = metaObj.strList("cast"),
-            videos = videos
-        )
-        metaCache[key] = detail
-        return detail
-    }
-
-    suspend fun fetchAniListMeta(type: String, anilistId: String): CinemetaMetaDetail? {
-        val cleanId = anilistId.removePrefix("anilist:").trim()
-        val key = "anilist:$cleanId"
-        metaCache[key]?.let { return it }
-
-        val (armTmdb, armImdb) = resolveArmIds("anilist", cleanId)
-        if (!armImdb.isNullOrBlank()) {
-            val cinemetaType = if (type.equals("movie", ignoreCase = true)) "movie" else "series"
-            val cm = fetchMeta(cinemetaType, armImdb)
-            if (cm != null) {
-                val merged = if (cm.moviedbId.isNullOrBlank() && !armTmdb.isNullOrBlank()) {
-                    cm.copy(moviedbId = armTmdb)
-                } else cm
-                metaCache[key] = merged
-                return merged
-            }
-        }
-
-        val numId = cleanId.toIntOrNull() ?: return null
-        val gql = """
-            {
-              Media(id: $numId, type: ANIME) {
+    suspend fun fetchAniListMeta(type: String, id: String): CinemetaMetaDetail? {
+        val aniId = id.toIntOrNull() ?: return null
+        val query = """
+            query ($mediaId: Int) {
+              Media (id: $mediaId) {
                 id
-                format
-                episodes
-                duration
-                averageScore
-                seasonYear
-                description(asHtml: false)
-                genres
-                title { english romaji native }
+                title { romaji english native }
                 coverImage { extraLarge large }
                 bannerImage
+                description
+                seasonYear
+                duration
+                averageScore
+                genres
+                episodes
+                streamingEpisodes { title url thumbnail }
               }
             }
-        """.trimIndent()
-        val raw = runCatching { postGraphQl(ANILIST_URL, gql) }.getOrNull() ?: return null
-        val media = runCatching {
-            json.parseToJsonElement(raw).jsonObject["data"]?.jsonObject?.get("Media") as? JsonObject
-        }.getOrNull() ?: return null
-
+        """.trimIndent().replace("\$mediaId", "id")
+        val payload = JsonObject(mapOf("query" to JsonPrimitive(query), "variables" to JsonObject(mapOf("id" to JsonPrimitive(aniId)))))
+        val raw = runCatching { postJson(ANILIST_URL, payload) }.getOrNull() ?: return null
+        val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return null
+        val data = root["data"] as? JsonObject ?: return null
+        val media = data["media"] as? JsonObject ?: return null
         val titleObj = media["title"] as? JsonObject
-        val title = titleObj?.str("english") ?: titleObj?.str("romaji") ?: titleObj?.str("native") ?: cleanId
-        val format = media.str("format").orEmpty()
-        val isMovie = format.equals("MOVIE", ignoreCase = true) || type.equals("movie", ignoreCase = true)
-        val epCount = media.intVal("episodes") ?: if (isMovie) 0 else 12
-        val cover = (media["coverImage"] as? JsonObject)?.let { it.str("extraLarge") ?: it.str("large") }
-        val banner = media.str("bannerImage") ?: cover
-        val score10 = media.intVal("averageScore")?.let { String.format(Locale.US, "%.1f", it / 10.0) }
-        val desc = media.str("description")?.replace(Regex("<[^>]+>"), "")?.trim()
-
-        val videos = if (isMovie) {
-            emptyList()
-        } else {
-            (1..epCount.coerceIn(1, 200)).map { ep ->
-                CinemetaVideoItem(
-                    id = "$cleanId:1:$ep",
-                    title = "Episode $ep",
-                    season = 1,
-                    episode = ep,
-                    thumbnail = banner,
-                    overview = null
-                )
-            }
+        val title = titleObj?.str("english") ?: titleObj?.str("romaji") ?: "Anime $aniId"
+        val coverObj = media["coverImage"] as? JsonObject
+        val poster = coverObj?.str("extraLarge") ?: coverObj?.str("large")
+        val banner = media->str("bannerImage")
+        val desc = media->str("description")?.let { Jsoup.parse(it).text() }
+        val score = media->intVal("averageScore")
+        val score10 = score?.let { (it / 10.0).toString() }
+        val epCount = media->intVal("episodes") ?: 12
+        val videos = (1..epCount).map { epNum ->
+            CinemetaVideoItem(
+                id = "ani:$aniId:$epNum",
+                title = "Episode $epNum",
+                season = 1,
+                episode = epNum,
+                thumbnail = poster,
+                overview = null
+            )
         }
-
-        val detail = CinemetaMetaDetail(
-            id = "anilist:$cleanId",
-            moviedbId = armTmdb,
-            type = if (isMovie) "movie" else "series",
+        return CinemetaMetaDetail(
+            id = "anilist:$aniId",
+            moviedbId = null,
+            type = type,
             name = title,
-            poster = cover,
+            poster = poster,
             background = banner,
             logo = null,
             description = desc,
-            releaseInfo = media.primitiveStr("seasonYear"),
-            runtime = media.intVal("duration")?.toString(),
+            releaseInfo = media->primitiveStr("seasonYear"),
+            runtime = media->intVal("duration")?.toString(),
             imdbRating = score10,
-            genres = media.strList("genres"),
+            genres = media->strList("genres"),
             cast = emptyList(),
             videos = videos
         )
-        metaCache[key] = detail
-        return detail
     }
 
-    suspend fun resolveArmIds(source: String, id: String): Pair<String?, String?> {
-        val key = "$source:$id"
-        armTmdbCache[key]?.let { return it }
-
-        val url = if (source == "imdb") {
-            "https://arm.haglund.dev/api/v2/imdb?id=${encode(id)}"
-        } else {
-            "https://arm.haglund.dev/api/v2/ids?source=${encode(source)}&id=${encode(id)}"
+    suspend fun fetchKitsuMeta(type: String, id: String): CinemetaMetaDetail? {
+        val url = "https://kitsu.io/api/edge/anime/$id"
+        val raw = runCatching { get(url) }.getOrNull() ?: return null
+        val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return null
+        val data = root["data"] as? JsonObject ?: return null
+        val attrs = data["attributes"] as? JsonObject ?: return null
+        val title = attrs.str("canonicalTitle") ?: attrs.str("titles")?.let { (it as? JsonObject)?.str("en") } ?: "Anime $id"
+        val poster = (attrs["posterImage"] as? JsonObject)?.str("large") ?: (attrs["posterImage"] as? JsonObject)?.str("original")
+        val banner = (attrs["coverImage"] as? JsonObject)?.str("large") ?: (attrs["coverImage"] as? JsonObject)?.str("original")
+        val desc = attrs.str("synopsis")
+        val epCount = attrs.intVal("episodeCount") ?: 12
+        val scoreVal = attrs.primitiveStr("averageRating")?.toDoubleOrNull()?.let { (it / 10.0).toString() }
+        val videos = (1..epCount).map { epNum ->
+            CinemetaVideoItem(
+                id = "kitsu:$id:$epNum",
+                title = "Episode $epNum",
+                season = 1,
+                episode = epNum,
+                thumbnail = poster,
+                overview = null
+            )
         }
-        val raw = runCatching { get(url) }.getOrNull() ?: return null to null
-        val obj = runCatching {
-            val el = json.parseToJsonElement(raw)
-            when (el) {
-                is JsonObject -> el
-                is JsonArray -> el.firstOrNull() as? JsonObject
-                else -> null
-            }
-        }.getOrNull() ?: return null to null
-
-        val tmdb = obj.primitiveStr("themoviedb")?.takeIf { it.all(Char::isDigit) }
-        val imdb = obj.str("imdb")?.takeIf { it.startsWith("tt", ignoreCase = true) }
-        val pair = tmdb to imdb
-        armTmdbCache[key] = pair
-        return pair
+        return CinemetaMetaDetail(
+            id = "kitsu:$id",
+            moviedbId = null,
+            type = type,
+            name = title,
+            poster = poster,
+            background = banner,
+            logo = null,
+            description = desc,
+            releaseInfo = attrs.str("startDate")?.take(4),
+            runtime = attrs.intVal("episodeLength")?.toString(),
+            imdbRating = scoreVal,
+            genres = emptyList(),
+            cast = emptyList(),
+            videos = videos
+        )
     }
 
-    /**
-     * Resolves numeric TMDB ID and IMDb ID (`tt...`) for any movie, series, or anime
-     * regardless of which provider family (CloudStream, Nuvio, Stremio) opened the title.
-     */
     suspend fun resolveExternalIds(
         title: String,
         year: Int? = null,
@@ -548,12 +461,10 @@ class CinemetaCatalogClient @Inject constructor(
     ): ResolvedExternalIds {
         val isMovie = mediaType == MediaType.MOVIE
         val hints = listOfNotNull(originDataUrl, rawMediaUrl)
-
         var imdbId: String? = hints.firstNotNullOfOrNull { s ->
             Regex("(tt\\d{5,12})", RegexOption.IGNORE_CASE).find(s)?.groupValues?.get(1)
         }
         var tmdbId: String? = null
-
         for (s in hints) {
             when {
                 s.startsWith("tmdb:", ignoreCase = true) -> {
@@ -594,7 +505,6 @@ class CinemetaCatalogClient @Inject constructor(
             }
             if (tmdbId != null && imdbId != null) break
         }
-
         val cleanTitle = cleanSearchTitle(title)
         val cacheKey = listOf(
             imdbId.orEmpty(),
@@ -606,8 +516,6 @@ class CinemetaCatalogClient @Inject constructor(
         externalIdCache[cacheKey]?.let { cached ->
             if (!cached.tmdbId.isNullOrBlank() && !cached.imdbId.isNullOrBlank()) return cached
         }
-
-        // 1. If we don't have an IMDb ID yet, search Cinemeta & IMDb suggestion API
         if (imdbId == null && cleanTitle.isNotBlank()) {
             val cmMatch = findBestCinemetaMatch(cleanTitle, year, isMovie)
             if (cmMatch != null) {
@@ -620,8 +528,6 @@ class CinemetaCatalogClient @Inject constructor(
                 imdbId = searchImdbSuggestionId(cleanTitle, year, isMovie)
             }
         }
-
-        // 2. If we have an IMDb ID (or title) and still need numeric TMDB ID
         if (tmdbId == null && imdbId != null) {
             tmdbId = resolveTmdbIdForImdb(
                 imdbId = imdbId,
@@ -631,8 +537,6 @@ class CinemetaCatalogClient @Inject constructor(
                 tmdbApiKey = tmdbApiKey
             )
         }
-
-        // 3. Fallback: direct TMDB search by title (+ year) without requiring an IMDb ID
         if (tmdbId == null && cleanTitle.isNotBlank()) {
             tmdbId = if (!tmdbApiKey.isNullOrBlank()) {
                 searchTmdbApiByTitle(cleanTitle, year, isMovie, tmdbApiKey)
@@ -640,8 +544,6 @@ class CinemetaCatalogClient @Inject constructor(
                 null
             } ?: searchTmdbWebByTitle(cleanTitle, year, isMovie)
         }
-
-        // 4. If we have TMDB ID and still need IMDb ID (so Stremio addons work too)
         if (imdbId == null && tmdbId != null) {
             imdbId = resolveImdbIdForTmdb(
                 tmdbId = tmdbId,
@@ -651,7 +553,6 @@ class CinemetaCatalogClient @Inject constructor(
                 tmdbApiKey = tmdbApiKey
             )
         }
-
         val resolved = ResolvedExternalIds(tmdbId = tmdbId, imdbId = imdbId)
         if (tmdbId != null || imdbId != null) {
             externalIdCache[cacheKey] = resolved
@@ -670,8 +571,6 @@ class CinemetaCatalogClient @Inject constructor(
             val apiHit = findTmdbIdByImdbApi(imdbId, isMovie, tmdbApiKey)
             if (!apiHit.isNullOrBlank()) return apiHit
         }
-
-        // Check Cinemeta meta directly (often carries moviedb_id)
         val cmType = if (isMovie) "movie" else "series"
         val cmRaw = runCatching { get("$CINEMETA_BASE_URL/meta/$cmType/${encode(imdbId)}.json") }.getOrNull()
         if (!cmRaw.isNullOrBlank()) {
@@ -681,16 +580,10 @@ class CinemetaCatalogClient @Inject constructor(
             val cmTmdb = metaObj?.primitiveStr("moviedb_id")?.takeIf { it.all(Char::isDigit) }
             if (!cmTmdb.isNullOrBlank()) return cmTmdb
         }
-
-        // Wikidata SPARQL lookup: P345 (IMDb) -> P4947 (TMDB movie) / P4983 (TMDB TV)
         val wikidataHit = queryWikidataTmdbByImdb(imdbId, isMovie)
         if (!wikidataHit.isNullOrBlank()) return wikidataHit
-
-        // Anime fallback (ARM)
         val armHit = resolveArmIds("imdb", imdbId).first
         if (!armHit.isNullOrBlank()) return armHit
-
-        // Public TMDB web search fallback (works without API key for all movies & TV shows)
         if (title.isNotBlank()) {
             return searchTmdbWebByTitle(title, year, isMovie)
         }
@@ -705,144 +598,118 @@ class CinemetaCatalogClient @Inject constructor(
         tmdbApiKey: String?
     ): String? {
         if (!tmdbApiKey.isNullOrBlank()) {
-            val kind = if (isMovie) "movie" else "tv"
-            val url = "https://api.themoviedb.org/3/$kind/${encode(tmdbId)}/external_ids?api_key=${encode(tmdbApiKey)}"
-            val raw = runCatching { get(url) }.getOrNull()
-            if (!raw.isNullOrBlank()) {
-                val imdb = runCatching {
-                    json.parseToJsonElement(raw).jsonObject.str("imdb_id")
-                }.getOrNull()
-                if (!imdb.isNullOrBlank() && imdb.startsWith("tt", ignoreCase = true)) return imdb
-            }
+            val apiHit = findImdbIdByTmdbApi(tmdbId, isMovie, tmdbApiKey)
+            if (!apiHit.isNullOrBlank()) return apiHit
         }
-        val wikidataImdb = queryWikidataImdbByTmdb(tmdbId, isMovie)
-        if (!wikidataImdb.isNullOrBlank()) return wikidataImdb
-        if (title.isNotBlank()) {
-            val cm = findBestCinemetaMatch(title, year, isMovie)
-            if (cm != null && cm.id.startsWith("tt", ignoreCase = true)) return cm.id
-            return searchImdbSuggestionId(title, year, isMovie)
-        }
+        val wikidataHit = queryWikidataImdbByTmdb(tmdbId, isMovie)
+        if (!wikidataHit.isNullOrBlank()) return wikidataHit
         return null
     }
 
     private suspend fun findTmdbIdByImdbApi(imdbId: String, isMovie: Boolean, apiKey: String): String? {
-        val url = "https://api.themoviedb.org/3/find/${encode(imdbId)}?api_key=${encode(apiKey)}&external_source=imdb_id"
+        val type = if (isMovie) "movie" else "tv"
+        val url = "https://api.themoviedb.org/3/find/$imdbId?api_key=$apiKey&external_source=imdb_id"
         val raw = runCatching { get(url) }.getOrNull() ?: return null
         val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return null
-        val primaryKey = if (isMovie) "movie_results" else "tv_results"
-        val fallbackKey = if (isMovie) "tv_results" else "movie_results"
-        val firstObj = (root[primaryKey] as? JsonArray)?.firstOrNull() as? JsonObject
-            ?: (root[fallbackKey] as? JsonArray)?.firstOrNull() as? JsonObject
-            ?: return null
-        return firstObj.primitiveStr("id")?.takeIf { it.all(Char::isDigit) }
+        val key = if (isMovie) "movie_results" else "tv_results"
+        val arr = root[key] as? JsonArray ?: return null
+        val first = arr.firstOrNull() as? JsonObject ?: return null
+        return first.primitiveStr("id")
+    }
+
+    private suspend fun findImdbIdByTmdbApi(tmdbId: String, isMovie: Boolean, apiKey: String): String? {
+        val type = if (isMovie) "movie" else "tv"
+        val url = "https://api.themoviedb.org/3/$type/$tmdbId/external_ids?api_key=$apiKey"
+        val raw = runCatching { get(url) }.getOrNull() ?: return null
+        val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return null
+        return root.primitiveStr("imdb_id")
     }
 
     private suspend fun searchTmdbApiByTitle(title: String, year: Int?, isMovie: Boolean, apiKey: String): String? {
-        val kind = if (isMovie) "movie" else "tv"
+        val type = if (isMovie) "movie" else "tv"
+        val encoded = encode(title)
         val yearParam = if (year != null) {
-            if (isMovie) "&year=$year" else "&first_air_date_year=$year"
+            if (isMovie) "&primary_release_year=$year" else "&first_air_date_year=$year"
         } else ""
-        val url = "https://api.themoviedb.org/3/search/$kind?api_key=${encode(apiKey)}&query=${encode(title)}$yearParam"
+        val url = "https://api.themoviedb.org/3/search/$type?api_key=$apiKey&query=$encoded$yearParam"
         val raw = runCatching { get(url) }.getOrNull() ?: return null
-        val arr = runCatching { json.parseToJsonElement(raw).jsonObject["results"] as? JsonArray }.getOrNull()
-            ?: return null
+        val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return null
+        val arr = root["results"] as? JsonArray ?: return null
         val first = arr.firstOrNull() as? JsonObject ?: return null
-        return first.primitiveStr("id")?.takeIf { it.all(Char::isDigit) }
+        return first.primitiveStr("id")
     }
 
-    private suspend fun searchTmdbWebByTitle(title: String, year: Int?, isMovie: Boolean): String? =
-        withContext(Dispatchers.IO) {
-            val kind = if (isMovie) "movie" else "tv"
-            val q = if (year != null) "$title $year" else title
-            val urls = listOf(
-                "https://www.themoviedb.org/search/$kind?query=${URLEncoder.encode(title, "UTF-8")}",
-                "https://www.themoviedb.org/search/$kind?query=${URLEncoder.encode(q, "UTF-8")}"
-            ).distinct()
-            val normTarget = normalizeTitle(title)
-            for (url in urls) {
-                val html = runCatching { getHtml(url) }.getOrNull() ?: continue
-                val doc = runCatching { Jsoup.parse(html) }.getOrNull() ?: continue
-                val cards = doc.select("div.card.v4, div.card")
-                var bestId: String? = null
-                var bestScore = -1
-                for (card in cards) {
-                    val link = card.selectFirst("a.result[href], a[href^=/$kind/]") ?: continue
-                    val href = link.attr("href")
-                    val idMatch = Regex("^/$kind/(\\d+)").find(href) ?: continue
-                    val candidateId = idMatch.groupValues[1]
-                    val candidateTitle = card.selectFirst("h2")?.text()?.trim()
-                        ?: link.text().trim()
-                    val releaseText = card.selectFirst("span.release_date")?.text()?.trim().orEmpty()
-                    val candidateYear = Regex("(\\d{4})").find(releaseText)?.groupValues?.get(1)?.toIntOrNull()
-                    val normCand = normalizeTitle(candidateTitle)
-                    var score = 0
-                    if (normCand == normTarget) score += 100
-                    else if (normCand.contains(normTarget) || normTarget.contains(normCand)) score += 50
-                    if (year != null && candidateYear != null) {
-                        val diff = kotlin.math.abs(year - candidateYear)
-                        if (diff == 0) score += 40 else if (diff == 1) score += 20
-                    }
-                    if (score > bestScore) {
-                        bestScore = score
-                        bestId = candidateId
-                    }
-                }
-                if (bestId != null) return@withContext bestId
-                // Fallback to first matching link anywhere in search results
-                val anyLink = doc.selectFirst("a[href^=/$kind/]")?.attr("href")
-                val anyId = anyLink?.let { Regex("^/$kind/(\\d+)").find(it)?.groupValues?.get(1) }
-                if (anyId != null) return@withContext anyId
-            }
-            null
-        }
+    private suspend fun searchTmdbWebByTitle(title: String, year: Int?, isMovie: Boolean): String? {
+        val type = if (isMovie) "movie" else "tv"
+        val encoded = encode(title)
+        val url = "https://www.themoviedb.org/search?query=$encoded"
+        val html = runCatching { getHtml(url) }.getOrNull() ?: return null
+        val doc = Jsoup.parse(html)
+        val card = doc.select(".results.flex_results .card.style_1, .search_results .media_item").first()
+            ?: doc.select("a[href*=\"/$type/\"]").first() ?: return null
+        val href = card.attr("href").ifBlank { card.select("a").attr("href") }
+        val segs = href.split("/")
+        return segs.lastOrNull { it.all(Char::isDigit) }
+    }
 
     private suspend fun queryWikidataTmdbByImdb(imdbId: String, isMovie: Boolean): String? {
-        val sparql = "SELECT ?m ?t WHERE { ?i wdt:P345 \"$imdbId\" . OPTIONAL { ?i wdt:P4947 ?m . } OPTIONAL { ?i wdt:P4983 ?t . } } LIMIT 1"
-        val url = "https://query.wikidata.org/sparql?format=json&query=${URLEncoder.encode(sparql, "UTF-8")}"
+        val prop = if (isMovie) "P4947" else "P4983"
+        val sparql = "SELECT ?val WHERE { ?item wdt:P345 \"$imdbId\" . ?item wdt:$prop ?val . }"
+        val url = "https://query.wikidata.org/sparql?query=${encode(sparql)}&format=json"
         val raw = runCatching { get(url) }.getOrNull() ?: return null
-        val bindings = runCatching {
-            json.parseToJsonElement(raw).jsonObject["results"]?.jsonObject?.get("bindings") as? JsonArray
-        }.getOrNull() ?: return null
-        val row = bindings.firstOrNull() as? JsonObject ?: return null
-        val movieVal = (row["m"] as? JsonObject)?.str("value")?.takeIf { it.all(Char::isDigit) }
-        val tvVal = (row["t"] as? JsonObject)?.str("value")?.takeIf { it.all(Char::isDigit) }
-        return if (isMovie) (movieVal ?: tvVal) else (tvVal ?: movieVal)
+        val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return null
+        val bindings = ((root["results"] as? JsonObject)?.get("bindings") as? JsonArray).orEmpty()
+        val first = bindings.firstOrNull() as? JsonObject
+        val valObj = first?.get("val") as? JsonObject
+        return valObj?.str("value")?.takeIf { it.all(Char::isDigit) }
     }
 
     private suspend fun queryWikidataImdbByTmdb(tmdbId: String, isMovie: Boolean): String? {
         val prop = if (isMovie) "P4947" else "P4983"
-        val sparql = "SELECT ?imdb WHERE { ?i wdt:$prop \"$tmdbId\" ; wdt:P345 ?imdb . } LIMIT 1"
-        val url = "https://query.wikidata.org/sparql?format=json&query=${URLEncoder.encode(sparql, "UTF-8")}"
+        val sparql = "SELECT ?imdb WHERE { ?item wdt:$prop \"$tmdbId\" . ?item wdt:P345 ?imdb . }"
+        val url = "https://query.wikidata.org/sparql?query=${encode(sparql)}&format=json"
         val raw = runCatching { get(url) }.getOrNull() ?: return null
-        val bindings = runCatching {
-            json.parseToJsonElement(raw).jsonObject["results"]?.jsonObject?.get("bindings") as? JsonArray
-        }.getOrNull() ?: return null
-        val row = bindings.firstOrNull() as? JsonObject ?: return null
-        return (row["imdb"] as? JsonObject)?.str("value")?.takeIf { it.startsWith("tt", ignoreCase = true) }
+        val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return null
+        val bindings = ((root["results"] as? JsonObject)?.get("bindings") as? JsonArray).orEmpty()
+        val first = bindings.firstOrNull() as? JsonObject
+        val imdbObj = first?.get("imdb") as? JsonObject
+        return imdbObj?.str("value")?.takeIf { it.startsWith("tt", ignoreCase = true) }
     }
 
     private suspend fun findBestCinemetaMatch(title: String, year: Int?, isMovie: Boolean): CinemetaCatalogItem? {
-        val results = runCatching { search(title) }.getOrDefault(emptyList())
+        val encoded = encode(title)
+        val type = if (isMovie) "movie" else "series"
+        val results = runCatching {
+            fetchStremioCatalogEndpoint("$CINEMETA_BASE_URL/catalog/$type/top/search=$encoded.json", "cinemeta")
+        }.getOrDefault(emptyList())
         if (results.isEmpty()) return null
         val normTarget = normalizeTitle(title)
-        val expectedType = if (isMovie) "movie" else "series"
-        return results.maxByOrNull { item ->
-            var score = 0
+        var best: CinemetaCatalogItem? = null
+        var bestScore = -1
+        for (item in results) {
             val normItem = normalizeTitle(item.name)
+            var score = 0
             if (normItem == normTarget) score += 100
             else if (normItem.contains(normTarget) || normTarget.contains(normItem)) score += 50
-            if (item.type.equals(expectedType, ignoreCase = true)) score += 30
-            val itemYear = item.releaseInfo?.take(4)?.toIntOrNull()
-            if (year != null && itemYear != null) {
-                val diff = kotlin.math.abs(year - itemYear)
-                if (diff == 0) score += 40 else if (diff == 1) score += 15
+            else continue
+            if (year != null && item.releaseInfo != null) {
+                val y = item.releaseInfo.take(4).toIntOrNull()
+                if (y != null) {
+                    val diff = kotlin.math.abs(year - y)
+                    if (diff == 0) score += 40 else if (diff == 1) score += 15
+                }
             }
-            score
+            if (score > bestScore) {
+                bestScore = score
+                best = item
+            }
         }
+        return best ?: results.firstOrNull()
     }
 
     private suspend fun searchImdbSuggestionId(title: String, year: Int?, isMovie: Boolean): String? {
-        val slug = title.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "_").trim('_')
+        val slug = cleanSearchTitle(title)
+        if (slug.isBlank()) return null
         val firstChar = slug.firstOrNull()?.takeIf { it.isLetterOrDigit() } ?: 'x'
         val url = "https://v3.sg.media-imdb.com/suggestion/$firstChar/${URLEncoder.encode(slug, "UTF-8")}.json"
         val raw = runCatching { get(url) }.getOrNull() ?: return null
@@ -875,186 +742,74 @@ class CinemetaCatalogClient @Inject constructor(
         return bestId
     }
 
-    private suspend fun getHtml(url: String): String = withContext(Dispatchers.IO) {
-        val request = Request.Builder()
-            .url(url)
-            .header("User-Agent", USER_AGENT)
-            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-            .header("Accept-Language", "en-US,en;q=0.9")
-            .get()
-            .build()
-        okHttpClient.newCall(request).execute().use { resp ->
-            if (!resp.isSuccessful) error("HTTP ${resp.code} from $url")
-            resp.body?.string().orEmpty()
-        }
-    }
-
-    private fun cleanSearchTitle(raw: String): String = raw
-        .replace(Regex("\\(\\d{4}\\)"), " ")
-        .replace(Regex("\\[[^\\]]*\\]"), " ")
-        .replace(Regex("\\s+"), " ")
-        .trim()
-
-    private fun normalizeTitle(raw: String): String = raw
-        .lowercase(Locale.US)
-        .replace(Regex("[^a-z0-9]"), "")
-
-    private fun selectPoolForNiche(
-        niche: NuvioNiche,
-        supportedTypes: Set<MediaType>
-    ): List<RowDescriptor> {
-        val rawPool = when (niche) {
-            NuvioNiche.ANIME -> ANIME_POOL
-            NuvioNiche.BOLLYWOOD_HINDI,
-            NuvioNiche.SOUTH_INDIAN -> INDIAN_POOL
-            NuvioNiche.ASIAN_DRAMA -> ASIAN_DRAMA_POOL
-            NuvioNiche.FRENCH,
-            NuvioNiche.LATINO_SPANISH,
-            NuvioNiche.PERSIAN,
-            NuvioNiche.GENERAL -> GENERAL_POOL
-        }
-        return filterBySupportedTypes(rawPool, supportedTypes)
-    }
-
-    private fun filterBySupportedTypes(
-        pool: List<RowDescriptor>,
-        supportedTypes: Set<MediaType>
-    ): List<RowDescriptor> {
-        if (supportedTypes.isEmpty()) return pool
-        val wantsMovie = MediaType.MOVIE in supportedTypes
-        val wantsSeries = MediaType.TV_SERIES in supportedTypes || MediaType.ANIME in supportedTypes
-        val filtered = pool.filter { row ->
-            when (row.mediaType) {
-                MediaType.MOVIE -> wantsMovie
-                MediaType.TV_SERIES -> wantsSeries
-                MediaType.ANIME -> wantsSeries || MediaType.ANIME in supportedTypes
-                else -> true
+    private suspend fun searchAniList(query: String, page: Int): List<CinemetaCatalogItem> {
+        val gql = """
+            query (${pageVar}: Int, ${searchVar}: String) {
+              Page(page: ${pageVar}, perPage: 20) {
+                media(search: ${searchVar}, type: ANIME) {
+                  id
+                  title { romaji english }
+                  coverImage { large }
+                  bannerImage
+                  seasonYear
+                  averageScore
+                }
+              }
             }
-        }
-        return filtered.ifEmpty { pool }
-    }
-
-    private fun rotatedWindow(
-        pool: List<RowDescriptor>,
-        count: Int,
-        offset: Int
-    ): List<RowDescriptor> {
-        if (pool.isEmpty() || count <= 0) return emptyList()
-        val n = pool.size
-        val start = ((offset % n) + n) % n
-        return List(count.coerceAtMost(n)) { idx ->
-            pool[(start + idx) % n]
-        }
-    }
-
-    private suspend fun fetchRowDescriptors(
-        descriptors: List<RowDescriptor>,
-        page: Int
-    ): List<CinemetaCatalogSection> = coroutineScope {
-        descriptors.map { desc ->
-            async {
-                val items = runCatching { fetchDescriptorItems(desc, page) }.getOrDefault(emptyList())
-                CinemetaCatalogSection(
-                    id = desc.id,
-                    title = desc.title,
-                    items = items
-                )
-            }
-        }.awaitAll().filter { it.items.isNotEmpty() }
-    }
-
-    private suspend fun fetchDescriptorItems(
-        desc: RowDescriptor,
-        page: Int
-    ): List<CinemetaCatalogItem> {
-        val skip = (page - 1) * 20
-        return when (desc.source) {
-            FeedSource.CINEMETA -> {
-                val url = buildCinemetaCatalogUrl(CINEMETA_BASE_URL, desc.catalogType, desc.catalogId, desc.genre, skip)
-                fetchCachedStremioEndpoint(url, "cinemeta")
-            }
-            FeedSource.INDIASTREAMS -> {
-                if (page > 1) return emptyList()
-                val url = buildCinemetaCatalogUrl(INDIASTREAMS_BASE_URL, desc.catalogType, desc.catalogId, null, 0)
-                fetchCachedStremioEndpoint(url, "cinemeta")
-            }
-            FeedSource.KITSU -> {
-                val url = buildCinemetaCatalogUrl(KITSU_BASE_URL, "anime", desc.catalogId, desc.genre, skip)
-                fetchCachedStremioEndpoint(url, "kitsu")
-            }
-            FeedSource.ANILIST_TRENDING -> fetchAniListCatalog("TRENDING_DESC", null, null, page)
-            FeedSource.ANILIST_POPULAR -> fetchAniListCatalog("POPULARITY_DESC", null, null, page)
-            FeedSource.ANILIST_SCORE -> fetchAniListCatalog("SCORE_DESC", null, null, page)
-            FeedSource.ANILIST_AIRING -> fetchAniListCatalog("POPULARITY_DESC", "RELEASING", null, page)
-            FeedSource.ANILIST_NEW -> fetchAniListCatalog("START_DATE_DESC", null, null, page)
-            FeedSource.ANILIST_MOVIE_POPULAR -> fetchAniListCatalog("POPULARITY_DESC", null, "MOVIE", page)
-            FeedSource.ANILIST_MOVIE_SCORE -> fetchAniListCatalog("SCORE_DESC", null, "MOVIE", page)
-        }
-    }
-
-    private fun buildCinemetaCatalogUrl(
-        base: String,
-        type: String,
-        catalogId: String,
-        genre: String?,
-        skip: Int
-    ): String {
-        val t = encode(type)
-        val c = encode(catalogId)
-        val extras = buildList {
-            if (!genre.isNullOrBlank()) add("genre=${encode(genre)}")
-            if (skip > 0) add("skip=$skip")
-        }
-        return if (extras.isEmpty()) {
-            "$base/catalog/$t/$c.json"
-        } else {
-            "$base/catalog/$t/$c/${extras.joinToString("&")}.json"
-        }
-    }
-
-    private suspend fun fetchCachedStremioEndpoint(
-        url: String,
-        sourceKind: String
-    ): List<CinemetaCatalogItem> {
-        val cached = endpointCache[url]
-        if (cached != null && System.currentTimeMillis() - cached.fetchedAtMs < CACHE_TTL_MS) {
-            return cached.items
-        }
-        val items = fetchStremioCatalogEndpoint(url, sourceKind)
-        if (items.isNotEmpty()) {
-            endpointCache[url] = CachedEndpoint(System.currentTimeMillis(), items)
-        }
-        return items
-    }
-
-    private suspend fun fetchStremioCatalogEndpoint(
-        url: String,
-        sourceKind: String
-    ): List<CinemetaCatalogItem> {
-        val raw = get(url)
-        val root = json.parseToJsonElement(raw).jsonObject
-        val metas = root["metas"] as? JsonArray ?: return emptyList()
-        return metas.mapNotNull { el ->
-            val obj = el as? JsonObject ?: return@mapNotNull null
-            val id = obj.str("id") ?: obj.str("imdb_id") ?: return@mapNotNull null
-            val name = obj.str("name") ?: return@mapNotNull null
-            val rawType = obj.str("type") ?: "movie"
-            val imdbFallbackPoster = if (id.startsWith("tt", ignoreCase = true)) {
-                "https://images.metahub.space/poster/medium/$id/img"
-            } else null
-            val resolvedSource = when {
-                id.startsWith("kitsu:", ignoreCase = true) -> "kitsu"
-                else -> sourceKind
-            }
+        """.trimIndent()
+            .replace("\$pageVar", "page")
+            .replace("\$searchVar", "search")
+        val payload = JsonObject(mapOf("query" to JsonPrimitive(gql), "variables" to JsonObject(mapOf("page" to JsonPrimitive(page), "search" to JsonPrimitive(query)))))
+        val raw = runCatching { postJson(ANILIST_URL, payload) }.getOrNull() ?: return emptyList()
+        val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return emptyList()
+        val data = root["data"] as? JsonObject ?: return emptyList()
+        val pageObj = data["page"] as? JsonObject ?: return emptyList()
+        val mediaList = pageObj["media"] as? JsonArray ?: return emptyList()
+        return mediaList.mapNotNull { el ->
+            val m = el as? JsonObject ?: return@mapNotNull null
+            val id = m.intVal("id")?.toString() ?: return@mapNotNull null
+            val tObj = m["title"] as? JsonObject
+            val name = tObj?.str("english") ?: tObj?.str("romaji") ?: "Anime $id"
+            val poster = (m["coverImage"] as? JsonObject)?.str("large")
+            val banner = m->str("bannerImage")
+            val year = m->primitiveStr("seasonYear")
+            val score = m->intVal("averageScore")?.let { (it / 10.0).toString() }
             CinemetaCatalogItem(
                 id = id,
-                type = rawType,
+                type = "anime",
                 name = name,
-                poster = obj.str("poster") ?: imdbFallbackPoster,
-                releaseInfo = obj.str("releaseInfo") ?: obj.primitiveStr("year"),
-                imdbRating = obj.primitiveStr("imdbRating"),
-                moviedbId = obj.primitiveStr("moviedb_id"),
-                sourceKind = resolvedSource
+                poster = poster,
+                releaseInfo = year,
+                imdbRating = score,
+                moviedbId = null,
+                sourceKind = "anilist"
+            )
+        }
+    }
+
+    private suspend fun searchKitsu(query: String): List<CinemetaCatalogItem> {
+        val url = "https://kitsu.io/api/edge/anime?filter[text]=${encode(query)}&page[limit]=12"
+        val raw = runCatching { get(url) }.getOrNull() ?: return emptyList()
+        val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return emptyList()
+        val data = root["data"] as? JsonArray ?: return emptyList()
+        return data.mapNotNull { el ->
+            val item = el as? JsonObject ?: return@mapNotNull null
+            val id = item.str("id") ?: return@mapNotNull null
+            val attrs = item["attributes"] as? JsonObject ?: return@mapNotNull null
+            val name = attrs.str("canonicalTitle") ?: attrs.str("titles")?.let { (it as? JsonObject)?.str("en") } ?: "Anime $id"
+            val poster = (attrs["posterImage"] as? JsonObject)?.str("large")
+            val banner = (attrs["coverImage"] as? JsonObject)?.str("large")
+            val year = attrs.str("startDate")?.take(4)
+            val score = attrs.primitiveStr("averageRating")?.toDoubleOrNull()?.let { (it / 10.0).toString() }
+            CinemetaCatalogItem(
+                id = id,
+                type = "anime",
+                name = name,
+                poster = poster,
+                releaseInfo = year,
+                imdbRating = score,
+                moviedbId = null,
+                sourceKind = "kitsu"
             )
         }
     }
@@ -1065,82 +820,49 @@ class CinemetaCatalogClient @Inject constructor(
         format: String?,
         page: Int
     ): List<CinemetaCatalogItem> {
-        val cacheKey = "anilist:$sort:$status:$format:$page"
-        endpointCache[cacheKey]?.let { cached ->
-            if (System.currentTimeMillis() - cached.fetchedAtMs < CACHE_TTL_MS) return cached.items
-        }
-        val filters = buildList {
-            add("type: ANIME")
-            add("isAdult: false")
-            add("sort: $sort")
-            if (status != null) add("status: $status")
-            if (format != null) add("format: $format")
-        }.joinToString(", ")
-
-        val query = """
-            {
-              Page(page: $page, perPage: 20) {
-                media($filters) {
-                  id
-                  format
-                  startDate { year }
-                  averageScore
-                  title { english romaji }
-                  coverImage { large }
-                }
-              }
-            }
-        """.trimIndent()
-
-        val items = parseAniListPageResponse(postGraphQl(ANILIST_URL, query))
-        if (items.isNotEmpty()) {
-            endpointCache[cacheKey] = CachedEndpoint(System.currentTimeMillis(), items)
-        }
-        return items
-    }
-
-    private suspend fun searchAniList(query: String, page: Int): List<CinemetaCatalogItem> {
-        val safeSearch = query.replace("\\", "\\\\").replace("\"", "\\\"")
         val gql = """
-            {
-              Page(page: $page, perPage: 20) {
-                media(type: ANIME, isAdult: false, search: "$safeSearch") {
+            query (${pageVar}: Int, ${sortVar}: [MediaSort], ${statusVar}: MediaStatus, ${formatVar}: MediaFormat) {
+              Page(page: ${pageVar}, perPage: 20) {
+                media(sort: ${sortVar}, status: ${statusVar}, format: ${formatVar}, type: ANIME) {
                   id
-                  format
-                  startDate { year }
-                  averageScore
-                  title { english romaji }
+                  title { romaji english }
                   coverImage { large }
+                  bannerImage
+                  seasonYear
+                  averageScore
                 }
               }
             }
         """.trimIndent()
-        return parseAniListPageResponse(postGraphQl(ANILIST_URL, gql))
-    }
-
-    private suspend fun searchKitsu(query: String): List<CinemetaCatalogItem> {
-        val url = "$KITSU_BASE_URL/catalog/anime/kitsu-anime-trending/search=${encode(query)}.json"
-        return fetchStremioCatalogEndpoint(url, "kitsu")
-    }
-
-    private fun parseAniListPageResponse(raw: String): List<CinemetaCatalogItem> {
-        val root = json.parseToJsonElement(raw).jsonObject
-        val mediaArr = root["data"]?.jsonObject?.get("Page")?.jsonObject?.get("media") as? JsonArray
-            ?: return emptyList()
-        return mediaArr.mapNotNull { el ->
+            .replace("\$pageVar", "page")
+            .replace("\$sortVar", "sort")
+            .replace("\$statusVar", "status")
+            .replace("\$formatVar", "format")
+        val vars = buildMap {
+            put("page", JsonPrimitive(page))
+            put("sort", JsonArray(listOf(JsonPrimitive(sort))))
+            if (!status.isNullOrBlank()) put("status", JsonPrimitive(status))
+            if (!format.isNullOrBlank()) put("format", JsonPrimitive(format))
+        }
+        val payload = JsonObject(mapOf("query" to JsonPrimitive(gql), "variables" to JsonObject(vars)))
+        val raw = runCatching { postJson(ANILIST_URL, payload) }.getOrNull() ?: return emptyList()
+        val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return emptyList()
+        val data = root["data"] as? JsonObject ?: return emptyList()
+        val pageObj = data["page"] as? JsonObject ?: return emptyList()
+        val mediaList = pageObj["media"] as? JsonArray ?: return emptyList()
+        return mediaList.mapNotNull { el ->
             val m = el as? JsonObject ?: return@mapNotNull null
-            val id = m.primitiveStr("id") ?: return@mapNotNull null
-            val titleObj = m["title"] as? JsonObject
-            val title = titleObj?.str("english") ?: titleObj?.str("romaji") ?: return@mapNotNull null
-            val format = m.str("format").orEmpty()
-            val mediaType = if (format.equals("MOVIE", ignoreCase = true)) "movie" else "series"
-            val year = (m["startDate"] as? JsonObject)?.primitiveStr("year")
-            val score = m.intVal("averageScore")?.let { String.format(Locale.US, "%.1f", it / 10.0) }
+            val id = m.intVal("id")?.toString() ?: return@mapNotNull null
+            val tObj = m["title"] as? JsonObject
+            val name = tObj?.str("english") ?: tObj?.str("romaji") ?: "Anime $id"
             val poster = (m["coverImage"] as? JsonObject)?.str("large")
+            val banner = m->str("bannerImage")
+            val year = m->primitiveStr("seasonYear")
+            val score = m->intVal("averageScore")?.let { (it / 10.0).toString() }
             CinemetaCatalogItem(
                 id = id,
-                type = mediaType,
-                name = title,
+                type = "anime",
+                name = name,
                 poster = poster,
                 releaseInfo = year,
                 imdbRating = score,
@@ -1155,129 +877,79 @@ class CinemetaCatalogClient @Inject constructor(
         niche: NuvioNiche,
         page: Int,
         apiKey: String
-    ): List<CinemetaCatalogSection> = coroutineScope {
-        val specs = when (niche) {
-            NuvioNiche.ANIME -> listOf(
-                Triple("Popular Anime", "tv", "/discover/tv?with_genres=16&with_origin_country=JP&sort_by=popularity.desc"),
-                Triple("Top Rated Anime", "tv", "/discover/tv?with_genres=16&with_origin_country=JP&sort_by=vote_average.desc&vote_count.gte=100"),
-                Triple("Popular Anime Movies", "movie", "/discover/movie?with_genres=16&with_origin_country=JP&sort_by=popularity.desc")
-            )
-            NuvioNiche.BOLLYWOOD_HINDI -> listOf(
-                Triple("Popular Hindi Movies", "movie", "/discover/movie?with_original_language=hi&sort_by=popularity.desc"),
-                Triple("Popular Hindi Series", "tv", "/discover/tv?with_original_language=hi&sort_by=popularity.desc"),
-                Triple("Top Rated Hindi Movies", "movie", "/discover/movie?with_original_language=hi&sort_by=vote_average.desc&vote_count.gte=50")
-            )
-            NuvioNiche.SOUTH_INDIAN -> listOf(
-                Triple("Popular Tamil Movies", "movie", "/discover/movie?with_original_language=ta&sort_by=popularity.desc"),
-                Triple("Popular Telugu Movies", "movie", "/discover/movie?with_original_language=te&sort_by=popularity.desc"),
-                Triple("Popular Malayalam Movies", "movie", "/discover/movie?with_original_language=ml&sort_by=popularity.desc")
-            )
-            NuvioNiche.ASIAN_DRAMA -> listOf(
-                Triple("Popular Korean Dramas", "tv", "/discover/tv?with_original_language=ko&sort_by=popularity.desc"),
-                Triple("Top Rated Korean Dramas", "tv", "/discover/tv?with_original_language=ko&sort_by=vote_average.desc&vote_count.gte=100"),
-                Triple("Popular Korean Movies", "movie", "/discover/movie?with_original_language=ko&sort_by=popularity.desc")
-            )
-            NuvioNiche.FRENCH -> listOf(
-                Triple("Popular French Movies", "movie", "/discover/movie?with_original_language=fr&sort_by=popularity.desc"),
-                Triple("Popular French Series", "tv", "/discover/tv?with_original_language=fr&sort_by=popularity.desc")
-            )
-            NuvioNiche.LATINO_SPANISH -> listOf(
-                Triple("Popular Spanish Movies", "movie", "/discover/movie?with_original_language=es&sort_by=popularity.desc"),
-                Triple("Popular Spanish Series", "tv", "/discover/tv?with_original_language=es&sort_by=popularity.desc")
-            )
-            NuvioNiche.PERSIAN -> listOf(
-                Triple("Popular Persian Movies", "movie", "/discover/movie?with_original_language=fa&sort_by=popularity.desc"),
-                Triple("Popular Persian Series", "tv", "/discover/tv?with_original_language=fa&sort_by=popularity.desc")
-            )
-            NuvioNiche.GENERAL -> listOf(
-                Triple("Trending", "movie", "/trending/movie/week?"),
-                Triple("Popular Movies", "movie", "/movie/popular?"),
-                Triple("Popular Series", "tv", "/tv/popular?"),
-                Triple("Top Rated Movies", "movie", "/movie/top_rated?"),
-                Triple("Top Rated Series", "tv", "/tv/top_rated?")
-            )
+    ): List<CinemetaCatalogSection> {
+        val type = if (niche == NuvioNiche.ANIME) "tv" else "movie"
+        val sort = when (niche) {
+            NuvioNiche.ANIME -> "popularity.desc"
+            NuvioNiche.SOUTH_INDIAN, NuvioNiche.BOLLYWOOD_HINDI -> "vote_count.desc"
+            else -> "popularity.desc"
         }
-        val filtered = specs.filter { (_, kind, _) ->
-            profile.supportedTypes.isEmpty() ||
-                (kind == "movie" && MediaType.MOVIE in profile.supportedTypes) ||
-                (kind == "tv" && (MediaType.TV_SERIES in profile.supportedTypes || MediaType.ANIME in profile.supportedTypes))
-        }.ifEmpty { specs }
-
-        filtered.map { (title, kind, path) ->
-            async {
-                val sep = if ('?' in path && !path.endsWith('?')) "&" else if (path.endsWith('?')) "" else "?"
-                val url = "https://api.themoviedb.org/3$path${sep}api_key=${encode(apiKey)}&page=$page"
-                val raw = runCatching { get(url) }.getOrNull() ?: return@async null
-                val arr = runCatching { json.parseToJsonElement(raw).jsonObject["results"] as? JsonArray }.getOrNull()
-                    ?: return@async null
-                val items = arr.mapNotNull { el ->
-                    val o = el as? JsonObject ?: return@mapNotNull null
-                    val id = o.primitiveStr("id") ?: return@mapNotNull null
-                    val itemTitle = o.str("title") ?: o.str("name") ?: return@mapNotNull null
-                    val poster = o.str("poster_path")?.let { "https://image.tmdb.org/t/p/w500$it" }
-                    val year = (o.str("release_date") ?: o.str("first_air_date"))?.take(4)
-                    val rating = (o["vote_average"] as? JsonPrimitive)?.doubleOrNull?.let { String.format(Locale.US, "%.1f", it) }
-                    CinemetaCatalogItem(
-                        id = id,
-                        type = if (kind == "movie") "movie" else "series",
-                        name = itemTitle,
-                        poster = poster,
-                        releaseInfo = year,
-                        imdbRating = rating,
-                        moviedbId = id,
-                        sourceKind = "tmdb"
-                    )
-                }
-                if (items.isEmpty()) null else CinemetaCatalogSection("tmdb:$title", title, items)
+        val withOriginalLanguage = when (niche) {
+            NuvioNiche.SOUTH_INDIAN -> "ta|te|ml|kn"
+            NuvioNiche.BOLLYWOOD_HINDI -> "hi"
+            NuvioNiche.ASIAN_DRAMA -> "ko|zh|ja"
+            NuvioNiche.FRENCH -> "fr"
+            NuvioNiche.LATINO_SPANISH -> "es|pt"
+            NuvioNiche.PERSIAN -> "fa"
+            else -> null
+        }
+        val url = buildString {
+            append("https://api.themoviedb.org/3/discover/$type?api_key=$apiKey&sort_by=$sort&page=$page")
+            if (withOriginalLanguage != null) {
+                append("&with_original_language=$withOriginalLanguage")
             }
-        }.awaitAll().filterNotNull()
-    }
-
-    suspend fun fetchTmdbMeta(type: String, tmdbId: String, apiKey: String): CinemetaMetaDetail? {
-        val kind = if (type.equals("movie", ignoreCase = true)) "movie" else "tv"
-        val url = "https://api.themoviedb.org/3/$kind/${encode(tmdbId)}?api_key=${encode(apiKey)}&append_to_response=external_ids"
-        val raw = runCatching { get(url) }.getOrNull() ?: return null
-        val obj = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return null
-        val imdbId = (obj["external_ids"] as? JsonObject)?.str("imdb_id")
-        if (!imdbId.isNullOrBlank()) {
-            val cm = fetchMeta(if (kind == "movie") "movie" else "series", imdbId)
-            if (cm != null) return cm.copy(moviedbId = tmdbId)
         }
-        val title = obj.str("title") ?: obj.str("name") ?: return null
-        return CinemetaMetaDetail(
-            id = tmdbId,
-            moviedbId = tmdbId,
-            type = if (kind == "movie") "movie" else "series",
-            name = title,
-            poster = obj.str("poster_path")?.let { "https://image.tmdb.org/t/p/w500$it" },
-            background = obj.str("backdrop_path")?.let { "https://image.tmdb.org/t/p/w1280$it" },
-            logo = null,
-            description = obj.str("overview"),
-            releaseInfo = (obj.str("release_date") ?: obj.str("first_air_date"))?.take(4),
-            runtime = obj.intVal("runtime")?.toString(),
-            imdbRating = (obj["vote_average"] as? JsonPrimitive)?.doubleOrNull?.let { String.format(Locale.US, "%.1f", it) },
-            genres = (obj["genres"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.str("name") },
-            cast = emptyList(),
-            videos = emptyList()
-        )
+        val raw = runCatching { get(url) }.getOrNull() ?: return emptyList()
+        val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return emptyList()
+        val results = root["results"] as? JsonArray ?: return emptyList()
+        val items = results.mapNotNull { el ->
+            val obj = el as? JsonObject ?: return@mapNotNull null
+            val tmdbId = obj.primitiveStr("id") ?: return@mapNotNull null
+            val title = obj.str("title") ?: obj.str("name") ?: return@mapNotNull null
+            val posterPath = obj.str("poster_path")
+            val poster = if (!posterPath.isNullOrBlank()) "https://image.tmdb.org/t/p/w500$posterPath" else null
+            val release = obj.str("release_date") ?: obj.str("first_air_date")
+            val rating = obj.primitiveStr("vote_average")
+            CinemetaCatalogItem(
+                id = tmdbId,
+                type = if (type == "tv") "series" else "movie",
+                name = title,
+                poster = poster,
+                releaseInfo = release,
+                imdbRating = rating,
+                moviedbId = tmdbId,
+                sourceKind = "cinemeta"
+            )
+        }
+        if (items.isEmpty()) return emptyList()
+        val titleText = when (niche) {
+            NuvioNiche.ANIME -> "Trending Anime (TMDB)"
+            NuvioNiche.SOUTH_INDIAN -> "South Indian Hits (TMDB)"
+            NuvioNiche.BOLLYWOOD_HINDI -> "Bollywood Highlights (TMDB)"
+            NuvioNiche.ASIAN_DRAMA -> "Asian Dramas (TMDB)"
+            NuvioNiche.FRENCH -> "French Cinema (TMDB)"
+            NuvioNiche.LATINO_SPANISH -> "Latino Cinema (TMDB)"
+            NuvioNiche.PERSIAN -> "Persian Cinema (TMDB)"
+            NuvioNiche.GENERAL -> "Trending Highlights (TMDB)"
+        }
+        return listOf(CinemetaCatalogSection(id = "tmdb_niche_$page", title = titleText, items = items))
     }
 
-    private suspend fun get(url: String): String = withContext(Dispatchers.IO) {
-        val request = Request.Builder()
+    private fun get(url: String): String {
+        val req = Request.Builder()
             .url(url)
             .header("User-Agent", USER_AGENT)
             .header("Accept", "application/json, text/plain, */*")
             .get()
             .build()
-        okHttpClient.newCall(request).execute().use { resp ->
+        okHttpClient.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) error("HTTP ${resp.code} from $url")
-            resp.body?.string().orEmpty()
+            return resp.body?.string().orEmpty()
         }
     }
 
-    private suspend fun postGraphQl(url: String, query: String): String = withContext(Dispatchers.IO) {
-        val payload = JsonObject(mapOf("query" to JsonPrimitive(query)))
-        val body = json.encodeToString(JsonObject.serializer(), payload)
+    private fun postJson(url: String, jsonBody: JsonObject): String {
+        val body = json.encodeToString(JsonObject.serializer(), jsonBody)
             .toRequestBody("application/json; charset=utf-8".toMediaType())
         val request = Request.Builder()
             .url(url)
@@ -1287,7 +959,7 @@ class CinemetaCatalogClient @Inject constructor(
             .build()
         okHttpClient.newCall(request).execute().use { resp ->
             if (!resp.isSuccessful) error("HTTP ${resp.code} from $url")
-            resp.body?.string().orEmpty()
+            return resp.body?.string().orEmpty()
         }
     }
 

@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -242,7 +241,6 @@ fun HomeScreen(
                 }
             }
 
-            // Floating liquid-glass source chips + refresh, always accessible over content.
             CompositionLocalProvider(LocalGlassState provides homeGlass) {
                 Column(
                     modifier = Modifier
@@ -284,6 +282,7 @@ fun HomeScreen(
                             modifier = Modifier.padding(end = 20.dp)
                         )
                     }
+
                     if (state.isLoading && state.rows.isNotEmpty()) {
                         LinearProgressIndicator(
                             modifier = Modifier
@@ -307,6 +306,7 @@ private fun HeroCarousel(
     onOpen: (MediaSummary) -> Unit
 ) {
     val pagerState = rememberPagerState(pageCount = { items.size })
+
     LaunchedEffect(items.size) {
         if (items.size > 1) {
             while (true) {
@@ -316,6 +316,7 @@ private fun HeroCarousel(
             }
         }
     }
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -327,6 +328,7 @@ private fun HeroCarousel(
         ) { page ->
             HeroPage(item = items[page], onOpen = onOpen)
         }
+
         Row(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -359,8 +361,9 @@ private fun HeroPage(
 ) {
     val colors = KestrelTheme.colors
     val request = rememberKestrelImageRequest(item.posterUrl, item.posterHeaders, 900, 1350)
-    val metaText = listOfNotNull(item.type.heroLabel(), item.year?.toString()).joinToString("  \u2022  ")
+    val metaText = listOfNotNull(item.type.heroLabel(), item.year?.toString()).joinToString("  •  ")
     val rating = item.rating?.takeIf { it > 0.0 }
+
     Box(modifier = Modifier.fillMaxSize()) {
         if (request != null) {
             AsyncImage(
@@ -425,7 +428,7 @@ private fun HeroPage(
                             .padding(horizontal = 6.dp, vertical = 1.dp)
                     ) {
                         Text(
-                            text = "\u2605 " + "%.1f".format(rating),
+                            text = "★ " + "%.1f".format(rating),
                             style = MaterialTheme.typography.labelLarge,
                             color = Color(0xFF1A1300),
                             maxLines = 1

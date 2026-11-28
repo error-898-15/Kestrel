@@ -38,7 +38,6 @@ data class HomeUiState(
 class HomeViewModel @Inject constructor(
     private val catalogRepository: CatalogRepository
 ) : ViewModel() {
-
     private val _uiState = MutableStateFlow(HomeUiState(isLoading = true))
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
 
@@ -64,14 +63,12 @@ class HomeViewModel @Inject constructor(
                     val optionIds = options.map { it.providerId }.toSet()
                     val currentSelected = _uiState.value.selectedProviderId
                         ?.takeIf { it in optionIds }
-
                     _uiState.update {
                         it.copy(
                             providers = options,
                             selectedProviderId = currentSelected
                         )
                     }
-
                     if (optionIds.isEmpty()) {
                         allCachedRows = emptyList()
                         allCachedErrors = emptyMap()
@@ -83,6 +80,7 @@ class HomeViewModel @Inject constructor(
                     }
                 }
         }
+
         viewModelScope.launch {
             catalogRepository.homeReloadRequests
                 .debounce(200L)
@@ -106,7 +104,6 @@ class HomeViewModel @Inject constructor(
                 providerErrors = filterErrors(allCachedErrors, nextSelected)
             )
         }
-        // Only hit network if we have never fetched rows for the selected provider yet.
         if (nextSelected != null && allCachedRows.none { it.providerId == nextSelected } && nextSelected !in allCachedErrors) {
             refreshCatalogs()
         }
@@ -123,7 +120,6 @@ class HomeViewModel @Inject constructor(
                 allCachedRows = allCachedRows.filterNot { it.providerId == selectedAtStart }
                 allCachedErrors = allCachedErrors - selectedAtStart
             }
-
             _uiState.update {
                 it.copy(
                     isLoading = true,
@@ -131,7 +127,6 @@ class HomeViewModel @Inject constructor(
                     providerErrors = filterErrors(allCachedErrors, selectedAtStart)
                 )
             }
-
             catalogRepository.fetchHomeCatalogsStream(
                 providerFilterId = selectedAtStart,
                 page = 1
@@ -155,7 +150,6 @@ class HomeViewModel @Inject constructor(
                         )
                     }
                 }
-
             val finalFilter = _uiState.value.selectedProviderId
             _uiState.update {
                 it.copy(

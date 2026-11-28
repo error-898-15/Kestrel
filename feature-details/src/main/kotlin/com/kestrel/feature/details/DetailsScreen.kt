@@ -79,7 +79,6 @@ import com.kestrel.core.designsystem.CertificationBadge
 import com.kestrel.core.designsystem.EmptyStateView
 import com.kestrel.core.designsystem.GlassChip
 import com.kestrel.core.designsystem.GlassCircleButton
-import com.kestrel.core.designsystem.ImdbRatingBadge
 import com.kestrel.core.designsystem.KestrelPrimaryButton
 import com.kestrel.core.designsystem.KestrelBackdrop
 import com.kestrel.core.designsystem.KestrelBackground
@@ -117,6 +116,7 @@ fun DetailsScreen(
     val colors = KestrelTheme.colors
     val glassState = rememberGlassState()
     val listState = rememberLazyListState()
+
     val showStickyTopBar by remember {
         derivedStateOf {
             listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 360
@@ -156,7 +156,6 @@ fun DetailsScreen(
                     )
                 }
             }
-
             state.errorMessage != null || state.details == null -> {
                 Box(modifier = Modifier.fillMaxSize()) {
                     EmptyStateView(
@@ -179,380 +178,355 @@ fun DetailsScreen(
                     )
                 }
             }
-
             else -> {
                 val details = state.details!!
                 val isFavorite = state.libraryEntry?.isFavorite == true
-                val isWatched = (state.libraryEntry?.lastPositionMs ?: 0L) > 0L
-                val seasons = remember(details.episodes, details.seasons) {
-                    buildSeasonList(details)
+                val isWatched = (state.libraryEntry?.lastPositionMs ?: 0L) >= (details.durationMinutes?.let { it * 60_000L } ?: Long.MAX_VALUE)
+                val seasons = details.seasons.ifEmpty {
+                    details.episodes.map { it.season ?: 1 }.distinct().sorted().map { SeasonInfo(season = it, name = "Season $it") }
                 }
-                val visibleEpisodes = remember(details.episodes, state.selectedSeason) {
-                    val s = state.selectedSeason
-                    if (s == null) details.episodes
-                    else details.episodes.filter { it.season == s }
-                }
-                val primaryEpisode = remember(details.episodes, state.libraryEntry) {
-                    val lastId = state.libraryEntry?.lastEpisodeId
-                    details.episodes.firstOrNull { it.id == lastId } ?: details.episodes.firstOrNull()
-                }
-                val heroHeight = (LocalConfiguration.current.screenHeightDp * 0.56f).coerceIn(380f, 520f).dp
+                val visibleEpisodes = details.episodes.filter { (it.season ?: 1) == state.selectedSeason }
+                val primaryEpisode = details.episodes.firstOrNull { it.id == state.libraryEntry?.lastEpisodeId }
+                    ?: details.episodes.firstOrNull()
 
-                LazyColumn(
-                    state = listState,
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .glassSource(glassState),
-                    contentPadding = PaddingValues(bottom = 36.dp),
-                    verticalArrangement = Arrangement.spacedBy(20.dp)
+                        .glassSource(glassState)
                 ) {
-                    // 1. Cinematic Full-Bleed Hero Backdrop + Logo + Genres + Action Row
-                    item(key = "hero") {
-                        CinematicHeroSection(
-                            details = details,
-                            heroHeight = heroHeight,
-                            primaryEpisode = primaryEpisode,
-                            hasResume = isWatched,
-                            isResolving = state.isResolvingLinks,
-                            isFavorite = isFavorite,
-                            isWatched = isWatched,
-                            onPlay = { viewModel.resolveForPlay(primaryEpisode) },
-                            onToggleWatched = viewModel::markWatched,
-                            onToggleFavorite = viewModel::toggleFavorite,
-                            onMore = { showMoreSheet = true }
-                        )
-                    }
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(bottom = 80.dp),
+                        verticalArrangement = Arrangement.spacedBy(20.dp)
+                    ) {
+                        item(key = "hero") {
+                            CinematicHeroSection(
+                                details = details,
+                                heroHeight = (LocalConfiguration.current.screenHeightDp * 0.58f).dp,
+                                primaryEpisode = primaryEpisode,
+                                hasResume = (state.libraryEntry?.lastPositionMs ?: 0L) > 0L,
+                                isResolving = state.isResolvingLinks,
+                                isFavorite = isFavorite,
+                                isWatched = isWatched,
+                                onPlay = { viewModel.resolveForPlay(primaryEpisode) },
+                                onToggleWatched = viewModel::markWatched,
+                                onToggleFavorite = viewModel::toggleFavorite,
+                                onMore = { showMoreSheet = true }
+                            )
+                        }
 
-                    // 2. Metadata Row + Director + Expandable Synopsis
-                    item(key = "meta_plot") {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 20.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            MetadataStrip(details = details)
+                        item(key = "meta_plot") {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                MetadataStrip(details = details)
 
-                            if (!details.director.isNullOrBlank()) {
-                                Text(
-                                    text = buildAnnotatedString {
-                                        withStyle(SpanStyle(color = colors.textSecondary, fontWeight = FontWeight.Medium)) {
-                                            append("Director:  ")
+                                if (!details.director.isNullOrBlank()) {
+                                    Text(
+                                        text = buildAnnotatedString {
+                                            withStyle(SpanStyle(color = colors.textSecondary, fontWeight = FontWeight.Medium)) {
+                                                append("Director:  ")
+                                            }
+                                            withStyle(SpanStyle(color = colors.textPrimary, fontWeight = FontWeight.Medium)) {
+                                                append(details.director)
+                                            }
+                                        },
+                                        style = MaterialTheme.typography.bodyLarge
+                                    )
+                                }
+
+                                if (!details.plot.isNullOrBlank()) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { showMorePlot = !showMorePlot },
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = details.plot!!,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            color = Color.White.copy(alpha = 0.86f),
+                                            maxLines = if (showMorePlot) Int.MAX_VALUE else 3,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = if (showMorePlot) "Show Less" else "Show More",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = colors.textSecondary
+                                            )
+                                            Icon(
+                                                imageVector = if (showMorePlot) {
+                                                    Icons.Outlined.KeyboardArrowUp
+                                                } else {
+                                                    Icons.Outlined.KeyboardArrowDown
+                                                },
+                                                contentDescription = null,
+                                                tint = colors.textSecondary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
                                         }
-                                        withStyle(SpanStyle(color = colors.textPrimary, fontWeight = FontWeight.Medium)) {
-                                            append(details.director)
-                                        }
-                                    },
-                                    style = MaterialTheme.typography.bodyLarge
-                                )
+                                    }
+                                }
                             }
+                        }
 
-                            if (!details.plot.isNullOrBlank()) {
+                        if (!state.linkError.isNullOrBlank()) {
+                            item(key = "link_error") {
+                                KestrelCard(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 20.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(Icons.Outlined.ErrorOutline, contentDescription = null, tint = colors.statusError)
+                                        Text(text = state.linkError!!, color = colors.statusError)
+                                    }
+                                }
+                            }
+                        }
+
+                        if (details.actors.isNotEmpty()) {
+                            item(key = "cast") {
+                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Text(
+                                        text = "Cast",
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = colors.textPrimary,
+                                        modifier = Modifier.padding(horizontal = 20.dp)
+                                    )
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 20.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                    ) {
+                                        itemsIndexed(
+                                            items = details.actors,
+                                            key = { idx, actor -> "${actor.name}_$idx" }
+                                        ) { _, actor ->
+                                            CastAvatarCard(actor = actor, headers = details.posterHeaders)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (details.trailers.isNotEmpty()) {
+                            item(key = "trailers") {
+                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Text(
+                                        text = "Trailers",
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = colors.textPrimary,
+                                        modifier = Modifier.padding(horizontal = 20.dp)
+                                    )
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 20.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        itemsIndexed(
+                                            items = details.trailers,
+                                            key = { idx, t -> "${t.url}_$idx" }
+                                        ) { _, trailer ->
+                                            TrailerCard(
+                                                trailer = trailer,
+                                                headers = details.posterHeaders
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (details.episodes.isNotEmpty()) {
+                            item(key = "episodes_header") {
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clickable { showMorePlot = !showMorePlot },
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        .padding(horizontal = 20.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    Text(
-                                        text = details.plot!!,
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        color = Color.White.copy(alpha = 0.86f),
-                                        maxLines = if (showMorePlot) Int.MAX_VALUE else 3,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
                                     Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            text = if (showMorePlot) "Show Less" else "Show More",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = colors.textSecondary
+                                            text = "Episodes",
+                                            style = MaterialTheme.typography.titleLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = colors.textPrimary
                                         )
-                                        Icon(
-                                            imageVector = if (showMorePlot) {
-                                                Icons.Outlined.KeyboardArrowUp
-                                            } else {
-                                                Icons.Outlined.KeyboardArrowDown
-                                            },
-                                            contentDescription = null,
-                                            tint = colors.textSecondary,
-                                            modifier = Modifier.size(16.dp)
+                                        GlassChip(
+                                            text = if (usePosterEpisodeCards) "Posters" else "List",
+                                            selected = true,
+                                            onClick = { usePosterEpisodeCards = !usePosterEpisodeCards }
                                         )
+                                    }
+
+                                    if (seasons.size > 1) {
+                                        LazyRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            itemsIndexed(seasons, key = { idx, s -> "season_${s.season}_$idx" }) { _, seasonInfo ->
+                                                GlassChip(
+                                                    text = seasonInfo.name ?: "Season ${seasonInfo.season}",
+                                                    selected = seasonInfo.season == state.selectedSeason,
+                                                    onClick = { viewModel.selectSeason(seasonInfo.season) }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (visibleEpisodes.isNotEmpty()) {
+                            if (usePosterEpisodeCards) {
+                                item(key = "episodes_row") {
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 20.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                    ) {
+                                        itemsIndexed(visibleEpisodes, key = { idx, ep -> "ep_card_${ep.id}_$idx" }) { _, ep ->
+                                            LandscapeEpisodeCard(
+                                                episode = ep,
+                                                fallbackPoster = details.backdropUrl ?: details.posterUrl,
+                                                headers = details.posterHeaders,
+                                                onClick = { viewModel.resolveForPlay(ep) }
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
+                                itemsIndexed(visibleEpisodes, key = { idx, ep -> "ep_row_${ep.id}_$idx" }) { _, ep ->
+                                    CompactEpisodeRow(
+                                        episode = ep,
+                                        onClick = { viewModel.resolveForPlay(ep) },
+                                        modifier = Modifier.padding(horizontal = 20.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        item(key = "show_details") {
+                            ShowDetailsTable(
+                                details = details,
+                                modifier = Modifier.padding(horizontal = 20.dp)
+                            )
+                        }
+
+                        if (details.recommendations.isNotEmpty()) {
+                            item(key = "recommendations") {
+                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Text(
+                                        text = "More Like This",
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = colors.textPrimary,
+                                        modifier = Modifier.padding(horizontal = 20.dp)
+                                    )
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 20.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        itemsIndexed(
+                                            items = details.recommendations,
+                                            key = { idx, rec -> "${rec.id}_$idx" },
+                                            contentType = { _, _ -> "poster_card" }
+                                        ) { _, rec ->
+                                            MediaPosterCard(
+                                                title = rec.title,
+                                                posterUrl = rec.posterUrl,
+                                                sourceTag = rec.providerName,
+                                                subtitle = rec.year?.toString(),
+                                                posterHeaders = rec.posterHeaders,
+                                                onClick = { onOpenMedia(rec) }
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
                     }
 
-                    if (!state.linkError.isNullOrBlank()) {
-                        item(key = "link_error") {
-                            KestrelCard(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 20.dp)
+                    CompositionLocalProvider(LocalGlassState provides glassState) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .fillMaxWidth()
+                        ) {
+                            AnimatedVisibility(
+                                visible = showStickyTopBar,
+                                enter = fadeIn(),
+                                exit = fadeOut()
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(Icons.Outlined.ErrorOutline, contentDescription = null, tint = colors.statusError)
-                                    Text(text = state.linkError!!, color = colors.statusError)
-                                }
-                            }
-                        }
-                    }
-
-                    // 3. Cast Circular Avatars
-                    if (details.actors.isNotEmpty()) {
-                        item(key = "cast") {
-                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Text(
-                                    text = "Cast",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = colors.textPrimary,
-                                    modifier = Modifier.padding(horizontal = 20.dp)
-                                )
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = 20.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                                ) {
-                                    itemsIndexed(
-                                        items = details.actors,
-                                        key = { idx, actor -> "${actor.name}_$idx" }
-                                    ) { _, actor ->
-                                        CastAvatarCard(actor = actor, headers = details.posterHeaders)
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // 4. Trailers Row
-                    if (details.trailers.isNotEmpty()) {
-                        item(key = "trailers") {
-                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Text(
-                                    text = "Trailers",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = colors.textPrimary,
-                                    modifier = Modifier.padding(horizontal = 20.dp)
-                                )
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = 20.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    itemsIndexed(
-                                        items = details.trailers,
-                                        key = { idx, t -> "${t.url}_$idx" }
-                                    ) { _, trailer ->
-                                        TrailerCard(
-                                            trailer = trailer,
-                                            headers = details.posterHeaders
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // 5. Seasons Poster Row
-                    if (seasons.size > 1) {
-                        item(key = "seasons") {
-                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 20.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                        .background(Color(0xE0090B10))
+                                        .statusBarsPadding()
+                                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Text(
-                                        text = "Seasons",
-                                        style = MaterialTheme.typography.titleLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        color = colors.textPrimary
+                                    GlassCircleButton(
+                                        icon = Icons.AutoMirrored.Outlined.ArrowBack,
+                                        contentDescription = "Back",
+                                        onClick = onBack,
+                                        diameter = 40.dp
                                     )
-                                    Box(
+                                    Text(
+                                        text = details.title.uppercase(Locale.US),
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        letterSpacing = 2.sp,
+                                        color = colors.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .glassPanel(
-                                                cornerRadius = 10.dp,
-                                                tint = Color.White.copy(alpha = 0.06f),
-                                                rimAlpha = 0.4f
-                                            )
-                                            .clickable { usePosterEpisodeCards = !usePosterEpisodeCards }
-                                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                                    ) {
-                                        Text(
-                                            text = if (usePosterEpisodeCards) "Posters" else "List",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = colors.textPrimary
-                                        )
-                                    }
-                                }
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = 20.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    itemsIndexed(seasons, key = { idx, s -> "season_${s.season}_$idx" }) { _, seasonInfo ->
-                                        SeasonPosterCard(
-                                            seasonInfo = seasonInfo,
-                                            selected = seasonInfo.season == state.selectedSeason,
-                                            headers = details.posterHeaders,
-                                            onClick = { viewModel.selectSeason(seasonInfo.season) }
-                                        )
-                                    }
+                                            .weight(1f)
+                                            .padding(horizontal = 12.dp),
+                                        textAlign = TextAlign.Center
+                                    )
+                                    GlassCircleButton(
+                                        icon = if (isFavorite) Icons.Outlined.Check else Icons.Outlined.Add,
+                                        contentDescription = "Bookmark",
+                                        onClick = viewModel::toggleFavorite,
+                                        tint = if (isFavorite) colors.accentAmber else colors.textPrimary,
+                                        diameter = 40.dp
+                                    )
                                 }
                             }
-                        }
-                    }
 
-                    // 6. Episodes Row (Landscape Cards matching Nuvio) or List
-                    if (visibleEpisodes.isNotEmpty()) {
-                        if (usePosterEpisodeCards) {
-                            item(key = "episodes_row") {
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = 20.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                                ) {
-                                    itemsIndexed(visibleEpisodes, key = { idx, ep -> "ep_card_${ep.id}_$idx" }) { _, ep ->
-                                        LandscapeEpisodeCard(
-                                            episode = ep,
-                                            fallbackPoster = details.backdropUrl ?: details.posterUrl,
-                                            headers = details.posterHeaders,
-                                            onClick = { viewModel.resolveForPlay(ep) }
-                                        )
-                                    }
-                                }
-                            }
-                        } else {
-                            itemsIndexed(visibleEpisodes, key = { idx, ep -> "ep_row_${ep.id}_$idx" }) { _, ep ->
-                                CompactEpisodeRow(
-                                    episode = ep,
-                                    onClick = { viewModel.resolveForPlay(ep) },
-                                    modifier = Modifier.padding(horizontal = 20.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    // 7. Show Details Key-Value Table
-                    item(key = "show_details") {
-                        ShowDetailsTable(
-                            details = details,
-                            modifier = Modifier.padding(horizontal = 20.dp)
-                        )
-                    }
-
-                    // 8. More Like This
-                    if (details.recommendations.isNotEmpty()) {
-                        item(key = "recommendations") {
-                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Text(
-                                    text = "More Like This",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = colors.textPrimary,
-                                    modifier = Modifier.padding(horizontal = 20.dp)
-                                )
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = 20.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    itemsIndexed(
-                                        items = details.recommendations,
-                                        key = { idx, rec -> "${rec.id}_$idx" },
-                                        contentType = { _, _ -> "poster_card" }
-                                    ) { _, rec ->
-                                        MediaPosterCard(
-                                            title = rec.title,
-                                            posterUrl = rec.posterUrl,
-                                            sourceTag = rec.providerName,
-                                            subtitle = rec.year?.toString(),
-                                            posterHeaders = rec.posterHeaders,
-                                            onClick = { onOpenMedia(rec) }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    item {
-                        Spacer(modifier = Modifier.navigationBarsPadding())
-                    }
-                }
-
-                // Floating Liquid Glass Back Button & Sticky Top Bar
-                CompositionLocalProvider(LocalGlassState provides glassState) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .fillMaxWidth()
-                    ) {
-                        AnimatedVisibility(
-                            visible = showStickyTopBar,
-                            enter = fadeIn(),
-                            exit = fadeOut()
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(Color(0xE0090B10))
-                                    .statusBarsPadding()
-                                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                GlassCircleButton(
-                                    icon = Icons.AutoMirrored.Outlined.ArrowBack,
-                                    contentDescription = "Back",
-                                    onClick = onBack,
-                                    diameter = 40.dp
-                                )
-                                Text(
-                                    text = details.title.uppercase(Locale.US),
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                    letterSpacing = 2.sp,
-                                    color = colors.textPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                            if (!showStickyTopBar) {
+                                Row(
                                     modifier = Modifier
-                                        .weight(1f)
-                                        .padding(horizontal = 12.dp),
-                                    textAlign = TextAlign.Center
-                                )
-                                GlassCircleButton(
-                                    icon = if (isFavorite) Icons.Outlined.Check else Icons.Outlined.Add,
-                                    contentDescription = "Bookmark",
-                                    onClick = viewModel::toggleFavorite,
-                                    tint = if (isFavorite) colors.accentAmber else colors.textPrimary,
-                                    diameter = 40.dp
-                                )
-                            }
-                        }
-
-                        if (!showStickyTopBar) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .statusBarsPadding()
-                                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                GlassCircleButton(
-                                    icon = Icons.AutoMirrored.Outlined.ArrowBack,
-                                    contentDescription = "Back",
-                                    onClick = onBack,
-                                    diameter = 42.dp
-                                )
-                                SourceBadge(label = details.providerName)
+                                        .fillMaxWidth()
+                                        .statusBarsPadding()
+                                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    GlassCircleButton(
+                                        icon = Icons.AutoMirrored.Outlined.ArrowBack,
+                                        contentDescription = "Back",
+                                        onClick = onBack,
+                                        diameter = 42.dp
+                                    )
+                                    SourceBadge(label = details.providerName)
+                                }
                             }
                         }
                     }
@@ -713,7 +687,7 @@ fun DetailsScreen(
 @Composable
 private fun CinematicHeroSection(
     details: MediaDetails,
-    heroHeight: androidx.compose.ui.unit.Dp,
+    heroHeight: Dp,
     primaryEpisode: Episode?,
     hasResume: Boolean,
     isResolving: Boolean,
@@ -758,11 +732,10 @@ private fun CinematicHeroSection(
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
-                            0f to Color(0x66090B10),
-                            0.35f to Color.Transparent,
-                            0.68f to Color(0xAA090B10),
-                            0.92f to Color(0xEB090B10),
-                            1f to colors.canvas
+                            0f to Color(0x66000000),
+                            0.45f to Color(0x33090B10),
+                            0.78f to Color(0xCC090B10),
+                            1f to Color(0xFF090B10)
                         )
                     )
             )
@@ -771,9 +744,10 @@ private fun CinematicHeroSection(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 14.dp),
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 if (logoReq != null) {
                     AsyncImage(
@@ -781,17 +755,16 @@ private fun CinematicHeroSection(
                         contentDescription = details.title,
                         contentScale = ContentScale.Fit,
                         modifier = Modifier
-                            .fillMaxWidth(0.75f)
-                            .height(74.dp)
+                            .fillMaxWidth(0.68f)
+                            .height(84.dp)
                     )
                 } else {
                     Text(
-                        text = details.title.uppercase(Locale.US),
+                        text = details.title,
                         style = TextStyle(
                             fontSize = 30.sp,
-                            lineHeight = 34.sp,
-                            fontWeight = FontWeight.Light,
-                            letterSpacing = 4.sp
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = (-0.5).sp
                         ),
                         color = Color.White,
                         textAlign = TextAlign.Center,
@@ -800,99 +773,50 @@ private fun CinematicHeroSection(
                     )
                 }
 
-                if (details.tags.isNotEmpty()) {
-                    Text(
-                        text = details.tags.take(3).joinToString("  •  "),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = Color.White.copy(alpha = 0.78f),
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
-
-        // Action Row (White Capsule Play Button + Liquid Glass Circular Action Buttons)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            val playLabel = when {
-                isResolving -> "Finding streams..."
-                primaryEpisode != null && primaryEpisode.season != null && primaryEpisode.episodeNumber != null -> {
-                    val verb = if (hasResume) "Resume" else "Play"
-                    "$verb S${primaryEpisode.season} E${primaryEpisode.episodeNumber}"
-                }
-                hasResume -> "Resume"
-                else -> "Play"
-            }
-
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(50.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = if (isResolving) 0.7f else 0.96f))
-                    .clickable(enabled = !isResolving, onClick = onPlay),
-                contentAlignment = Alignment.Center
-            ) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (isResolving) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = Color(0xFF090B10)
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Outlined.PlayArrow,
-                            contentDescription = null,
-                            tint = Color(0xFF090B10),
-                            modifier = Modifier.size(22.dp)
+                    if (primaryEpisode != null && details.type != MediaType.MOVIE) {
+                        Text(
+                            text = "S${primaryEpisode.season ?: 1} E${primaryEpisode.episodeNumber ?: 1}: ${primaryEpisode.name}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Text(
-                        text = playLabel,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF090B10),
-                        maxLines = 1
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    KestrelPrimaryButton(
+                        text = if (hasResume) "Resume" else "Play",
+                        icon = Icons.Outlined.PlayArrow,
+                        onClick = onPlay,
+                        isLoading = isResolving,
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    GlassCircleButton(
+                        icon = if (isFavorite) Icons.Outlined.Check else Icons.Outlined.Add,
+                        contentDescription = "Favorite",
+                        onClick = onToggleFavorite,
+                        tint = if (isFavorite) colors.accentAmber else Color.White,
+                        diameter = 48.dp
+                    )
+
+                    GlassCircleButton(
+                        icon = Icons.Outlined.MoreVert,
+                        contentDescription = "More Options",
+                        onClick = onMore,
+                        diameter = 48.dp
                     )
                 }
             }
-
-            if (details.episodes.isNotEmpty() || isWatched) {
-                GlassCircleButton(
-                    icon = Icons.Outlined.CheckCircleOutline,
-                    contentDescription = "Mark Watched",
-                    onClick = onToggleWatched,
-                    tint = if (isWatched) colors.accentAmber else Color.White,
-                    diameter = 50.dp
-                )
-            }
-
-            GlassCircleButton(
-                icon = if (isFavorite) Icons.Outlined.Check else Icons.Outlined.Add,
-                contentDescription = if (isFavorite) "Remove from Library" else "Add to Library",
-                onClick = onToggleFavorite,
-                tint = if (isFavorite) colors.accentAmber else Color.White,
-                diameter = 50.dp
-            )
-
-            GlassCircleButton(
-                icon = Icons.Outlined.MoreVert,
-                contentDescription = "More Actions",
-                onClick = onMore,
-                tint = Color.White,
-                diameter = 50.dp
-            )
         }
     }
 }
@@ -900,109 +824,105 @@ private fun CinematicHeroSection(
 @Composable
 private fun MetadataStrip(details: MediaDetails) {
     val colors = KestrelTheme.colors
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        details.year?.let { year ->
-            Text(
-                text = year.toString(),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = colors.textPrimary
-            )
+    val items = buildList {
+        add(details.providerName)
+        add(details.type.heroLabel())
+        if (details.tags.isNotEmpty()) {
+            addAll(details.tags.take(2))
+        } else if (details.genres.isNotEmpty()) {
+            addAll(details.genres.take(2))
         }
-        details.durationMinutes?.takeIf { it > 0 }?.let { mins ->
-            Text(
-                text = formatRuntime(mins),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = colors.textPrimary
-            )
-        }
-        details.contentRating?.let { cert ->
-            CertificationBadge(label = cert)
-        }
-        details.rating?.let { score ->
-            ImdbRatingBadge(rating = score)
-        }
+        details.year?.let { add(it.toString()) }
     }
-}
 
-@Composable
-private fun CastAvatarCard(
-    actor: ActorCredit,
-    headers: Map<String, String>
-) {
-    val colors = KestrelTheme.colors
-    val imageReq = rememberKestrelImageRequest(actor.imageUrl, headers, 200, 200)
-    Column(
-        modifier = Modifier.width(84.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            modifier = Modifier
-                .size(76.dp)
-                .clip(CircleShape)
-                .glassPanel(
-                    cornerRadius = 38.dp,
-                    tint = Color.White.copy(alpha = 0.08f),
-                    rimAlpha = 0.35f
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            if (imageReq != null) {
-                AsyncImage(
-                    model = imageReq,
-                    contentDescription = actor.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(CircleShape)
-                )
-            } else {
+        if (!details.contentRating.isNullOrBlank()) {
+            CertificationBadge(rating = details.contentRating!!)
+        }
+        if (details.rating != null && details.rating > 0.0) {
+            ImdbRatingBadge(rating = details.rating)
+        }
+        if (details.durationMinutes != null && details.durationMinutes > 0) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(colors.surfaceHigh)
+                    .border(1.dp, colors.borderSubtle, RoundedCornerShape(6.dp))
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            ) {
                 Text(
-                    text = actor.name.take(2).uppercase(Locale.US),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
+                    text = "${details.durationMinutes}m",
+                    style = MaterialTheme.typography.labelMedium,
                     color = colors.textSecondary
                 )
             }
         }
         Text(
-            text = actor.name,
-            style = MaterialTheme.typography.labelMedium,
-            color = colors.textPrimary,
+            text = items.joinToString("  •  "),
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.textSecondary,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center
+            overflow = TextOverflow.Ellipsis
         )
-        if (!actor.role.isNullOrBlank()) {
-            Text(
-                text = actor.role!!,
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.textMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center
-            )
-        }
     }
 }
 
 @Composable
-private fun TrailerCard(
-    trailer: TrailerInfo,
-    headers: Map<String, String>
-) {
+private fun CastAvatarCard(actor: ActorCredit, headers: Map<String, String>) {
+    val colors = KestrelTheme.colors
+    val req = rememberKestrelImageRequest(actor.imageUrl, headers, 160, 160)
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.width(72.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(68.dp)
+                .clip(CircleShape)
+                .background(colors.surfaceHigh)
+                .border(1.5dp, colors.borderStrong, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            if (req != null) {
+                AsyncImage(
+                    model = req,
+                    contentDescription = actor.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Text(
+                    text = actor.name.take(1).uppercase(),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = colors.textPrimary
+                )
+            }
+        }
+        Text(
+            text = actor.name,
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.textPrimary,
+            maxLines = 1,
+            textAlign = TextAlign.Center,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun TrailerCard(trailer: TrailerInfo, headers: Map<String, String>) {
     val colors = KestrelTheme.colors
     val uriHandler = LocalUriHandler.current
-    val req = rememberKestrelImageRequest(trailer.thumbnailUrl, headers, 480, 270)
+    val req = rememberKestrelImageRequest(trailer.thumbnailUrl, headers, 320, 180)
+
     Column(
         modifier = Modifier
-            .width(206.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .width(220.dp)
             .clickable {
                 runCatching { uriHandler.openUri(trailer.url) }
             },
@@ -1012,12 +932,8 @@ private fun TrailerCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(14.dp))
-                .glassPanel(
-                    cornerRadius = 14.dp,
-                    tint = Color.White.copy(alpha = 0.06f),
-                    rimAlpha = 0.35f
-                ),
+                .clip(RoundedCornerShape(10.dp))
+                .background(colors.surfaceHigh),
             contentAlignment = Alignment.Center
         ) {
             if (req != null) {
@@ -1030,22 +946,22 @@ private fun TrailerCard(
             }
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0x55090B10))
-            )
-            Box(
-                modifier = Modifier
                     .size(40.dp)
                     .clip(CircleShape)
-                    .glassPanel(cornerRadius = 20.dp, tint = Color.Black.copy(alpha = 0.45f), rimAlpha = 0.65f),
+                    .background(Color.Black.copy(alpha = 0.6f)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Outlined.PlayArrow, contentDescription = null, tint = Color.White)
+                Icon(
+                    imageVector = Icons.Outlined.PlayArrow,
+                    contentDescription = null,
+                    tint = Color.White
+                )
             }
         }
         Text(
             text = trailer.title,
             style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
             color = colors.textPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -1061,50 +977,27 @@ private fun SeasonPosterCard(
     onClick: () -> Unit
 ) {
     val colors = KestrelTheme.colors
-    val req = rememberKestrelImageRequest(seasonInfo.posterUrl, headers, 320, 480)
-    Column(
+    val req = rememberKestrelImageRequest(seasonInfo.posterUrl, headers, 120, 180)
+
+    Box(
         modifier = Modifier
-            .width(114.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) colors.accentAmber.copy(alpha = 0.2f) else colors.surfaceHigh)
+            .border(
+                width = if (selected) 2.dp else 1.dp,
+                color = if (selected) colors.accentAmber else colors.borderSubtle,
+                shape = RoundedCornerShape(10.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(2f / 3f)
-                .clip(RoundedCornerShape(12.dp))
-                .background(colors.surface)
-                .border(
-                    width = if (selected) 2.dp else 1.dp,
-                    color = if (selected) Color.White else Color.White.copy(alpha = 0.16f),
-                    shape = RoundedCornerShape(12.dp)
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            if (req != null) {
-                AsyncImage(
-                    model = req,
-                    contentDescription = seasonInfo.name ?: "Season ${seasonInfo.season}",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                Text(
-                    text = "S${seasonInfo.season}",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = colors.textSecondary
-                )
-            }
-        }
         Text(
-            text = seasonInfo.name?.takeIf { it.isNotBlank() } ?: "Season ${seasonInfo.season}",
+            text = seasonInfo.name ?: "Season ${seasonInfo.season}",
             style = MaterialTheme.typography.titleMedium,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = if (selected) Color.White else colors.textSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            color = if (selected) colors.accentAmber else colors.textPrimary,
+            maxLines = 1
         )
     }
 }
@@ -1117,122 +1010,60 @@ private fun LandscapeEpisodeCard(
     onClick: () -> Unit
 ) {
     val colors = KestrelTheme.colors
-    val req = rememberKestrelImageRequest(episode.posterUrl ?: fallbackPoster, headers, 580, 326)
-    val epTag = if (episode.season != null && episode.episodeNumber != null) {
-        "S${episode.season} E${episode.episodeNumber}"
-    } else {
-        "E${episode.episodeNumber ?: 1}"
-    }
+    val req = rememberKestrelImageRequest(episode.posterUrl ?: fallbackPoster, headers, 320, 180)
 
-    Box(
+    Column(
         modifier = Modifier
-            .width(292.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .glassPanel(
-                cornerRadius = 18.dp,
-                tint = Color.White.copy(alpha = 0.06f),
-                rimAlpha = 0.38f
-            )
-            .clickable(onClick = onClick)
+            .width(230.dp)
+            .clickable(onClick = onClick),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .clip(RoundedCornerShape(12.dp))
+                .background(colors.surfaceHigh),
+            contentAlignment = Alignment.Center
+        ) {
+            if (req != null) {
+                AsyncImage(
+                    model = req,
+                    contentDescription = episode.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(158.dp)
-                    .background(colors.surface)
-            ) {
-                if (req != null) {
-                    AsyncImage(
-                        model = req,
-                        contentDescription = episode.name,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                0f to Color.Transparent,
-                                0.55f to Color.Transparent,
-                                1f to Color(0xDD10131C)
-                            )
-                        )
-                )
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(10.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .glassPanel(
-                            cornerRadius = 8.dp,
-                            tint = Color(0xAA0C0E14),
-                            rimAlpha = 0.45f
-                        )
-                        .padding(horizontal = 8.dp, vertical = 3.dp)
-                ) {
-                    Text(
-                        text = epTag,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
-                    )
-                }
-            }
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                    .align(Alignment.BottomStart)
+                    .background(Color.Black.copy(alpha = 0.7f))
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
             ) {
                 Text(
-                    text = episode.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White,
-                    maxLines = 1,
+                    text = "E${episode.episodeNumber ?: 1}",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Color.White
+                )
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = episode.name,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Medium,
+                color = colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!episode.description.isNullOrBlank()) {
+                Text(
+                    text = episode.description!!,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.textSecondary,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (!episode.description.isNullOrBlank()) {
-                    Text(
-                        text = episode.description!!,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Color.White.copy(alpha = 0.72f),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        episode.runtimeMinutes?.takeIf { it > 0 }?.let { mins ->
-                            Text(
-                                text = formatRuntime(mins),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = colors.textSecondary
-                            )
-                        }
-                        episode.rating?.let { score ->
-                            ImdbRatingBadge(rating = score)
-                        }
-                    }
-                    episode.airDateEpochMs?.let { ms ->
-                        Text(
-                            text = formatAirDate(ms),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colors.textSecondary
-                        )
-                    }
-                }
             }
         }
     }
@@ -1248,31 +1079,33 @@ private fun CompactEpisodeRow(
     KestrelCard(
         onClick = onClick,
         modifier = modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(12.dp)
+        contentPadding = PaddingValues(14.dp)
     ) {
         Row(
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .size(40.dp)
+                    .clip(CircleShape)
                     .background(colors.surfaceHigh),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = Icons.Outlined.PlayArrow,
-                    contentDescription = "Play Episode",
-                    tint = colors.accentAmber
+                Text(
+                    text = "${episode.episodeNumber ?: 1}",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.accentAmber
                 )
             }
-            Column(modifier = Modifier.weight(1f)) {
-                val prefix = if (episode.season != null && episode.episodeNumber != null) {
-                    "S${episode.season}E${episode.episodeNumber} • "
-                } else ""
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
                 Text(
-                    text = "$prefix${episode.name}",
+                    text = episode.name,
                     style = MaterialTheme.typography.titleMedium,
                     color = colors.textPrimary,
                     maxLines = 1,
@@ -1283,347 +1116,57 @@ private fun CompactEpisodeRow(
                         text = episode.description!!,
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.textSecondary,
-                        maxLines = 2,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
             }
-            episode.runtimeMinutes?.let { mins ->
-                Text(
-                    text = formatRuntime(mins),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.textMuted
-                )
+            Icon(
+                imageVector = Icons.Outlined.PlayArrow,
+                contentDescription = "Play",
+                tint = colors.accentAmber
+            )
+        }
+    }
+}
+
+@Composable
+private fun ShowDetailsTable(details: MediaDetails, modifier: Modifier = Modifier) {
+    val colors = KestrelTheme.colors
+    KestrelCard(modifier = modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                text = "Information",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = colors.textPrimary
+            )
+            HorizontalDivider(color = colors.borderSubtle)
+            if (!details.showStatus.isNullOrBlank()) {
+                InfoRow(label = "Status", value = details.showStatus!!)
+            }
+            if (details.year != null) {
+                InfoRow(label = "Release Year", value = details.year.toString())
+            }
+            if (!details.director.isNullOrBlank()) {
+                InfoRow(label = "Director / Creator", value = details.director!!)
+            }
+            if (details.tags.isNotEmpty()) {
+                InfoRow(label = "Genres", value = details.tags.joinToString(", "))
             }
         }
     }
 }
 
 @Composable
-private fun ShowDetailsTable(
-    details: MediaDetails,
-    modifier: Modifier = Modifier
-) {
+private fun InfoRow(label: String, value: String) {
     val colors = KestrelTheme.colors
-    val rows = buildList {
-        details.showStatus?.takeIf { it.isNotBlank() }?.let { add("Status" to it) }
-        details.year?.let { add("Release Info" to it.toString()) }
-        details.contentRating?.let { add("Certification" to it) }
-        details.durationMinutes?.takeIf { it > 0 }?.let { add("Runtime" to formatRuntime(it)) }
-        add("Source" to details.providerName)
-        if (details.tags.isNotEmpty()) {
-            add("Genres" to details.tags.take(4).joinToString(", "))
-        }
-    }
-    if (rows.isEmpty()) return
-
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = "Show Details",
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
-            color = colors.textPrimary
-        )
-        KestrelCard(
-            modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
-        ) {
-            rows.forEachIndexed { idx, (label, value) ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = colors.textSecondary
-                    )
-                    Text(
-                        text = value,
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.Medium,
-                        color = colors.textPrimary,
-                        textAlign = TextAlign.End,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(start = 16.dp)
-                    )
-                }
-                if (idx < rows.lastIndex) {
-                    HorizontalDivider(color = Color.White.copy(alpha = 0.09f))
-                }
-            }
-        }
+        Text(text = label, style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
+        Text(text = value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = colors.textPrimary)
     }
 }
-
-@Composable
-private fun SourcePickerSheet(
-    title: String,
-    episode: Episode?,
-    streams: List<StreamSource>,
-    providers: List<ProviderServerProgress>,
-    selectedProviderId: String?,
-    isResolving: Boolean,
-    completedCount: Int,
-    totalCount: Int,
-    linkError: String?,
-    onSelectFilter: (String?) -> Unit,
-    onRefresh: () -> Unit,
-    onSelect: (StreamSource) -> Unit
-) {
-    val colors = KestrelTheme.colors
-    val visibleStreams = remember(streams, selectedProviderId) {
-        if (selectedProviderId == null) streams
-        else streams.filter { it.providerId == selectedProviderId }
-    }
-    val filterProviders = remember(providers) {
-        providers.filter { it.isFetching || it.streams.isNotEmpty() }
-    }
-    val subtitleText = buildString {
-        if (episode != null) {
-            if (episode.season != null && episode.episodeNumber != null) {
-                append("S${episode.season}E${episode.episodeNumber} • ")
-            }
-            append(episode.name)
-            append(" • ")
-        }
-        append("${streams.size} server(s)")
-        if (totalCount > 0) {
-            append(" • $completedCount/$totalCount checked")
-        }
-    }
-
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp),
-        contentPadding = PaddingValues(bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        item(key = "sheet_header") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleLarge,
-                        color = colors.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = subtitleText,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.textSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                GlassCircleButton(
-                    icon = Icons.Outlined.Refresh,
-                    contentDescription = "Refresh servers",
-                    onClick = onRefresh,
-                    diameter = 38.dp
-                )
-            }
-        }
-
-        if (filterProviders.isNotEmpty()) {
-            item(key = "provider_filters") {
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    item(key = "filter_all") {
-                        GlassChip(
-                            text = "All (${streams.size})",
-                            selected = selectedProviderId == null,
-                            onClick = { onSelectFilter(null) }
-                        )
-                    }
-                    items(filterProviders, key = { it.providerId }) { prov ->
-                        val suffix = if (prov.isFetching) "…" else "${prov.streams.size}"
-                        GlassChip(
-                            text = "${prov.providerName} ($suffix)",
-                            selected = selectedProviderId == prov.providerId,
-                            onClick = { onSelectFilter(prov.providerId) }
-                        )
-                    }
-                }
-            }
-        }
-
-        if (isResolving) {
-            item(key = "resolving_banner") {
-                KestrelCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = colors.accentAmber
-                        )
-                        Text(
-                            text = if (totalCount > 0) {
-                                "Checking more extensions ($completedCount/$totalCount)..."
-                            } else {
-                                "Searching servers..."
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colors.textSecondary
-                        )
-                    }
-                }
-            }
-        }
-
-        if (visibleStreams.isEmpty() && !isResolving) {
-            item(key = "empty_streams") {
-                KestrelCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(16.dp)
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.ErrorOutline,
-                                contentDescription = null,
-                                tint = colors.statusError
-                            )
-                            Text(
-                                text = linkError ?: "No playable streams found",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = colors.statusError
-                            )
-                        }
-                        KestrelPrimaryButton(
-                            text = "Retry Server Search",
-                            onClick = onRefresh
-                        )
-                    }
-                }
-            }
-        }
-
-        itemsIndexed(visibleStreams, key = { idx, source -> "stream_${source.id}_$idx" }) { _, source ->
-            KestrelCard(
-                onClick = { onSelect(source) },
-                modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(14.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = source.extractorName,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = colors.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = source.providerName,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colors.textSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        SourceBadge(
-                            label = source.qualityLabel,
-                            accent = colors.accentAmber,
-                            container = colors.accentAmberDim
-                        )
-                        SourceBadge(label = source.format.name)
-                    }
-                }
-            }
-        }
-
-        val fetchingProviders = providers.filter { it.isFetching }
-        if (fetchingProviders.isNotEmpty() && visibleStreams.isNotEmpty()) {
-            item(key = "fetching_footer") {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    fetchingProviders.take(4).forEach { prov ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 4.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = prov.providerName,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = colors.textSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "Fetching...",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = colors.accentTeal
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-private fun buildSeasonList(details: MediaDetails): List<SeasonInfo> {
-    val fromEpisodes = details.episodes
-        .mapNotNull { it.season }
-        .distinct()
-        .sorted()
-    if (fromEpisodes.isEmpty()) return emptyList()
-    val infoByNum = details.seasons.associateBy { it.season }
-    return fromEpisodes.map { seasonNum ->
-        val existing = infoByNum[seasonNum]
-        SeasonInfo(
-            season = seasonNum,
-            name = existing?.name ?: "Season $seasonNum",
-            posterUrl = existing?.posterUrl
-                ?: details.episodes.firstOrNull { it.season == seasonNum }?.posterUrl
-                ?: details.posterUrl
-        )
-    }
-}
-
-private fun formatRuntime(mins: Int): String {
-    val h = mins / 60
-    val m = mins % 60
-    return when {
-        h > 0 && m > 0 -> "${h}h ${m}m"
-        h > 0 -> "${h}h"
-        else -> "${m}m"
-    }
-}
-
-private fun formatAirDate(epochMs: Long): String = runCatching {
-    val fmt = SimpleDateFormat("d MMMM yyyy", Locale.US)
-    fmt.format(Date(epochMs))
-}.getOrDefault("")
