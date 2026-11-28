@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -112,6 +113,7 @@ fun SearchScreen(
                                 modifier = Modifier.padding(bottom = navClearance)
                             )
                         }
+
                         state.isSearching -> {
                             Box(
                                 modifier = Modifier
@@ -122,6 +124,7 @@ fun SearchScreen(
                                 CircularProgressIndicator(color = colors.accentAmber)
                             }
                         }
+
                         !state.hasSearched -> {
                             EmptyStateView(
                                 icon = Icons.Outlined.Search,
@@ -130,6 +133,7 @@ fun SearchScreen(
                                 modifier = Modifier.padding(bottom = navClearance)
                             )
                         }
+
                         state.groups.all { it.items.isEmpty() && it.errorMessage == null } -> {
                             EmptyStateView(
                                 icon = Icons.Outlined.Search,
@@ -138,6 +142,7 @@ fun SearchScreen(
                                 modifier = Modifier.padding(bottom = navClearance)
                             )
                         }
+
                         else -> {
                             LazyColumn(
                                 modifier = Modifier.fillMaxSize(),

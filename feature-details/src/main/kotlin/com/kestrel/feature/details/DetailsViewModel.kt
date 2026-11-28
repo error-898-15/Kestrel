@@ -7,11 +7,10 @@ import androidx.lifecycle.viewModelScope
 import com.kestrel.domain.model.Episode
 import com.kestrel.domain.model.LibraryEntry
 import com.kestrel.domain.model.MediaDetails
-import com.kestrel.domain.model.MediaSummary
-import com.kestrel.domain.model.MediaType
 import com.kestrel.domain.model.PlaybackStartMode
 import com.kestrel.domain.model.ProviderServerProgress
 import com.kestrel.domain.model.ResolvedLinks
+import com.kestrel.domain.model.ServerSearchSettings
 import com.kestrel.domain.model.ServerSearchTarget
 import com.kestrel.domain.model.StreamSource
 import com.kestrel.domain.playback.PlaybackSession
@@ -22,10 +21,12 @@ import com.kestrel.domain.repository.SettingsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.net.URLDecoder
@@ -34,21 +35,21 @@ import javax.inject.Inject
 data class DetailsUiState(
     val isLoading: Boolean = true,
     val details: MediaDetails? = null,
+    val errorMessage: String? = null,
+    val selectedSeason: Int? = null,
     val libraryEntry: LibraryEntry? = null,
-    val selectedSeason: Int = 1,
     val isResolvingLinks: Boolean = false,
     val resolvingEpisode: Episode? = null,
     val resolvedLinks: ResolvedLinks? = null,
+    val linkError: String? = null,
+    val isSourceSheetOpen: Boolean = false,
+    val isAskWhereToPlayOpen: Boolean = false,
+    val pendingPlayEpisode: Episode? = null,
     val serverSearchProgress: List<ProviderServerProgress> = emptyList(),
     val selectedServerFilterProviderId: String? = null,
     val completedServerCount: Int = 0,
     val totalServerCount: Int = 0,
-    val isSourceSheetOpen: Boolean = false,
-    val isAskWhereToPlayOpen: Boolean = false,
-    val pendingPlayEpisode: Episode? = null,
     val isWaitingForAutoPlay: Boolean = false,
-    val linkError: String? = null,
-    val errorMessage: String? = null,
     val autoPlayEvent: Int = 0
 )
 
@@ -60,62 +61,59 @@ class DetailsViewModel @Inject constructor(
     private val settingsRepository: SettingsRepository,
     private val playbackSessionManager: PlaybackSessionManager
 ) : ViewModel() {
-    private val rawProviderId: String = savedStateHandle.get<String>("providerId") ?: ""
-    val providerId: String = decodeArg(rawProviderId)
 
-    private val rawUrl: String = savedStateHandle.get<String>("url") ?: ""
-    val url: String = decodeArg(rawUrl)
+    private val providerId: String = decodeArg(savedStateHandle["providerId"])
+    private val mediaUrl: String = decodeArg(savedStateHandle["url"])
+
+    private val serverSettings: StateFlow<ServerSearchSettings> = settingsRepository.serverSearchSettings
+        .stateIn(viewModelScope, SharingStarted.Eagerly, ServerSearchSettings())
 
     private val _uiState = MutableStateFlow(DetailsUiState())
     val uiState: StateFlow<DetailsUiState> = _uiState.asStateFlow()
 
     private var resolutionJob: Job? = null
-    private var autoPlayedInCurrentSearch = false
-    private var lastOnlyOriginProvider = false
-
-    private var libraryObserverJob: Job? = null
+    private var lastOnlyOriginProvider: Boolean = false
+    private var autoPlayedInCurrentSearch: Boolean = false
 
     init {
         load()
     }
 
-    private fun observeLibraryEntry(mediaId: String) {
-        libraryObserverJob?.cancel()
-        libraryObserverJob = viewModelScope.launch {
-            libraryRepository.observeEntry(mediaId).collect { entry ->
-                _uiState.update { it.copy(libraryEntry = entry) }
-            }
-        }
-    }
-
     fun load() {
+        if (providerId.isBlank() || mediaUrl.isBlank()) {
+            _uiState.update { it.copy(isLoading = false, errorMessage = "Missing media reference") }
+            return
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-            val result = catalogRepository.loadDetails(providerId, url)
-            result.fold(
-                onSuccess = { details ->
-                    observeLibraryEntry(details.id)
-                    val seasons = details.seasons.map { it.season }.sorted()
-                    val defaultSeason = seasons.firstOrNull() ?: details.episodes.firstOrNull()?.season ?: 1
-                    val firstEp = details.episodes.firstOrNull()
-                    val initialSeason = firstEp?.season ?: defaultSeason
+            catalogRepository.loadDetails(providerId, mediaUrl)
+                .onSuccess { details ->
+                    val firstSeason = details.episodes.mapNotNull { it.season }.minOrNull()
                     _uiState.update {
                         it.copy(
                             isLoading = false,
                             details = details,
-                            selectedSeason = initialSeason
+                            selectedSeason = firstSeason
                         )
                     }
-                },
-                onFailure = { err ->
+                    observeLibrary(details.id)
+                }
+                .onFailure { err ->
                     _uiState.update {
                         it.copy(
                             isLoading = false,
-                            errorMessage = err.message ?: "Failed to load media metadata"
+                            errorMessage = err.message ?: "Failed to load details"
                         )
                     }
                 }
-            )
+        }
+    }
+
+    private fun observeLibrary(mediaId: String) {
+        viewModelScope.launch {
+            libraryRepository.observeEntry(mediaId).collectLatest { entry ->
+                _uiState.update { it.copy(libraryEntry = entry) }
+            }
         }
     }
 
@@ -132,68 +130,69 @@ class DetailsViewModel @Inject constructor(
 
     fun markWatched() {
         val details = _uiState.value.details ?: return
+        val existing = _uiState.value.libraryEntry
+        val firstEp = details.episodes.firstOrNull()
         viewModelScope.launch {
-            val isFav = _uiState.value.libraryEntry?.isFavorite ?: false
-            val entry = LibraryEntry(
-                mediaId = details.id,
-                providerId = details.providerId,
-                providerName = details.providerName,
-                title = details.title,
-                url = details.url,
-                type = details.type,
-                posterUrl = details.posterUrl,
-                isFavorite = isFav,
-                lastPositionMs = details.durationMinutes?.let { it * 60_000L } ?: 0L,
-                durationMs = details.durationMinutes?.let { it * 60_000L } ?: 0L,
-                updatedAtEpochMs = System.currentTimeMillis()
-            )
-            libraryRepository.saveProgress(entry)
+            if (existing != null && existing.lastPositionMs > 0L) {
+                libraryRepository.removeFromHistory(details.id)
+            } else {
+                libraryRepository.saveProgress(
+                    LibraryEntry(
+                        mediaId = details.id,
+                        providerId = details.providerId,
+                        providerName = details.providerName,
+                        title = details.title,
+                        url = details.url,
+                        type = details.type,
+                        posterUrl = details.posterUrl,
+                        isFavorite = existing?.isFavorite ?: false,
+                        lastPositionMs = 60_000L,
+                        durationMs = 60_000L,
+                        lastEpisodeId = firstEp?.id,
+                        lastEpisodeLabel = firstEp?.let {
+                            if (it.season != null && it.episodeNumber != null) {
+                                "S${it.season}E${it.episodeNumber} • ${it.name}"
+                            } else it.name
+                        }
+                    )
+                )
+            }
         }
     }
 
     fun resolveForPlay(
-        episode: Episode?,
-        forceOriginOnly: Boolean = false,
+        episode: Episode? = null,
+        forceOriginOnly: Boolean? = null,
         forceShowSheet: Boolean = false
     ) {
         val details = _uiState.value.details ?: return
         val targetEpisode = episode ?: details.episodes.firstOrNull()
-        if (targetEpisode == null && details.playDataUrl.isNullOrBlank()) {
-            _uiState.update { it.copy(linkError = "No playable episodes or stream data available") }
+        val settings = serverSettings.value
+
+        if (settings.askWhereToPlay && forceOriginOnly == null && !forceShowSheet) {
+            _uiState.update {
+                it.copy(
+                    isAskWhereToPlayOpen = true,
+                    pendingPlayEpisode = targetEpisode
+                )
+            }
             return
         }
 
+        val onlyOrigin = forceOriginOnly ?: false
+        lastOnlyOriginProvider = onlyOrigin
         autoPlayedInCurrentSearch = false
-        lastOnlyOriginProvider = forceOriginOnly
 
-        viewModelScope.launch {
-            val settings = settingsRepository.serverSearchSettings.first()
-            if (!forceOriginOnly && settings.askWhereToPlay && !forceShowSheet) {
-                _uiState.update {
-                    it.copy(
-                        isAskWhereToPlayOpen = true,
-                        pendingPlayEpisode = targetEpisode
-                    )
-                }
-                return@launch
-            }
-            executeResolveForPlay(details, targetEpisode, forceOriginOnly, forceShowSheet, settings)
-        }
-    }
+        val dataUrl = targetEpisode?.dataUrl
+            ?: details.playDataUrl
+            ?: details.url
 
-    private fun executeResolveForPlay(
-        details: MediaDetails,
-        targetEpisode: Episode?,
-        onlyOrigin: Boolean,
-        forceShowSheet: Boolean,
-        settings: com.kestrel.domain.model.ServerSearchSettings
-    ) {
         val searchTarget = ServerSearchTarget(
             originProviderId = details.providerId,
+            originDataUrl = dataUrl,
             title = details.title,
-            year = details.year,
             mediaType = details.type,
-            originDataUrl = targetEpisode?.dataUrl ?: details.playDataUrl ?: details.url,
+            year = details.year,
             season = targetEpisode?.season,
             episode = targetEpisode?.episodeNumber,
             rawMediaUrl = details.url
@@ -281,7 +280,6 @@ class DetailsViewModel @Inject constructor(
                         val resumeMs = if (targetEpisode == null || targetEpisode.id == stateNow.libraryEntry?.lastEpisodeId) {
                             stateNow.libraryEntry?.lastPositionMs ?: 0L
                         } else 0L
-
                         playbackSessionManager.startSession(
                             PlaybackSession(
                                 details = details,
@@ -293,6 +291,7 @@ class DetailsViewModel @Inject constructor(
                         )
                         _uiState.update { it.copy(autoPlayEvent = it.autoPlayEvent + 1) }
                     } else if (autoPlayedInCurrentSearch && update.allStreams.isNotEmpty()) {
+                        // Stream newly discovered servers into active Player session for instant fallback / source switching.
                         playbackSessionManager.updateSession { current ->
                             if (current.details.id == details.id && current.selectedEpisode?.id == targetEpisode?.id) {
                                 current.copy(links = links)
@@ -355,6 +354,7 @@ class DetailsViewModel @Inject constructor(
             0L
         }
         autoPlayedInCurrentSearch = true
+
         playbackSessionManager.startSession(
             PlaybackSession(
                 details = details,
@@ -369,7 +369,6 @@ class DetailsViewModel @Inject constructor(
 
     override fun onCleared() {
         resolutionJob?.cancel()
-        libraryObserverJob?.cancel()
         super.onCleared()
     }
 

@@ -60,6 +60,7 @@ class CompositePluginRuntimeLoader @Inject constructor(
     private val sandbox: PluginSandbox,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher
 ) : PluginRuntimeLoader {
+
     private val _otherConfigurableIds = MutableStateFlow<Set<String>>(emptySet())
     private val _localHomeReloadRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
     private val pendingReloadPluginIds = Collections.synchronizedSet(HashSet<String>())
@@ -78,7 +79,9 @@ class CompositePluginRuntimeLoader @Inject constructor(
     override suspend fun loadPlugin(plugin: PluginMetadata): Result<List<SourceProvider>> =
         when (plugin.repoType) {
             RepoType.CLOUDSTREAM -> cs3PluginLoader.loadPlugin(plugin)
+
             RepoType.HIKARI -> hikiPluginLoader.loadPlugin(plugin)
+
             RepoType.VEGA -> withContext(ioDispatcher) {
                 runCatching {
                     val filePath = plugin.localFilePath ?: error("Vega bundle is not installed")
@@ -100,6 +103,7 @@ class CompositePluginRuntimeLoader @Inject constructor(
                     sandbox.markError(plugin.id, err.message ?: "Vega load failed")
                 }
             }
+
             RepoType.ZANGETSU -> withContext(ioDispatcher) {
                 runCatching {
                     val filePath = plugin.localFilePath ?: error("Zangetsu script is not installed")
@@ -121,6 +125,7 @@ class CompositePluginRuntimeLoader @Inject constructor(
                     sandbox.markError(plugin.id, err.message ?: "Zangetsu load failed")
                 }
             }
+
             RepoType.SKYSTREAM -> withContext(ioDispatcher) {
                 runCatching {
                     val filePath = plugin.localFilePath ?: error("SkyStream archive is not installed")
@@ -142,6 +147,7 @@ class CompositePluginRuntimeLoader @Inject constructor(
                     sandbox.markError(plugin.id, err.message ?: "SkyStream load failed")
                 }
             }
+
             RepoType.NUVIO -> withContext(ioDispatcher) {
                 runCatching {
                     val filePath = plugin.localFilePath ?: error("Nuvio scraper file is not installed")
@@ -165,6 +171,7 @@ class CompositePluginRuntimeLoader @Inject constructor(
                     sandbox.markError(plugin.id, err.message ?: "Nuvio load failed")
                 }
             }
+
             RepoType.STREMIO -> withContext(ioDispatcher) {
                 runCatching {
                     val headers = settingsStore.getHeaders(plugin.id)
@@ -203,7 +210,9 @@ class CompositePluginRuntimeLoader @Inject constructor(
     override suspend fun openOrLoadSettings(plugin: PluginMetadata): Result<ProviderSettingsUiTarget> =
         when (plugin.repoType) {
             RepoType.CLOUDSTREAM -> cs3PluginLoader.openOrLoadSettings(plugin)
+
             RepoType.HIKARI -> Result.failure(IllegalStateException("${plugin.displayName} has no settings menu"))
+
             RepoType.VEGA, RepoType.SKYSTREAM -> withContext(ioDispatcher) {
                 runCatching {
                     ProviderSettingsUiTarget.NuvioConfig(
@@ -214,6 +223,7 @@ class CompositePluginRuntimeLoader @Inject constructor(
                     )
                 }
             }
+
             RepoType.ZANGETSU -> withContext(ioDispatcher) {
                 runCatching {
                     val filePath = plugin.localFilePath
@@ -233,6 +243,7 @@ class CompositePluginRuntimeLoader @Inject constructor(
                     )
                 }
             }
+
             RepoType.NUVIO -> withContext(ioDispatcher) {
                 runCatching {
                     val filePath = plugin.localFilePath
@@ -252,6 +263,7 @@ class CompositePluginRuntimeLoader @Inject constructor(
                     )
                 }
             }
+
             RepoType.STREMIO -> withContext(ioDispatcher) {
                 runCatching {
                     val savedHeaders = settingsStore.getHeaders(plugin.id)
@@ -259,6 +271,7 @@ class CompositePluginRuntimeLoader @Inject constructor(
                     val manifest = runCatching {
                         stremioClient.fetchManifest(plugin.downloadUrl, savedHeaders)
                     }.getOrNull()
+
                     val fields = manifest?.config.orEmpty().mapIndexed { idx, field ->
                         val type = when (field.type.lowercase()) {
                             "password" -> ProviderSettingType.PASSWORD
@@ -296,6 +309,7 @@ class CompositePluginRuntimeLoader @Inject constructor(
                             required = field.required
                         )
                     }
+
                     ProviderSettingsUiTarget.StremioConfig(
                         pluginId = plugin.id,
                         displayName = plugin.displayName,

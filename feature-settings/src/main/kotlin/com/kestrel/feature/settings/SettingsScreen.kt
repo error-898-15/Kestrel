@@ -1,48 +1,86 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.feature.settings
 
+import android.annotation.SuppressLint
+import android.os.Message
+import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PlayCircle
+import androidx.compose.material.icons.outlined.ScreenRotation
+import androidx.compose.material.icons.outlined.SwipeVertical
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.Timer
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -53,15 +91,18 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -70,45 +111,71 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.kestrel.core.designsystem.KestrelBackdrop
-import com.kestrel.core.designsystem.KestrelBackground
-import com.kestrel.core.designsystem.LocalGlassState
+import coil3.compose.AsyncImage
 import com.kestrel.core.designsystem.kestrelNavClearance
-import com.kestrel.core.designsystem.rememberGlassState
+import com.kestrel.core.designsystem.rememberKestrelImageRequest
 import com.kestrel.domain.model.MangaExtensionInstallState
+import com.kestrel.domain.model.MangaExtensionMetadata
+import com.kestrel.domain.model.MangaRepoConfig
 import com.kestrel.domain.model.PlaybackStartMode
 import com.kestrel.domain.model.PlayerOrientationMode
+import com.kestrel.domain.model.PluginInstallState
+import com.kestrel.domain.model.PluginMetadata
+import com.kestrel.domain.model.ProviderSettingField
+import com.kestrel.domain.model.ProviderSettingType
+import com.kestrel.domain.model.ProviderSettingsUiTarget
 import com.kestrel.domain.model.RepoType
-import com.kestrel.domain.model.UserProfile
-import com.kestrel.feature.extensions.ExtensionsScreen
+import com.kestrel.domain.model.ServerSearchSettings
+import java.net.URLDecoder
 import java.util.Locale
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private val CardSurface = Color(0xFF121216)
-private val CardSurfaceElevated = Color(0xFF1B1B22)
-private val DividerLine = Color(0xFF23232C)
-private val InkPrimary = Color(0xFFF3F3F5)
-private val InkSecondary = Color(0xFF9898A6)
-private val CrimsonAccent = Color(0xFFE50914)
-private val CrimsonMutedButton = Color(0xFF421014)
-private val CrimsonIconBg = Color(0x33E50914)
-private val PluginGreen = Color(0xFF22C55E)
-private val PillSurface = Color(0xFF2A2A36)
-
 enum class SettingsDestination {
+    HUB,
+    ADDONS,
     PLUGINS,
     MANGA_SOURCE,
+    MANGA_REPO_DETAIL,
     SERVERS,
-    PLAYER,
-    ABOUT
+    PLAYER
 }
+
+private data class SettingsSearchEntry(
+    val title: String,
+    val breadcrumb: String,
+    val keywords: String,
+    val icon: ImageVector,
+    val destination: SettingsDestination
+)
+
+private val OledBlack = Color(0xFF000000)
+private val CardSurface = Color(0xFF141315)
+private val InputSurface = Color(0xFF1B1618)
+private val DividerLine = Color(0xFF232024)
+private val CrimsonAccent = Color(0xFFE53935)
+private val CrimsonIconBg = Color(0xFF2B1416)
+private val CrimsonMutedButton = Color(0xFF5C2325)
+private val PillSurface = Color(0xFF221C1E)
+private val AddonBlue = Color(0xFF60A5FA)
+private val PluginGreen = Color(0xFF4ADE80)
+private val InkPrimary = Color(0xFFF5F5F7)
+private val InkSecondary = Color(0xFF9C9CA4)
+private val InkMuted = Color(0xFF6C6C74)
 
 @Composable
 fun SettingsScreen(
@@ -118,59 +185,490 @@ fun SettingsScreen(
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val navClearance = kestrelNavClearance()
-    val settingsGlass = rememberGlassState()
-
-    var currentDestination by remember { mutableStateOf<SettingsDestination?>(initialDestination) }
+    val mangaViewModel: MangaSourceViewModel = hiltViewModel()
+    val mangaState by mangaViewModel.uiState.collectAsStateWithLifecycle()
+    val backStack = remember { mutableStateListOf(SettingsDestination.HUB) }
+    var activePickerFamily by remember { mutableStateOf<RepoType?>(null) }
 
     LaunchedEffect(navigationNonce, initialDestination) {
-        if (initialDestination != null) {
-            currentDestination = initialDestination
+        if (navigationNonce > 0 && initialDestination != null) {
+            backStack.clear()
+            backStack.add(SettingsDestination.HUB)
+            if (initialDestination != SettingsDestination.HUB) {
+                backStack.add(initialDestination)
+            }
         }
     }
 
-    // Registered before the inner screens, so their own back handlers (extensions pages,
-    // manga repo details) win while they are active; otherwise we return to the menu.
-    BackHandler(enabled = currentDestination != null) {
-        currentDestination = null
+    val currentPage = backStack.lastOrNull() ?: SettingsDestination.HUB
+    val navigateTo: (SettingsDestination) -> Unit = { dest ->
+        if (backStack.lastOrNull() != dest) {
+            backStack.add(dest)
+        }
+    }
+    val navigateBack: () -> Unit = {
+        if (backStack.size > 1) {
+            backStack.removeAt(backStack.lastIndex)
+        }
     }
 
-    KestrelBackground(
-        modifier = modifier.fillMaxSize(),
-        style = KestrelBackdrop.Dark
+    BackHandler(enabled = backStack.size > 1) {
+        navigateBack()
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(OledBlack)
     ) {
-        CompositionLocalProvider(LocalGlassState provides settingsGlass) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                when (currentDestination) {
-                    null -> SettingsRootMenu(
-                        totalActiveExtensions = state.totalActiveExtensions,
-                        onOpenDestination = { currentDestination = it },
-                        navClearance = navClearance
-                    )
-                    SettingsDestination.PLUGINS -> ExtensionsScreen()
-                    SettingsDestination.MANGA_SOURCE -> MangaSourceScreen(
-                        onBack = { currentDestination = null },
-                        navClearance = navClearance
-                    )
-                    SettingsDestination.SERVERS -> ServersScreen(
+        AnimatedContent(
+            targetState = currentPage,
+            transitionSpec = {
+                if (targetState == SettingsDestination.HUB) {
+                    (slideInHorizontally { -it / 5 } + fadeIn()) togetherWith
+                        (slideOutHorizontally { it / 5 } + fadeOut())
+                } else {
+                    (slideInHorizontally { it / 5 } + fadeIn()) togetherWith
+                        (slideOutHorizontally { -it / 5 } + fadeOut())
+                }
+            },
+            label = "settingsPageTransition"
+        ) { page ->
+            when (page) {
+                SettingsDestination.HUB -> {
+                    SettingsHubPage(
                         state = state,
-                        viewModel = viewModel,
-                        onBack = { currentDestination = null },
-                        navClearance = navClearance
-                    )
-                    SettingsDestination.PLAYER -> PlayerSettingsScreen(
-                        state = state,
-                        viewModel = viewModel,
-                        onBack = { currentDestination = null },
-                        navClearance = navClearance
-                    )
-                    SettingsDestination.ABOUT -> AboutScreen(
-                        bannerMessage = state.bannerMessage,
-                        bannerIsError = state.actions.bannerIsError,
-                        onDismissBanner = viewModel::dismissBanner,
+                        mangaRepoCount = mangaState.repos.size,
+                        mangaInstalledCount = mangaState.extensions.count {
+                            it.installState == MangaExtensionInstallState.INSTALLED
+                        },
+                        onSearchChanged = viewModel::onSettingsSearchChanged,
+                        onNavigate = navigateTo,
                         onResetDisclaimer = viewModel::resetDisclaimer,
-                        onBack = { currentDestination = null },
-                        navClearance = navClearance
+                        onDismissBanner = viewModel::dismissBanner
+                    )
+                }
+
+                SettingsDestination.MANGA_SOURCE -> {
+                    MangaSourcePage(
+                        state = mangaState,
+                        onBack = navigateBack,
+                        onRepoInputChanged = mangaViewModel::onMangaRepoInputChanged,
+                        onAddRepo = mangaViewModel::addMangaRepository,
+                        onOpenRepo = { repoId ->
+                            mangaViewModel.selectMangaRepo(repoId)
+                            navigateTo(SettingsDestination.MANGA_REPO_DETAIL)
+                        },
+                        onRefreshRepo = mangaViewModel::refreshMangaRepository,
+                        onDeleteRepo = mangaViewModel::removeMangaRepository,
+                        onRestoreDefaults = mangaViewModel::restoreDefaultMangaRepositories,
+                        onDismissBanner = mangaViewModel::dismissBanner
+                    )
+                }
+
+                SettingsDestination.MANGA_REPO_DETAIL -> {
+                    val selectedRepo = mangaState.repos.firstOrNull { it.id == mangaState.selectedRepoId }
+                    if (selectedRepo == null) {
+                        LaunchedEffect(Unit) { navigateBack() }
+                        Box(modifier = Modifier.fillMaxSize())
+                    } else {
+                        MangaRepoDetailPage(
+                            state = mangaState,
+                            repo = selectedRepo,
+                            onBack = navigateBack,
+                            onSearchChanged = mangaViewModel::onMangaExtensionSearchChanged,
+                            onTestAll = mangaViewModel::testAllMangaExtensions,
+                            onInstallAll = mangaViewModel::installAllMangaExtensions,
+                            onTest = mangaViewModel::testMangaExtension,
+                            onInstall = mangaViewModel::installMangaExtension,
+                            onUninstall = mangaViewModel::uninstallMangaExtension,
+                            onDismissBanner = mangaViewModel::dismissBanner
+                        )
+                    }
+                }
+
+                SettingsDestination.PLAYER -> {
+                    PlayerSettingsPage(
+                        state = state,
+                        onBack = navigateBack,
+                        onSelectOrientationMode = viewModel::setPlayerOrientationMode,
+                        onSelectPlaybackSpeed = viewModel::setDefaultPlaybackSpeed
+                    )
+                }
+
+                SettingsDestination.ADDONS -> {
+                    AddonsPage(
+                        state = state,
+                        onBack = navigateBack,
+                        onInputChanged = viewModel::onAddonInputChanged,
+                        onInstallAddon = viewModel::installAddonUrl,
+                        onRefreshAddon = { repoId -> viewModel.refreshRepository(repoId) },
+                        onOpenSettings = viewModel::openPluginSettings,
+                        onToggleEnabled = viewModel::togglePluginEnabled,
+                        onDeleteAddon = { repoId -> viewModel.removeRepository(repoId) },
+                        onDismissBanner = viewModel::dismissBanner
+                    )
+                }
+
+                SettingsDestination.PLUGINS -> {
+                    PluginsPage(
+                        state = state,
+                        onBack = navigateBack,
+                        onRepoInputChanged = viewModel::onPluginRepoInputChanged,
+                        onAddRepo = viewModel::addPluginRepository,
+                        onRefreshRepo = viewModel::refreshRepository,
+                        onInstallAllRepo = viewModel::installAllInRepo,
+                        onDeleteRepo = viewModel::removeRepository,
+                        onSearchChanged = viewModel::onPluginSearchChanged,
+                        onSelectRepoFilter = viewModel::selectPluginRepoFilter,
+                        onSelectFilterMode = viewModel::setPluginFilterMode,
+                        onInstallOrUpdatePlugin = viewModel::installOrUpdatePlugin,
+                        onUninstallPlugin = viewModel::uninstallPlugin,
+                        onToggleEnabled = viewModel::togglePluginEnabled,
+                        onOpenSettings = viewModel::openPluginSettings,
+                        onDismissBanner = viewModel::dismissBanner
+                    )
+                }
+
+                SettingsDestination.SERVERS -> {
+                    PlaybackAndServersPage(
+                        state = state,
+                        onBack = navigateBack,
+                        onToggleSearchAll = viewModel::setSearchAllInstalled,
+                        onToggleSearchEvery = viewModel::setSearchEvery,
+                        onOpenFamilyPicker = { family -> activePickerFamily = family },
+                        onToggleSameTime = viewModel::setSameSearchTimeForAll,
+                        onChangeGlobalTime = viewModel::setGlobalSearchTimeoutSec,
+                        onChangeExtensionTime = viewModel::setExtensionTimeoutSec,
+                        onSelectStartMode = viewModel::setPlaybackStartMode,
+                        onToggleAlwaysShowList = viewModel::setAlwaysShowServerList,
+                        onToggleAskWhereToPlay = viewModel::setAskWhereToPlay,
+                        onSelectPlaybackSpeed = viewModel::setDefaultPlaybackSpeed
+                    )
+                }
+            }
+        }
+    }
+
+    val pickerFamily = activePickerFamily
+    if (pickerFamily != null) {
+        val (extensions, selectedIds) = when (pickerFamily) {
+            RepoType.NUVIO -> state.nuvioExtensions to state.settings.selectedNuvioIds
+            RepoType.STREMIO -> state.stremioExtensions to state.settings.selectedStremioIds
+            RepoType.CLOUDSTREAM -> state.cloudStreamExtensions to state.settings.selectedCloudStreamIds
+            RepoType.VEGA -> state.vegaExtensions to state.settings.selectedVegaIds
+            RepoType.ZANGETSU -> state.zangetsuExtensions to state.settings.selectedZangetsuIds
+            RepoType.SKYSTREAM -> state.skyStreamExtensions to state.settings.selectedSkyStreamIds
+            RepoType.HIKARI -> state.hikariExtensions to state.settings.selectedHikariIds
+        }
+        ServerExtensionPickerDialog(
+            family = pickerFamily,
+            extensions = extensions,
+            selectedIds = selectedIds,
+            onToggle = { id -> viewModel.toggleExtensionSelected(pickerFamily, id) },
+            onSelectAll = { viewModel.selectAllForFamily(pickerFamily) },
+            onClearAll = { viewModel.clearAllForFamily(pickerFamily) },
+            onDismiss = { activePickerFamily = null }
+        )
+    }
+
+    when (val target = state.actions.activeSettingsTarget) {
+        is ProviderSettingsUiTarget.NuvioConfig -> {
+            NuvioSettingsDialog(
+                target = target,
+                isSaving = state.actions.isSavingSettings,
+                errorMessage = state.actions.settingsError,
+                onDismiss = viewModel::dismissSettingsDialog,
+                onSave = { values, headers ->
+                    viewModel.saveNuvioSettings(target.pluginId, values, headers)
+                }
+            )
+        }
+
+        is ProviderSettingsUiTarget.StremioConfig -> {
+            StremioSettingsDialog(
+                target = target,
+                isSaving = state.actions.isSavingSettings,
+                errorMessage = state.actions.settingsError,
+                onDismiss = viewModel::dismissSettingsDialog,
+                onSave = { manifestUrl, configValues, headers ->
+                    viewModel.saveStremioSettings(target.pluginId, manifestUrl, configValues, headers)
+                }
+            )
+        }
+
+        else -> Unit
+    }
+}
+
+@Composable
+private fun SettingsHubPage(
+    state: SettingsUiState,
+    onSearchChanged: (String) -> Unit,
+    onNavigate: (SettingsDestination) -> Unit,
+    onResetDisclaimer: () -> Unit,
+    onDismissBanner: () -> Unit,
+    mangaRepoCount: Int = 0,
+    mangaInstalledCount: Int = 0
+) {
+    val navClearance = kestrelNavClearance()
+    val query = state.actions.settingsSearchQuery
+    val searchableItems = remember {
+        listOf(
+            SettingsSearchEntry(
+                title = "Addons",
+                breadcrumb = "Sources • Stremio addons",
+                keywords = "stremio addons manifest install catalog",
+                icon = Icons.Outlined.Extension,
+                destination = SettingsDestination.ADDONS
+            ),
+            SettingsSearchEntry(
+                title = "Plugins",
+                breadcrumb = "Sources • Nuvio & CloudStream repositories",
+                keywords = "plugins nuvio cloudstream cs3 vega zangetsu skystream hikari scraper repositories providers install",
+                icon = Icons.Outlined.Extension,
+                destination = SettingsDestination.PLUGINS
+            ),
+            SettingsSearchEntry(
+                title = "Manga Source",
+                breadcrumb = "Sources • Aniyomi & Keiyoushi manga repositories",
+                keywords = "manga source aniyomi tachiyomi keiyoushi extensions repositories",
+                icon = Icons.Outlined.AutoStories,
+                destination = SettingsDestination.MANGA_SOURCE
+            ),
+            SettingsSearchEntry(
+                title = "Servers",
+                breadcrumb = "Sources • Multi-server search, timeouts, stream start",
+                keywords = "servers stream selection multi server search auto play",
+                icon = Icons.Outlined.Dns,
+                destination = SettingsDestination.SERVERS
+            ),
+            SettingsSearchEntry(
+                title = "Allowed Plugins & Addons",
+                breadcrumb = "Servers • Multi-server search",
+                keywords = "allowed plugins addons nuvio stremio cloudstream vega zangetsu skystream hikari server search",
+                icon = Icons.Outlined.Dns,
+                destination = SettingsDestination.SERVERS
+            ),
+            SettingsSearchEntry(
+                title = "Server Search Time & Timeout",
+                breadcrumb = "Servers • Timeouts",
+                keywords = "timeout time wait seconds slow extensions",
+                icon = Icons.Outlined.Timer,
+                destination = SettingsDestination.SERVERS
+            ),
+            SettingsSearchEntry(
+                title = "Player",
+                breadcrumb = "Player • Landscape orientation, speed & gestures",
+                keywords = "player landscape portrait auto orientation drawer speed gestures",
+                icon = Icons.Outlined.PlayCircle,
+                destination = SettingsDestination.PLAYER
+            ),
+            SettingsSearchEntry(
+                title = "Player Orientation",
+                breadcrumb = "Player • Landscape vs Adaptive (Auto)",
+                keywords = "landscape orientation rotate full screen portrait drawer",
+                icon = Icons.Outlined.ScreenRotation,
+                destination = SettingsDestination.PLAYER
+            ),
+            SettingsSearchEntry(
+                title = "Default Playback Speed",
+                breadcrumb = "Player • Playback defaults",
+                keywords = "speed 1x 1.5x 2x playback",
+                icon = Icons.Outlined.Speed,
+                destination = SettingsDestination.PLAYER
+            )
+        )
+    }
+
+    val filteredResults = remember(query, searchableItems) {
+        val q = query.trim().lowercase(Locale.US)
+        if (q.isEmpty()) emptyList()
+        else searchableItems.filter {
+            it.title.lowercase(Locale.US).contains(q) ||
+                it.breadcrumb.lowercase(Locale.US).contains(q) ||
+                it.keywords.contains(q)
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp).let {
+            PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = navClearance + 20.dp)
+        },
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item(key = "hub_title") {
+            Text(
+                text = "Settings",
+                fontSize = 34.sp,
+                lineHeight = 40.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.6).sp,
+                color = InkPrimary,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+        }
+
+        item(key = "hub_search") {
+            OledSearchField(
+                value = query,
+                onValueChange = onSearchChanged,
+                placeholder = "Search settings...",
+                onClear = { onSearchChanged("") }
+            )
+        }
+
+        if (!state.actions.bannerMessage.isNullOrBlank()) {
+            item(key = "hub_banner") {
+                OledBanner(
+                    message = state.actions.bannerMessage,
+                    isError = state.actions.bannerIsError,
+                    onDismiss = onDismissBanner
+                )
+            }
+        }
+
+        if (query.isNotBlank()) {
+            item(key = "results_label") {
+                SectionEyebrow("RESULTS")
+            }
+            item(key = "results_card") {
+                if (filteredResults.isEmpty()) {
+                    OledGroupCard {
+                        Text(
+                            text = "No matching settings for \"$query\".",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = InkSecondary,
+                            modifier = Modifier.padding(16.dp)
+                        )
+                    }
+                } else {
+                    OledGroupCard {
+                        filteredResults.forEachIndexed { idx, entry ->
+                            SettingsMenuRow(
+                                icon = entry.icon,
+                                title = entry.title,
+                                subtitle = entry.breadcrumb,
+                                onClick = { onNavigate(entry.destination) }
+                            )
+                            if (idx < filteredResults.lastIndex) {
+                                HorizontalDivider(
+                                    color = DividerLine,
+                                    modifier = Modifier.padding(start = 68.dp, end = 16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+
+            item(key = "group_sources_shortcuts") {
+                OledGroupCard {
+                    val addonCount = state.stremioAddons.size
+                    val addonActive = state.stremioAddons.count { it.isEnabled }
+                    SettingsMenuRow(
+                        icon = Icons.Outlined.Extension,
+                        title = "Addons",
+                        subtitle = if (addonCount == 0) {
+                            "Install and manage Stremio addons"
+                        } else {
+                            "$addonCount installed • $addonActive active"
+                        },
+                        onClick = { onNavigate(SettingsDestination.ADDONS) }
+                    )
+                    HorizontalDivider(
+                        color = DividerLine,
+                        modifier = Modifier.padding(start = 68.dp, end = 16.dp)
+                    )
+                    val repoCount = state.pluginRepos.size
+                    val pluginCount = state.allNonStremioPlugins.size
+                    SettingsMenuRow(
+                        icon = Icons.Outlined.Extension,
+                        title = "Plugins",
+                        subtitle = if (repoCount == 0) {
+                            "Install Nuvio & CloudStream repositories"
+                        } else {
+                            "$repoCount repositories • $pluginCount providers"
+                        },
+                        onClick = { onNavigate(SettingsDestination.PLUGINS) }
+                    )
+                    HorizontalDivider(
+                        color = DividerLine,
+                        modifier = Modifier.padding(start = 68.dp, end = 16.dp)
+                    )
+                    SettingsMenuRow(
+                        icon = Icons.Outlined.AutoStories,
+                        title = "Manga Source",
+                        subtitle = "$mangaRepoCount Aniyomi repositories • $mangaInstalledCount installed",
+                        onClick = { onNavigate(SettingsDestination.MANGA_SOURCE) }
+                    )
+                    HorizontalDivider(
+                        color = DividerLine,
+                        modifier = Modifier.padding(start = 68.dp, end = 16.dp)
+                    )
+                    val s = state.settings
+                    val modeSummary = if (s.searchAllInstalled) {
+                        "Searching all ${state.totalActiveExtensions} active extensions"
+                    } else {
+                        val fams = buildList {
+                            if (s.searchEveryNuvio || s.selectedNuvioIds.isNotEmpty()) add("Nuvio")
+                            if (s.searchEveryStremio || s.selectedStremioIds.isNotEmpty()) add("Stremio")
+                            if (s.searchEveryCloudStream || s.selectedCloudStreamIds.isNotEmpty()) add("CloudStream")
+                        }.ifEmpty { listOf("Origin only") }
+                        "Multi-server search: ${fams.joinToString(", ")}"
+                    }
+                    SettingsMenuRow(
+                        icon = Icons.Outlined.Dns,
+                        title = "Servers",
+                        subtitle = modeSummary,
+                        onClick = { onNavigate(SettingsDestination.SERVERS) }
+                    )
+                }
+            }
+
+            item(key = "group_player") {
+                OledGroupCard {
+                    val orientLabel = if (state.playerOrientationMode == PlayerOrientationMode.LANDSCAPE) {
+                        "Landscape"
+                    } else {
+                        "Adaptive (Auto)"
+                    }
+                    val speedLabel = if (state.defaultPlaybackSpeed == 1.0f) {
+                        "1x"
+                    } else {
+                        "${state.defaultPlaybackSpeed}x"
+                    }
+                    SettingsMenuRow(
+                        icon = Icons.Outlined.PlayCircle,
+                        title = "Player",
+                        subtitle = "$orientLabel • $speedLabel default speed • Orientation & gestures",
+                        onClick = { onNavigate(SettingsDestination.PLAYER) }
+                    )
+                }
+            }
+
+            item(key = "group_general_about") {
+                OledGroupCard {
+                    SettingsMenuRow(
+                        icon = Icons.Outlined.Refresh,
+                        title = "Startup Disclaimer",
+                        subtitle = "Show the extension & source notice again on next launch.",
+                        onClick = onResetDisclaimer
+                    )
+                    HorizontalDivider(
+                        color = DividerLine,
+                        modifier = Modifier.padding(start = 68.dp, end = 16.dp)
+                    )
+                    SettingsMenuRow(
+                        icon = Icons.Outlined.Info,
+                        title = "About Kestrel",
+                        subtitle = "${state.totalActiveExtensions} active extensions • Unified media host",
+                        showChevron = false,
+                        onClick = {}
                     )
                 }
             }
@@ -178,22 +676,15 @@ fun SettingsScreen(
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// Root menu
-// ---------------------------------------------------------------------------------------------
-
 @Composable
-private fun SettingsRootMenu(
-    totalActiveExtensions: Int,
-    onOpenDestination: (SettingsDestination) -> Unit,
-    navClearance: Dp,
-    accountViewModel: AccountPrefsViewModel = hiltViewModel()
+private fun PlayerSettingsPage(
+    state: SettingsUiState,
+    onBack: () -> Unit,
+    onSelectOrientationMode: (PlayerOrientationMode) -> Unit,
+    onSelectPlaybackSpeed: (Float) -> Unit
 ) {
-    val activeProfile by accountViewModel.activeProfile.collectAsStateWithLifecycle()
-    val profiles by accountViewModel.profiles.collectAsStateWithLifecycle()
-
-    var showProfilePicker by remember { mutableStateOf(false) }
-    var showAddProfileDialog by remember { mutableStateOf(false) }
+    val navClearance = kestrelNavClearance()
+    val speedOptions = remember { listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f) }
 
     LazyColumn(
         modifier = Modifier
@@ -202,528 +693,1235 @@ private fun SettingsRootMenu(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = navClearance + 24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        item(key = "account_section_title") {
-            SectionEyebrow("ACCOUNT & SETTINGS")
+        item(key = "player_header") {
+            OledSubPageHeader(
+                title = "Player",
+                onBack = onBack
+            )
         }
 
-        val profile = activeProfile
-        if (profile != null) {
-            item(key = "account_profile_card") {
-                OledGroupCard {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { showProfilePicker = true }
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(54.dp)
-                                .clip(CircleShape)
-                                .background(Color(profile.avatarColorHex)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = profile.initial,
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
+        item(key = "player_orientation_label") {
+            SectionEyebrow("ORIENTATION & LAYOUT")
+        }
+
+        item(key = "player_orientation_card") {
+            OledGroupCard {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    OledRadioRow(
+                        title = "Landscape (Cinema)",
+                        subtitle = "Locks the player in landscape with a side-panel drawer for Sources, Quality, Audio, Subtitles & Speed",
+                        selected = state.playerOrientationMode == PlayerOrientationMode.LANDSCAPE,
+                        onClick = { onSelectOrientationMode(PlayerOrientationMode.LANDSCAPE) }
+                    )
+                    HorizontalDivider(color = DividerLine)
+                    OledRadioRow(
+                        title = "Current / Adaptive (Auto)",
+                        subtitle = "Follows device rotation with portrait layout and bottom sheets",
+                        selected = state.playerOrientationMode == PlayerOrientationMode.AUTO,
+                        onClick = { onSelectOrientationMode(PlayerOrientationMode.AUTO) }
+                    )
+                }
+            }
+        }
+
+        item(key = "player_speed_label") {
+            SectionEyebrow("DEFAULT PLAYBACK SPEED")
+        }
+
+        item(key = "player_speed_card") {
+            OledGroupCard {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "Starting speed for new streams",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = InkPrimary
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(speedOptions, key = { "player_spd_$it" }) { spd ->
+                            val label = if (spd == 1.0f) "1x" else "${spd}x"
+                            OledFilterChip(
+                                text = label,
+                                selected = state.defaultPlaybackSpeed == spd,
+                                onClick = { onSelectPlaybackSpeed(spd) }
                             )
                         }
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    }
+                }
+            }
+        }
+
+        item(key = "player_gestures_label") {
+            SectionEyebrow("CONTROLS & GESTURES")
+        }
+
+        item(key = "player_gestures_card") {
+            OledGroupCard {
+                SettingsMenuRow(
+                    icon = Icons.Outlined.SwipeVertical,
+                    title = "Edge Brightness & Volume",
+                    subtitle = "Swipe vertically on the left side for brightness or right side for volume.",
+                    showChevron = false,
+                    onClick = {}
+                )
+                HorizontalDivider(
+                    color = DividerLine,
+                    modifier = Modifier.padding(start = 68.dp, end = 16.dp)
+                )
+                SettingsMenuRow(
+                    icon = Icons.Outlined.Lock,
+                    title = "Lock, Aspect Ratio & PiP",
+                    subtitle = "Lock on-screen controls, switch Fit / Fill / Zoom, or enter Picture-in-Picture.",
+                    showChevron = false,
+                    onClick = {}
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AddonsPage(
+    state: SettingsUiState,
+    onBack: () -> Unit,
+    onInputChanged: (String) -> Unit,
+    onInstallAddon: () -> Unit,
+    onRefreshAddon: (String) -> Unit,
+    onOpenSettings: (PluginMetadata) -> Unit,
+    onToggleEnabled: (String, Boolean) -> Unit,
+    onDeleteAddon: (String) -> Unit,
+    onDismissBanner: () -> Unit
+) {
+    val navClearance = kestrelNavClearance()
+    val addons = state.stremioAddons
+    val activeCount = addons.count { it.isEnabled }
+    val typeCount = addons.flatMap { it.tvTypes }.distinct().size
+    val addonInput = state.actions.addonInput
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = navClearance + 24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item(key = "addons_header") {
+            OledSubPageHeader(title = "Addons", onBack = onBack)
+        }
+
+        if (!state.actions.bannerMessage.isNullOrBlank()) {
+            item(key = "addons_banner") {
+                OledBanner(
+                    message = state.actions.bannerMessage,
+                    isError = state.actions.bannerIsError,
+                    onDismiss = onDismissBanner
+                )
+            }
+        }
+
+        item(key = "addons_overview_label") {
+            SectionEyebrow("Overview")
+        }
+
+        item(key = "addons_overview_card") {
+            OledGroupCard {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OverviewStatColumn(
+                        value = addons.size.toString(),
+                        label = "Addons",
+                        modifier = Modifier.weight(1f)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(1.dp)
+                            .height(34.dp)
+                            .background(DividerLine)
+                    )
+                    OverviewStatColumn(
+                        value = activeCount.toString(),
+                        label = "Active",
+                        modifier = Modifier.weight(1f)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(1.dp)
+                            .height(34.dp)
+                            .background(DividerLine)
+                    )
+                    OverviewStatColumn(
+                        value = typeCount.toString(),
+                        label = "Types",
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+
+        item(key = "add_addon_label") {
+            SectionEyebrow("Add Addon")
+        }
+
+        item(key = "add_addon_card") {
+            OledGroupCard {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    OledUrlTextField(
+                        value = addonInput,
+                        onValueChange = onInputChanged,
+                        placeholder = "Addon URL (https://.../manifest.json or stremio://)",
+                        onSubmit = onInstallAddon
+                    )
+                    OledCrimsonButton(
+                        text = "Install Addon",
+                        enabled = addonInput.isNotBlank() && !state.actions.isAddingAddon,
+                        busy = state.actions.isAddingAddon,
+                        onClick = onInstallAddon
+                    )
+                }
+            }
+        }
+
+        item(key = "installed_addons_label") {
+            SectionEyebrow("Installed Addons")
+        }
+
+        if (addons.isEmpty()) {
+            item(key = "addons_empty") {
+                OledGroupCard {
+                    Text(
+                        text = "No Stremio addons installed yet. Paste an addon manifest URL above to add one.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = InkSecondary,
+                        modifier = Modifier.padding(18.dp)
+                    )
+                }
+            }
+        } else {
+            items(addons, key = { it.id }) { addon ->
+                val isRefreshing = addon.repoId in state.actions.refreshingRepoIds
+                val isSettingsLoading = addon.id in state.actions.loadingSettingsPluginIds
+                OledGroupCard {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            ExtensionPuzzleIcon(
+                                iconUrl = addon.iconUrl,
+                                fallbackTint = AddonBlue
+                            )
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = addon.displayName,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = InkPrimary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "Version ${addon.version}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = InkSecondary
+                                )
+                            }
+                            OledSwitch(
+                                checked = addon.isEnabled,
+                                onCheckedChange = { enabled -> onToggleEnabled(addon.id, enabled) }
+                            )
+                        }
+
+                        // Action icons row matching screenshot
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(
+                                onClick = { onRefreshAddon(addon.repoId) },
+                                enabled = !isRefreshing
+                            ) {
+                                if (isRefreshing) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = CrimsonAccent
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Refresh,
+                                        contentDescription = "Refresh addon",
+                                        tint = CrimsonAccent
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = { onOpenSettings(addon) },
+                                enabled = !isSettingsLoading
+                            ) {
+                                if (isSettingsLoading) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = Color(0xFFFFB4B4)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Settings,
+                                        contentDescription = "Addon settings",
+                                        tint = Color(0xFFFFB4B4)
+                                    )
+                                }
+                            }
+                            IconButton(onClick = { onDeleteAddon(addon.repoId) }) {
+                                Icon(
+                                    imageVector = Icons.Outlined.DeleteOutline,
+                                    contentDescription = "Remove addon",
+                                    tint = Color(0xFFFB7185)
+                                )
+                            }
+                        }
+
+                        HorizontalDivider(color = DividerLine)
+
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            MetadataPill(if (addon.isEnabled) "Active" else "Disabled")
+                            MetadataPill("v${addon.version}")
+                            if (addon.id in state.configurablePluginIds || addon.repoType == RepoType.STREMIO) {
+                                MetadataPill("Configurable")
+                            }
+                            addon.tvTypes.take(3).forEach { typeTag ->
+                                MetadataPill(typeTag)
+                            }
+                        }
+
+                        if (addon.description.isNotBlank()) {
                             Text(
-                                text = profile.name,
+                                text = addon.description,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = InkSecondary,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        if (addon.tvTypes.isNotEmpty()) {
+                            Text(
+                                text = addon.tvTypes.joinToString(" / "),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = InkMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PluginsPage(
+    state: SettingsUiState,
+    onBack: () -> Unit,
+    onRepoInputChanged: (String) -> Unit,
+    onAddRepo: () -> Unit,
+    onRefreshRepo: (String) -> Unit,
+    onInstallAllRepo: (String) -> Unit,
+    onDeleteRepo: (String) -> Unit,
+    onSearchChanged: (String) -> Unit,
+    onSelectRepoFilter: (String?) -> Unit,
+    onSelectFilterMode: (PluginFilterMode) -> Unit,
+    onInstallOrUpdatePlugin: (PluginMetadata) -> Unit,
+    onUninstallPlugin: (String) -> Unit,
+    onToggleEnabled: (String, Boolean) -> Unit,
+    onOpenSettings: (PluginMetadata) -> Unit,
+    onDismissBanner: () -> Unit
+) {
+    val navClearance = kestrelNavClearance()
+    val repos = state.pluginRepos
+    val allPlugins = state.allNonStremioPlugins
+    val visiblePlugins = state.filteredNonStremioPlugins
+    val enabledCount = state.enabledNonStremioCount
+    val repoInput = state.actions.pluginRepoInput
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = navClearance + 24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item(key = "plugins_header") {
+            OledSubPageHeader(title = "Plugins", onBack = onBack)
+        }
+
+        if (!state.actions.bannerMessage.isNullOrBlank()) {
+            item(key = "plugins_banner") {
+                OledBanner(
+                    message = state.actions.bannerMessage,
+                    isError = state.actions.bannerIsError,
+                    onDismiss = onDismissBanner
+                )
+            }
+        }
+
+        item(key = "plugins_overview_label") {
+            SectionEyebrow("OVERVIEW")
+        }
+
+        item(key = "plugins_overview_card") {
+            OledGroupCard {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        MetadataPill("${repos.size} repos")
+                        MetadataPill("${allPlugins.size} providers")
+                        MetadataPill("$enabledCount enabled")
+                    }
+                    Text(
+                        text = "Add CloudStream, Vega, Zangetsu, SkyStream, Hikari, or Nuvio repositories below, then install and enable individual providers for multi-server streaming.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = InkSecondary
+                    )
+                }
+            }
+        }
+
+        item(key = "add_repo_label") {
+            SectionEyebrow("ADD REPOSITORY")
+        }
+
+        item(key = "add_repo_card") {
+            OledGroupCard {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    OledUrlTextField(
+                        value = repoInput,
+                        onValueChange = onRepoInputChanged,
+                        placeholder = "Repository URL (CloudStream / Vega / Zangetsu / SkyStream / Hikari / Nuvio)",
+                        onSubmit = onAddRepo
+                    )
+                    OledCrimsonButton(
+                        text = "Install Plugin Repository",
+                        enabled = repoInput.isNotBlank() && !state.actions.isAddingPluginRepo,
+                        busy = state.actions.isAddingPluginRepo,
+                        onClick = onAddRepo
+                    )
+                }
+            }
+        }
+
+        if (repos.isNotEmpty()) {
+            item(key = "installed_repos_label") {
+                SectionEyebrow("INSTALLED REPOSITORIES")
+            }
+
+            items(repos, key = { "repo_${it.id}" }, contentType = { "repo_card" }) { repo ->
+                val count = state.pluginCountByRepo[repo.id] ?: 0
+                val isRefreshing = repo.id in state.actions.refreshingRepoIds
+                val isInstallingAll = repo.id in state.actions.installingRepoIds
+
+                OledGroupCard {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = repo.name,
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = InkPrimary,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
                             )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = { onInstallAllRepo(repo.id) },
+                                    enabled = !isInstallingAll
+                                ) {
+                                    if (isInstallingAll) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                            color = CrimsonAccent
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Download,
+                                            contentDescription = "Install all plugins in repo",
+                                            tint = InkSecondary
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { onRefreshRepo(repo.id) },
+                                    enabled = !isRefreshing
+                                ) {
+                                    if (isRefreshing) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                            color = CrimsonAccent
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Refresh,
+                                            contentDescription = "Refresh repository",
+                                            tint = CrimsonAccent
+                                        )
+                                    }
+                                }
+                                IconButton(onClick = { onDeleteRepo(repo.id) }) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.DeleteOutline,
+                                        contentDescription = "Remove repository",
+                                        tint = Color(0xFFFB7185)
+                                    )
+                                }
+                            }
+                        }
+
+                        Text(
+                            text = "Version ${repo.manifestVersion}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = InkSecondary
+                        )
+                        Text(
+                            text = repo.url,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = InkMuted,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (!repo.lastError.isNullOrBlank()) {
                             Text(
-                                text = profile.subtitle,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = InkSecondary
+                                text = repo.lastError.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = CrimsonAccent
                             )
                         }
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                            contentDescription = "Switch profile",
-                            tint = InkSecondary
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            MetadataPill("$count providers")
+                            MetadataPill(repoTypeLabel(repo.type))
+                        }
+                    }
+                }
+            }
+        }
+
+        item(key = "providers_label") {
+            SectionEyebrow("PROVIDERS (${visiblePlugins.size})")
+        }
+
+        item(key = "providers_search_filters") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OledSearchField(
+                    value = state.actions.pluginSearchQuery,
+                    onValueChange = onSearchChanged,
+                    placeholder = "Search plugins...",
+                    onClear = { onSearchChanged("") }
+                )
+
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item(key = "mode_all") {
+                        OledFilterChip(
+                            text = "All",
+                            selected = state.actions.pluginFilterMode == PluginFilterMode.ALL,
+                            onClick = { onSelectFilterMode(PluginFilterMode.ALL) }
+                        )
+                    }
+                    item(key = "mode_installed") {
+                        OledFilterChip(
+                            text = "Installed",
+                            selected = state.actions.pluginFilterMode == PluginFilterMode.INSTALLED,
+                            onClick = { onSelectFilterMode(PluginFilterMode.INSTALLED) }
+                        )
+                    }
+                    item(key = "mode_updates") {
+                        OledFilterChip(
+                            text = "Updates",
+                            selected = state.actions.pluginFilterMode == PluginFilterMode.UPDATES,
+                            onClick = { onSelectFilterMode(PluginFilterMode.UPDATES) }
+                        )
+                    }
+                    items(repos, key = { "filter_repo_${it.id}" }) { repo ->
+                        OledFilterChip(
+                            text = repo.name,
+                            selected = state.actions.selectedPluginRepoId == repo.id,
+                            onClick = { onSelectRepoFilter(repo.id) }
                         )
                     }
                 }
             }
         }
 
-        item(key = "general_section_title") {
-            SectionEyebrow("CATALOGS & REPOSITORIES")
-        }
-
-        item(key = "menu_plugins") {
-            OledGroupCard {
-                SettingsMenuRow(
-                    icon = Icons.Outlined.Extension,
-                    title = "Extensions",
-                    subtitle = if (totalActiveExtensions > 0) {
-                        "$totalActiveExtensions active · CloudStream, Nuvio, Stremio & more"
-                    } else {
-                        "Manage CloudStream, Nuvio, Stremio & video plugins"
-                    },
-                    onClick = { onOpenDestination(SettingsDestination.PLUGINS) }
-                )
+        if (visiblePlugins.isEmpty()) {
+            item(key = "plugins_empty") {
+                OledGroupCard {
+                    Text(
+                        text = if (allPlugins.isEmpty()) {
+                            "No plugins yet. Add a repository URL above to load plugins."
+                        } else {
+                            "No plugins match your current search or filter."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = InkSecondary,
+                        modifier = Modifier.padding(18.dp)
+                    )
+                }
             }
-        }
+        } else {
+            itemsIndexed(visiblePlugins, key = { idx, it -> "plugin_${it.id}_$idx" }, contentType = { _, _ -> "plugin_card" }) { _, plugin ->
+                val repoName = state.repoNameById[plugin.repoId] ?: plugin.repoType.name
+                val isBusy = plugin.id in state.actions.busyPluginIds || plugin.installState == PluginInstallState.INSTALLING
+                val isConfigurable = plugin.id in state.configurablePluginIds
+                val isSettingsLoading = plugin.id in state.actions.loadingSettingsPluginIds
+                val isInstalled = plugin.installState == PluginInstallState.INSTALLED ||
+                    plugin.installState == PluginInstallState.UPDATE_AVAILABLE
 
-        item(key = "menu_manga_source") {
-            OledGroupCard {
-                SettingsMenuRow(
-                    icon = Icons.Outlined.AutoStories,
-                    title = "Manga Source",
-                    subtitle = "Aniyomi manga & manhwa repositories",
-                    onClick = { onOpenDestination(SettingsDestination.MANGA_SOURCE) }
-                )
-            }
-        }
-
-        item(key = "playback_section_title") {
-            SectionEyebrow("PLAYBACK & SERVERS")
-        }
-
-        item(key = "menu_servers") {
-            OledGroupCard {
-                SettingsMenuRow(
-                    icon = Icons.Outlined.Search,
-                    title = "Servers",
-                    subtitle = "Multi-server stream resolution & auto-play order",
-                    onClick = { onOpenDestination(SettingsDestination.SERVERS) }
-                )
-            }
-        }
-
-        item(key = "menu_player") {
-            OledGroupCard {
-                SettingsMenuRow(
-                    icon = Icons.Outlined.PlayCircle,
-                    title = "Player",
-                    subtitle = "Video orientation, speed, intro skip & auto-next",
-                    onClick = { onOpenDestination(SettingsDestination.PLAYER) }
-                )
-            }
-        }
-
-        item(key = "info_section_title") {
-            SectionEyebrow("SYSTEM & ABOUT")
-        }
-
-        item(key = "menu_about") {
-            OledGroupCard {
-                SettingsMenuRow(
-                    icon = Icons.Outlined.Info,
-                    title = "About Kestrel",
-                    subtitle = "Version 1.2.1 • Open source streaming hub",
-                    onClick = { onOpenDestination(SettingsDestination.ABOUT) }
-                )
-            }
-        }
-    }
-
-    if (showProfilePicker) {
-        ProfilePickerDialog(
-            profiles = profiles,
-            activeProfileId = activeProfile?.id.orEmpty(),
-            onDismiss = { showProfilePicker = false },
-            onSelect = {
-                showProfilePicker = false
-                accountViewModel.switchProfile(it)
-            },
-            onAdd = {
-                showProfilePicker = false
-                showAddProfileDialog = true
-            },
-            onDelete = accountViewModel::deleteProfile
-        )
-    }
-
-    if (showAddProfileDialog) {
-        AddProfileDialog(
-            onDismiss = { showAddProfileDialog = false },
-            onConfirm = { name, sub, color ->
-                showAddProfileDialog = false
-                accountViewModel.addProfile(name, sub, color)
-            }
-        )
-    }
-}
-
-@Composable
-private fun ProfilePickerDialog(
-    profiles: List<UserProfile>,
-    activeProfileId: String,
-    onDismiss: () -> Unit,
-    onSelect: (String) -> Unit,
-    onAdd: () -> Unit,
-    onDelete: (String) -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = CardSurface,
-        titleContentColor = InkPrimary,
-        textContentColor = InkSecondary,
-        shape = RoundedCornerShape(24.dp),
-        title = {
-            Text(text = "Switch Profile", style = MaterialTheme.typography.titleLarge)
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                profiles.forEach { profile ->
-                    val isActive = profile.id == activeProfileId
-                    Row(
+                OledGroupCard {
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(if (isActive) CardSurfaceElevated else Color.Transparent)
-                            .border(
-                                1.dp,
-                                if (isActive) CrimsonAccent.copy(alpha = 0.5f) else DividerLine,
-                                RoundedCornerShape(14.dp)
-                            )
-                            .clickable { onSelect(profile.id) }
-                            .padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(42.dp)
-                                .clip(CircleShape)
-                                .background(Color(profile.avatarColorHex)),
-                            contentAlignment = Alignment.Center
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Text(
-                                text = profile.initial,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
+                            ExtensionPuzzleIcon(
+                                iconUrl = plugin.iconUrl,
+                                fallbackTint = PluginGreen,
+                                modifier = Modifier.padding(top = 4.dp)
                             )
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = profile.name,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = InkPrimary,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = profile.subtitle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = InkSecondary
-                            )
-                        }
-                        if (isActive) {
-                            Icon(Icons.Outlined.Check, contentDescription = "Active", tint = CrimsonAccent)
-                        } else if (profiles.size > 1) {
-                            IconButton(onClick = { onDelete(profile.id) }) {
-                                Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete", tint = InkSecondary)
-                            }
-                        }
-                    }
-                }
-                Spacer(modifier = Modifier.height(4.dp))
-                Button(
-                    onClick = onAdd,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = CrimsonAccent, contentColor = Color.White)
-                ) {
-                    Text("+ Add Profile")
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Close", color = InkSecondary)
-            }
-        }
-    )
-}
 
-@Composable
-private fun AddProfileDialog(
-    onDismiss: () -> Unit,
-    onConfirm: (String, String, Long) -> Unit
-) {
-    var name by remember { mutableStateOf("") }
-    var subtitle by remember { mutableStateOf("Standard Profile") }
-    val colorsList = listOf(0xFF1A73E8L, 0xFFE50914L, 0xFF22C55EL, 0xFFF5A623L, 0xFF8B5CF6L, 0xFFEC4899L)
-    var selectedColor by remember { mutableStateOf(colorsList.first()) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = CardSurface,
-        titleContentColor = InkPrimary,
-        textContentColor = InkSecondary,
-        shape = RoundedCornerShape(24.dp),
-        title = { Text("Create Profile") },
-        text = {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    placeholder = { Text("Profile Name") },
-                    singleLine = true,
-                    colors = settingsTextFieldColors(),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = subtitle,
-                    onValueChange = { subtitle = it },
-                    placeholder = { Text("Subtitle / Description") },
-                    singleLine = true,
-                    colors = settingsTextFieldColors(),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Text("Avatar Color", style = MaterialTheme.typography.labelLarge, color = InkSecondary)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    colorsList.forEach { col ->
-                        val selected = col == selectedColor
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(Color(col))
-                                .border(
-                                    width = if (selected) 2.5.dp else 0.dp,
-                                    color = if (selected) Color.White else Color.Transparent,
-                                    shape = CircleShape
-                                )
-                                .clickable { selectedColor = col },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (selected) {
-                                Icon(
-                                    Icons.Outlined.Check,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                enabled = name.isNotBlank(),
-                onClick = { onConfirm(name, subtitle, selectedColor) },
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = CrimsonAccent)
-            ) {
-                Text("Create")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = InkSecondary)
-            }
-        }
-    )
-}
-
-// ---------------------------------------------------------------------------------------------
-// Servers
-// ---------------------------------------------------------------------------------------------
-
-private class ServerFamily(
-    val type: RepoType,
-    val label: String,
-    val searchEvery: Boolean,
-    val selectedIds: Set<String>,
-    val extensions: List<InstalledServerExtension>
-)
-
-private fun SettingsUiState.serverFamilies(): List<ServerFamily> = listOf(
-    ServerFamily(RepoType.CLOUDSTREAM, "CloudStream", settings.searchEveryCloudStream, settings.selectedCloudStreamIds, cloudStreamExtensions),
-    ServerFamily(RepoType.NUVIO, "Nuvio", settings.searchEveryNuvio, settings.selectedNuvioIds, nuvioExtensions),
-    ServerFamily(RepoType.STREMIO, "Stremio", settings.searchEveryStremio, settings.selectedStremioIds, stremioExtensions),
-    ServerFamily(RepoType.VEGA, "Vega", settings.searchEveryVega, settings.selectedVegaIds, vegaExtensions),
-    ServerFamily(RepoType.ZANGETSU, "Zangetsu", settings.searchEveryZangetsu, settings.selectedZangetsuIds, zangetsuExtensions),
-    ServerFamily(RepoType.SKYSTREAM, "SkyStream", settings.searchEverySkyStream, settings.selectedSkyStreamIds, skyStreamExtensions),
-    ServerFamily(RepoType.HIKARI, "Hikari", settings.searchEveryHikari, settings.selectedHikariIds, hikariExtensions)
-)
-
-@Composable
-private fun ServersScreen(
-    state: SettingsUiState,
-    viewModel: SettingsViewModel,
-    onBack: () -> Unit,
-    navClearance: Dp
-) {
-    val settings = state.settings
-    val families = state.serverFamilies().filter { it.extensions.isNotEmpty() }
-
-    var timeoutSlider by remember(settings.globalSearchTimeoutSec) {
-        mutableFloatStateOf(settings.globalSearchTimeoutSec.toFloat())
-    }
-
-    Column(modifier = Modifier.fillMaxSize()) {
-        SubScreenHeader(
-            title = "Servers",
-            subtitle = "Multi-server stream resolution & auto-play order",
-            onBack = onBack
-        )
-        LazyColumn(
-            modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = navClearance + 24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            item(key = "search_title") { SectionEyebrow("SEARCH") }
-
-            item(key = "search_card") {
-                OledGroupCard {
-                    ToggleRow(
-                        title = "Search all installed extensions",
-                        subtitle = "Query every installed server for each title",
-                        checked = settings.searchAllInstalled,
-                        onCheckedChange = viewModel::setSearchAllInstalled
-                    )
-                    HorizontalDivider(color = DividerLine)
-                    ToggleRow(
-                        title = "Same timeout for all servers",
-                        subtitle = "Use one search time limit for every extension",
-                        checked = settings.sameSearchTimeForAll,
-                        onCheckedChange = viewModel::setSameSearchTimeForAll
-                    )
-                    if (settings.sameSearchTimeForAll) {
-                        HorizontalDivider(color = DividerLine)
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
                                 Text(
-                                    text = "Search timeout",
-                                    style = MaterialTheme.typography.titleMedium,
+                                    text = repoName,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = CrimsonAccent,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = plugin.displayName.ifBlank { plugin.internalName },
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
                                     color = InkPrimary,
-                                    modifier = Modifier.weight(1f)
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (plugin.description.isNotBlank()) {
+                                    Text(
+                                        text = plugin.description,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = InkSecondary,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            OledSwitch(
+                                checked = plugin.isEnabled,
+                                enabled = isInstalled && !isBusy,
+                                onCheckedChange = { enabled -> onToggleEnabled(plugin.id, enabled) }
+                            )
+                        }
+
+                        // Single lightweight metadata pill (avoids per-card FlowRow intrinsic passes across 300+ plugins)
+                        val repoTypeBadge = repoTypeLabel(plugin.repoType)
+                        val metaSummary = remember(plugin.id, plugin.version, plugin.fileSizeBytes, repoTypeBadge) {
+                            buildList {
+                                if (plugin.tvTypes.isNotEmpty()) add(plugin.tvTypes.joinToString(" | "))
+                                add("v${plugin.version}")
+                                if (plugin.language.isNotBlank()) add(plugin.language.uppercase(Locale.US))
+                                add(repoTypeBadge)
+                                plugin.fileSizeBytes?.takeIf { it > 0L }?.let { add(formatFileSize(it)) }
+                            }.joinToString(" · ")
+                        }
+                        if (metaSummary.isNotBlank()) {
+                            MetadataPill(metaSummary)
+                        }
+
+                        if (plugin.authors.isNotEmpty()) {
+                            Text(
+                                text = "By ${plugin.authors.joinToString(", ")}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = InkMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        if (!plugin.lastError.isNullOrBlank()) {
+                            Text(
+                                text = plugin.lastError.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = CrimsonAccent
+                            )
+                        }
+
+                        // Install / Update / Uninstall + Settings action row (replacing "Test Provider")
+                        when (plugin.installState) {
+                            PluginInstallState.NOT_INSTALLED,
+                            PluginInstallState.ERROR -> {
+                                OledCrimsonButton(
+                                    text = if (plugin.installState == PluginInstallState.ERROR) "Retry Install" else "Install",
+                                    enabled = !isBusy,
+                                    busy = isBusy,
+                                    onClick = { onInstallOrUpdatePlugin(plugin) }
+                                )
+                            }
+
+                            PluginInstallState.INSTALLING -> {
+                                OledCrimsonButton(
+                                    text = "Installing...",
+                                    enabled = false,
+                                    busy = true,
+                                    onClick = {}
+                                )
+                            }
+
+                            PluginInstallState.UPDATE_AVAILABLE -> {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    OledCrimsonButton(
+                                        text = "Update",
+                                        enabled = !isBusy,
+                                        busy = isBusy,
+                                        onClick = { onInstallOrUpdatePlugin(plugin) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (isConfigurable) {
+                                        OledSquareIconAction(
+                                            icon = Icons.Outlined.Settings,
+                                            contentDescription = "Plugin settings",
+                                            busy = isSettingsLoading,
+                                            onClick = { onOpenSettings(plugin) }
+                                        )
+                                    }
+                                    OledSquareIconAction(
+                                        icon = Icons.Outlined.DeleteOutline,
+                                        contentDescription = "Uninstall",
+                                        tint = Color(0xFFFB7185),
+                                        onClick = { onUninstallPlugin(plugin.id) }
+                                    )
+                                }
+                            }
+
+                            PluginInstallState.INSTALLED -> {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Button(
+                                        onClick = { onUninstallPlugin(plugin.id) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp),
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = CrimsonIconBg,
+                                            contentColor = CrimsonAccent
+                                        )
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.DeleteOutline,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = "Uninstall",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                    if (isConfigurable) {
+                                        OledSquareIconAction(
+                                            icon = Icons.Outlined.Settings,
+                                            contentDescription = "Plugin settings",
+                                            busy = isSettingsLoading,
+                                            onClick = { onOpenSettings(plugin) }
+                                        )
+                                    }
+                                }
+                            }
+
+                            PluginInstallState.UNSUPPORTED_API -> {
+                                Button(
+                                    onClick = {},
+                                    enabled = false,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(46.dp),
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        disabledContainerColor = PillSurface,
+                                        disabledContentColor = InkMuted
+                                    )
+                                ) {
+                                    Text("Unsupported API v${plugin.apiVersion}")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaybackAndServersPage(
+    state: SettingsUiState,
+    onBack: () -> Unit,
+    onToggleSearchAll: (Boolean) -> Unit,
+    onToggleSearchEvery: (RepoType, Boolean) -> Unit,
+    onOpenFamilyPicker: (RepoType) -> Unit,
+    onToggleSameTime: (Boolean) -> Unit,
+    onChangeGlobalTime: (Int) -> Unit,
+    onChangeExtensionTime: (String, Int) -> Unit,
+    onSelectStartMode: (PlaybackStartMode) -> Unit,
+    onToggleAlwaysShowList: (Boolean) -> Unit,
+    onToggleAskWhereToPlay: (Boolean) -> Unit,
+    onSelectPlaybackSpeed: (Float) -> Unit
+) {
+    val navClearance = kestrelNavClearance()
+    val s = state.settings
+    val speedOptions = remember { listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f) }
+    var showCloudStreamTimers by remember { mutableStateOf(false) }
+    var showNuvioTimers by remember { mutableStateOf(false) }
+    var showStremioTimers by remember { mutableStateOf(false) }
+    var showVegaTimers by remember { mutableStateOf(false) }
+    var showZangetsuTimers by remember { mutableStateOf(false) }
+    var showSkyStreamTimers by remember { mutableStateOf(false) }
+    var showHikariTimers by remember { mutableStateOf(false) }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = navClearance + 24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        item(key = "servers_header") {
+            OledSubPageHeader(
+                title = "Stream selection",
+                onBack = onBack
+            )
+        }
+
+        item(key = "server_search_label") {
+            SectionEyebrow("STREAM AUTO-PLAY & SERVER SEARCH")
+        }
+
+        item(key = "server_search_card") {
+            OledGroupCard {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    OledSwitchRow(
+                        title = "Search all installed extensions",
+                        subtitle = if (s.searchAllInstalled) {
+                            "Every enabled source across all installed ecosystems is queried"
+                        } else {
+                            "Search origin extension plus enabled families below"
+                        },
+                        checked = s.searchAllInstalled,
+                        onCheckedChange = onToggleSearchAll
+                    )
+
+                    HorizontalDivider(color = DividerLine)
+
+                    OledFamilyBlock(
+                        toggleTitle = "Search every Nuvio provider",
+                        toggleSubtitle = if (s.searchEveryNuvio) {
+                            "All enabled Nuvio providers are searched"
+                        } else {
+                            "Only selected Nuvio plugins below"
+                        },
+                        pickerTitle = "Allowed Nuvio Plugins",
+                        pickerSubtitle = if (s.searchEveryNuvio) {
+                            "All enabled Nuvio providers (${state.nuvioExtensions.size})"
+                        } else {
+                            "${s.selectedNuvioIds.size} of ${state.nuvioExtensions.size} selected"
+                        },
+                        checked = s.searchEveryNuvio || s.searchAllInstalled,
+                        switchEnabled = !s.searchAllInstalled,
+                        onCheckedChange = { onToggleSearchEvery(RepoType.NUVIO, it) },
+                        onOpenPicker = { onOpenFamilyPicker(RepoType.NUVIO) }
+                    )
+
+                    OledFamilyBlock(
+                        toggleTitle = "Search every Stremio addon",
+                        toggleSubtitle = if (s.searchEveryStremio) {
+                            "All enabled Stremio addons are searched"
+                        } else {
+                            "Only selected Stremio addons below"
+                        },
+                        pickerTitle = "Allowed Addons",
+                        pickerSubtitle = if (s.searchEveryStremio) {
+                            "All installed addons (${state.stremioExtensions.size})"
+                        } else {
+                            "${s.selectedStremioIds.size} of ${state.stremioExtensions.size} selected"
+                        },
+                        checked = s.searchEveryStremio || s.searchAllInstalled,
+                        switchEnabled = !s.searchAllInstalled,
+                        onCheckedChange = { onToggleSearchEvery(RepoType.STREMIO, it) },
+                        onOpenPicker = { onOpenFamilyPicker(RepoType.STREMIO) }
+                    )
+
+                    OledFamilyBlock(
+                        toggleTitle = "Search every CloudStream",
+                        toggleSubtitle = if (s.searchEveryCloudStream) {
+                            "All enabled CloudStream plugins are searched"
+                        } else {
+                            "Plays from the CloudStream repo you opened it from"
+                        },
+                        pickerTitle = "Allowed CloudStream Plugins",
+                        pickerSubtitle = if (s.searchEveryCloudStream) {
+                            "All enabled CloudStream plugins (${state.cloudStreamExtensions.size})"
+                        } else {
+                            "${s.selectedCloudStreamIds.size} of ${state.cloudStreamExtensions.size} selected"
+                        },
+                        checked = s.searchEveryCloudStream || s.searchAllInstalled,
+                        switchEnabled = !s.searchAllInstalled,
+                        onCheckedChange = { onToggleSearchEvery(RepoType.CLOUDSTREAM, it) },
+                        onOpenPicker = { onOpenFamilyPicker(RepoType.CLOUDSTREAM) }
+                    )
+
+                    OledFamilyBlock(
+                        toggleTitle = "Search every Vega provider",
+                        toggleSubtitle = if (s.searchEveryVega) {
+                            "All enabled Vega providers are searched"
+                        } else {
+                            "Only selected Vega providers below"
+                        },
+                        pickerTitle = "Allowed Vega Providers",
+                        pickerSubtitle = if (s.searchEveryVega) {
+                            "All enabled Vega providers (${state.vegaExtensions.size})"
+                        } else {
+                            "${s.selectedVegaIds.size} of ${state.vegaExtensions.size} selected"
+                        },
+                        checked = s.searchEveryVega || s.searchAllInstalled,
+                        switchEnabled = !s.searchAllInstalled,
+                        onCheckedChange = { onToggleSearchEvery(RepoType.VEGA, it) },
+                        onOpenPicker = { onOpenFamilyPicker(RepoType.VEGA) }
+                    )
+
+                    OledFamilyBlock(
+                        toggleTitle = "Search every Zangetsu source",
+                        toggleSubtitle = if (s.searchEveryZangetsu) {
+                            "All enabled Zangetsu sources are searched"
+                        } else {
+                            "Only selected Zangetsu sources below"
+                        },
+                        pickerTitle = "Allowed Zangetsu Sources",
+                        pickerSubtitle = if (s.searchEveryZangetsu) {
+                            "All enabled Zangetsu sources (${state.zangetsuExtensions.size})"
+                        } else {
+                            "${s.selectedZangetsuIds.size} of ${state.zangetsuExtensions.size} selected"
+                        },
+                        checked = s.searchEveryZangetsu || s.searchAllInstalled,
+                        switchEnabled = !s.searchAllInstalled,
+                        onCheckedChange = { onToggleSearchEvery(RepoType.ZANGETSU, it) },
+                        onOpenPicker = { onOpenFamilyPicker(RepoType.ZANGETSU) }
+                    )
+
+                    OledFamilyBlock(
+                        toggleTitle = "Search every SkyStream plugin",
+                        toggleSubtitle = if (s.searchEverySkyStream) {
+                            "All enabled SkyStream plugins are searched"
+                        } else {
+                            "Only selected SkyStream plugins below"
+                        },
+                        pickerTitle = "Allowed SkyStream Plugins",
+                        pickerSubtitle = if (s.searchEverySkyStream) {
+                            "All enabled SkyStream plugins (${state.skyStreamExtensions.size})"
+                        } else {
+                            "${s.selectedSkyStreamIds.size} of ${state.skyStreamExtensions.size} selected"
+                        },
+                        checked = s.searchEverySkyStream || s.searchAllInstalled,
+                        switchEnabled = !s.searchAllInstalled,
+                        onCheckedChange = { onToggleSearchEvery(RepoType.SKYSTREAM, it) },
+                        onOpenPicker = { onOpenFamilyPicker(RepoType.SKYSTREAM) }
+                    )
+
+                    OledFamilyBlock(
+                        toggleTitle = "Search every Hikari extension",
+                        toggleSubtitle = if (s.searchEveryHikari) {
+                            "All enabled Hikari extensions are searched"
+                        } else {
+                            "Only selected Hikari extensions below"
+                        },
+                        pickerTitle = "Allowed Hikari Extensions",
+                        pickerSubtitle = if (s.searchEveryHikari) {
+                            "All enabled Hikari extensions (${state.hikariExtensions.size})"
+                        } else {
+                            "${s.selectedHikariIds.size} of ${state.hikariExtensions.size} selected"
+                        },
+                        checked = s.searchEveryHikari || s.searchAllInstalled,
+                        switchEnabled = !s.searchAllInstalled,
+                        onCheckedChange = { onToggleSearchEvery(RepoType.HIKARI, it) },
+                        onOpenPicker = { onOpenFamilyPicker(RepoType.HIKARI) }
+                    )
+                }
+            }
+        }
+
+        item(key = "timeout_label") {
+            SectionEyebrow("STREAM SELECTION TIMEOUT")
+        }
+
+        item(key = "timeout_card") {
+            OledGroupCard {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    OledSwitchRow(
+                        title = "Same search time for every extension",
+                        subtitle = if (s.sameSearchTimeForAll) {
+                            "Wait up to ${s.globalSearchTimeoutSec}s across extensions"
+                        } else {
+                            "Customize timeout per extension below"
+                        },
+                        checked = s.sameSearchTimeForAll,
+                        onCheckedChange = onToggleSameTime
+                    )
+
+                    AnimatedVisibility(visible = s.sameSearchTimeForAll) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Stream Selection Timeout",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = InkPrimary
                                 )
                                 Text(
-                                    text = "${timeoutSlider.roundToInt()}s",
+                                    text = "${s.globalSearchTimeoutSec}s",
                                     style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
                                     color = CrimsonAccent
                                 )
                             }
                             Slider(
-                                value = timeoutSlider,
-                                onValueChange = { timeoutSlider = it },
-                                onValueChangeFinished = {
-                                    viewModel.setGlobalSearchTimeoutSec(timeoutSlider.roundToInt())
-                                },
+                                value = s.globalSearchTimeoutSec.toFloat(),
+                                onValueChange = { onChangeGlobalTime(it.roundToInt()) },
                                 valueRange = 5f..60f,
                                 colors = SliderDefaults.colors(
-                                    thumbColor = CrimsonAccent,
+                                    thumbColor = Color.White,
                                     activeTrackColor = CrimsonAccent,
-                                    inactiveTrackColor = PillSurface
+                                    inactiveTrackColor = Color(0xFF2B282C)
                                 )
                             )
                         }
                     }
+
+                    OledFamilyTimerExpandable(
+                        familyTitle = "Nuvio",
+                        extensions = state.nuvioExtensions,
+                        settings = s,
+                        expanded = showNuvioTimers,
+                        onToggleExpand = { showNuvioTimers = !showNuvioTimers },
+                        onChangeExtensionTime = onChangeExtensionTime
+                    )
+
+                    OledFamilyTimerExpandable(
+                        familyTitle = "Stremio",
+                        extensions = state.stremioExtensions,
+                        settings = s,
+                        expanded = showStremioTimers,
+                        onToggleExpand = { showStremioTimers = !showStremioTimers },
+                        onChangeExtensionTime = onChangeExtensionTime
+                    )
+
+                    OledFamilyTimerExpandable(
+                        familyTitle = "CloudStream",
+                        extensions = state.cloudStreamExtensions,
+                        settings = s,
+                        expanded = showCloudStreamTimers,
+                        onToggleExpand = { showCloudStreamTimers = !showCloudStreamTimers },
+                        onChangeExtensionTime = onChangeExtensionTime
+                    )
+
+                    OledFamilyTimerExpandable(
+                        familyTitle = "Vega",
+                        extensions = state.vegaExtensions,
+                        settings = s,
+                        expanded = showVegaTimers,
+                        onToggleExpand = { showVegaTimers = !showVegaTimers },
+                        onChangeExtensionTime = onChangeExtensionTime
+                    )
+
+                    OledFamilyTimerExpandable(
+                        familyTitle = "Zangetsu",
+                        extensions = state.zangetsuExtensions,
+                        settings = s,
+                        expanded = showZangetsuTimers,
+                        onToggleExpand = { showZangetsuTimers = !showZangetsuTimers },
+                        onChangeExtensionTime = onChangeExtensionTime
+                    )
+
+                    OledFamilyTimerExpandable(
+                        familyTitle = "SkyStream",
+                        extensions = state.skyStreamExtensions,
+                        settings = s,
+                        expanded = showSkyStreamTimers,
+                        onToggleExpand = { showSkyStreamTimers = !showSkyStreamTimers },
+                        onChangeExtensionTime = onChangeExtensionTime
+                    )
+
+                    OledFamilyTimerExpandable(
+                        familyTitle = "Hikari",
+                        extensions = state.hikariExtensions,
+                        settings = s,
+                        expanded = showHikariTimers,
+                        onToggleExpand = { showHikariTimers = !showHikariTimers },
+                        onChangeExtensionTime = onChangeExtensionTime
+                    )
                 }
             }
+        }
 
-            item(key = "playback_title") { SectionEyebrow("PLAYBACK START") }
+        item(key = "playback_start_label") {
+            SectionEyebrow("PLAYBACK START & SPEED")
+        }
 
-            item(key = "playback_card") {
-                OledGroupCard {
-                    ChoiceRow(
-                        title = "Start with first server found",
-                        subtitle = "Fastest — begins playing as soon as one stream is ready",
-                        selected = settings.playbackStartMode == PlaybackStartMode.FIRST_FOUND,
-                        onClick = { viewModel.setPlaybackStartMode(PlaybackStartMode.FIRST_FOUND) }
+        item(key = "playback_start_card") {
+            OledGroupCard {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    OledRadioRow(
+                        title = "Play as soon as the first server is found",
+                        subtitle = "Instant — falls back if a stream fails",
+                        selected = s.playbackStartMode == PlaybackStartMode.FIRST_FOUND,
+                        onClick = { onSelectStartMode(PlaybackStartMode.FIRST_FOUND) }
                     )
-                    HorizontalDivider(color = DividerLine)
-                    ChoiceRow(
-                        title = "Wait for more servers",
-                        subtitle = "Collects more streams before picking the best one",
-                        selected = settings.playbackStartMode == PlaybackStartMode.WAIT_FOR_MORE,
-                        onClick = { viewModel.setPlaybackStartMode(PlaybackStartMode.WAIT_FOR_MORE) }
+
+                    OledRadioRow(
+                        title = "Wait for more servers first",
+                        subtitle = "Or when every extension has finished",
+                        selected = s.playbackStartMode == PlaybackStartMode.WAIT_FOR_MORE,
+                        onClick = { onSelectStartMode(PlaybackStartMode.WAIT_FOR_MORE) }
                     )
+
                     HorizontalDivider(color = DividerLine)
-                    ToggleRow(
-                        title = "Always show server list",
-                        subtitle = "Show the list of servers while resolving streams",
-                        checked = settings.alwaysShowServerList,
-                        onCheckedChange = viewModel::setAlwaysShowServerList
+
+                    OledSwitchRow(
+                        title = "Always show the server list",
+                        subtitle = if (s.alwaysShowServerList) {
+                            "On — Play opens the server list"
+                        } else {
+                            "Off — Auto-plays straight away on first match"
+                        },
+                        checked = s.alwaysShowServerList,
+                        onCheckedChange = onToggleAlwaysShowList
                     )
-                    HorizontalDivider(color = DividerLine)
-                    ToggleRow(
+
+                    OledSwitchRow(
                         title = "Ask where to play",
-                        subtitle = "Choose a server manually before playback starts",
-                        checked = settings.askWhereToPlay,
-                        onCheckedChange = viewModel::setAskWhereToPlay
+                        subtitle = if (s.askWhereToPlay) {
+                            "On — Ask before searching all servers vs origin only"
+                        } else {
+                            "Off — Play uses your server-search choices directly"
+                        },
+                        checked = s.askWhereToPlay,
+                        onCheckedChange = onToggleAskWhereToPlay
                     )
-                }
-            }
 
-            item(key = "families_title") { SectionEyebrow("SERVERS BY EXTENSION TYPE") }
+                    HorizontalDivider(color = DividerLine)
 
-            if (families.isEmpty()) {
-                item(key = "families_empty") {
-                    OledGroupCard {
-                        Text(
-                            text = "No active extensions yet. Install and enable extensions first, then they will appear here.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = InkSecondary,
-                            modifier = Modifier.padding(16.dp)
-                        )
-                    }
-                }
-            } else {
-                items(families, key = { "family_${it.type.name}" }) { family ->
-                    OledGroupCard {
-                        ToggleRow(
-                            title = "${family.label} (${family.extensions.size})",
-                            subtitle = "Search every ${family.label} server",
-                            checked = family.searchEvery,
-                            onCheckedChange = { viewModel.setSearchEvery(family.type, it) }
-                        )
-                        if (!family.searchEvery) {
-                            HorizontalDivider(color = DividerLine)
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 8.dp),
-                                horizontalArrangement = Arrangement.End
-                            ) {
-                                TextButton(onClick = { viewModel.selectAllForFamily(family.type) }) {
-                                    Text("Select all", color = CrimsonAccent)
-                                }
-                                TextButton(onClick = { viewModel.clearAllForFamily(family.type) }) {
-                                    Text("Clear", color = InkSecondary)
-                                }
-                            }
-                            family.extensions.forEach { extension ->
-                                val timeoutSec = settings.perExtensionTimeoutsSec[extension.id]
-                                    ?: settings.globalSearchTimeoutSec
-                                ExtensionSelectRow(
-                                    extension = extension,
-                                    selected = extension.id in family.selectedIds,
-                                    showTimeout = !settings.sameSearchTimeForAll,
-                                    timeoutSec = timeoutSec,
-                                    onToggle = { viewModel.toggleExtensionSelected(family.type, extension.id) },
-                                    onTimeoutChange = { viewModel.setExtensionTimeoutSec(extension.id, it) }
-                                )
-                            }
+                    Text(
+                        text = "Default playback speed",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = InkPrimary
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(speedOptions, key = { "servers_spd_$it" }) { spd ->
+                            val label = if (spd == 1.0f) "1x" else "${spd}x"
+                            OledFilterChip(
+                                text = label,
+                                selected = state.defaultPlaybackSpeed == spd,
+                                onClick = { onSelectPlaybackSpeed(spd) }
+                            )
                         }
                     }
                 }
@@ -733,613 +1931,44 @@ private fun ServersScreen(
 }
 
 @Composable
-private fun ExtensionSelectRow(
-    extension: InstalledServerExtension,
-    selected: Boolean,
-    showTimeout: Boolean,
-    timeoutSec: Int,
-    onToggle: () -> Unit,
-    onTimeoutChange: (Int) -> Unit
+private fun OledSubPageHeader(
+    title: String,
+    onBack: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onToggle)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Checkbox(
-            checked = selected,
-            onCheckedChange = null,
-            colors = CheckboxDefaults.colors(
-                checkedColor = CrimsonAccent,
-                uncheckedColor = InkSecondary,
-                checkmarkColor = Color.White
+        IconButton(onClick = onBack) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                contentDescription = "Back",
+                tint = InkPrimary
             )
+        }
+        Text(
+            text = title,
+            fontSize = 28.sp,
+            lineHeight = 32.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = (-0.5).sp,
+            color = InkPrimary
         )
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = extension.name,
-                style = MaterialTheme.typography.bodyLarge,
-                color = InkPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (extension.language.isNotBlank()) {
-                Text(
-                    text = extension.language.uppercase(Locale.US),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = InkSecondary
-                )
-            }
-        }
-        if (showTimeout) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "−",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = InkSecondary,
-                    modifier = Modifier
-                        .clickable { onTimeoutChange(timeoutSec - 5) }
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                )
-                Text(
-                    text = "${timeoutSec}s",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = InkPrimary
-                )
-                Text(
-                    text = "+",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = InkSecondary,
-                    modifier = Modifier
-                        .clickable { onTimeoutChange(timeoutSec + 5) }
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                )
-            }
-        }
     }
 }
-
-// ---------------------------------------------------------------------------------------------
-// Player
-// ---------------------------------------------------------------------------------------------
-
-private val PlaybackSpeedChoices = listOf(
-    0.5f to "0.5x",
-    0.75f to "0.75x",
-    1.0f to "1x",
-    1.25f to "1.25x",
-    1.5f to "1.5x",
-    1.75f to "1.75x",
-    2.0f to "2x"
-)
-
-@Composable
-private fun PlayerSettingsScreen(
-    state: SettingsUiState,
-    viewModel: SettingsViewModel,
-    onBack: () -> Unit,
-    navClearance: Dp,
-    accountViewModel: AccountPrefsViewModel = hiltViewModel()
-) {
-    val autoPlayNext by accountViewModel.autoPlayNextEpisode.collectAsStateWithLifecycle()
-    val autoSkipIntros by accountViewModel.autoSkipIntros.collectAsStateWithLifecycle()
-
-    Column(modifier = Modifier.fillMaxSize()) {
-        SubScreenHeader(
-            title = "Player",
-            subtitle = "Video orientation, speed, intro skip & auto-next",
-            onBack = onBack
-        )
-        LazyColumn(
-            modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = navClearance + 24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            item(key = "orientation_title") { SectionEyebrow("ORIENTATION") }
-
-            item(key = "orientation_card") {
-                OledGroupCard {
-                    ChoiceRow(
-                        title = "Landscape",
-                        subtitle = "Always open the player in landscape",
-                        selected = state.playerOrientationMode == PlayerOrientationMode.LANDSCAPE,
-                        onClick = { viewModel.setPlayerOrientationMode(PlayerOrientationMode.LANDSCAPE) }
-                    )
-                    HorizontalDivider(color = DividerLine)
-                    ChoiceRow(
-                        title = "Auto",
-                        subtitle = "Follow the device rotation",
-                        selected = state.playerOrientationMode == PlayerOrientationMode.AUTO,
-                        onClick = { viewModel.setPlayerOrientationMode(PlayerOrientationMode.AUTO) }
-                    )
-                }
-            }
-
-            item(key = "speed_title") { SectionEyebrow("DEFAULT PLAYBACK SPEED") }
-
-            item(key = "speed_card") {
-                OledGroupCard {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        PlaybackSpeedChoices.forEach { (speed, label) ->
-                            PillChoice(
-                                label = label,
-                                selected = abs(state.defaultPlaybackSpeed - speed) < 0.01f,
-                                onClick = { viewModel.setDefaultPlaybackSpeed(speed) }
-                            )
-                        }
-                    }
-                }
-            }
-
-            item(key = "behaviour_title") { SectionEyebrow("BEHAVIOUR") }
-
-            item(key = "behaviour_card") {
-                OledGroupCard {
-                    ToggleRow(
-                        title = "Auto-play next episode",
-                        subtitle = "Continue to the next episode when one ends",
-                        checked = autoPlayNext,
-                        onCheckedChange = accountViewModel::setAutoPlayNextEpisode
-                    )
-                    HorizontalDivider(color = DividerLine)
-                    ToggleRow(
-                        title = "Auto-skip intros",
-                        subtitle = "Skip intros automatically when they are detected",
-                        checked = autoSkipIntros,
-                        onCheckedChange = accountViewModel::setAutoSkipIntros
-                    )
-                }
-            }
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------------------------
-// About
-// ---------------------------------------------------------------------------------------------
-
-@Composable
-private fun AboutScreen(
-    bannerMessage: String?,
-    bannerIsError: Boolean,
-    onDismissBanner: () -> Unit,
-    onResetDisclaimer: () -> Unit,
-    onBack: () -> Unit,
-    navClearance: Dp
-) {
-    Column(modifier = Modifier.fillMaxSize()) {
-        SubScreenHeader(title = "About Kestrel", subtitle = "Version 1.2.1", onBack = onBack)
-        BannerBar(message = bannerMessage, isError = bannerIsError, onDismiss = onDismissBanner)
-        LazyColumn(
-            modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = navClearance + 24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            item(key = "about_card") {
-                OledGroupCard {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = "Kestrel",
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = InkPrimary
-                        )
-                        Text(
-                            text = "An open source streaming hub. Kestrel does not host any content; " +
-                                "it only loads what the extensions you install provide.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = InkSecondary
-                        )
-                        Text(
-                            text = "Licensed under GPL-3.0-or-later.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = InkSecondary
-                        )
-                    }
-                }
-            }
-            item(key = "about_disclaimer") {
-                OledGroupCard {
-                    SettingsMenuRow(
-                        icon = Icons.Outlined.Refresh,
-                        title = "Show disclaimer again",
-                        subtitle = "Display the first-launch disclaimer on next restart",
-                        onClick = onResetDisclaimer
-                    )
-                }
-            }
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------------------------
-// Manga source
-// ---------------------------------------------------------------------------------------------
-
-@Composable
-private fun MangaSourceScreen(
-    onBack: () -> Unit,
-    navClearance: Dp,
-    viewModel: MangaSourceViewModel = hiltViewModel()
-) {
-    val state by viewModel.uiState.collectAsStateWithLifecycle()
-    var openRepoId by remember { mutableStateOf<String?>(null) }
-    val openRepo = state.repos.firstOrNull { it.id == openRepoId }
-
-    BackHandler(enabled = openRepo != null) {
-        openRepoId = null
-    }
-
-    if (openRepo == null) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            SubScreenHeader(
-                title = "Manga Source",
-                subtitle = "Aniyomi manga & manhwa repositories",
-                onBack = onBack
-            )
-            BannerBar(
-                message = state.bannerMessage,
-                isError = state.bannerIsError,
-                onDismiss = viewModel::dismissBanner
-            )
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = navClearance + 24.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                item(key = "add_repo_title") { SectionEyebrow("ADD REPOSITORY") }
-
-                item(key = "add_repo_card") {
-                    OledGroupCard {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            OutlinedTextField(
-                                value = state.repoInput,
-                                onValueChange = viewModel::onMangaRepoInputChanged,
-                                placeholder = { Text("Repository URL or index.min.json link") },
-                                singleLine = true,
-                                colors = settingsTextFieldColors(),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Button(
-                                    onClick = viewModel::addMangaRepository,
-                                    enabled = state.repoInput.isNotBlank() && !state.isAddingRepo,
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = CrimsonAccent,
-                                        contentColor = Color.White
-                                    )
-                                ) {
-                                    if (state.isAddingRepo) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(16.dp),
-                                            strokeWidth = 2.dp,
-                                            color = Color.White
-                                        )
-                                    } else {
-                                        Text("Add")
-                                    }
-                                }
-                                TextButton(onClick = viewModel::restoreDefaultMangaRepositories) {
-                                    Text("Restore defaults", color = InkSecondary)
-                                }
-                            }
-                        }
-                    }
-                }
-
-                item(key = "repos_title") { SectionEyebrow("REPOSITORIES (${state.repos.size})") }
-
-                if (state.repos.isEmpty()) {
-                    item(key = "repos_empty") {
-                        OledGroupCard {
-                            Text(
-                                text = "No manga repositories yet. Add one above or restore the defaults.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = InkSecondary,
-                                modifier = Modifier.padding(16.dp)
-                            )
-                        }
-                    }
-                } else {
-                    items(state.repos, key = { it.id }) { repo ->
-                        val extensionCount = state.extensions.count { it.repoId == repo.id }
-                        val installedCount = state.extensions.count {
-                            it.repoId == repo.id && it.installState == MangaExtensionInstallState.INSTALLED
-                        }
-                        val refreshing = repo.id in state.refreshingRepoIds
-                        OledGroupCard {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        viewModel.selectMangaRepo(repo.id)
-                                        openRepoId = repo.id
-                                    }
-                                    .padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    Text(
-                                        text = repo.name,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = InkPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = repo.description.ifBlank { repo.url },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = InkSecondary,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "$installedCount installed · $extensionCount available",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = if (repo.isHealthy) PluginGreen else CrimsonAccent
-                                    )
-                                    if (!repo.isHealthy && !repo.lastError.isNullOrBlank()) {
-                                        Text(
-                                            text = repo.lastError.orEmpty(),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = CrimsonAccent,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                                if (refreshing) {
-                                    Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(20.dp),
-                                            strokeWidth = 2.dp,
-                                            color = CrimsonAccent
-                                        )
-                                    }
-                                } else {
-                                    IconButton(onClick = { viewModel.refreshMangaRepository(repo.id) }) {
-                                        Icon(Icons.Outlined.Refresh, contentDescription = "Refresh", tint = InkSecondary)
-                                    }
-                                }
-                                IconButton(onClick = { viewModel.removeMangaRepository(repo.id) }) {
-                                    Icon(Icons.Outlined.DeleteOutline, contentDescription = "Remove", tint = InkSecondary)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    } else {
-        val repoExtensions = state.extensions.filter { it.repoId == openRepo.id }
-        val query = state.searchQuery.trim()
-        val visibleExtensions = if (query.isEmpty()) {
-            repoExtensions
-        } else {
-            repoExtensions.filter {
-                it.name.contains(query, ignoreCase = true) ||
-                    it.lang.contains(query, ignoreCase = true) ||
-                    it.packageName.contains(query, ignoreCase = true)
-            }
-        }
-        val installingAll = openRepo.id in state.installingAllRepoIds
-        val testingAll = openRepo.id in state.testingAllRepoIds
-
-        Column(modifier = Modifier.fillMaxSize()) {
-            SubScreenHeader(
-                title = openRepo.name,
-                subtitle = "${repoExtensions.size} extensions",
-                onBack = { openRepoId = null }
-            )
-            BannerBar(
-                message = state.bannerMessage,
-                isError = state.bannerIsError,
-                onDismiss = viewModel::dismissBanner
-            )
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = navClearance + 24.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                item(key = "detail_actions") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(
-                            onClick = { viewModel.installAllMangaExtensions(openRepo.id) },
-                            enabled = !installingAll && repoExtensions.isNotEmpty(),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = CrimsonAccent,
-                                contentColor = Color.White
-                            )
-                        ) {
-                            Text(if (installingAll) "Installing…" else "Install all")
-                        }
-                        TextButton(
-                            onClick = { viewModel.testAllMangaExtensions(openRepo.id) },
-                            enabled = !testingAll && repoExtensions.isNotEmpty()
-                        ) {
-                            Text(if (testingAll) "Testing…" else "Test all", color = InkSecondary)
-                        }
-                    }
-                }
-
-                item(key = "detail_search") {
-                    OutlinedTextField(
-                        value = state.searchQuery,
-                        onValueChange = viewModel::onMangaExtensionSearchChanged,
-                        placeholder = { Text("Filter extensions…") },
-                        singleLine = true,
-                        colors = settingsTextFieldColors(),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-
-                if (visibleExtensions.isEmpty()) {
-                    item(key = "detail_empty") {
-                        OledGroupCard {
-                            Text(
-                                text = if (repoExtensions.isEmpty()) {
-                                    "This repository has no extensions yet. Try refreshing it."
-                                } else {
-                                    "No extensions match your filter."
-                                },
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = InkSecondary,
-                                modifier = Modifier.padding(16.dp)
-                            )
-                        }
-                    }
-                } else {
-                    items(visibleExtensions, key = { it.id }) { extension ->
-                        val busy = extension.id in state.busyIds
-                        val testing = extension.id in state.testingIds
-                        val installed = extension.installState == MangaExtensionInstallState.INSTALLED
-                        val testResult = state.testResults[extension.id]
-                        OledGroupCard {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = extension.name,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = InkPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = buildString {
-                                                append("v")
-                                                append(extension.versionName)
-                                                append(" · ")
-                                                append(extension.lang.uppercase(Locale.US))
-                                                if (extension.isNsfw) append(" · 18+")
-                                                if (extension.sources.isNotEmpty()) {
-                                                    append(" · ")
-                                                    append(extension.sources.size)
-                                                    append(" sources")
-                                                }
-                                            },
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = InkSecondary
-                                        )
-                                    }
-                                    if (busy) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(20.dp),
-                                            strokeWidth = 2.dp,
-                                            color = CrimsonAccent
-                                        )
-                                    }
-                                }
-                                if (!extension.lastError.isNullOrBlank()) {
-                                    Text(
-                                        text = extension.lastError.orEmpty(),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = CrimsonAccent,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                if (testResult != null) {
-                                    Text(
-                                        text = if (testResult.isReachable) {
-                                            "Reachable · HTTP ${testResult.statusCode} · ${testResult.latencyMs} ms"
-                                        } else {
-                                            "Unreachable" + (testResult.error?.let { " · $it" } ?: "")
-                                        },
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = if (testResult.isReachable) PluginGreen else CrimsonAccent
-                                    )
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    if (installed) {
-                                        TextButton(
-                                            onClick = { viewModel.uninstallMangaExtension(extension.id) },
-                                            enabled = !busy
-                                        ) {
-                                            Text("Uninstall", color = CrimsonAccent)
-                                        }
-                                    } else {
-                                        Button(
-                                            onClick = { viewModel.installMangaExtension(extension) },
-                                            enabled = !busy,
-                                            shape = RoundedCornerShape(12.dp),
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = CrimsonAccent,
-                                                contentColor = Color.White
-                                            )
-                                        ) {
-                                            Text("Install")
-                                        }
-                                    }
-                                    TextButton(
-                                        onClick = { viewModel.testMangaExtension(extension.id) },
-                                        enabled = !testing
-                                    ) {
-                                        Text(if (testing) "Testing…" else "Test", color = InkSecondary)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------------------------
-// Shared building blocks
-// ---------------------------------------------------------------------------------------------
-
-@Composable
-private fun settingsTextFieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedBorderColor = CrimsonAccent,
-    unfocusedBorderColor = DividerLine,
-    focusedTextColor = InkPrimary,
-    unfocusedTextColor = InkPrimary,
-    cursorColor = CrimsonAccent
-)
 
 @Composable
 private fun SectionEyebrow(text: String) {
     Text(
         text = text,
-        style = MaterialTheme.typography.labelMedium,
-        fontWeight = FontWeight.Bold,
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = 0.8.sp,
         color = InkSecondary,
-        modifier = Modifier.padding(start = 4.dp, top = 4.dp)
+        modifier = Modifier.padding(horizontal = 4.dp)
     )
 }
 
@@ -1348,13 +1977,12 @@ private fun OledGroupCard(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val shape = RoundedCornerShape(20.dp)
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(shape)
+            .clip(RoundedCornerShape(20.dp))
             .background(CardSurface)
-            .border(1.dp, DividerLine, shape),
+            .border(1.dp, Color.White.copy(alpha = 0.05f), RoundedCornerShape(20.dp)),
         content = content
     )
 }
@@ -1364,103 +1992,414 @@ private fun SettingsMenuRow(
     icon: ImageVector,
     title: String,
     subtitle: String,
+    onClick: () -> Unit,
+    showChevron: Boolean = true
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(RoundedCornerShape(11.dp))
+                .background(CrimsonIconBg),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = CrimsonAccent,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Medium,
+                color = InkPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = InkSecondary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (showChevron) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                contentDescription = null,
+                tint = InkMuted,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun TextOnlyMenuRow(
+    title: String,
+    subtitle: String,
     onClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(16.dp),
+            .padding(horizontal = 16.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp)
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .size(42.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(CrimsonIconBg),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(imageVector = icon, contentDescription = null, tint = CrimsonAccent)
-        }
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Medium,
                 color = InkPrimary
             )
             Text(
                 text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = InkSecondary
             )
         }
         Icon(
             imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
             contentDescription = null,
-            tint = InkSecondary
+            tint = InkMuted
         )
     }
 }
 
 @Composable
-private fun SubScreenHeader(
-    title: String,
-    subtitle: String?,
-    onBack: () -> Unit
+private fun OledSearchField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    onClear: () -> Unit
 ) {
-    Row(
+    val shape = RoundedCornerShape(16.dp)
+    val borderColor = if (value.isNotEmpty()) CrimsonAccent.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.08f)
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(horizontal = 8.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .clip(shape)
+            .background(InputSurface)
+            .border(1.dp, borderColor, shape)
     ) {
-        IconButton(onClick = onBack) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                contentDescription = "Back",
-                tint = InkPrimary
-            )
-        }
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                color = InkPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (subtitle != null) {
+        TextField(
+            value = value,
+            onValueChange = onValueChange,
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            textStyle = TextStyle(fontSize = 15.sp, color = InkPrimary),
+            placeholder = {
                 Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
+                    text = placeholder,
                     color = InkSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+            },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Outlined.Search,
+                    contentDescription = null,
+                    tint = InkSecondary
+                )
+            },
+            trailingIcon = {
+                if (value.isNotEmpty()) {
+                    IconButton(onClick = onClear) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = "Clear",
+                            tint = InkSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            },
+            colors = TextFieldDefaults.colors(
+                focusedContainerColor = Color.Transparent,
+                unfocusedContainerColor = Color.Transparent,
+                focusedIndicatorColor = Color.Transparent,
+                unfocusedIndicatorColor = Color.Transparent,
+                focusedTextColor = InkPrimary,
+                unfocusedTextColor = InkPrimary,
+                cursorColor = CrimsonAccent
+            )
+        )
+    }
+}
+
+@Composable
+private fun OledUrlTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    onSubmit: () -> Unit
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = Modifier.fillMaxWidth(),
+        singleLine = true,
+        textStyle = TextStyle(fontSize = 15.sp, color = InkPrimary),
+        placeholder = {
+            Text(
+                text = placeholder,
+                color = InkSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        trailingIcon = {
+            if (value.isNotEmpty()) {
+                IconButton(onClick = { onValueChange("") }) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = "Clear URL",
+                        tint = InkSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
+        },
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { onSubmit() }),
+        shape = RoundedCornerShape(14.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = CrimsonAccent.copy(alpha = 0.7f),
+            unfocusedBorderColor = Color.White.copy(alpha = 0.12f),
+            focusedContainerColor = InputSurface,
+            unfocusedContainerColor = InputSurface,
+            focusedTextColor = InkPrimary,
+            unfocusedTextColor = InkPrimary,
+            cursorColor = CrimsonAccent
+        )
+    )
+}
+
+@Composable
+private fun OledCrimsonButton(
+    text: String,
+    enabled: Boolean,
+    busy: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier
+            .fillMaxWidth()
+            .height(48.dp),
+        shape = RoundedCornerShape(14.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = CrimsonAccent,
+            contentColor = Color.White,
+            disabledContainerColor = CrimsonMutedButton,
+            disabledContentColor = Color.White.copy(alpha = 0.55f)
+        )
+    ) {
+        if (busy) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(18.dp),
+                strokeWidth = 2.dp,
+                color = Color.White
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+        }
+        Text(
+            text = text,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
+}
+
+@Composable
+private fun OledSquareIconAction(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    tint: Color = InkPrimary,
+    busy: Boolean = false
+) {
+    Box(
+        modifier = Modifier
+            .size(48.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(PillSurface)
+            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
+            .clickable(enabled = !busy, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        if (busy) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(18.dp),
+                strokeWidth = 2.dp,
+                color = CrimsonAccent
+            )
+        } else {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = tint,
+                modifier = Modifier.size(20.dp)
+            )
         }
     }
 }
 
 @Composable
-private fun BannerBar(
-    message: String?,
+private fun ExtensionPuzzleIcon(
+    iconUrl: String?,
+    fallbackTint: Color,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .size(48.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0xFF1F191C)),
+        contentAlignment = Alignment.Center
+    ) {
+        val iconRequest = rememberKestrelImageRequest(
+            url = iconUrl,
+            headers = emptyMap(),
+            width = 96,
+            height = 96
+        )
+        if (iconRequest != null) {
+            AsyncImage(
+                model = iconRequest,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(14.dp))
+            )
+        } else {
+            Icon(
+                imageVector = Icons.Outlined.Extension,
+                contentDescription = null,
+                tint = fallbackTint,
+                modifier = Modifier.size(24.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun OverviewStatColumn(
+    value: String,
+    label: String,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(
+            text = value,
+            fontSize = 24.sp,
+            fontWeight = FontWeight.Bold,
+            color = InkPrimary
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = InkSecondary
+        )
+    }
+}
+
+@Composable
+private fun repoTypeLabel(type: RepoType): String = when (type) {
+    RepoType.CLOUDSTREAM -> "CloudStream"
+    RepoType.NUVIO -> "Nuvio"
+    RepoType.STREMIO -> "Stremio"
+    RepoType.VEGA -> "Vega"
+    RepoType.ZANGETSU -> "Zangetsu"
+    RepoType.SKYSTREAM -> "SkyStream"
+    RepoType.HIKARI -> "Hikari"
+}
+
+@Composable
+private fun MetadataPill(text: String) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(PillSurface)
+            .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(50))
+            .padding(horizontal = 12.dp, vertical = 5.dp)
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium,
+            color = InkSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun OledFilterChip(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (selected) CrimsonIconBg else PillSurface)
+            .border(
+                width = 1.dp,
+                color = if (selected) CrimsonAccent.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.08f),
+                shape = RoundedCornerShape(50)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp)
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelLarge,
+            color = if (selected) CrimsonAccent else InkSecondary,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun OledBanner(
+    message: String,
     isError: Boolean,
     onDismiss: () -> Unit
 ) {
-    if (message.isNullOrBlank()) return
+    val accent = if (isError) CrimsonAccent else PluginGreen
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (isError) CrimsonMutedButton else CardSurfaceElevated)
-            .padding(start = 14.dp, top = 2.dp, bottom = 2.dp, end = 2.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (isError) CrimsonIconBg else Color(0xFF132219))
+            .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+            .clickable(onClick = onDismiss)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Text(
             text = message,
@@ -1468,24 +2407,50 @@ private fun BannerBar(
             color = InkPrimary,
             modifier = Modifier.weight(1f)
         )
-        IconButton(onClick = onDismiss) {
-            Icon(Icons.Outlined.Close, contentDescription = "Dismiss", tint = InkSecondary)
-        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Icon(
+            imageVector = Icons.Outlined.Close,
+            contentDescription = "Dismiss",
+            tint = InkSecondary,
+            modifier = Modifier.size(18.dp)
+        )
     }
 }
 
 @Composable
-private fun ToggleRow(
-    title: String,
-    subtitle: String?,
+private fun OledSwitch(
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
+    enabled: Boolean = true
+) {
+    Switch(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        enabled = enabled,
+        colors = SwitchDefaults.colors(
+            checkedTrackColor = CrimsonAccent,
+            checkedThumbColor = Color.White,
+            uncheckedTrackColor = Color(0xFF28262A),
+            uncheckedThumbColor = Color(0xFF9C9CA4),
+            uncheckedBorderColor = Color.White.copy(alpha = 0.14f),
+            disabledCheckedTrackColor = CrimsonMutedButton,
+            disabledUncheckedTrackColor = Color(0xFF1D1B1F)
+        )
+    )
+}
+
+@Composable
+private fun OledSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    enabled: Boolean = true
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
-            .padding(16.dp),
+            .clickable(enabled = enabled) { onCheckedChange(!checked) },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -1493,64 +2458,1240 @@ private fun ToggleRow(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
-                color = InkPrimary
+                color = if (enabled) InkPrimary else InkMuted
             )
-            if (subtitle != null) {
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = InkSecondary
-                )
-            }
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (enabled) InkSecondary else InkMuted
+            )
         }
-        Switch(
+        OledSwitch(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
-                checkedTrackColor = CrimsonAccent,
-                uncheckedThumbColor = InkSecondary,
-                uncheckedTrackColor = PillSurface,
-                uncheckedBorderColor = DividerLine
-            )
+            enabled = enabled
         )
     }
 }
 
 @Composable
-private fun ChoiceRow(
+private fun OledFamilyBlock(
+    toggleTitle: String,
+    toggleSubtitle: String,
+    pickerTitle: String,
+    pickerSubtitle: String,
+    checked: Boolean,
+    switchEnabled: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    onOpenPicker: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        OledSwitchRow(
+            title = toggleTitle,
+            subtitle = toggleSubtitle,
+            checked = checked,
+            enabled = switchEnabled,
+            onCheckedChange = onCheckedChange
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(InputSurface)
+                .border(1.dp, Color.White.copy(alpha = 0.07f), RoundedCornerShape(14.dp))
+                .clickable(onClick = onOpenPicker)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = pickerTitle,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Medium,
+                    color = InkPrimary
+                )
+                Text(
+                    text = pickerSubtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = InkSecondary
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                contentDescription = null,
+                tint = InkMuted
+            )
+        }
+    }
+}
+
+@Composable
+private fun OledFamilyTimerExpandable(
+    familyTitle: String,
+    extensions: List<InstalledServerExtension>,
+    settings: ServerSearchSettings,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
+    onChangeExtensionTime: (String, Int) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(onClick = onToggleExpand)
+                .padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column {
+                Text(
+                    text = familyTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = InkPrimary
+                )
+                Text(
+                    text = "${extensions.size} active extensions",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = InkSecondary
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = if (expanded) "Hide" else "Show",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = CrimsonAccent
+                )
+                Icon(
+                    imageVector = if (expanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = CrimsonAccent,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+
+        AnimatedVisibility(visible = expanded) {
+            if (extensions.isEmpty()) {
+                Text(
+                    text = "No active $familyTitle extensions installed.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = InkMuted,
+                    modifier = Modifier.padding(bottom = 6.dp)
+                )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    extensions.forEach { ext ->
+                        val extSec = if (settings.sameSearchTimeForAll) {
+                            settings.globalSearchTimeoutSec
+                        } else {
+                            settings.perExtensionTimeoutsSec[ext.id] ?: settings.globalSearchTimeoutSec
+                        }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(InputSurface)
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = ext.name,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = InkPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = "${extSec}s",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = CrimsonAccent
+                                )
+                            }
+                            Slider(
+                                value = extSec.toFloat(),
+                                enabled = !settings.sameSearchTimeForAll,
+                                onValueChange = { onChangeExtensionTime(ext.id, it.roundToInt()) },
+                                valueRange = 5f..60f,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = Color.White,
+                                    activeTrackColor = CrimsonAccent,
+                                    inactiveTrackColor = Color(0xFF2B282C)
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OledRadioRow(
     title: String,
-    subtitle: String?,
+    subtitle: String,
     selected: Boolean,
     onClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .padding(16.dp),
+            .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         RadioButton(
             selected = selected,
-            onClick = null,
+            onClick = onClick,
             colors = RadioButtonDefaults.colors(
                 selectedColor = CrimsonAccent,
                 unselectedColor = InkSecondary
             )
         )
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
                 color = InkPrimary
             )
-            if (subtitle != null) {
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = InkSecondary
+            )
+        }
+    }
+}
+
+@Composable
+private fun ServerExtensionPickerDialog(
+    family: RepoType,
+    extensions: List<InstalledServerExtension>,
+    selectedIds: Set<String>,
+    onToggle: (String) -> Unit,
+    onSelectAll: () -> Unit,
+    onClearAll: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    val familyLabel = repoTypeLabel(family)
+    val filtered = remember(extensions, query) {
+        val q = query.trim().lowercase(Locale.US)
+        if (q.isEmpty()) extensions
+        else extensions.filter { it.name.lowercase(Locale.US).contains(q) }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .clip(RoundedCornerShape(24.dp))
+                .background(CardSurface)
+                .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(24.dp))
+                .padding(18.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "$familyLabel servers",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = InkPrimary
+                    )
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = "Close",
+                            tint = InkPrimary
+                        )
+                    }
+                }
+
                 Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
+                    text = "Only selected extensions are queried when the family toggle is off.",
+                    style = MaterialTheme.typography.bodyMedium,
                     color = InkSecondary
+                )
+
+                OledSearchField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = "Search $familyLabel extensions",
+                    onClear = { query = "" }
+                )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OledFilterChip(
+                        text = "Select all",
+                        selected = extensions.isNotEmpty() && selectedIds.size == extensions.size,
+                        onClick = onSelectAll
+                    )
+                    OledFilterChip(
+                        text = "Clear",
+                        selected = selectedIds.isEmpty(),
+                        onClick = onClearAll
+                    )
+                }
+
+                if (filtered.isEmpty()) {
+                    Text(
+                        text = if (extensions.isEmpty()) {
+                            "No enabled $familyLabel extensions installed yet."
+                        } else {
+                            "No $familyLabel extensions match \"$query\"."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = InkSecondary,
+                        modifier = Modifier.padding(vertical = 20.dp)
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 360.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        itemsIndexed(filtered, key = { idx, ext -> "${ext.id}_$idx" }) { _, ext ->
+                            val isSelected = ext.id in selectedIds
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(if (isSelected) CrimsonIconBg else InputSurface)
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (isSelected) CrimsonAccent.copy(alpha = 0.6f)
+                                        else Color.White.copy(alpha = 0.08f),
+                                        shape = RoundedCornerShape(16.dp)
+                                    )
+                                    .clickable { onToggle(ext.id) }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Checkbox(
+                                    checked = isSelected,
+                                    onCheckedChange = { onToggle(ext.id) },
+                                    colors = CheckboxDefaults.colors(
+                                        checkedColor = CrimsonAccent,
+                                        uncheckedColor = InkSecondary,
+                                        checkmarkColor = Color.White
+                                    )
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = ext.name,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = if (isSelected) Color.White else InkPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = familyLabel,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = InkSecondary
+                                    )
+                                }
+                                if (isSelected) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(24.dp)
+                                            .clip(CircleShape)
+                                            .background(CrimsonAccent),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Check,
+                                            contentDescription = "Selected",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NuvioSettingsDialog(
+    target: ProviderSettingsUiTarget.NuvioConfig,
+    isSaving: Boolean,
+    errorMessage: String?,
+    onDismiss: () -> Unit,
+    onSave: (values: Map<String, String>, customHeaders: Map<String, String>) -> Unit
+) {
+    val fieldValues = remember(target) {
+        mutableStateMapOf<String, String>().apply {
+            target.fields.forEach { field ->
+                if (field.type != ProviderSettingType.HEADER) {
+                    put(field.key, field.currentValue)
+                }
+            }
+        }
+    }
+    val headerRows = remember(target) {
+        mutableStateListOf<Pair<String, String>>().apply {
+            target.customHeaders.forEach { (k, v) -> add(k to v) }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = CardSurface,
+        titleContentColor = InkPrimary,
+        textContentColor = InkSecondary,
+        shape = RoundedCornerShape(24.dp),
+        title = {
+            Text(
+                text = "${target.displayName} settings",
+                style = MaterialTheme.typography.titleLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (target.fields.isEmpty()) {
+                    Text(
+                        text = "This Nuvio provider does not define custom fields. You can configure HTTP headers (Cookie, User-Agent, Authorization) below.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = InkSecondary
+                    )
+                } else {
+                    SettingsFieldsSection(fields = target.fields, values = fieldValues)
+                }
+
+                CustomHeadersSection(headers = headerRows)
+
+                if (!errorMessage.isNullOrBlank()) {
+                    Text(
+                        text = errorMessage,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = CrimsonAccent
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !isSaving,
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = CrimsonAccent, contentColor = Color.White),
+                onClick = {
+                    val headerMap = headerRows
+                        .mapNotNull { (k, v) ->
+                            val key = k.trim()
+                            val value = v.trim()
+                            if (key.isNotEmpty() && value.isNotEmpty()) key to value else null
+                        }
+                        .toMap()
+                    onSave(fieldValues.toMap(), headerMap)
+                }
+            ) {
+                Text(if (isSaving) "Saving…" else "Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(text = "Cancel", color = InkSecondary)
+            }
+        }
+    )
+}
+
+@Composable
+private fun StremioSettingsDialog(
+    target: ProviderSettingsUiTarget.StremioConfig,
+    isSaving: Boolean,
+    errorMessage: String?,
+    onDismiss: () -> Unit,
+    onSave: (manifestUrl: String, configValues: Map<String, String>, customHeaders: Map<String, String>) -> Unit
+) {
+    var manifestUrl by remember(target) { mutableStateOf(target.manifestUrl) }
+    var showWebConfigure by remember(target) { mutableStateOf(false) }
+    var capturedFromWeb by remember(target) { mutableStateOf(false) }
+    val fieldValues = remember(target) {
+        mutableStateMapOf<String, String>().apply {
+            target.fields.forEach { field ->
+                if (field.type != ProviderSettingType.HEADER) {
+                    put(field.key, field.currentValue)
+                }
+            }
+        }
+    }
+    val headerRows = remember(target) {
+        mutableStateListOf<Pair<String, String>>().apply {
+            target.customHeaders.forEach { (k, v) -> add(k to v) }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = CardSurface,
+        titleContentColor = InkPrimary,
+        textContentColor = InkSecondary,
+        shape = RoundedCornerShape(24.dp),
+        title = {
+            Text(
+                text = "${target.displayName} settings",
+                style = MaterialTheme.typography.titleLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 460.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (!target.configureWebUrl.isNullOrBlank()) {
+                    Button(
+                        onClick = { showWebConfigure = true },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = CrimsonIconBg, contentColor = CrimsonAccent)
+                    ) {
+                        Icon(Icons.Outlined.Language, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Open Web Configurator")
+                    }
+                }
+
+                Text(
+                    text = "Manifest URL",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = InkPrimary
+                )
+                OutlinedTextField(
+                    value = manifestUrl,
+                    onValueChange = {
+                        manifestUrl = it
+                        capturedFromWeb = false
+                    },
+                    singleLine = true,
+                    placeholder = { Text("https://.../manifest.json") },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = oledDialogFieldColors()
+                )
+
+                if (capturedFromWeb) {
+                    Text(
+                        text = "Configured manifest URL captured from web configurator. Tap Save to apply.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = PluginGreen
+                    )
+                }
+
+                if (target.fields.isNotEmpty()) {
+                    SettingsFieldsSection(fields = target.fields, values = fieldValues)
+                }
+
+                CustomHeadersSection(headers = headerRows)
+
+                if (!errorMessage.isNullOrBlank()) {
+                    Text(
+                        text = errorMessage,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = CrimsonAccent
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !isSaving && manifestUrl.isNotBlank(),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = CrimsonAccent, contentColor = Color.White),
+                onClick = {
+                    val headerMap = headerRows
+                        .mapNotNull { (k, v) ->
+                            val key = k.trim()
+                            val value = v.trim()
+                            if (key.isNotEmpty() && value.isNotEmpty()) key to value else null
+                        }
+                        .toMap()
+                    onSave(manifestUrl.trim(), fieldValues.toMap(), headerMap)
+                }
+            ) {
+                Text(if (isSaving) "Saving…" else "Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(text = "Cancel", color = InkSecondary)
+            }
+        }
+    )
+
+    val webUrl = target.configureWebUrl
+    if (showWebConfigure && !webUrl.isNullOrBlank()) {
+        StremioWebConfigureDialog(
+            title = "${target.displayName} Configure",
+            configureUrl = webUrl,
+            onManifestCaptured = { capturedUrl ->
+                manifestUrl = capturedUrl
+                capturedFromWeb = true
+                showWebConfigure = false
+            },
+            onDismiss = { showWebConfigure = false }
+        )
+    }
+}
+
+@Composable
+private fun SettingsFieldsSection(
+    fields: List<ProviderSettingField>,
+    values: MutableMap<String, String>
+) {
+    fields.forEach { field ->
+        when (field.type) {
+            ProviderSettingType.HEADER -> {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = field.label,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = CrimsonAccent
+                    )
+                    if (field.description.isNotBlank()) {
+                        Text(
+                            text = field.description,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = InkMuted
+                        )
+                    }
+                }
+            }
+
+            ProviderSettingType.TOGGLE -> {
+                val checked = (values[field.key] ?: field.defaultValue).equals("true", ignoreCase = true)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = field.label,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = InkPrimary
+                        )
+                        if (field.description.isNotBlank()) {
+                            Text(
+                                text = field.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = InkMuted
+                            )
+                        }
+                    }
+                    OledSwitch(
+                        checked = checked,
+                        onCheckedChange = { values[field.key] = if (it) "true" else "false" }
+                    )
+                }
+            }
+
+            ProviderSettingType.SELECT -> {
+                var expanded by remember(field.key) { mutableStateOf(false) }
+                val currentVal = values[field.key] ?: field.defaultValue
+                val currentLabel = field.options.firstOrNull { it.value == currentVal }?.label
+                    ?: currentVal.ifBlank { "Select…" }
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = field.label,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = InkPrimary
+                    )
+                    Box {
+                        OutlinedTextField(
+                            value = currentLabel,
+                            onValueChange = {},
+                            readOnly = true,
+                            trailingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.ArrowDropDown,
+                                    contentDescription = null,
+                                    tint = InkSecondary
+                                )
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { expanded = true },
+                            enabled = false,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                disabledTextColor = InkPrimary,
+                                disabledBorderColor = Color.White.copy(alpha = 0.14f),
+                                disabledContainerColor = InputSurface
+                            )
+                        )
+                        DropdownMenu(
+                            expanded = expanded,
+                            onDismissRequest = { expanded = false }
+                        ) {
+                            field.options.forEach { opt ->
+                                DropdownMenuItem(
+                                    text = { Text(opt.label) },
+                                    onClick = {
+                                        values[field.key] = opt.value
+                                        expanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            ProviderSettingType.PASSWORD -> {
+                var reveal by remember(field.key) { mutableStateOf(false) }
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = field.label,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = InkPrimary
+                    )
+                    OutlinedTextField(
+                        value = values[field.key].orEmpty(),
+                        onValueChange = { values[field.key] = it },
+                        singleLine = true,
+                        visualTransformation = if (reveal) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { reveal = !reveal }) {
+                                Icon(
+                                    imageVector = if (reveal) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                    contentDescription = null,
+                                    tint = InkSecondary
+                                )
+                            }
+                        },
+                        placeholder = if (field.description.isNotBlank()) {
+                            { Text(field.description, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        } else null,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = oledDialogFieldColors()
+                    )
+                }
+            }
+
+            ProviderSettingType.NUMBER,
+            ProviderSettingType.TEXT -> {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = field.label,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = InkPrimary
+                    )
+                    OutlinedTextField(
+                        value = values[field.key].orEmpty(),
+                        onValueChange = { values[field.key] = it },
+                        singleLine = true,
+                        keyboardOptions = if (field.type == ProviderSettingType.NUMBER) {
+                            KeyboardOptions(keyboardType = KeyboardType.Number)
+                        } else {
+                            KeyboardOptions.Default
+                        },
+                        placeholder = if (field.description.isNotBlank()) {
+                            { Text(field.description, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        } else null,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = oledDialogFieldColors()
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CustomHeadersSection(
+    headers: MutableList<Pair<String, String>>
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "Custom HTTP Headers",
+                style = MaterialTheme.typography.labelLarge,
+                color = CrimsonAccent
+            )
+            TextButton(onClick = { headers.add("" to "") }) {
+                Text(text = "+ Add header", color = InkPrimary)
+            }
+        }
+
+        headers.forEachIndexed { index, pair ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                OutlinedTextField(
+                    value = pair.first,
+                    onValueChange = { headers[index] = it to pair.second },
+                    singleLine = true,
+                    placeholder = { Text("Header") },
+                    modifier = Modifier.weight(0.42f),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = oledDialogFieldColors()
+                )
+                OutlinedTextField(
+                    value = pair.second,
+                    onValueChange = { headers[index] = pair.first to it },
+                    singleLine = true,
+                    placeholder = { Text("Value") },
+                    modifier = Modifier.weight(0.58f),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = oledDialogFieldColors()
+                )
+                IconButton(onClick = { headers.removeAt(index) }) {
+                    Icon(
+                        imageVector = Icons.Outlined.DeleteOutline,
+                        contentDescription = "Remove header",
+                        tint = Color(0xFFFB7185)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
+@Composable
+private fun StremioWebConfigureDialog(
+    title: String,
+    configureUrl: String,
+    onManifestCaptured: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(16.dp),
+            shape = RoundedCornerShape(24.dp),
+            color = CardSurface
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = InkPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = "Close configurator",
+                            tint = InkSecondary
+                        )
+                    }
+                }
+
+                AndroidView(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    factory = { ctx ->
+                        WebView(ctx).apply {
+                            fun tryCaptureManifestUrl(rawUrl: String): Boolean {
+                                val normalized = extractConfiguredStremioManifestUrl(rawUrl) ?: return false
+                                post { onManifestCaptured(normalized) }
+                                return true
+                            }
+
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            settings.useWideViewPort = true
+                            settings.loadWithOverviewMode = true
+                            settings.setSupportMultipleWindows(true)
+                            settings.javaScriptCanOpenWindowsAutomatically = true
+                            CookieManager.getInstance().setAcceptCookie(true)
+                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+
+                            addJavascriptInterface(
+                                object {
+                                    @JavascriptInterface
+                                    fun onUrlCaptured(raw: String?) {
+                                        if (!raw.isNullOrBlank()) {
+                                            tryCaptureManifestUrl(raw)
+                                        }
+                                    }
+                                },
+                                "__kestrelStremio"
+                            )
+
+                            webChromeClient = object : WebChromeClient() {
+                                override fun onCreateWindow(
+                                    view: WebView?,
+                                    isDialog: Boolean,
+                                    isUserGesture: Boolean,
+                                    resultMsg: Message?
+                                ): Boolean {
+                                    val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                                    val popup = WebView(ctx).apply {
+                                        webViewClient = object : WebViewClient() {
+                                            override fun shouldOverrideUrlLoading(
+                                                v: WebView?,
+                                                req: WebResourceRequest?
+                                            ): Boolean {
+                                                val target = req?.url?.toString().orEmpty()
+                                                if (tryCaptureManifestUrl(target)) {
+                                                    return true
+                                                }
+                                                view?.loadUrl(target)
+                                                return true
+                                            }
+                                        }
+                                    }
+                                    transport.webView = popup
+                                    resultMsg.sendToTarget()
+                                    return true
+                                }
+                            }
+
+                            webViewClient = object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(
+                                    view: WebView?,
+                                    request: WebResourceRequest?
+                                ): Boolean {
+                                    val url = request?.url?.toString().orEmpty()
+                                    return tryCaptureManifestUrl(url)
+                                }
+
+                                override fun onPageFinished(view: WebView?, url: String?) {
+                                    super.onPageFinished(view, url)
+                                    val hookJs = """
+                                        (function() {
+                                          if (window.__kestrelHooked) return;
+                                          window.__kestrelHooked = true;
+                                          var origOpen = window.open;
+                                          window.open = function(u) {
+                                            try {
+                                              if (u && window.__kestrelStremio) window.__kestrelStremio.onUrlCaptured(String(u));
+                                            } catch (e) {}
+                                            return origOpen ? origOpen.apply(window, arguments) : null;
+                                          };
+                                          if (navigator.clipboard && navigator.clipboard.writeText) {
+                                            var origCopy = navigator.clipboard.writeText.bind(navigator.clipboard);
+                                            navigator.clipboard.writeText = function(text) {
+                                              try {
+                                                if (text && window.__kestrelStremio) window.__kestrelStremio.onUrlCaptured(String(text));
+                                              } catch (e) {}
+                                              return origCopy(text);
+                                            };
+                                          }
+                                        })();
+                                    """.trimIndent()
+                                    view?.evaluateJavascript(hookJs, null)
+                                }
+                            }
+                            loadUrl(configureUrl)
+                        }
+                    }
+                )
+            }
+        }
+    }
+}
+
+private fun extractConfiguredStremioManifestUrl(rawUrl: String): String? {
+    val trimmed = rawUrl.trim()
+    if (trimmed.isEmpty()) return null
+    val lower = trimmed.lowercase(Locale.US)
+
+    if (lower.startsWith("stremio://")) {
+        val rest = trimmed.substring("stremio://".length).trimStart('/')
+        return if (rest.startsWith("http://", ignoreCase = true) ||
+            rest.startsWith("https://", ignoreCase = true)
+        ) {
+            rest
+        } else {
+            "https://$rest"
+        }
+    }
+
+    if ("web.stremio.com" in lower && "addon=" in lower) {
+        val encodedAddon = trimmed.substringAfter("addon=").substringBefore('&')
+        val decoded = runCatching { URLDecoder.decode(encodedAddon, "UTF-8") }.getOrNull()?.trim()
+        if (!decoded.isNullOrBlank()) {
+            return extractConfiguredStremioManifestUrl(decoded) ?: decoded
+        }
+    }
+
+    val pathPart = lower.substringBefore('?').substringBefore('#')
+    if (pathPart.endsWith("/manifest.json")) {
+        return trimmed
+    }
+
+    return null
+}
+
+@Composable
+private fun oledDialogFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedBorderColor = CrimsonAccent.copy(alpha = 0.7f),
+    unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
+    focusedContainerColor = InputSurface,
+    unfocusedContainerColor = InputSurface,
+    focusedTextColor = InkPrimary,
+    unfocusedTextColor = InkPrimary,
+    cursorColor = CrimsonAccent
+)
+
+private fun formatFileSize(bytes: Long): String {
+    if (bytes < 1024L) return "${bytes} B"
+    val kb = bytes / 1024.0
+    if (kb < 1024.0) return String.format(Locale.US, "%.0f KB", kb)
+    val mb = kb / 1024.0
+    return String.format(Locale.US, "%.1f MB", mb)
+}
+
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MangaSourcePage(
+    state: MangaSourceUiState,
+    onBack: () -> Unit,
+    onRepoInputChanged: (String) -> Unit,
+    onAddRepo: () -> Unit,
+    onOpenRepo: (String) -> Unit,
+    onRefreshRepo: (String) -> Unit,
+    onDeleteRepo: (String) -> Unit,
+    onRestoreDefaults: () -> Unit,
+    onDismissBanner: () -> Unit
+) {
+    val navClearance = kestrelNavClearance()
+    val banner = state.bannerMessage
+    val installedTotal = state.extensions.count { it.installState == MangaExtensionInstallState.INSTALLED }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = navClearance + 24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item(key = "manga_header") {
+            OledSubPageHeader(title = "Manga Source", onBack = onBack)
+        }
+
+        if (!banner.isNullOrBlank()) {
+            item(key = "manga_banner") {
+                OledBanner(
+                    message = banner,
+                    isError = state.bannerIsError,
+                    onDismiss = onDismissBanner
+                )
+            }
+        }
+
+        item(key = "manga_overview") {
+            OledGroupCard {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        MetadataPill("${state.repos.size} repos")
+                        MetadataPill("${state.extensions.size} extensions")
+                        MetadataPill("$installedTotal installed")
+                    }
+                    Text(
+                        text = "Aniyomi / Keiyoushi manga extension repositories. Install a source, then read manga from the Manga tab.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = InkSecondary
+                    )
+                }
+            }
+        }
+
+        item(key = "manga_add_label") {
+            SectionEyebrow("ADD REPOSITORY")
+        }
+
+        item(key = "manga_add_card") {
+            OledGroupCard {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    OledUrlTextField(
+                        value = state.repoInput,
+                        onValueChange = onRepoInputChanged,
+                        placeholder = "Aniyomi repository URL (index.min.json / index.json)",
+                        onSubmit = onAddRepo
+                    )
+                    OledCrimsonButton(
+                        text = "Add repository",
+                        enabled = state.repoInput.isNotBlank() && !state.isAddingRepo,
+                        busy = state.isAddingRepo,
+                        onClick = onAddRepo
+                    )
+                }
+            }
+        }
+
+        item(key = "manga_repos_label") {
+            SectionEyebrow("REPOSITORIES (${state.repos.size})")
+        }
+
+        if (state.repos.isEmpty()) {
+            item(key = "manga_repos_empty") {
+                OledGroupCard {
+                    Text(
+                        text = "No repositories yet. Default Aniyomi repositories are being added...",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = InkSecondary,
+                        modifier = Modifier.padding(16.dp)
+                    )
+                }
+            }
+        } else {
+            items(state.repos, key = { it.id }) { repo ->
+                val extCount = state.extensions.count { it.repoId == repo.id }
+                val installedCount = state.extensions.count {
+                    it.repoId == repo.id && it.installState == MangaExtensionInstallState.INSTALLED
+                }
+                OledGroupCard {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenRepo(repo.id) }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(CrimsonIconBg),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = repo.badgeLabel.ifBlank { repo.name.take(3).uppercase(Locale.US) },
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = CrimsonAccent,
+                                maxLines = 1
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = repo.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = InkPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "$extCount extensions • $installedCount installed",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = InkSecondary
+                            )
+                            if (!repo.isHealthy && !repo.lastError.isNullOrBlank()) {
+                                Text(
+                                    text = repo.lastError.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = CrimsonAccent,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        IconButton(onClick = { onRefreshRepo(repo.id) }) {
+                            if (repo.id in state.refreshingRepoIds) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = CrimsonAccent
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Outlined.Refresh,
+                                    contentDescription = "Refresh",
+                                    tint = InkSecondary
+                                )
+                            }
+                        }
+                        IconButton(onClick = { onDeleteRepo(repo.id) }) {
+                            Icon(
+                                imageVector = Icons.Outlined.DeleteOutline,
+                                contentDescription = "Remove",
+                                tint = InkSecondary
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item(key = "manga_restore") {
+            OledGroupCard {
+                TextOnlyMenuRow(
+                    title = "Restore default repositories",
+                    subtitle = "Re-add the Aniyomi, Keiyoushi and other built-in manga repositories.",
+                    onClick = onRestoreDefaults
                 )
             }
         }
@@ -1558,24 +3699,258 @@ private fun ChoiceRow(
 }
 
 @Composable
-private fun PillChoice(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit
+private fun MangaRepoDetailPage(
+    state: MangaSourceUiState,
+    repo: MangaRepoConfig,
+    onBack: () -> Unit,
+    onSearchChanged: (String) -> Unit,
+    onTestAll: (String) -> Unit,
+    onInstallAll: (String) -> Unit,
+    onTest: (String) -> Unit,
+    onInstall: (MangaExtensionMetadata) -> Unit,
+    onUninstall: (String) -> Unit,
+    onDismissBanner: () -> Unit
 ) {
-    Box(
+    val navClearance = kestrelNavClearance()
+    val banner = state.bannerMessage
+    val query = state.searchQuery.trim().lowercase(Locale.US)
+    val repoExtensions = remember(state.extensions, repo.id) {
+        state.extensions.filter { it.repoId == repo.id }
+    }
+    val visible = remember(repoExtensions, query) {
+        if (query.isEmpty()) repoExtensions
+        else repoExtensions.filter {
+            it.name.lowercase(Locale.US).contains(query) ||
+                it.packageName.lowercase(Locale.US).contains(query) ||
+                it.lang.lowercase(Locale.US).contains(query)
+        }
+    }
+    val notInstalledCount = visible.count { it.installState != MangaExtensionInstallState.INSTALLED }
+    val testingAll = repo.id in state.testingAllRepoIds
+    val installingAll = repo.id in state.installingAllRepoIds
+
+    LazyColumn(
         modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(if (selected) CrimsonAccent else PillSurface)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        contentAlignment = Alignment.Center
+            .fillMaxSize()
+            .statusBarsPadding(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = navClearance + 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        item(key = "repo_header") {
+            OledSubPageHeader(title = repo.name, onBack = onBack)
+        }
+
+        if (!banner.isNullOrBlank()) {
+            item(key = "repo_banner") {
+                OledBanner(
+                    message = banner,
+                    isError = state.bannerIsError,
+                    onDismiss = onDismissBanner
+                )
+            }
+        }
+
+        item(key = "repo_search") {
+            OledSearchField(
+                value = state.searchQuery,
+                onValueChange = onSearchChanged,
+                placeholder = "Search this repo...",
+                onClear = { onSearchChanged("") }
+            )
+        }
+
+        item(key = "repo_actions") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OledCrimsonButton(
+                    text = if (testingAll) "Testing..." else "Test all (${visible.size})",
+                    enabled = visible.isNotEmpty() && !testingAll,
+                    busy = testingAll,
+                    onClick = { onTestAll(repo.id) },
+                    modifier = Modifier.weight(1f)
+                )
+                OledCrimsonButton(
+                    text = if (installingAll) "Installing..." else "Install all ($notInstalledCount)",
+                    enabled = notInstalledCount > 0 && !installingAll,
+                    busy = installingAll,
+                    onClick = { onInstallAll(repo.id) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        if (visible.isEmpty()) {
+            item(key = "repo_empty") {
+                OledGroupCard {
+                    Text(
+                        text = if (repoExtensions.isEmpty()) "This repository has no extensions." else "No extensions match your search.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = InkSecondary,
+                        modifier = Modifier.padding(16.dp)
+                    )
+                }
+            }
+        } else {
+            items(visible, key = { it.id }) { ext ->
+                MangaExtensionCard(
+                    extension = ext,
+                    testResult = state.testResults[ext.id],
+                    isTesting = ext.id in state.testingIds,
+                    isBusy = ext.id in state.busyIds,
+                    onTest = { onTest(ext.id) },
+                    onInstall = { onInstall(ext) },
+                    onUninstall = { onUninstall(ext.id) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MangaExtensionCard(
+    extension: MangaExtensionMetadata,
+    testResult: com.kestrel.domain.model.MangaExtensionTestResult?,
+    isTesting: Boolean,
+    isBusy: Boolean,
+    onTest: () -> Unit,
+    onInstall: () -> Unit,
+    onUninstall: () -> Unit
+) {
+    val installed = extension.installState == MangaExtensionInstallState.INSTALLED
+    val installing = isBusy || extension.installState == MangaExtensionInstallState.INSTALLING
+
+    OledGroupCard {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                ExtensionPuzzleIcon(
+                    iconUrl = extension.iconUrl,
+                    fallbackTint = CrimsonAccent
+                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        text = extension.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = InkPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${extension.lang.uppercase(Locale.US)} · v${extension.versionName} · ${extension.packageName} · v${extension.versionCode}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = InkSecondary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (extension.isNsfw) {
+                        Text(
+                            text = "NSFW",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = CrimsonAccent
+                        )
+                    }
+                }
+            }
+
+            if (testResult != null) {
+                val ok = testResult.isReachable
+                Text(
+                    text = if (ok) {
+                        "Reachable • HTTP ${testResult.statusCode} • ${testResult.latencyMs} ms"
+                    } else {
+                        "Unreachable • ${testResult.error ?: "HTTP ${testResult.statusCode}"}"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (ok) PluginGreen else CrimsonAccent,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (extension.installState == MangaExtensionInstallState.ERROR && !extension.lastError.isNullOrBlank()) {
+                Text(
+                    text = extension.lastError.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = CrimsonAccent,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                MangaActionButton(
+                    text = if (isTesting) "Testing..." else "Test",
+                    filled = false,
+                    enabled = !isTesting,
+                    busy = isTesting,
+                    onClick = onTest,
+                    modifier = Modifier.weight(1f)
+                )
+                MangaActionButton(
+                    text = when {
+                        installing -> "Installing..."
+                        installed -> "Uninstall"
+                        extension.installState == MangaExtensionInstallState.ERROR -> "Retry"
+                        else -> "Install"
+                    },
+                    filled = !installed,
+                    enabled = !installing,
+                    busy = installing,
+                    onClick = if (installed) onUninstall else onInstall,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MangaActionButton(
+    text: String,
+    filled: Boolean,
+    enabled: Boolean,
+    busy: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.height(42.dp),
+        shape = RoundedCornerShape(12.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = if (filled) CrimsonAccent else PillSurface,
+            contentColor = if (filled) Color.White else InkPrimary,
+            disabledContainerColor = if (filled) CrimsonMutedButton else PillSurface,
+            disabledContentColor = Color.White.copy(alpha = 0.55f)
+        )
+    ) {
+        if (busy) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(16.dp),
+                strokeWidth = 2.dp,
+                color = Color.White
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+        }
         Text(
-            text = label,
+            text = text,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.SemiBold,
-            color = if (selected) Color.White else InkPrimary
+            maxLines = 1
         )
     }
 }

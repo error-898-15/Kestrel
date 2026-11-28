@@ -7,10 +7,10 @@ import com.kestrel.domain.model.LibraryEntry
 import com.kestrel.domain.repository.LibraryRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -31,30 +31,29 @@ data class LibraryUiState(
 class LibraryViewModel @Inject constructor(
     private val libraryRepository: LibraryRepository
 ) : ViewModel() {
-    private val _uiState = MutableStateFlow(LibraryUiState())
-    val uiState: StateFlow<LibraryUiState> = _uiState.asStateFlow()
 
-    init {
-        viewModelScope.launch {
-            combine(
-                libraryRepository.continueWatching,
-                libraryRepository.favorites,
-                libraryRepository.history
-            ) { continueWatching, favorites, history ->
-                LibraryUiState(
-                    selectedTab = _uiState.value.selectedTab,
-                    continueWatching = continueWatching,
-                    favorites = favorites,
-                    history = history
-                )
-            }.collect { state ->
-                _uiState.value = state
-            }
-        }
-    }
+    private val selectedTab = MutableStateFlow(LibraryTab.CONTINUE_WATCHING)
+
+    val uiState: StateFlow<LibraryUiState> = combine(
+        selectedTab,
+        libraryRepository.continueWatching,
+        libraryRepository.favorites,
+        libraryRepository.history
+    ) { tab, cw, favs, hist ->
+        LibraryUiState(
+            selectedTab = tab,
+            continueWatching = cw,
+            favorites = favs,
+            history = hist
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = LibraryUiState()
+    )
 
     fun selectTab(tab: LibraryTab) {
-        _uiState.update { it.copy(selectedTab = tab) }
+        selectedTab.value = tab
     }
 
     fun removeFromHistory(mediaId: String) {

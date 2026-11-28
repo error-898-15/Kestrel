@@ -31,10 +31,6 @@ interface CatalogRepository {
 
     suspend fun syncEnabledPlugins(force: Boolean = false)
 
-    fun getCachedHomeCatalogs(category: String = "all"): List<CatalogRow>
-
-    fun fetchDefaultStreamingCatalogsStream(category: String = "all"): Flow<ProviderCatalogResult>
-
     fun fetchHomeCatalogsStream(
         providerFilterId: String? = null,
         page: Int = 1
@@ -45,15 +41,12 @@ interface CatalogRepository {
         page: Int = 1
     ): List<ProviderCatalogResult>
 
-    suspend fun fetchTrendingSearches(): List<MediaSummary>
-
     suspend fun searchAll(
         query: String,
         page: Int = 1
     ): List<ProviderSearchResult>
 
     suspend fun loadDetails(providerId: String, url: String): Result<MediaDetails>
-
     suspend fun resolveLinks(providerId: String, dataUrl: String): Result<ResolvedLinks>
 
     fun resolveLinksMultiServer(
@@ -61,8 +54,4 @@ interface CatalogRepository {
         settings: ServerSearchSettings,
         onlyOriginProvider: Boolean = false
     ): Flow<MultiServerResolutionUpdate>
-
-    companion object {
-        const val INTERNAL_STREAMING_PROVIDER_ID = "__kestrel_streaming_catalog__"
-    }
 }

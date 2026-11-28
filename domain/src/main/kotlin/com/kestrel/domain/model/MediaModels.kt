@@ -15,12 +15,7 @@ data class MediaSummary(
     val posterHeaders: Map<String, String> = emptyMap(),
     val year: Int? = null,
     val rating: Double? = null,
-    val qualityLabel: String? = null,
-    val backdropUrl: String? = null,
-    val logoUrl: String? = null,
-    val overview: String? = null,
-    val genres: List<String> = emptyList(),
-    val serviceTag: String? = null
+    val qualityLabel: String? = null
 )
 
 @Serializable
@@ -30,9 +25,7 @@ data class CatalogRow(
     val providerName: String,
     val title: String,
     val items: List<MediaSummary>,
-    val hasNextPage: Boolean = false,
-    val serviceKey: String? = null,
-    val displayStyle: String = "poster"
+    val hasNextPage: Boolean = false
 )
 
 @Serializable
