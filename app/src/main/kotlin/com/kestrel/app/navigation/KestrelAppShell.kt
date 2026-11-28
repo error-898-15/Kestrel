@@ -68,6 +68,7 @@ import com.kestrel.core.designsystem.GlassNavItem
 import com.kestrel.core.designsystem.HubBottomDock
 import com.kestrel.core.designsystem.HubNavTab
 import com.kestrel.core.designsystem.HubTopBar
+import com.kestrel.core.designsystem.ProviderLogoBadge
 import com.kestrel.domain.model.AppCustomizeSettings
 import com.kestrel.domain.model.ProfilesState
 import com.kestrel.domain.model.UiLayoutMode
@@ -87,8 +88,6 @@ import com.kestrel.feature.search.SearchScreen
 import com.kestrel.feature.settings.SettingsDestination
 import com.kestrel.feature.settings.SettingsScreen
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.net.URLEncoder
 import javax.inject.Inject
@@ -171,11 +170,17 @@ fun KestrelAppShell(
     var pendingSettingsDestination by remember { mutableStateOf<SettingsDestination?>(null) }
     var settingsNavNonce by remember { mutableIntStateOf(0) }
 
-    val isTopLevelModern = currentRoute in setOf(
+    val showModernBottomDock = currentRoute in setOf(
         KestrelRoute.Home.route,
         KestrelRoute.Library.route,
         KestrelRoute.Search.route,
         KestrelRoute.Manga.route
+    )
+
+    // Hide the floating profile icon on Manga/Library so it never collides with their headers
+    val showTopProfileButton = currentRoute in setOf(
+        KestrelRoute.Home.route,
+        KestrelRoute.Search.route
     )
 
     val classicSelectedIndex = ClassicTopLevelRoutes.indexOfFirst { route ->
@@ -238,7 +243,7 @@ fun KestrelAppShell(
             composable(KestrelRoute.Library.route) {
                 LibraryScreen(
                     onOpenEntry = { entry -> navController.navigate(detailsRoute(entry.providerId, entry.url)) },
-                    onOpenExtensions = { openSettingsAt(SettingsDestination.PLUGINS) }
+                    onOpenExtensions = { openSettingsAt(SettingsDestination.HUB) }
                 )
             }
             composable(KestrelRoute.Settings.route) {
@@ -295,26 +300,21 @@ fun KestrelAppShell(
             }
         }
 
-        // Top Profile & Brand Header for Modern Hub (Settings removed from bottom bar)
-        if (customize.uiLayoutMode == UiLayoutMode.MODERN_HUB && isTopLevelModern) {
+        // Top-Right Profile Avatar Only (no KESTREL HUB text on the left)
+        if (customize.uiLayoutMode == UiLayoutMode.MODERN_HUB && showTopProfileButton) {
             HubTopBar(
                 activeProfile = activeProfile,
-                onGoHome = {
-                    modernFeedTab = HomeFeedFilter.ALL
-                    navigateToTopTab(KestrelRoute.Home.route)
-                },
                 onSwitchProfile = { showProfileDialog = true },
-                onOpenSettings = { openSettingsAt(null) },
+                onOpenSettings = { openSettingsAt(SettingsDestination.HUB) },
                 onOpenManga = { navigateToTopTab(KestrelRoute.Manga.route) },
                 modifier = Modifier.align(Alignment.TopCenter)
             )
         }
 
         // Bottom Navigation (Modern Hub vs Classic Kestrel)
-        if (customize.uiLayoutMode == UiLayoutMode.MODERN_HUB && isTopLevelModern) {
-            val activeProviderName = homeState.providers
-                .firstOrNull { it.providerId == homeState.selectedProviderId }?.name
-                ?: "All Providers"
+        if (customize.uiLayoutMode == UiLayoutMode.MODERN_HUB && showModernBottomDock) {
+            val activeProvider = homeState.providers
+                .firstOrNull { it.providerId == homeState.selectedProviderId }
 
             Column(
                 modifier = Modifier
@@ -324,26 +324,34 @@ fun KestrelAppShell(
                 horizontalAlignment = Alignment.End,
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Bottom-Right Provider Selector Pill (Feature #4)
-                if (customize.showProviderButton) {
+                if (customize.showProviderButton && currentRoute != KestrelRoute.Manga.route) {
                     Row(
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(Color(0xFF1C2032).copy(alpha = 0.88f))
-                            .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                            .background(Color(0xFF1C2032).copy(alpha = 0.90f))
+                            .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
                             .clickable { showProviderSheet = true }
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                            .padding(start = 10.dp, end = 14.dp, top = 7.dp, bottom = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.List,
-                            contentDescription = "Select Provider",
-                            tint = Color(0xFFA78BFA),
-                            modifier = Modifier.size(16.dp)
-                        )
+                        if (activeProvider != null) {
+                            ProviderLogoBadge(
+                                name = activeProvider.name,
+                                iconUrl = activeProvider.iconUrl,
+                                size = 22.dp,
+                                cornerRadius = 11.dp
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Outlined.List,
+                                contentDescription = "Select Provider",
+                                tint = Color(0xFFA78BFA),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                         Text(
-                            text = activeProviderName,
+                            text = activeProvider?.name ?: "All Providers",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = Color.White,
@@ -417,7 +425,7 @@ fun KestrelAppShell(
             providers = homeState.providers,
             selectedProviderId = homeState.selectedProviderId,
             onSelectProvider = { providerId ->
-                homeViewModel.selectProvider(providerId)
+                homeViewModel.chooseProvider(providerId)
                 showProviderSheet = false
             },
             onDismiss = { showProviderSheet = false }

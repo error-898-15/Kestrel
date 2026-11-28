@@ -4,7 +4,10 @@ package com.kestrel.feature.home
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kestrel.domain.model.CatalogRow
+import com.kestrel.domain.model.MediaType
+import com.kestrel.domain.model.RepoType
 import com.kestrel.domain.repository.CatalogRepository
+import com.kestrel.domain.repository.ExtensionRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
@@ -13,20 +16,27 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 data class ProviderOption(
     val providerId: String,
-    val name: String
+    val pluginId: String = "",
+    val name: String,
+    val iconUrl: String? = null,
+    val repoType: RepoType = RepoType.CLOUDSTREAM,
+    val language: String = "en",
+    val authors: List<String> = emptyList(),
+    val supportedTypes: Set<MediaType> = emptySet(),
+    val isAnimeSource: Boolean = false
 )
 
 data class HomeUiState(
-    val isLoading: Boolean = false,
+    val isLoading: Boolean = true,
     val providers: List<ProviderOption> = emptyList(),
     val selectedProviderId: String? = null,
     val rows: List<CatalogRow> = emptyList(),
@@ -36,27 +46,49 @@ data class HomeUiState(
 @OptIn(FlowPreview::class)
 @HiltViewModel
 class HomeViewModel @Inject constructor(
-    private val catalogRepository: CatalogRepository
+    private val catalogRepository: CatalogRepository,
+    private val extensionRepository: ExtensionRepository
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(HomeUiState(isLoading = true))
+    private val _uiState = MutableStateFlow(HomeUiState())
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
 
+    private var fetchJob: Job? = null
     private var allCachedRows: List<CatalogRow> = emptyList()
     private var allCachedErrors: Map<String, String> = emptyMap()
     private var lastLoadedProviderIds: Set<String> = emptySet()
-    private var fetchJob: Job? = null
 
     init {
         viewModelScope.launch {
-            runCatching { catalogRepository.syncEnabledPlugins(force = false) }
-            catalogRepository.activeProviders
-                .map { list ->
-                    list.filter { it.hasCatalog }
-                        .map { ProviderOption(providerId = it.providerId, name = it.name) }
+            catalogRepository.syncEnabledPlugins(force = false)
+        }
+        viewModelScope.launch {
+            combine(
+                catalogRepository.activeProviders,
+                extensionRepository.plugins
+            ) { list, plugins ->
+                val pluginById = plugins.associateBy { it.id }
+                list.filter { it.hasCatalog }.map { provider ->
+                    val meta = pluginById[provider.pluginId]
+                    val animeFlag = MediaType.ANIME in provider.supportedTypes ||
+                        MediaType.OVA in provider.supportedTypes ||
+                        provider.name.contains("anime", ignoreCase = true) ||
+                        (meta?.tvTypes?.any { it.contains("anime", ignoreCase = true) } == true)
+                    ProviderOption(
+                        providerId = provider.providerId,
+                        pluginId = provider.pluginId,
+                        name = provider.name,
+                        iconUrl = meta?.iconUrl,
+                        repoType = provider.repoType,
+                        language = provider.language.ifBlank { meta?.language ?: "en" },
+                        authors = meta?.authors.orEmpty(),
+                        supportedTypes = provider.supportedTypes,
+                        isAnimeSource = animeFlag
+                    )
                 }
+            }
                 .distinctUntilChanged()
-                .debounce(300L)
+                .debounce(220L)
                 .catch { _ ->
                     _uiState.update { it.copy(isLoading = false) }
                 }
@@ -76,7 +108,13 @@ class HomeViewModel @Inject constructor(
                         allCachedRows = emptyList()
                         allCachedErrors = emptyMap()
                         lastLoadedProviderIds = emptySet()
-                        _uiState.update { it.copy(isLoading = false, rows = emptyList(), providerErrors = emptyList()) }
+                        _uiState.update {
+                            it.copy(
+                                isLoading = false,
+                                rows = emptyList(),
+                                providerErrors = emptyList()
+                            )
+                        }
                     } else if (optionIds != lastLoadedProviderIds) {
                         lastLoadedProviderIds = optionIds
                         refreshCatalogs()
@@ -97,17 +135,32 @@ class HomeViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Toggles a provider chip (used by Classic Kestrel bar).
+     */
     fun selectProvider(providerId: String?) {
         val nextSelected = if (_uiState.value.selectedProviderId == providerId) null else providerId
+        chooseProvider(nextSelected)
+    }
+
+    /**
+     * Explicitly selects a dedicated provider (or null for All Providers) and fetches its
+     * catalog rows if not yet loaded or if an earlier global pass failed.
+     */
+    fun chooseProvider(providerId: String?) {
+        if (providerId != null) {
+            allCachedErrors = allCachedErrors - providerId
+        }
         _uiState.update { state ->
             state.copy(
-                selectedProviderId = nextSelected,
-                rows = filterRows(allCachedRows, nextSelected),
-                providerErrors = filterErrors(allCachedErrors, nextSelected)
+                selectedProviderId = providerId,
+                rows = filterRows(allCachedRows, providerId),
+                providerErrors = filterErrors(allCachedErrors, providerId)
             )
         }
-        // Only hit network if we have never fetched rows for the selected provider yet.
-        if (nextSelected != null && allCachedRows.none { it.providerId == nextSelected } && nextSelected !in allCachedErrors) {
+        if (providerId != null && allCachedRows.none { it.providerId == providerId }) {
+            refreshCatalogs()
+        } else if (providerId == null && allCachedRows.isEmpty()) {
             refreshCatalogs()
         }
     }
@@ -141,7 +194,9 @@ class HomeViewModel @Inject constructor(
                     allCachedErrors = allCachedErrors + ("_stream" to msg)
                 }
                 .collect { result ->
-                    allCachedRows = (allCachedRows.filterNot { it.providerId == result.providerId } + result.rows)
+                    if (result.rows.isNotEmpty()) {
+                        allCachedRows = allCachedRows.filterNot { it.providerId == result.providerId } + result.rows
+                    }
                     allCachedErrors = if (result.errorMessage != null) {
                         allCachedErrors + (result.providerId to "${result.providerName}: ${result.errorMessage}")
                     } else {

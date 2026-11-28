@@ -30,8 +30,11 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
@@ -40,6 +43,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -70,17 +74,21 @@ import com.kestrel.core.designsystem.GlassChip
 import com.kestrel.core.designsystem.GlassCircleButton
 import com.kestrel.core.designsystem.KestrelBackdrop
 import com.kestrel.core.designsystem.KestrelBackground
+import com.kestrel.core.designsystem.KestrelCard
 import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.MediaPosterCard
+import com.kestrel.core.designsystem.ProviderLogoBadge
 import com.kestrel.core.designsystem.SectionHeader
-import com.kestrel.core.designsystem.StreamingServiceGlyph
+import com.kestrel.core.designsystem.StreamingServicesGlassBar
 import com.kestrel.core.designsystem.rememberKestrelImageRequest
 import com.kestrel.domain.model.AppCustomizeSettings
 import com.kestrel.domain.model.MediaSummary
 import com.kestrel.domain.model.MediaType
+import com.kestrel.domain.model.RepoType
 import com.kestrel.domain.model.StreamingServiceFilter
 import com.kestrel.domain.model.UiLayoutMode
 import kotlinx.coroutines.delay
+import java.util.Locale
 
 enum class HomeFeedFilter { ALL, MOVIES, SERIES, ANIME }
 
@@ -97,21 +105,53 @@ fun HomeScreen(
     val colors = KestrelTheme.colors
     var selectedService by remember { mutableStateOf(StreamingServiceFilter.ALL) }
 
-    val filteredRows = remember(state.rows, feedFilter, selectedService) {
-        state.rows.mapNotNull { row ->
-            val items = row.items.filter { item ->
-                val matchesTab = when (feedFilter) {
-                    HomeFeedFilter.ALL -> true
-                    HomeFeedFilter.MOVIES -> item.type == MediaType.MOVIE
-                    HomeFeedFilter.SERIES -> item.type == MediaType.TV_SERIES
-                    HomeFeedFilter.ANIME -> item.type == MediaType.ANIME || item.type == MediaType.OVA
+    val providersById = remember(state.providers) {
+        state.providers.associateBy { it.providerId }
+    }
+
+    val filteredRows = remember(state.rows, feedFilter, selectedService, state.selectedProviderId, providersById) {
+        if (feedFilter == HomeFeedFilter.ALL && selectedService == StreamingServiceFilter.ALL) {
+            state.rows
+        } else {
+            val matched = state.rows.mapNotNull { row ->
+                val prov = providersById[row.providerId]
+                val rowIsAnime = prov?.isAnimeSource == true ||
+                    row.title.contains("anime", ignoreCase = true) ||
+                    row.providerName.contains("anime", ignoreCase = true)
+
+                val items = row.items.filter { item ->
+                    val matchesTab = when (feedFilter) {
+                        HomeFeedFilter.ALL -> true
+                        HomeFeedFilter.MOVIES -> item.type == MediaType.MOVIE ||
+                            row.title.contains("movie", ignoreCase = true) ||
+                            row.title.contains("film", ignoreCase = true)
+                        HomeFeedFilter.SERIES -> item.type == MediaType.TV_SERIES ||
+                            row.title.contains("series", ignoreCase = true) ||
+                            row.title.contains("show", ignoreCase = true)
+                        HomeFeedFilter.ANIME -> item.type == MediaType.ANIME ||
+                            item.type == MediaType.OVA ||
+                            rowIsAnime
+                    }
+                    val matchesSvc = when (selectedService) {
+                        StreamingServiceFilter.ALL -> true
+                        StreamingServiceFilter.ANIME -> item.type == MediaType.ANIME ||
+                            item.type == MediaType.OVA ||
+                            rowIsAnime
+                        else -> row.title.contains(selectedService.label, ignoreCase = true) ||
+                            row.providerName.contains(selectedService.label, ignoreCase = true)
+                    }
+                    matchesTab && matchesSvc
                 }
-                val matchesSvc = if (selectedService == StreamingServiceFilter.ANIME) {
-                    item.type == MediaType.ANIME
-                } else true
-                matchesTab && matchesSvc
+                if (items.isEmpty()) null else row.copy(items = items)
             }
-            if (items.isEmpty()) null else row.copy(items = items)
+            // Never wipe out a dedicated selected provider's rows if its plugin doesn't tag subtypes
+            if (matched.isEmpty() && state.selectedProviderId != null && state.rows.isNotEmpty() &&
+                selectedService == StreamingServiceFilter.ALL
+            ) {
+                state.rows
+            } else {
+                matched
+            }
         }
     }
 
@@ -135,21 +175,27 @@ fun HomeScreen(
             .then(if (isModern) Modifier.background(Color.Black) else Modifier),
         style = KestrelBackdrop.Dark
     ) {
-        if (state.providers.isEmpty() && !state.isLoading) {
-            EmptyStateView(
-                icon = Icons.Outlined.Refresh,
-                title = "No active sources",
-                description = "Install and enable a CloudStream .cs3, Nuvio, or Stremio repository in Settings.",
-                actionLabel = "Manage Plugins",
-                onAction = onOpenExtensions,
-                modifier = Modifier.statusBarsPadding()
-            )
+        if (state.providers.isEmpty()) {
+            if (state.isLoading) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = colors.accentAmber)
+                }
+            } else {
+                EmptyStateView(
+                    icon = Icons.Outlined.Explore,
+                    title = "No active sources",
+                    description = "Install and enable a CloudStream .cs3, Nuvio, or Stremio repository in Settings.",
+                    actionLabel = "Manage Plugins",
+                    onAction = onOpenExtensions,
+                    modifier = Modifier.statusBarsPadding()
+                )
+            }
             return@KestrelBackground
         }
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 136.dp),
+            contentPadding = PaddingValues(bottom = 148.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
             if (heroItems.isNotEmpty()) {
@@ -182,7 +228,7 @@ fun HomeScreen(
                                         .fillMaxSize()
                                         .background(
                                             Brush.verticalGradient(
-                                                0f to Color(0xAA000000),
+                                                0f to Color(0x99000000),
                                                 0.30f to Color.Transparent,
                                                 0.55f to Color(0x66000000),
                                                 0.88f to Color(0xEE000000),
@@ -221,9 +267,9 @@ fun HomeScreen(
                                     }
 
                                     Text(
-                                        text = item.title.uppercase(),
-                                        fontSize = 30.sp,
-                                        lineHeight = 34.sp,
+                                        text = item.title.uppercase(Locale.US),
+                                        fontSize = 28.sp,
+                                        lineHeight = 32.sp,
                                         fontWeight = FontWeight.Black,
                                         color = Color.White,
                                         textAlign = TextAlign.Center,
@@ -232,7 +278,10 @@ fun HomeScreen(
                                     )
 
                                     Text(
-                                        text = listOfNotNull(item.type.name, item.year?.toString()).joinToString(" • "),
+                                        text = listOfNotNull(
+                                            item.type.name.replace('_', ' '),
+                                            item.year?.toString()
+                                        ).joinToString(" • "),
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = Color.White.copy(alpha = 0.82f)
                                     )
@@ -305,40 +354,50 @@ fun HomeScreen(
                         }
                     }
                 }
+            } else {
+                // Prevents StreamingServicesGlassBar or rows from overlapping the Android status bar
+                item(key = "top_spacer") {
+                    Spacer(
+                        modifier = Modifier
+                            .statusBarsPadding()
+                            .height(64.dp)
+                    )
+                }
             }
 
-            // Streaming Service Icons Row (Feature #1)
+            // Smooth Liquid-Glass Sliding Streaming Service Icons Bar
             if (isModern && feedFilter == HomeFeedFilter.ALL && customizeSettings.showStreamingServices) {
                 item(key = "streaming_services_bar") {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    StreamingServicesGlassBar(
+                        services = StreamingServiceFilter.entries,
+                        selectedService = selectedService,
+                        onSelectService = { svc -> selectedService = svc }
+                    )
+                }
+            }
+
+            if (state.providerErrors.isNotEmpty()) {
+                item(key = "provider_errors") {
+                    KestrelCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
                     ) {
-                        items(StreamingServiceFilter.entries) { svc ->
-                            val active = selectedService == svc
-                            Row(
-                                modifier = Modifier
-                                    .height(40.dp)
-                                    .clip(CircleShape)
-                                    .background(if (active) Color(0xFF282932) else Color(0xFF17171B))
-                                    .border(
-                                        1.dp,
-                                        if (active) Color.White.copy(alpha = 0.32f) else Color.White.copy(alpha = 0.08f),
-                                        CircleShape
-                                    )
-                                    .clickable { selectedService = svc }
-                                    .padding(horizontal = 16.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                StreamingServiceGlyph(service = svc, tint = Color.White)
-                                Text(
-                                    text = svc.label,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color.White
-                                )
-                            }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.ErrorOutline,
+                                contentDescription = null,
+                                tint = colors.statusWarning,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = state.providerErrors.joinToString("\n"),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.textSecondary
+                            )
                         }
                     }
                 }
@@ -346,15 +405,52 @@ fun HomeScreen(
 
             if (state.isLoading && filteredRows.isEmpty()) {
                 item(key = "loading") {
-                    Box(modifier = Modifier.fillMaxWidth().height(220.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = colors.accentAmber)
+                    Box(modifier = Modifier.fillMaxWidth().height(260.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = Color.White)
+                    }
+                }
+            } else if (filteredRows.isEmpty()) {
+                item(key = "empty_rows") {
+                    Box(modifier = Modifier.fillMaxWidth().height(280.dp)) {
+                        EmptyStateView(
+                            icon = Icons.Outlined.Explore,
+                            title = if (selectedService != StreamingServiceFilter.ALL) {
+                                "No rows matching ${selectedService.label}"
+                            } else {
+                                "No catalog rows returned"
+                            },
+                            description = if (selectedService != StreamingServiceFilter.ALL) {
+                                "Tap Reset Filter or switch back to All."
+                            } else {
+                                "This provider returned no catalog rows right now. Try refreshing or picking another source."
+                            },
+                            actionLabel = if (selectedService != StreamingServiceFilter.ALL) "Show All" else "Refresh",
+                            onAction = {
+                                if (selectedService != StreamingServiceFilter.ALL) {
+                                    selectedService = StreamingServiceFilter.ALL
+                                } else {
+                                    viewModel.refreshCatalogs()
+                                }
+                            }
+                        )
                     }
                 }
             } else {
                 itemsIndexed(filteredRows, key = { idx, row -> "${row.id}_$idx" }) { idx, row ->
                     val useLandscapeCards = isModern && idx % 2 == 0
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        SectionHeader(title = row.title, modifier = Modifier.padding(horizontal = 16.dp))
+                        SectionHeader(
+                            title = row.title,
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            trailing = {
+                                GlassCircleButton(
+                                    icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = "Only ${row.providerName}",
+                                    onClick = { viewModel.chooseProvider(row.providerId) },
+                                    diameter = 34.dp
+                                )
+                            }
+                        )
                         LazyRow(
                             contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -398,7 +494,7 @@ fun HomeScreen(
                         GlassChip(
                             text = "All",
                             selected = state.selectedProviderId == null,
-                            onClick = { viewModel.selectProvider(null) }
+                            onClick = { viewModel.chooseProvider(null) }
                         )
                     }
                     items(state.providers, key = { it.providerId }) { p ->
@@ -445,6 +541,7 @@ private fun LandscapeCatalogCard(
                     model = req,
                     contentDescription = item.title,
                     contentScale = ContentScale.Crop,
+                    alignment = Alignment.TopCenter,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -477,9 +574,21 @@ fun ProviderSelectorSheet(
     onDismiss: () -> Unit
 ) {
     var query by remember { mutableStateOf("") }
-    val filtered = remember(providers, query) {
-        val q = query.trim().lowercase()
-        if (q.isEmpty()) providers else providers.filter { it.name.lowercase().contains(q) }
+    var selectedFamily by remember { mutableStateOf<RepoType?>(null) }
+
+    val availableFamilies = remember(providers) {
+        providers.map { it.repoType }.distinct()
+    }
+
+    val filtered = remember(providers, query, selectedFamily) {
+        val q = query.trim().lowercase(Locale.US)
+        providers.filter { p ->
+            val matchesFamily = selectedFamily == null || p.repoType == selectedFamily
+            val matchesQuery = q.isEmpty() ||
+                p.name.lowercase(Locale.US).contains(q) ||
+                p.repoType.name.lowercase(Locale.US).contains(q)
+            matchesFamily && matchesQuery
+        }
     }
 
     Dialog(
@@ -488,7 +597,7 @@ fun ProviderSelectorSheet(
     ) {
         Surface(
             modifier = Modifier.fillMaxSize(),
-            color = Color(0xE60A0C15)
+            color = Color(0xEB0A0C15)
         ) {
             Column(
                 modifier = Modifier
@@ -504,12 +613,24 @@ fun ProviderSelectorSheet(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Select Provider", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                        Text("Choose a dedicated provider or search across all installed plugins", fontSize = 12.sp, color = Color.White.copy(alpha = 0.6f))
+                        Text(
+                            "Choose a dedicated provider or browse across all installed plugins",
+                            fontSize = 12.sp,
+                            color = Color.White.copy(alpha = 0.6f)
+                        )
                     }
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(12.dp))
-                            .background(Color.White.copy(alpha = 0.12f))
+                            .background(
+                                if (selectedProviderId == null) Color(0x448B5CF6)
+                                else Color.White.copy(alpha = 0.12f)
+                            )
+                            .border(
+                                1.dp,
+                                if (selectedProviderId == null) Color(0xFFA78BFA) else Color.White.copy(alpha = 0.14f),
+                                RoundedCornerShape(12.dp)
+                            )
                             .clickable { onSelectProvider(null) }
                             .padding(horizontal = 12.dp, vertical = 8.dp)
                     ) {
@@ -520,17 +641,71 @@ fun ProviderSelectorSheet(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text("Filter providers...") },
-                    leadingIcon = { Icon(Icons.Outlined.Search, null) },
+                    placeholder = { Text("Filter providers...", color = Color.White.copy(alpha = 0.45f)) },
+                    leadingIcon = { Icon(Icons.Outlined.Search, null, tint = Color.White.copy(alpha = 0.6f)) },
                     trailingIcon = if (query.isNotEmpty()) {
                         {
-                            Icon(Icons.Outlined.Close, null, modifier = Modifier.clickable { query = "" })
+                            Icon(
+                                Icons.Outlined.Close,
+                                null,
+                                tint = Color.White.copy(alpha = 0.7f),
+                                modifier = Modifier.clickable { query = "" }
+                            )
                         }
                     } else null,
                     singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        focusedBorderColor = Color(0xFFA78BFA),
+                        unfocusedBorderColor = Color.White.copy(alpha = 0.16f),
+                        focusedContainerColor = Color.White.copy(alpha = 0.05f),
+                        unfocusedContainerColor = Color.White.copy(alpha = 0.04f)
+                    ),
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                if (availableFamilies.isNotEmpty()) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item(key = "fam_all") {
+                            val active = selectedFamily == null
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (active) Color(0xFFA78BFA) else Color.White.copy(alpha = 0.06f))
+                                    .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                                    .clickable { selectedFamily = null }
+                                    .padding(horizontal = 16.dp, vertical = 7.dp)
+                            ) {
+                                Text(
+                                    text = "All",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (active) Color.Black else Color.White
+                                )
+                            }
+                        }
+                        items(availableFamilies, key = { it.name }) { fam ->
+                            val active = selectedFamily == fam
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (active) Color(0xFFA78BFA) else Color.White.copy(alpha = 0.06f))
+                                    .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                                    .clickable { selectedFamily = fam }
+                                    .padding(horizontal = 16.dp, vertical = 7.dp)
+                            ) {
+                                Text(
+                                    text = fam.name.lowercase(Locale.US).replaceFirstChar { it.uppercaseChar() },
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (active) Color.Black else Color.White
+                                )
+                            }
+                        }
+                    }
+                }
 
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(2),
@@ -540,6 +715,15 @@ fun ProviderSelectorSheet(
                 ) {
                     items(filtered, key = { it.providerId }) { provider ->
                         val active = provider.providerId == selectedProviderId
+                        val accent = when (provider.repoType) {
+                            RepoType.CLOUDSTREAM -> Color(0xFF3B82F6)
+                            RepoType.NUVIO -> Color(0xFF8B5CF6)
+                            RepoType.STREMIO -> Color(0xFF7C3AED)
+                            RepoType.SKYSTREAM -> Color(0xFF0EA5E9)
+                            RepoType.HIKARI -> Color(0xFFEC4899)
+                            RepoType.VEGA -> Color(0xFFF59E0B)
+                            RepoType.ZANGETSU -> Color(0xFF10B981)
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -555,23 +739,57 @@ fun ProviderSelectorSheet(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(Color(0xFF4F46E5)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(provider.name.take(1).uppercase(), color = Color.White, fontWeight = FontWeight.Bold)
-                            }
-                            Text(
-                                text = provider.name,
-                                color = Color.White,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 13.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                            ProviderLogoBadge(
+                                name = provider.name,
+                                iconUrl = provider.iconUrl,
+                                accentColor = accent,
+                                size = 38.dp,
+                                cornerRadius = 11.dp
                             )
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = provider.name,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (provider.language.isNotBlank()) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(4.dp))
+                                                .background(Color(0x338B5CF6))
+                                                .padding(horizontal = 4.dp, vertical = 1.dp)
+                                        ) {
+                                            Text(
+                                                text = provider.language.uppercase(Locale.US),
+                                                color = Color(0xFFD8B4FE),
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = buildString {
+                                        append(provider.repoType.name.lowercase(Locale.US).replaceFirstChar { it.uppercaseChar() })
+                                        provider.authors.firstOrNull()?.takeIf { it.isNotBlank() }?.let {
+                                            append(" • ")
+                                            append(it)
+                                        }
+                                    },
+                                    color = Color.White.copy(alpha = 0.52f),
+                                    fontSize = 10.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }

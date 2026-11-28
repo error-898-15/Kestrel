@@ -3,6 +3,7 @@ package com.kestrel.feature.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.kestrel.domain.model.AppCustomizeSettings
 import com.kestrel.domain.model.PlaybackStartMode
 import com.kestrel.domain.model.PlayerOrientationMode
 import com.kestrel.domain.model.PluginInstallState
@@ -11,6 +12,7 @@ import com.kestrel.domain.model.ProviderSettingsUiTarget
 import com.kestrel.domain.model.RepoConfig
 import com.kestrel.domain.model.RepoType
 import com.kestrel.domain.model.ServerSearchSettings
+import com.kestrel.domain.model.UiLayoutMode
 import com.kestrel.domain.repository.CatalogRepository
 import com.kestrel.domain.repository.ExtensionRepository
 import com.kestrel.domain.repository.SettingsRepository
@@ -65,6 +67,7 @@ data class SettingsActionState(
 
 data class SettingsUiState(
     val settings: ServerSearchSettings = ServerSearchSettings(),
+    val appCustomize: AppCustomizeSettings = AppCustomizeSettings(),
     val defaultPlaybackSpeed: Float = 1.0f,
     val playerOrientationMode: PlayerOrientationMode = PlayerOrientationMode.LANDSCAPE,
     val nuvioExtensions: List<InstalledServerExtension> = emptyList(),
@@ -124,8 +127,10 @@ class SettingsViewModel @Inject constructor(
             val playbackPrefsFlow = combine(
                 settingsRepository.defaultPlaybackSpeed,
                 settingsRepository.playerOrientationMode,
-                ::Pair
-            )
+                settingsRepository.appCustomizeSettings
+            ) { speed, orientation, appCustomize ->
+                Triple(speed, orientation, appCustomize)
+            }
             val serverSliceFlow = combine(
                 settingsRepository.serverSearchSettings,
                 playbackPrefsFlow,
@@ -157,31 +162,32 @@ class SettingsViewModel @Inject constructor(
 
                 val pluginRepos = repos.filter { it.type != RepoType.STREMIO }
                 val repoNameById = repos.associate { it.id to it.name }
-
                 val allNonStremioPlugins = allPlugins
                     .filter { it.repoType != RepoType.STREMIO }
                     .sortedWith(
                         compareBy<PluginMetadata>(
-                            { it.installState != PluginInstallState.INSTALLED && it.installState != PluginInstallState.UPDATE_AVAILABLE },
+                            { it.installState == PluginInstallState.NOT_INSTALLED },
                             { it.displayName.lowercase(Locale.US) }
                         )
                     )
-
-                val pluginCountByRepo = HashMap<String, Int>()
-                var enabledNonStremioCount = 0
-                val searchBlobByPluginId = HashMap<String, String>(allNonStremioPlugins.size)
-                allNonStremioPlugins.forEach { plugin ->
-                    pluginCountByRepo[plugin.repoId] = (pluginCountByRepo[plugin.repoId] ?: 0) + 1
-                    if (plugin.isEnabled) enabledNonStremioCount++
-                    val repoName = repoNameById[plugin.repoId].orEmpty()
-                    searchBlobByPluginId[plugin.id] = buildString {
+                val pluginCountByRepo = allNonStremioPlugins.groupingBy { it.repoId }.eachCount()
+                val enabledNonStremioCount = allNonStremioPlugins.count {
+                    (it.installState == PluginInstallState.INSTALLED ||
+                        it.installState == PluginInstallState.UPDATE_AVAILABLE) && it.isEnabled
+                }
+                val searchBlobByPluginId = allNonStremioPlugins.associate { plugin ->
+                    plugin.id to buildString {
                         append(plugin.displayName)
                         append('\n')
                         append(plugin.internalName)
                         append('\n')
                         append(plugin.description)
                         append('\n')
-                        append(repoName)
+                        append(repoNameById[plugin.repoId].orEmpty())
+                        if (plugin.authors.isNotEmpty()) {
+                            append('\n')
+                            append(plugin.authors.joinToString("\n"))
+                        }
                         if (plugin.tvTypes.isNotEmpty()) {
                             append('\n')
                             append(plugin.tvTypes.joinToString("\n"))
@@ -214,7 +220,7 @@ class SettingsViewModel @Inject constructor(
                 actionState,
                 debouncedQueryFlow
             ) { (serverSettings, playbackPrefs, activeProviders), repoData, actions, query ->
-                val (playbackSpeed, playerOrientationMode) = playbackPrefs
+                val (playbackSpeed, playerOrientationMode, appCustomize) = playbackPrefs
                 val byPluginId = LinkedHashMap<String, InstalledServerExtension>()
 
                 activeProviders.forEach { provider ->
@@ -257,6 +263,7 @@ class SettingsViewModel @Inject constructor(
 
                 SettingsUiState(
                     settings = serverSettings,
+                    appCustomize = appCustomize,
                     defaultPlaybackSpeed = playbackSpeed,
                     playerOrientationMode = playerOrientationMode,
                     nuvioExtensions = sortedActive.filter { it.repoType == RepoType.NUVIO },
@@ -286,54 +293,47 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    // --- Hub Search ---
+    // ==================== APP CUSTOMIZE ====================
 
-    fun onSettingsSearchChanged(query: String) {
-        actionState.update { it.copy(settingsSearchQuery = query) }
+    fun setUiLayoutMode(mode: UiLayoutMode) {
+        viewModelScope.launch {
+            settingsRepository.updateAppCustomizeSettings { it.copy(uiLayoutMode = mode) }
+        }
     }
 
-    // --- Stremio Addons ---
+    fun setTallHeroHeader(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.updateAppCustomizeSettings { it.copy(tallHeroHeader = enabled) }
+        }
+    }
+
+    fun setShowStreamingServices(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.updateAppCustomizeSettings { it.copy(showStreamingServices = enabled) }
+        }
+    }
+
+    fun setVerticalEpisodeList(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.updateAppCustomizeSettings { it.copy(verticalEpisodeList = enabled) }
+        }
+    }
+
+    fun setShowProviderButton(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.updateAppCustomizeSettings { it.copy(showProviderButton = enabled) }
+        }
+    }
+
+    // ==================== ADDONS / PLUGINS / REPOS ====================
+
+    fun onSettingsSearchChanged(value: String) {
+        actionState.update { it.copy(settingsSearchQuery = value) }
+    }
 
     fun onAddonInputChanged(value: String) {
         actionState.update { it.copy(addonInput = value) }
     }
-
-    fun installAddonUrl() {
-        val raw = actionState.value.addonInput.trim()
-        if (raw.isEmpty()) return
-        viewModelScope.launch {
-            actionState.update { it.copy(isAddingAddon = true, bannerMessage = null, bannerIsError = false) }
-            extensionRepository.addRepository(raw)
-                .onSuccess { repo ->
-                    if (repo.type == RepoType.STREMIO) {
-                        extensionRepository.installAllInRepo(repo.id)
-                    }
-                    actionState.update {
-                        it.copy(
-                            isAddingAddon = false,
-                            addonInput = "",
-                            bannerMessage = if (repo.type == RepoType.STREMIO) {
-                                "Installed addon ${repo.name}"
-                            } else {
-                                "Added ${repo.name} (${repo.type.name})"
-                            },
-                            bannerIsError = false
-                        )
-                    }
-                }
-                .onFailure { err ->
-                    actionState.update {
-                        it.copy(
-                            isAddingAddon = false,
-                            bannerMessage = err.message ?: "Failed to install addon",
-                            bannerIsError = true
-                        )
-                    }
-                }
-        }
-    }
-
-    // --- Plugin Repositories & Plugins ---
 
     fun onPluginRepoInputChanged(value: String) {
         actionState.update { it.copy(pluginRepoInput = value) }
@@ -344,30 +344,59 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun selectPluginRepoFilter(repoId: String?) {
-        actionState.update {
-            it.copy(selectedPluginRepoId = if (it.selectedPluginRepoId == repoId) null else repoId)
-        }
+        actionState.update { it.copy(selectedPluginRepoId = repoId) }
     }
 
     fun setPluginFilterMode(mode: PluginFilterMode) {
         actionState.update { it.copy(pluginFilterMode = mode) }
     }
 
+    fun installAddonUrl() {
+        val raw = actionState.value.addonInput.trim()
+        if (raw.isBlank()) return
+        viewModelScope.launch {
+            actionState.update { it.copy(isAddingAddon = true, bannerMessage = null) }
+            val result = extensionRepository.addRepository(raw, preferredType = RepoType.STREMIO)
+            result.onSuccess { repo ->
+                val addonPlugins = extensionRepository.getPluginsForRepository(repo.id)
+                addonPlugins.forEach { plugin ->
+                    runCatching {
+                        extensionRepository.installOrUpdatePlugin(plugin.id)
+                        extensionRepository.togglePluginEnabled(plugin.id, true)
+                    }
+                }
+                actionState.update {
+                    it.copy(
+                        isAddingAddon = false,
+                        addonInput = "",
+                        bannerMessage = "Installed Stremio addon: ${repo.name}",
+                        bannerIsError = false
+                    )
+                }
+            }.onFailure { err ->
+                actionState.update {
+                    it.copy(
+                        isAddingAddon = false,
+                        bannerMessage = err.message ?: "Could not install addon",
+                        bannerIsError = true
+                    )
+                }
+            }
+        }
+    }
+
     fun addPluginRepository() {
         val raw = actionState.value.pluginRepoInput.trim()
-        if (raw.isEmpty()) return
+        if (raw.isBlank()) return
         viewModelScope.launch {
-            actionState.update { it.copy(isAddingPluginRepo = true, bannerMessage = null, bannerIsError = false) }
+            actionState.update { it.copy(isAddingPluginRepo = true, bannerMessage = null) }
             extensionRepository.addRepository(raw)
                 .onSuccess { repo ->
-                    if (repo.type == RepoType.STREMIO) {
-                        extensionRepository.installAllInRepo(repo.id)
-                    }
                     actionState.update {
                         it.copy(
                             isAddingPluginRepo = false,
                             pluginRepoInput = "",
-                            bannerMessage = "Added ${repo.name} (${repo.type.name})",
+                            bannerMessage = "Added repository ${repo.name}",
                             bannerIsError = false
                         )
                     }
@@ -386,13 +415,13 @@ class SettingsViewModel @Inject constructor(
 
     fun refreshRepository(repoId: String) {
         viewModelScope.launch {
-            actionState.update { it.copy(refreshingRepoIds = it.refreshingRepoIds + repoId) }
+            actionState.update { it.copy(refreshingRepoIds = it.refreshingRepoIds + repoId, bannerMessage = null) }
             extensionRepository.refreshRepository(repoId)
-                .onSuccess { repo ->
+                .onSuccess {
                     actionState.update {
                         it.copy(
                             refreshingRepoIds = it.refreshingRepoIds - repoId,
-                            bannerMessage = "${repo.name} is up to date",
+                            bannerMessage = "Repository synced",
                             bannerIsError = false
                         )
                     }
@@ -401,7 +430,56 @@ class SettingsViewModel @Inject constructor(
                     actionState.update {
                         it.copy(
                             refreshingRepoIds = it.refreshingRepoIds - repoId,
-                            bannerMessage = err.message ?: "Refresh failed",
+                            bannerMessage = err.message ?: "Sync failed",
+                            bannerIsError = true
+                        )
+                    }
+                }
+        }
+    }
+
+    fun removeRepository(repoId: String) {
+        viewModelScope.launch {
+            extensionRepository.removeRepository(repoId)
+                .onSuccess {
+                    actionState.update { state ->
+                        val nextSelected = if (state.selectedPluginRepoId == repoId) null else state.selectedPluginRepoId
+                        state.copy(
+                            selectedPluginRepoId = nextSelected,
+                            bannerMessage = "Removed repository and uninstalled its plugins",
+                            bannerIsError = false
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    actionState.update {
+                        it.copy(
+                            bannerMessage = err.message ?: "Could not remove repository",
+                            bannerIsError = true
+                        )
+                    }
+                }
+        }
+    }
+
+    fun installOrUpdatePlugin(pluginId: String) {
+        viewModelScope.launch {
+            actionState.update { it.copy(busyPluginIds = it.busyPluginIds + pluginId, bannerMessage = null) }
+            extensionRepository.installOrUpdatePlugin(pluginId)
+                .onSuccess { plugin ->
+                    actionState.update {
+                        it.copy(
+                            busyPluginIds = it.busyPluginIds - pluginId,
+                            bannerMessage = "${plugin.displayName} ready",
+                            bannerIsError = false
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    actionState.update {
+                        it.copy(
+                            busyPluginIds = it.busyPluginIds - pluginId,
+                            bannerMessage = err.message ?: "Install failed",
                             bannerIsError = true
                         )
                     }
@@ -411,13 +489,13 @@ class SettingsViewModel @Inject constructor(
 
     fun installAllInRepo(repoId: String) {
         viewModelScope.launch {
-            actionState.update { it.copy(installingRepoIds = it.installingRepoIds + repoId) }
-            extensionRepository.installAllInRepo(repoId)
+            actionState.update { it.copy(installingRepoIds = it.installingRepoIds + repoId, bannerMessage = null) }
+            extensionRepository.installAllInRepository(repoId)
                 .onSuccess { count ->
                     actionState.update {
                         it.copy(
                             installingRepoIds = it.installingRepoIds - repoId,
-                            bannerMessage = if (count > 0) "Installed/updated $count plugin(s)" else "All compatible plugins already up to date",
+                            bannerMessage = "Installed $count provider(s)",
                             bannerIsError = false
                         )
                     }
@@ -434,118 +512,53 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    fun removeRepository(repoId: String) {
-        viewModelScope.launch {
-            extensionRepository.removeRepository(repoId)
-            actionState.update {
-                it.copy(
-                    selectedPluginRepoId = if (it.selectedPluginRepoId == repoId) null else it.selectedPluginRepoId,
-                    bannerMessage = "Removed successfully",
-                    bannerIsError = false
-                )
-            }
-        }
-    }
-
-    fun installOrUpdatePlugin(plugin: PluginMetadata) {
-        viewModelScope.launch {
-            actionState.update { it.copy(busyPluginIds = it.busyPluginIds + plugin.id) }
-            val result = if (plugin.installState == PluginInstallState.UPDATE_AVAILABLE) {
-                extensionRepository.updatePlugin(plugin.id)
-            } else {
-                extensionRepository.installPlugin(plugin.id)
-            }
-            result
-                .onSuccess { installed ->
-                    actionState.update {
-                        if (!installed.lastError.isNullOrBlank()) {
-                            it.copy(
-                                busyPluginIds = it.busyPluginIds - plugin.id,
-                                bannerMessage = "${plugin.displayName}: ${installed.lastError}",
-                                bannerIsError = true
-                            )
-                        } else {
-                            it.copy(
-                                busyPluginIds = it.busyPluginIds - plugin.id,
-                                bannerMessage = "Installed ${plugin.displayName}",
-                                bannerIsError = false
-                            )
-                        }
-                    }
-                }
-                .onFailure { err ->
-                    actionState.update {
-                        it.copy(
-                            busyPluginIds = it.busyPluginIds - plugin.id,
-                            bannerMessage = "${plugin.displayName}: ${err.message}",
-                            bannerIsError = true
-                        )
-                    }
-                }
-        }
-    }
-
     fun uninstallPlugin(pluginId: String) {
         viewModelScope.launch {
+            actionState.update { it.copy(busyPluginIds = it.busyPluginIds + pluginId) }
             extensionRepository.uninstallPlugin(pluginId)
-            actionState.update {
-                it.copy(bannerMessage = "Plugin uninstalled", bannerIsError = false)
-            }
+            actionState.update { it.copy(busyPluginIds = it.busyPluginIds - pluginId) }
         }
     }
 
     fun togglePluginEnabled(pluginId: String, enabled: Boolean) {
         viewModelScope.launch {
-            val target = (_uiState.value.stremioAddons + _uiState.value.allNonStremioPlugins)
-                .firstOrNull { it.id == pluginId }
-            if (enabled && target != null &&
-                (target.installState == PluginInstallState.NOT_INSTALLED ||
-                    target.installState == PluginInstallState.ERROR)
-            ) {
-                installOrUpdatePlugin(target)
-                return@launch
-            }
-            extensionRepository.setPluginEnabled(pluginId, enabled)
+            actionState.update { it.copy(busyPluginIds = it.busyPluginIds + pluginId) }
+            extensionRepository.togglePluginEnabled(pluginId, enabled)
                 .onFailure { err ->
                     actionState.update {
                         it.copy(
-                            bannerMessage = err.message ?: "Could not toggle extension",
+                            bannerMessage = err.message ?: "Toggle failed",
                             bannerIsError = true
                         )
                     }
                 }
+            actionState.update { it.copy(busyPluginIds = it.busyPluginIds - pluginId) }
         }
     }
 
-    fun openPluginSettings(plugin: PluginMetadata) {
+    fun openPluginSettings(pluginId: String) {
         viewModelScope.launch {
             actionState.update {
                 it.copy(
-                    loadingSettingsPluginIds = it.loadingSettingsPluginIds + plugin.id,
+                    loadingSettingsPluginIds = it.loadingSettingsPluginIds + pluginId,
                     settingsError = null
                 )
             }
-            extensionRepository.openOrLoadSettings(plugin.id)
+            extensionRepository.loadPluginSettingsTarget(pluginId)
                 .onSuccess { target ->
                     actionState.update {
-                        when (target) {
-                            is ProviderSettingsUiTarget.NativeCloudStreamOpened -> it.copy(
-                                loadingSettingsPluginIds = it.loadingSettingsPluginIds - plugin.id
-                            )
-                            is ProviderSettingsUiTarget.NuvioConfig,
-                            is ProviderSettingsUiTarget.StremioConfig -> it.copy(
-                                loadingSettingsPluginIds = it.loadingSettingsPluginIds - plugin.id,
-                                activeSettingsTarget = target,
-                                settingsError = null
-                            )
-                        }
+                        it.copy(
+                            loadingSettingsPluginIds = it.loadingSettingsPluginIds - pluginId,
+                            activeSettingsTarget = target,
+                            settingsError = null
+                        )
                     }
                 }
                 .onFailure { err ->
                     actionState.update {
                         it.copy(
-                            loadingSettingsPluginIds = it.loadingSettingsPluginIds - plugin.id,
-                            bannerMessage = err.message ?: "Could not open settings for ${plugin.displayName}",
+                            loadingSettingsPluginIds = it.loadingSettingsPluginIds - pluginId,
+                            bannerMessage = err.message ?: "Settings not supported for this plugin",
                             bannerIsError = true
                         )
                     }
@@ -576,7 +589,7 @@ class SettingsViewModel @Inject constructor(
                         it.copy(
                             isSavingSettings = false,
                             activeSettingsTarget = null,
-                            bannerMessage = "Provider settings saved",
+                            bannerMessage = "Saved provider settings",
                             bannerIsError = false
                         )
                     }
@@ -585,7 +598,7 @@ class SettingsViewModel @Inject constructor(
                     actionState.update {
                         it.copy(
                             isSavingSettings = false,
-                            settingsError = err.message ?: "Failed to save settings"
+                            settingsError = err.message ?: "Save failed"
                         )
                     }
                 }
@@ -601,12 +614,12 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             actionState.update { it.copy(isSavingSettings = true, settingsError = null) }
             extensionRepository.saveStremioSettings(pluginId, manifestUrl, configValues, customHeaders)
-                .onSuccess { updated ->
+                .onSuccess {
                     actionState.update {
                         it.copy(
                             isSavingSettings = false,
                             activeSettingsTarget = null,
-                            bannerMessage = "Saved settings for ${updated.displayName}",
+                            bannerMessage = "Updated Stremio addon settings",
                             bannerIsError = false
                         )
                     }
@@ -615,14 +628,14 @@ class SettingsViewModel @Inject constructor(
                     actionState.update {
                         it.copy(
                             isSavingSettings = false,
-                            settingsError = err.message ?: "Failed to apply Stremio settings"
+                            settingsError = err.message ?: "Save failed"
                         )
                     }
                 }
         }
     }
 
-    // --- Server Search & Playback ---
+    // ==================== MULTI-SERVER & PLAYER ====================
 
     fun setSearchAllInstalled(enabled: Boolean) {
         updateSettings { it.copy(searchAllInstalled = enabled) }
@@ -644,47 +657,39 @@ class SettingsViewModel @Inject constructor(
 
     fun toggleExtensionSelected(repoType: RepoType, extensionId: String) {
         updateSettings { s ->
-            val current = when (repoType) {
-                RepoType.NUVIO -> s.selectedNuvioIds
-                RepoType.STREMIO -> s.selectedStremioIds
-                RepoType.CLOUDSTREAM -> s.selectedCloudStreamIds
-                RepoType.VEGA -> s.selectedVegaIds
-                RepoType.ZANGETSU -> s.selectedZangetsuIds
-                RepoType.SKYSTREAM -> s.selectedSkyStreamIds
-                RepoType.HIKARI -> s.selectedHikariIds
-            }
-            val updated = if (extensionId in current) current - extensionId else current + extensionId
+            fun Set<String>.toggle(): Set<String> = if (extensionId in this) this - extensionId else this + extensionId
             when (repoType) {
-                RepoType.NUVIO -> s.copy(selectedNuvioIds = updated)
-                RepoType.STREMIO -> s.copy(selectedStremioIds = updated)
-                RepoType.CLOUDSTREAM -> s.copy(selectedCloudStreamIds = updated)
-                RepoType.VEGA -> s.copy(selectedVegaIds = updated)
-                RepoType.ZANGETSU -> s.copy(selectedZangetsuIds = updated)
-                RepoType.SKYSTREAM -> s.copy(selectedSkyStreamIds = updated)
-                RepoType.HIKARI -> s.copy(selectedHikariIds = updated)
+                RepoType.NUVIO -> s.copy(selectedNuvioIds = s.selectedNuvioIds.toggle())
+                RepoType.STREMIO -> s.copy(selectedStremioIds = s.selectedStremioIds.toggle())
+                RepoType.CLOUDSTREAM -> s.copy(selectedCloudStreamIds = s.selectedCloudStreamIds.toggle())
+                RepoType.VEGA -> s.copy(selectedVegaIds = s.selectedVegaIds.toggle())
+                RepoType.ZANGETSU -> s.copy(selectedZangetsuIds = s.selectedZangetsuIds.toggle())
+                RepoType.SKYSTREAM -> s.copy(selectedSkyStreamIds = s.selectedSkyStreamIds.toggle())
+                RepoType.HIKARI -> s.copy(selectedHikariIds = s.selectedHikariIds.toggle())
             }
         }
     }
 
     fun selectAllForFamily(repoType: RepoType) {
-        val ids = when (repoType) {
-            RepoType.NUVIO -> _uiState.value.nuvioExtensions.map { it.id }.toSet()
-            RepoType.STREMIO -> _uiState.value.stremioExtensions.map { it.id }.toSet()
-            RepoType.CLOUDSTREAM -> _uiState.value.cloudStreamExtensions.map { it.id }.toSet()
-            RepoType.VEGA -> _uiState.value.vegaExtensions.map { it.id }.toSet()
-            RepoType.ZANGETSU -> _uiState.value.zangetsuExtensions.map { it.id }.toSet()
-            RepoType.SKYSTREAM -> _uiState.value.skyStreamExtensions.map { it.id }.toSet()
-            RepoType.HIKARI -> _uiState.value.hikariExtensions.map { it.id }.toSet()
+        val state = _uiState.value
+        val allIds = when (repoType) {
+            RepoType.NUVIO -> state.nuvioExtensions.map { it.id }.toSet()
+            RepoType.STREMIO -> state.stremioExtensions.map { it.id }.toSet()
+            RepoType.CLOUDSTREAM -> state.cloudStreamExtensions.map { it.id }.toSet()
+            RepoType.VEGA -> state.vegaExtensions.map { it.id }.toSet()
+            RepoType.ZANGETSU -> state.zangetsuExtensions.map { it.id }.toSet()
+            RepoType.SKYSTREAM -> state.skyStreamExtensions.map { it.id }.toSet()
+            RepoType.HIKARI -> state.hikariExtensions.map { it.id }.toSet()
         }
         updateSettings { s ->
             when (repoType) {
-                RepoType.NUVIO -> s.copy(selectedNuvioIds = ids)
-                RepoType.STREMIO -> s.copy(selectedStremioIds = ids)
-                RepoType.CLOUDSTREAM -> s.copy(selectedCloudStreamIds = ids)
-                RepoType.VEGA -> s.copy(selectedVegaIds = ids)
-                RepoType.ZANGETSU -> s.copy(selectedZangetsuIds = ids)
-                RepoType.SKYSTREAM -> s.copy(selectedSkyStreamIds = ids)
-                RepoType.HIKARI -> s.copy(selectedHikariIds = ids)
+                RepoType.NUVIO -> s.copy(selectedNuvioIds = allIds)
+                RepoType.STREMIO -> s.copy(selectedStremioIds = allIds)
+                RepoType.CLOUDSTREAM -> s.copy(selectedCloudStreamIds = allIds)
+                RepoType.VEGA -> s.copy(selectedVegaIds = allIds)
+                RepoType.ZANGETSU -> s.copy(selectedZangetsuIds = allIds)
+                RepoType.SKYSTREAM -> s.copy(selectedSkyStreamIds = allIds)
+                RepoType.HIKARI -> s.copy(selectedHikariIds = allIds)
             }
         }
     }
