@@ -181,6 +181,7 @@ private val InkMuted = Color(0xFF6C6C74)
 fun SettingsScreen(
     initialDestination: SettingsDestination? = null,
     navigationNonce: Int = 0,
+    onExitSettings: () -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
@@ -212,8 +213,12 @@ fun SettingsScreen(
         }
     }
 
-    BackHandler(enabled = backStack.size > 1) {
-        navigateBack()
+    BackHandler {
+        if (backStack.size > 1) {
+            navigateBack()
+        } else {
+            onExitSettings()
+        }
     }
 
     Box(
