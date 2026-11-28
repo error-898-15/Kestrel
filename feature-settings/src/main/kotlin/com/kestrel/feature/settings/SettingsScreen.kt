@@ -71,6 +71,7 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Timer
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -141,12 +142,14 @@ import com.kestrel.domain.model.ProviderSettingType
 import com.kestrel.domain.model.ProviderSettingsUiTarget
 import com.kestrel.domain.model.RepoType
 import com.kestrel.domain.model.ServerSearchSettings
+import com.kestrel.domain.model.UiLayoutMode
 import java.net.URLDecoder
 import java.util.Locale
 import kotlin.math.roundToInt
 
 enum class SettingsDestination {
     HUB,
+    APP_CUSTOMIZE,
     ADDONS,
     PLUGINS,
     MANGA_SOURCE,
@@ -251,6 +254,18 @@ fun SettingsScreen(
                         onNavigate = navigateTo,
                         onResetDisclaimer = viewModel::resetDisclaimer,
                         onDismissBanner = viewModel::dismissBanner
+                    )
+                }
+
+                SettingsDestination.APP_CUSTOMIZE -> {
+                    AppCustomizePage(
+                        settings = state.appCustomize,
+                        onBack = navigateBack,
+                        onSelectLayoutMode = viewModel::setUiLayoutMode,
+                        onToggleTallHero = viewModel::setTallHeroHeader,
+                        onToggleStreamingServices = viewModel::setShowStreamingServices,
+                        onToggleVerticalEpisodes = viewModel::setVerticalEpisodeList,
+                        onToggleProviderButton = viewModel::setShowProviderButton
                     )
                 }
 
@@ -421,6 +436,13 @@ private fun SettingsHubPage(
     val searchableItems = remember {
         listOf(
             SettingsSearchEntry(
+                title = "App Customize",
+                breadcrumb = "Appearance • Modern Hub, Classic Kestrel, Hero & Episodes",
+                keywords = "app customize ui layout modern hub classic kestrel theme streaming icons",
+                icon = Icons.Outlined.Tune,
+                destination = SettingsDestination.APP_CUSTOMIZE
+            ),
+            SettingsSearchEntry(
                 title = "Addons",
                 breadcrumb = "Sources • Stremio addons",
                 keywords = "stremio addons manifest install catalog",
@@ -570,6 +592,22 @@ private fun SettingsHubPage(
                 }
             }
         } else {
+
+            item(key = "group_app_customize") {
+                OledGroupCard {
+                    val modeLabel = if (state.appCustomize.uiLayoutMode == UiLayoutMode.MODERN_HUB) {
+                        "Modern Hub (Default)"
+                    } else {
+                        "Classic Kestrel"
+                    }
+                    SettingsMenuRow(
+                        icon = Icons.Outlined.Tune,
+                        title = "App Customize",
+                        subtitle = "$modeLabel • Home & Details layout style",
+                        onClick = { onNavigate(SettingsDestination.APP_CUSTOMIZE) }
+                    )
+                }
+            }
 
             item(key = "group_sources_shortcuts") {
                 OledGroupCard {
