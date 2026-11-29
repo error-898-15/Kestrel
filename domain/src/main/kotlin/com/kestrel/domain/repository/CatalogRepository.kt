@@ -43,10 +43,12 @@ interface CatalogRepository {
 
     suspend fun searchAll(
         query: String,
-        page: Int = 1
+        page: Int = 1,
+        providerFilterId: String? = null
     ): List<ProviderSearchResult>
 
     suspend fun loadDetails(providerId: String, url: String): Result<MediaDetails>
+
     suspend fun resolveLinks(providerId: String, dataUrl: String): Result<ResolvedLinks>
 
     fun resolveLinksMultiServer(

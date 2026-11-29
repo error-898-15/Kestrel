@@ -165,14 +165,14 @@ private val DrawerTabs = listOf(
     PlayerSheetMode.MORE
 )
 
-private val DrawerPanelBg = Color(0xF0121216)
-private val DrawerPillTrackBg = Color(0xFF1B1B21)
-private val DrawerPillSelectedBg = Color(0xFF3E3E48)
-private val DrawerCardIdleBg = Color(0xFF1B1B21)
-private val DrawerCardActiveBg = Color(0xFF5D4018)
-private val DrawerAmber = Color(0xFFD99B38)
-private val DrawerInkPrimary = Color(0xFFF5F5F7)
-private val DrawerInkSecondary = Color(0xFFA0A0AA)
+private val DrawerPanelBg: Color @Composable get() = KestrelTheme.colors.surfaceLow.copy(alpha = 0.95f)
+private val DrawerPillTrackBg: Color @Composable get() = KestrelTheme.colors.surface
+private val DrawerPillSelectedBg: Color @Composable get() = KestrelTheme.colors.accentDim
+private val DrawerCardIdleBg: Color @Composable get() = KestrelTheme.colors.surface
+private val DrawerCardActiveBg: Color @Composable get() = KestrelTheme.colors.accent.copy(alpha = 0.22f)
+private val DrawerAmber: Color @Composable get() = KestrelTheme.colors.accent
+private val DrawerInkPrimary: Color @Composable get() = KestrelTheme.colors.textPrimary
+private val DrawerInkSecondary: Color @Composable get() = KestrelTheme.colors.textSecondary
 
 private const val DEFAULT_PLAYER_UA =
     "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
@@ -552,7 +552,7 @@ fun PlayerScreen(
                     .padding(24.dp)
                     .glassPanel(
                         cornerRadius = 22.dp,
-                        tint = Color(0xD812141A),
+                        tint = colors.surfaceLow.copy(alpha = 0.88f),
                         rimAlpha = 0.55f
                     )
                     .padding(20.dp)
@@ -616,7 +616,7 @@ fun PlayerScreen(
                     .navigationBarsPadding()
                     .padding(bottom = 28.dp)
                     .clip(RoundedCornerShape(50))
-                    .background(Color(0xCC16161B))
+                    .background(colors.surfaceLow.copy(alpha = 0.82f))
                     .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(50))
                     .clickable {
                         isControlsLocked = false
@@ -1317,7 +1317,7 @@ private fun PlayerBottomAction(
             val idx = label.indexOf(accentSubstring)
             buildAnnotatedString {
                 append(label.substring(0, idx))
-                withStyle(SpanStyle(color = Color(0xFFB388FF), fontWeight = FontWeight.SemiBold)) {
+                withStyle(SpanStyle(color = DrawerAmber, fontWeight = FontWeight.SemiBold)) {
                     append(accentSubstring)
                 }
                 append(label.substring(idx + accentSubstring.length))

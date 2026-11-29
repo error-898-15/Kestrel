@@ -34,11 +34,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.kestrelNavClearance
 import com.kestrel.domain.model.AppCustomizeSettings
 import com.kestrel.domain.model.UiLayoutMode
@@ -56,14 +56,15 @@ internal fun AppCustomizePage(
     onToggleProviderButton: (Boolean) -> Unit,
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
+    val colors = KestrelTheme.colors
     val navClearance = kestrelNavClearance()
-    val cardSurface = Color(0xFF141315)
-    val inputSurface = Color(0xFF1B1618)
-    val dividerLine = Color(0xFF232024)
-    val crimsonAccent = Color(0xFFE53935)
-    val crimsonIconBg = Color(0xFF2B1416)
-    val inkPrimary = Color(0xFFF5F5F7)
-    val inkSecondary = Color(0xFF9C9CA4)
+    val cardSurface = colors.surfaceLow
+    val inputSurface = colors.surface
+    val dividerLine = colors.borderSubtle
+    val accentColor = colors.accent
+    val accentBg = colors.accentDim
+    val inkPrimary = colors.textPrimary
+    val inkSecondary = colors.textSecondary
 
     val presets = listOf(
         "Compact" to 420,
@@ -132,10 +133,10 @@ internal fun AppCustomizePage(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(16.dp))
-                            .background(if (isModern) crimsonIconBg else inputSurface)
+                            .background(if (isModern) accentBg else inputSurface)
                             .border(
                                 width = 1.dp,
-                                color = if (isModern) crimsonAccent else dividerLine,
+                                color = if (isModern) accentColor else dividerLine,
                                 shape = RoundedCornerShape(16.dp)
                             )
                             .clickable { onSelectLayoutMode(UiLayoutMode.MODERN_HUB) }
@@ -151,7 +152,7 @@ internal fun AppCustomizePage(
                         Text(
                             text = "Default redesigned UI",
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (isModern) crimsonAccent else inkSecondary
+                            color = if (isModern) accentColor else inkSecondary
                         )
                     }
 
@@ -159,10 +160,10 @@ internal fun AppCustomizePage(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(16.dp))
-                            .background(if (!isModern) crimsonIconBg else inputSurface)
+                            .background(if (!isModern) accentBg else inputSurface)
                             .border(
                                 width = 1.dp,
-                                color = if (!isModern) crimsonAccent else dividerLine,
+                                color = if (!isModern) accentColor else dividerLine,
                                 shape = RoundedCornerShape(16.dp)
                             )
                             .clickable { onSelectLayoutMode(UiLayoutMode.CLASSIC_KESTREL) }
@@ -178,14 +179,13 @@ internal fun AppCustomizePage(
                         Text(
                             text = "Original Home & Details",
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (!isModern) crimsonAccent else inkSecondary
+                            color = if (!isModern) accentColor else inkSecondary
                         )
                     }
                 }
             }
         }
 
-        // Poster Header Size Increase / Decrease Controls
         item(key = "customize_header_size") {
             Column(
                 modifier = Modifier
@@ -216,13 +216,13 @@ internal fun AppCustomizePage(
                     Box(
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(crimsonIconBg)
-                            .border(1.dp, crimsonAccent.copy(alpha = 0.45f), CircleShape)
+                            .background(accentBg)
+                            .border(1.dp, colors.accentBorder, CircleShape)
                             .padding(horizontal = 12.dp, vertical = 5.dp)
                     ) {
                         Text(
                             text = "${settings.heroHeightDp} dp",
-                            color = crimsonAccent,
+                            color = accentColor,
                             fontWeight = FontWeight.Bold,
                             fontSize = 12.sp
                         )
@@ -252,8 +252,8 @@ internal fun AppCustomizePage(
                         valueRange = 360f..720f,
                         steps = 17,
                         colors = SliderDefaults.colors(
-                            thumbColor = crimsonAccent,
-                            activeTrackColor = crimsonAccent,
+                            thumbColor = accentColor,
+                            activeTrackColor = accentColor,
                             inactiveTrackColor = inputSurface
                         ),
                         modifier = Modifier.weight(1f)
@@ -283,10 +283,10 @@ internal fun AppCustomizePage(
                         Box(
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(if (selected) crimsonIconBg else inputSurface)
+                                .background(if (selected) accentBg else inputSurface)
                                 .border(
                                     1.dp,
-                                    if (selected) crimsonAccent else dividerLine,
+                                    if (selected) accentColor else dividerLine,
                                     CircleShape
                                 )
                                 .clickable { viewModel.setHeroHeightDp(dpValue) }
@@ -317,40 +317,28 @@ internal fun AppCustomizePage(
                     title = "Tall Poster Hero Header",
                     subtitle = "Large cinema backdrop height on Home & Details",
                     checked = settings.tallHeroHeader,
-                    onCheckedChange = onToggleTallHero,
-                    inkPrimary = inkPrimary,
-                    inkSecondary = inkSecondary,
-                    crimsonAccent = crimsonAccent
+                    onCheckedChange = onToggleTallHero
                 )
                 HorizontalDivider(color = dividerLine)
                 CustomizeToggleRow(
                     title = "Streaming Service Icons Bar",
                     subtitle = "Show Apple TV+, Netflix, Prime Video, Disney+, Max & Anime",
                     checked = settings.showStreamingServices,
-                    onCheckedChange = onToggleStreamingServices,
-                    inkPrimary = inkPrimary,
-                    inkSecondary = inkSecondary,
-                    crimsonAccent = crimsonAccent
+                    onCheckedChange = onToggleStreamingServices
                 )
                 HorizontalDivider(color = dividerLine)
                 CustomizeToggleRow(
                     title = "Vertical Episode List",
                     subtitle = "Show full-width episode rows in Details",
                     checked = settings.verticalEpisodeList,
-                    onCheckedChange = onToggleVerticalEpisodes,
-                    inkPrimary = inkPrimary,
-                    inkSecondary = inkSecondary,
-                    crimsonAccent = crimsonAccent
+                    onCheckedChange = onToggleVerticalEpisodes
                 )
                 HorizontalDivider(color = dividerLine)
                 CustomizeToggleRow(
                     title = "Bottom Provider Selector Button",
                     subtitle = "Quick provider switcher above bottom navigation",
                     checked = settings.showProviderButton,
-                    onCheckedChange = onToggleProviderButton,
-                    inkPrimary = inkPrimary,
-                    inkSecondary = inkSecondary,
-                    crimsonAccent = crimsonAccent
+                    onCheckedChange = onToggleProviderButton
                 )
             }
         }
@@ -362,11 +350,9 @@ private fun CustomizeToggleRow(
     title: String,
     subtitle: String,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    inkPrimary: Color,
-    inkSecondary: Color,
-    crimsonAccent: Color
+    onCheckedChange: (Boolean) -> Unit
 ) {
+    val colors = KestrelTheme.colors
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -375,15 +361,15 @@ private fun CustomizeToggleRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(text = title, color = inkPrimary, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-            Text(text = subtitle, color = inkSecondary, fontSize = 12.sp)
+            Text(text = title, color = colors.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+            Text(text = subtitle, color = colors.textSecondary, fontSize = 12.sp)
         }
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
-                checkedTrackColor = crimsonAccent
+                checkedThumbColor = colors.onAccent,
+                checkedTrackColor = colors.accent
             )
         )
     }

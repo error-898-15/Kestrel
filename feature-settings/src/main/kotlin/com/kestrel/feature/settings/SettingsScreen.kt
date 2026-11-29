@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.feature.settings
 
+import com.kestrel.core.designsystem.KestrelTheme
+import androidx.compose.material.icons.outlined.Palette
 import android.annotation.SuppressLint
 import android.os.Message
 import android.webkit.CookieManager
@@ -150,6 +152,7 @@ import kotlin.math.roundToInt
 enum class SettingsDestination {
     HUB,
     APP_CUSTOMIZE,
+    APP_APPEARANCE,
     ADDONS,
     PLUGINS,
     MANGA_SOURCE,
@@ -166,19 +169,19 @@ private data class SettingsSearchEntry(
     val destination: SettingsDestination
 )
 
-private val OledBlack = Color(0xFF000000)
-private val CardSurface = Color(0xFF141315)
-private val InputSurface = Color(0xFF1B1618)
-private val DividerLine = Color(0xFF232024)
-private val CrimsonAccent = Color(0xFFE53935)
-private val CrimsonIconBg = Color(0xFF2B1416)
-private val CrimsonMutedButton = Color(0xFF5C2325)
-private val PillSurface = Color(0xFF221C1E)
+private val OledBlack: Color @Composable get() = KestrelTheme.colors.canvas
+private val CardSurface: Color @Composable get() = KestrelTheme.colors.surfaceLow
+private val InputSurface: Color @Composable get() = KestrelTheme.colors.surface
+private val DividerLine: Color @Composable get() = KestrelTheme.colors.borderSubtle
+private val CrimsonAccent: Color @Composable get() = KestrelTheme.colors.accent
+private val CrimsonIconBg: Color @Composable get() = KestrelTheme.colors.accentDim
+private val CrimsonMutedButton: Color @Composable get() = KestrelTheme.colors.accent.copy(alpha = 0.28f)
+private val PillSurface: Color @Composable get() = KestrelTheme.colors.surfaceHigh
 private val AddonBlue = Color(0xFF60A5FA)
 private val PluginGreen = Color(0xFF4ADE80)
-private val InkPrimary = Color(0xFFF5F5F7)
-private val InkSecondary = Color(0xFF9C9CA4)
-private val InkMuted = Color(0xFF6C6C74)
+private val InkPrimary: Color @Composable get() = KestrelTheme.colors.textPrimary
+private val InkSecondary: Color @Composable get() = KestrelTheme.colors.textSecondary
+private val InkMuted: Color @Composable get() = KestrelTheme.colors.textMuted
 
 @Composable
 fun SettingsScreen(
@@ -266,6 +269,16 @@ fun SettingsScreen(
                         onToggleStreamingServices = viewModel::setShowStreamingServices,
                         onToggleVerticalEpisodes = viewModel::setVerticalEpisodeList,
                         onToggleProviderButton = viewModel::setShowProviderButton
+                    )
+                }
+
+                SettingsDestination.APP_APPEARANCE -> {
+                    AppAppearancePage(
+                        settings = state.appAppearance,
+                        onBack = navigateBack,
+                        onSelectPreset = viewModel::setThemePreset,
+                        onSaveCustomHex = viewModel::setCustomAccentColor,
+                        onToggleAmoledBlack = viewModel::setAmoledBlack
                     )
                 }
 
@@ -437,10 +450,17 @@ private fun SettingsHubPage(
         listOf(
             SettingsSearchEntry(
                 title = "App Customize",
-                breadcrumb = "Appearance • Modern Hub, Classic Kestrel, Hero & Episodes",
-                keywords = "app customize ui layout modern hub classic kestrel theme streaming icons",
+                breadcrumb = "Layout • Modern Hub, Classic Kestrel, Hero Size & Episodes",
+                keywords = "app customize ui layout modern hub classic kestrel hero header streaming icons",
                 icon = Icons.Outlined.Tune,
                 destination = SettingsDestination.APP_CUSTOMIZE
+            ),
+            SettingsSearchEntry(
+                title = "App Appearance",
+                breadcrumb = "Theme & Display • Accent Color, Custom Picker & AMOLED Black",
+                keywords = "app appearance apparenc theme color accent custom amoled black oled",
+                icon = Icons.Outlined.Palette,
+                destination = SettingsDestination.APP_APPEARANCE
             ),
             SettingsSearchEntry(
                 title = "Addons",
@@ -603,8 +623,23 @@ private fun SettingsHubPage(
                     SettingsMenuRow(
                         icon = Icons.Outlined.Tune,
                         title = "App Customize",
-                        subtitle = "$modeLabel • Home & Details layout style",
+                        subtitle = "$modeLabel • Header ${state.appCustomize.heroHeightDp}dp",
                         onClick = { onNavigate(SettingsDestination.APP_CUSTOMIZE) }
+                    )
+                    HorizontalDivider(
+                        color = DividerLine,
+                        modifier = Modifier.padding(start = 68.dp, end = 16.dp)
+                    )
+                    val appearanceSummary = buildString {
+                        append(state.appAppearance.themePreset.displayName)
+                        append(" • ")
+                        append(if (state.appAppearance.amoledBlack) "AMOLED Black" else "Dark Slate")
+                    }
+                    SettingsMenuRow(
+                        icon = Icons.Outlined.Palette,
+                        title = "App Appearance",
+                        subtitle = appearanceSummary,
+                        onClick = { onNavigate(SettingsDestination.APP_APPEARANCE) }
                     )
                 }
             }
@@ -1828,7 +1863,7 @@ private fun PlaybackAndServersPage(
                                 colors = SliderDefaults.colors(
                                     thumbColor = Color.White,
                                     activeTrackColor = CrimsonAccent,
-                                    inactiveTrackColor = Color(0xFF2B282C)
+                                    inactiveTrackColor = KestrelTheme.colors.surfaceHigh
                                 )
                             )
                         }
@@ -2315,7 +2350,7 @@ private fun ExtensionPuzzleIcon(
         modifier = modifier
             .size(48.dp)
             .clip(RoundedCornerShape(14.dp))
-            .background(Color(0xFF1F191C)),
+            .background(KestrelTheme.colors.surface),
         contentAlignment = Alignment.Center
     ) {
         val iconRequest = rememberKestrelImageRequest(
@@ -2473,11 +2508,11 @@ private fun OledSwitch(
         colors = SwitchDefaults.colors(
             checkedTrackColor = CrimsonAccent,
             checkedThumbColor = Color.White,
-            uncheckedTrackColor = Color(0xFF28262A),
+            uncheckedTrackColor = KestrelTheme.colors.surfaceHigh,
             uncheckedThumbColor = Color(0xFF9C9CA4),
             uncheckedBorderColor = Color.White.copy(alpha = 0.14f),
             disabledCheckedTrackColor = CrimsonMutedButton,
-            disabledUncheckedTrackColor = Color(0xFF1D1B1F)
+            disabledUncheckedTrackColor = KestrelTheme.colors.surface
         )
     )
 }
@@ -2668,7 +2703,7 @@ private fun OledFamilyTimerExpandable(
                                 colors = SliderDefaults.colors(
                                     thumbColor = Color.White,
                                     activeTrackColor = CrimsonAccent,
-                                    inactiveTrackColor = Color(0xFF2B282C)
+                                    inactiveTrackColor = KestrelTheme.colors.surfaceHigh
                                 )
                             )
                         }

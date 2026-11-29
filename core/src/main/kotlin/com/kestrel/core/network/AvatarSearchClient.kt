@@ -28,7 +28,6 @@ object AvatarSearchClient {
         val query = rawQuery.trim()
         if (query.isEmpty()) return@withContext emptyList()
 
-        // Direct image URL support
         if (query.startsWith("http://", ignoreCase = true) ||
             query.startsWith("https://", ignoreCase = true)
         ) {
@@ -41,11 +40,9 @@ object AvatarSearchClient {
             )
         }
 
-        // Primary: Jikan v4 public character search API
         val jikanResults = runCatching { searchJikan(okHttpClient, query) }.getOrDefault(emptyList())
         if (jikanResults.isNotEmpty()) return@withContext jikanResults
 
-        // Fallback: AniList GraphQL character search API
         runCatching { searchAniList(okHttpClient, query) }.getOrDefault(emptyList())
     }
 

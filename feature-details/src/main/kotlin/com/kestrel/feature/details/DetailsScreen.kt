@@ -221,7 +221,7 @@ fun DetailsScreen(
                         state = listState,
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(Color.Black)
+                            .background(colors.canvas)
                             .glassSource(glassState),
                         contentPadding = PaddingValues(bottom = 36.dp),
                         verticalArrangement = Arrangement.spacedBy(20.dp)
@@ -325,10 +325,10 @@ fun DetailsScreen(
                                         Box(
                                             modifier = Modifier
                                                 .clip(CircleShape)
-                                                .background(if (selected) Color.White else Color(0xFF1C1C22))
+                                                .background(if (selected) colors.accent else colors.surface)
                                                 .border(
                                                     1.dp,
-                                                    if (selected) Color.White else Color.White.copy(alpha = 0.12f),
+                                                    if (selected) colors.accent else Color.White.copy(alpha = 0.12f),
                                                     CircleShape
                                                 )
                                                 .clickable { viewModel.selectSeason(seasonInfo.season) }
@@ -339,7 +339,7 @@ fun DetailsScreen(
                                                     ?: "Season ${seasonInfo.season}",
                                                 style = MaterialTheme.typography.labelLarge,
                                                 fontWeight = FontWeight.Bold,
-                                                color = if (selected) Color.Black else Color.White.copy(alpha = 0.8f),
+                                                color = if (selected) colors.onAccent else Color.White.copy(alpha = 0.8f),
                                                 maxLines = 1
                                             )
                                         }
@@ -453,7 +453,8 @@ fun DetailsScreen(
                                             MediaPosterCard(
                                                 title = rec.title,
                                                 posterUrl = rec.posterUrl,
-                                                sourceTag = rec.providerName,
+                                                sourceTag = "",
+                                                rating = rec.rating,
                                                 subtitle = rec.year?.toString(),
                                                 posterHeaders = rec.posterHeaders,
                                                 onClick = { onOpenMedia(rec) }
@@ -484,7 +485,7 @@ fun DetailsScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .background(Color(0xEB090B10))
+                                        .background(colors.canvas.copy(alpha = 0.92f))
                                         .statusBarsPadding()
                                         .padding(horizontal = 16.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -823,7 +824,8 @@ fun DetailsScreen(
                                             MediaPosterCard(
                                                 title = rec.title,
                                                 posterUrl = rec.posterUrl,
-                                                sourceTag = rec.providerName,
+                                                sourceTag = "",
+                                                rating = rec.rating,
                                                 subtitle = rec.year?.toString(),
                                                 posterHeaders = rec.posterHeaders,
                                                 onClick = { onOpenMedia(rec) }
@@ -853,7 +855,7 @@ fun DetailsScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .background(Color(0xE0090B10))
+                                        .background(colors.canvas.copy(alpha = 0.88f))
                                         .statusBarsPadding()
                                         .padding(horizontal = 16.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -915,7 +917,7 @@ fun DetailsScreen(
         if (state.isSourceSheetOpen) {
             ModalBottomSheet(
                 onDismissRequest = viewModel::dismissSourcePicker,
-                containerColor = Color(0xEB10141F)
+                containerColor = colors.surfaceLow.copy(alpha = 0.94f)
             ) {
                 SourcePickerSheet(
                     title = state.details?.title ?: "Select Stream Source",
@@ -941,7 +943,7 @@ fun DetailsScreen(
             val d = state.details!!
             ModalBottomSheet(
                 onDismissRequest = viewModel::dismissAskWhereToPlay,
-                containerColor = Color(0xEB10141F)
+                containerColor = colors.surfaceLow.copy(alpha = 0.94f)
             ) {
                 Column(
                     modifier = Modifier
@@ -1005,7 +1007,7 @@ fun DetailsScreen(
             val d = state.details!!
             ModalBottomSheet(
                 onDismissRequest = { showMoreSheet = false },
-                containerColor = Color(0xEB10141F)
+                containerColor = colors.surfaceLow.copy(alpha = 0.94f)
             ) {
                 Column(
                     modifier = Modifier
@@ -1100,10 +1102,10 @@ private fun ModernHubHeroSection(
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        0f to Color(0x88000000),
+                        0f to colors.canvas.copy(alpha = 0.55f),
                         0.32f to Color.Transparent,
-                        0.66f to Color(0x99000000),
-                        0.92f to Color(0xEE000000),
+                        0.66f to colors.canvas.copy(alpha = 0.60f),
+                        0.92f to colors.canvas.copy(alpha = 0.94f),
                         1f to Color.Black
                     )
                 )
@@ -1279,7 +1281,7 @@ private fun ModernHubActionRow(
             modifier = Modifier
                 .size(50.dp)
                 .clip(CircleShape)
-                .background(Color(0xFF1C1C22))
+                .background(colors.surface)
                 .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
                 .clickable(onClick = onToggleFavorite),
             contentAlignment = Alignment.Center
@@ -1295,7 +1297,7 @@ private fun ModernHubActionRow(
             modifier = Modifier
                 .size(50.dp)
                 .clip(CircleShape)
-                .background(Color(0xFF1C1C22))
+                .background(colors.surface)
                 .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
                 .clickable(onClick = onSelectStreams),
             contentAlignment = Alignment.Center
@@ -1334,7 +1336,7 @@ private fun ModernHubEpisodeRow(
                 .width(138.dp)
                 .aspectRatio(16f / 9f)
                 .clip(RoundedCornerShape(12.dp))
-                .background(Color(0xFF16161C))
+                .background(colors.surfaceLow)
                 .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp)),
             contentAlignment = Alignment.Center
         ) {
@@ -1441,10 +1443,10 @@ private fun CinematicHeroSection(
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
-                            0f to Color(0x66090B10),
+                            0f to colors.canvas.copy(alpha = 0.40f),
                             0.35f to Color.Transparent,
-                            0.68f to Color(0xAA090B10),
-                            0.92f to Color(0xEB090B10),
+                            0.68f to colors.canvas.copy(alpha = 0.67f),
+                            0.92f to colors.canvas.copy(alpha = 0.92f),
                             1f to colors.canvas
                         )
                     )
@@ -1530,13 +1532,13 @@ private fun CinematicHeroSection(
                         CircularProgressIndicator(
                             modifier = Modifier.size(18.dp),
                             strokeWidth = 2.dp,
-                            color = Color(0xFF090B10)
+                            color = colors.canvas
                         )
                     } else {
                         Icon(
                             imageVector = Icons.Outlined.PlayArrow,
                             contentDescription = null,
-                            tint = Color(0xFF090B10),
+                            tint = colors.canvas,
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -1544,7 +1546,7 @@ private fun CinematicHeroSection(
                         text = playLabel,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        color = Color(0xFF090B10),
+                        color = colors.canvas,
                         maxLines = 1
                     )
                 }
@@ -1713,7 +1715,7 @@ private fun TrailerCard(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0x55090B10))
+                    .background(colors.canvas.copy(alpha = 0.33f))
             )
             Box(
                 modifier = Modifier
@@ -1839,7 +1841,7 @@ private fun LandscapeEpisodeCard(
                             Brush.verticalGradient(
                                 0f to Color.Transparent,
                                 0.55f to Color.Transparent,
-                                1f to Color(0xCC090B10)
+                                1f to colors.canvas.copy(alpha = 0.80f)
                             )
                         )
                 )
@@ -1848,7 +1850,7 @@ private fun LandscapeEpisodeCard(
                         .align(Alignment.BottomStart)
                         .padding(10.dp)
                         .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xB8090B10))
+                        .background(colors.canvas.copy(alpha = 0.72f))
                         .padding(horizontal = 8.dp, vertical = 3.dp)
                 ) {
                     Text(

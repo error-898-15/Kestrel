@@ -8,12 +8,15 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import com.hikari.app.HikariApp
 import com.kestrel.app.navigation.KestrelAppShell
 import com.kestrel.app.ui.FirstLaunchDisclaimerDialog
 import com.kestrel.core.designsystem.KestrelTheme
+import com.kestrel.core.designsystem.kestrelColorTokensFor
 import com.kestrel.data.preferences.AppPreferences
+import com.kestrel.domain.model.AppAppearanceSettings
 import com.lagradost.cloudstream3.CommonActivity
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
@@ -29,12 +32,19 @@ class MainActivity : com.hikari.app.MainActivity() {
         super.onCreate(savedInstanceState)
         CommonActivity.setActivityInstance(this)
         HikariApp.mainActivity = this
+
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
         )
+
         setContent {
-            KestrelTheme {
+            val appearance by appPreferences.appAppearanceSettings.collectAsState(
+                initial = AppAppearanceSettings()
+            )
+            val themeColors = remember(appearance) { kestrelColorTokensFor(appearance) }
+
+            KestrelTheme(colors = themeColors) {
                 val disclaimerAccepted by appPreferences.disclaimerAccepted.collectAsState(initial = true)
                 val scope = rememberCoroutineScope()
 

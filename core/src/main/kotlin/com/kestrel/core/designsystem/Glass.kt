@@ -171,6 +171,7 @@ fun KestrelBackground(
     style: KestrelBackdrop = KestrelBackdrop.Dark,
     content: @Composable BoxScope.() -> Unit
 ) {
+    val colors = KestrelTheme.colors
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -179,38 +180,28 @@ fun KestrelBackground(
                 val h = size.height
                 when (style) {
                     KestrelBackdrop.Dark -> {
-                        drawRect(color = Color(0xFF090B10))
-                        drawRect(
-                            brush = Brush.radialGradient(
-                                colors = listOf(Color(0x2E4F5BD5), Color.Transparent),
-                                center = Offset(w * 0.15f, 0f),
-                                radius = w * 1.1f
+                        drawRect(color = colors.canvas)
+                        if (!colors.amoledBlack) {
+                            drawRect(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(colors.accent.copy(alpha = 0.12f), Color.Transparent),
+                                    center = Offset(w * 0.15f, 0f),
+                                    radius = w * 1.1f
+                                )
                             )
-                        )
+                        }
                     }
 
                     KestrelBackdrop.Purple -> {
-                        drawRect(
-                            brush = Brush.verticalGradient(
-                                colors = listOf(
-                                    Color(0xFF46367F),
-                                    Color(0xFF31275E),
-                                    Color(0xFF1D1738)
-                                )
-                            )
-                        )
+                        drawRect(color = colors.canvas)
                         drawRect(
                             brush = Brush.radialGradient(
-                                colors = listOf(Color(0x558F73FF), Color.Transparent),
+                                colors = listOf(
+                                    colors.accent.copy(alpha = if (colors.amoledBlack) 0.14f else 0.24f),
+                                    Color.Transparent
+                                ),
                                 center = Offset(w * 0.1f, h * 0.05f),
                                 radius = w * 1.0f
-                            )
-                        )
-                        drawRect(
-                            brush = Brush.radialGradient(
-                                colors = listOf(Color(0x33FF7AC8), Color.Transparent),
-                                center = Offset(w * 0.95f, h * 0.7f),
-                                radius = w * 0.9f
                             )
                         )
                     }
@@ -528,10 +519,11 @@ fun GlassNavBar(
     val inset = 6.dp
     val maxIndex = (count - 1).toFloat()
 
-    val crimsonAccent = Color(0xFFE53935)
-    val inactiveTint = Color(0xFFA0A0AA)
-    val barTint = Color(0xF2141114)
-    val indicatorFill = Color(0xFF3A1619)
+    val colors = KestrelTheme.colors
+    val crimsonAccent = colors.accent
+    val inactiveTint = colors.textSecondary
+    val barTint = if (colors.amoledBlack) Color(0xF20D0D10) else colors.surfaceLow.copy(alpha = 0.94f)
+    val indicatorFill = colors.accent.copy(alpha = 0.22f)
 
     val collapseFraction by animateFloatAsState(
         targetValue = if (collapsed) 1f else 0f,

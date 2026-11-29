@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.feature.manga
 
+import com.kestrel.core.designsystem.KestrelTheme
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -84,13 +85,13 @@ import com.kestrel.domain.model.MangaReadingDirection
 import com.kestrel.domain.model.MangaReadingLayout
 import kotlin.math.roundToInt
 
-private val SheetBg = Color(0xFF14111B)
-private val RowBg = Color(0xFF1C1826)
-private val ActiveRowBg = Color(0xFF29223A)
-private val ChipBg = Color(0xFF272235)
-private val Lavender = Color(0xFFC0A4E8)
-private val LavenderBright = Color(0xFFE9DDFF)
-private val MutedText = Color(0xFF9E99B0)
+private val SheetBg: Color @Composable get() = KestrelTheme.colors.surfaceLow
+private val RowBg: Color @Composable get() = KestrelTheme.colors.surface
+private val ActiveRowBg: Color @Composable get() = KestrelTheme.colors.accentDim
+private val ChipBg: Color @Composable get() = KestrelTheme.colors.surfaceHigh
+private val Lavender: Color @Composable get() = KestrelTheme.colors.accent
+private val LavenderBright: Color @Composable get() = KestrelTheme.colors.accent
+private val MutedText: Color @Composable get() = KestrelTheme.colors.textSecondary
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -164,8 +165,8 @@ fun MangaChaptersBottomSheet(
                 singleLine = true,
                 shape = RoundedCornerShape(16.dp),
                 colors = TextFieldDefaults.colors(
-                    focusedContainerColor = Color(0xFF1E1A29),
-                    unfocusedContainerColor = Color(0xFF1E1A29),
+                    focusedContainerColor = KestrelTheme.colors.surface,
+                    unfocusedContainerColor = KestrelTheme.colors.surface,
                     focusedIndicatorColor = Color.Transparent,
                     unfocusedIndicatorColor = Color.Transparent,
                     focusedTextColor = Color.White,
@@ -201,7 +202,7 @@ fun MangaChaptersBottomSheet(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(if (isCurrent) Color(0xFF3C2F57) else ChipBg)
+                                .background(if (isCurrent) KestrelTheme.colors.accentDim else ChipBg)
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
                             Text(
@@ -290,7 +291,7 @@ fun MangaReaderSettingsSheet(
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
-                            .background(if (selected) LavenderBright else Color(0xFF221D2E))
+                            .background(if (selected) LavenderBright else KestrelTheme.colors.surface)
                             .clickable { activeTab = tab }
                             .padding(horizontal = 14.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -300,13 +301,13 @@ fun MangaReaderSettingsSheet(
                             text = tab.label,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = if (selected) SheetBg else Color(0xFFC8C2D6)
+                            color = if (selected) KestrelTheme.colors.onAccent else KestrelTheme.colors.textSecondary
                         )
                         if (tab.isNew) {
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(4.dp))
-                                    .background(if (selected) Color(0xFF6D28D9) else Color(0xFF3C2F57))
+                                    .background(if (selected) KestrelTheme.colors.accent else KestrelTheme.colors.surfaceHigh)
                                     .padding(horizontal = 5.dp, vertical = 1.dp)
                             ) {
                                 Text(
@@ -655,7 +656,7 @@ private fun UpscalePreviewCard(pages: List<MangaPage>) {
                 .fillMaxWidth()
                 .height(240.dp)
                 .clip(RoundedCornerShape(16.dp))
-                .background(Color(0xFF0D0B12))
+                .background(KestrelTheme.colors.canvas)
                 .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(16.dp))
                 .onSizeChanged { boxWidthPx = it.width.toFloat().coerceAtLeast(1f) }
                 .pointerInput(Unit) {
@@ -708,7 +709,7 @@ private fun UpscalePreviewCard(pages: List<MangaPage>) {
                     .align(Alignment.TopEnd)
                     .padding(10.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xE63C2F57))
+                    .background(KestrelTheme.colors.accentDim)
                     .padding(horizontal = 8.dp, vertical = 4.dp)
             )
             Box(
@@ -749,7 +750,7 @@ private fun ReaderSwitchRow(
                 checkedThumbColor = SheetBg,
                 checkedTrackColor = Lavender,
                 uncheckedThumbColor = MutedText,
-                uncheckedTrackColor = Color(0xFF383347)
+                uncheckedTrackColor = KestrelTheme.colors.surfaceHigh
             )
         )
     }
@@ -788,7 +789,7 @@ private fun <T> ReaderSegmentRow(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
-                        .background(if (isSel) Color(0xFF3C2F57) else Color.Transparent)
+                        .background(if (isSel) KestrelTheme.colors.accentDim else Color.Transparent)
                         .clickable { onSelect(value) }
                         .padding(horizontal = 10.dp, vertical = 6.dp)
                 ) {

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.feature.search
 
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,7 +25,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -31,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kestrel.core.designsystem.EmptyStateView
+import com.kestrel.core.designsystem.GlassChip
 import com.kestrel.core.designsystem.GlassCircleButton
 import com.kestrel.core.designsystem.GlassScreenHeader
 import com.kestrel.core.designsystem.GlassSearchField
@@ -48,8 +51,10 @@ import com.kestrel.domain.model.MediaSummary
 
 @Composable
 fun SearchScreen(
+    singleProviderMode: Boolean = false,
+    initialProviderId: String? = null,
     onOpenExtensions: () -> Unit,
-    onOpenMedia: (MediaSummary) -> Unit = {},
+    onOpenMedia: (MediaSummary) -> Unit,
     modifier: Modifier = Modifier,
     viewModel: SearchViewModel = hiltViewModel()
 ) {
@@ -58,22 +63,25 @@ fun SearchScreen(
     val navClearance = kestrelNavClearance()
     val searchGlass = rememberGlassState()
 
-    KestrelBackground(
-        modifier = modifier.fillMaxSize(),
-        style = KestrelBackdrop.Dark
-    ) {
-        CompositionLocalProvider(LocalGlassState provides searchGlass) {
+    LaunchedEffect(singleProviderMode, initialProviderId) {
+        viewModel.configureScope(singleProviderMode, initialProviderId)
+    }
+
+    val activeSingleName = state.selectedProviderName ?: "selected provider"
+
+    androidx.compose.runtime.CompositionLocalProvider(LocalGlassState provides searchGlass) {
+        KestrelBackground(modifier = modifier, style = KestrelBackdrop.Dark) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
             ) {
                 GlassScreenHeader(
-                    title = "Search",
-                    subtitle = if (state.activeProviderCount == 0) {
-                        "Unified search across enabled adapters"
-                    } else {
-                        "Searching ${state.activeProviderCount} active provider(s)"
+                    title = if (state.singleProviderMode) "Provider Search" else "Search",
+                    subtitle = when {
+                        state.activeProviderCount == 0 -> "Unified search across enabled adapters"
+                        state.singleProviderMode -> "Searching only in $activeSingleName"
+                        else -> "Searching ${state.activeProviderCount} active provider(s)"
                     },
                     trailing = {
                         if (state.query.isNotBlank()) {
@@ -81,7 +89,7 @@ fun SearchScreen(
                                 icon = Icons.Outlined.Search,
                                 contentDescription = "Run search",
                                 onClick = viewModel::submitSearch,
-                                tint = colors.accentAmber
+                                tint = colors.accent
                             )
                         }
                     }
@@ -90,11 +98,30 @@ fun SearchScreen(
                 GlassSearchField(
                     value = state.query,
                     onValueChange = viewModel::onQueryChanged,
-                    placeholder = "Search movies, series, anime...",
+                    placeholder = if (state.singleProviderMode) {
+                        "Search only in $activeSingleName..."
+                    } else {
+                        "Search movies, series, anime..."
+                    },
                     onSearch = viewModel::submitSearch,
                     onClear = { viewModel.onQueryChanged("") },
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
                 )
+
+                if (state.singleProviderMode && state.providers.isNotEmpty()) {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(state.providers, key = { it.providerId }) { prov ->
+                            GlassChip(
+                                text = prov.name,
+                                selected = prov.providerId == state.selectedProviderId,
+                                onClick = { viewModel.selectSingleProvider(prov.providerId) }
+                            )
+                        }
+                    }
+                }
 
                 Box(
                     modifier = Modifier
@@ -121,15 +148,19 @@ fun SearchScreen(
                                     .padding(bottom = navClearance),
                                 contentAlignment = Alignment.Center
                             ) {
-                                CircularProgressIndicator(color = colors.accentAmber)
+                                CircularProgressIndicator(color = colors.accent)
                             }
                         }
 
                         !state.hasSearched -> {
                             EmptyStateView(
                                 icon = Icons.Outlined.Search,
-                                title = "Search across sources",
-                                description = "Type a title above and press search. Results will appear grouped by each enabled provider.",
+                                title = if (state.singleProviderMode) "Search $activeSingleName" else "Search across sources",
+                                description = if (state.singleProviderMode) {
+                                    "Results are strictly scoped to $activeSingleName."
+                                } else {
+                                    "Type a title above and press search. Results will appear grouped by each enabled provider."
+                                },
                                 modifier = Modifier.padding(bottom = navClearance)
                             )
                         }
@@ -138,7 +169,11 @@ fun SearchScreen(
                             EmptyStateView(
                                 icon = Icons.Outlined.Search,
                                 title = "No results found",
-                                description = "None of the enabled providers matched \"${state.query}\".",
+                                description = if (state.singleProviderMode) {
+                                    "$activeSingleName returned no matches for "${state.query}"."
+                                } else {
+                                    "None of the enabled providers matched "${state.query}"."
+                                },
                                 modifier = Modifier.padding(bottom = navClearance)
                             )
                         }
@@ -151,7 +186,13 @@ fun SearchScreen(
                             ) {
                                 itemsIndexed(state.groups, key = { idx, group -> "${group.providerId}_$idx" }) { _, group ->
                                     if (group.items.isNotEmpty() || group.errorMessage != null) {
-                                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        Column(
+                                            modifier = Modifier.animateItem(
+                                                fadeInSpec = tween(260),
+                                                placementSpec = spring(dampingRatio = 0.82f, stiffness = 360f)
+                                            ),
+                                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
                                             SectionHeader(
                                                 title = group.providerName,
                                                 badge = if (group.errorMessage != null) "ERROR" else "${group.items.size}",
@@ -193,10 +234,15 @@ fun SearchScreen(
                                                         MediaPosterCard(
                                                             title = item.title,
                                                             posterUrl = item.posterUrl,
-                                                            sourceTag = item.providerName,
+                                                            sourceTag = "",
+                                                            rating = item.rating,
                                                             subtitle = item.year?.toString() ?: item.qualityLabel,
                                                             posterHeaders = item.posterHeaders,
-                                                            onClick = { onOpenMedia(item) }
+                                                            onClick = { onOpenMedia(item) },
+                                                            modifier = Modifier.animateItem(
+                                                                fadeInSpec = tween(240),
+                                                                placementSpec = spring(dampingRatio = 0.8f, stiffness = 380f)
+                                                            )
                                                         )
                                                     }
                                                 }

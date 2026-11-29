@@ -1,8 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.core.designsystem
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -10,6 +17,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -30,13 +38,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.Book
 import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -56,6 +62,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -80,7 +87,6 @@ import kotlin.math.roundToInt
 
 /**
  * Reusable circular user profile avatar badge displaying either avatarUrl image or colored initial.
- * Placed in :core so both :app and feature modules can render custom uploaded / online avatars.
  */
 @Composable
 fun ProfileAvatarBadge(
@@ -127,18 +133,37 @@ fun ProfileAvatarBadge(
 }
 
 /**
- * Top bar for Modern Hub: leaves the left side completely empty (no "KESTREL HUB" text)
- * and renders only the Profile Avatar icon on the top-right with its dropdown menu.
+ * Modern Hub top bar:
+ * - Top-left: Single-Provider Search button (searches ONLY the selected provider).
+ * - Top-right: Profile Avatar dropdown containing Switch Profile & Settings only.
  */
 @Composable
 fun HubTopBar(
     activeProfile: UserProfile,
+    onOpenSingleProviderSearch: () -> Unit,
     onSwitchProfile: () -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenManga: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    activeProviderName: String? = null
 ) {
+    val colors = KestrelTheme.colors
     var menuExpanded by remember { mutableStateOf(false) }
+
+    val searchInteraction = remember { MutableInteractionSource() }
+    val searchPressed by searchInteraction.collectIsPressedAsState()
+    val searchScale by animateFloatAsState(
+        targetValue = if (searchPressed) 0.90f else 1f,
+        animationSpec = spring(dampingRatio = 0.70f, stiffness = 460f),
+        label = "topSearchScale"
+    )
+
+    val avatarInteraction = remember { MutableInteractionSource() }
+    val avatarPressed by avatarInteraction.collectIsPressedAsState()
+    val avatarScale by animateFloatAsState(
+        targetValue = if (avatarPressed) 0.90f else 1f,
+        animationSpec = spring(dampingRatio = 0.70f, stiffness = 460f),
+        label = "topAvatarScale"
+    )
 
     Box(
         modifier = modifier
@@ -148,17 +173,69 @@ fun HubTopBar(
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End,
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
+            // Top-Left Single-Provider Search icon button
+            Row(
+                modifier = Modifier
+                    .height(40.dp)
+                    .graphicsLayer {
+                        scaleX = searchScale
+                        scaleY = searchScale
+                    }
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.46f))
+                    .border(
+                        1.2.dp,
+                        if (!activeProviderName.isNullOrBlank()) colors.accent.copy(alpha = 0.55f)
+                        else Color.White.copy(alpha = 0.22f),
+                        CircleShape
+                    )
+                    .clickable(
+                        interactionSource = searchInteraction,
+                        indication = null,
+                        onClick = onOpenSingleProviderSearch
+                    )
+                    .padding(horizontal = if (!activeProviderName.isNullOrBlank()) 12.dp else 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Search,
+                    contentDescription = "Search selected provider",
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp)
+                )
+                if (!activeProviderName.isNullOrBlank()) {
+                    Text(
+                        text = activeProviderName,
+                        color = Color.White.copy(alpha = 0.92f),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.width(78.dp)
+                    )
+                }
+            }
+
+            // Top-Right Profile Avatar & Menu (Switch Profile + Settings only)
             Box {
                 Box(
                     modifier = Modifier
                         .size(40.dp)
+                        .graphicsLayer {
+                            scaleX = avatarScale
+                            scaleY = avatarScale
+                        }
                         .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.42f))
-                        .border(1.5.dp, Color.White.copy(alpha = 0.24f), CircleShape)
-                        .clickable { menuExpanded = !menuExpanded }
+                        .background(Color.Black.copy(alpha = 0.44f))
+                        .border(1.5.dp, colors.accent.copy(alpha = 0.65f), CircleShape)
+                        .clickable(
+                            interactionSource = avatarInteraction,
+                            indication = null
+                        ) { menuExpanded = !menuExpanded }
                         .padding(3.dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -178,130 +255,113 @@ fun HubTopBar(
                         onDismissRequest = { menuExpanded = false },
                         properties = PopupProperties(focusable = true)
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = Color(0xFF1A1B20).copy(alpha = 0.96f),
-                            shadowElevation = 16.dp,
-                            modifier = Modifier
-                                .width(268.dp)
-                                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(20.dp))
+                        AnimatedVisibility(
+                            visible = true,
+                            enter = fadeIn() + scaleIn(
+                                initialScale = 0.92f,
+                                transformOrigin = TransformOrigin(1f, 0f)
+                            ) + slideInVertically { -12 },
+                            exit = fadeOut() + scaleOut(targetScale = 0.92f) + slideOutVertically { -12 }
                         ) {
-                            Column(modifier = Modifier.padding(12.dp)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp)
-                                ) {
-                                    ProfileAvatarBadge(
-                                        name = activeProfile.name,
-                                        avatarUrl = activeProfile.avatarUrl,
-                                        avatarColorHex = activeProfile.avatarColorHex,
-                                        size = 42.dp
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = colors.surfaceLow.copy(alpha = 0.97f),
+                                shadowElevation = 18.dp,
+                                modifier = Modifier
+                                    .width(268.dp)
+                                    .border(1.dp, colors.borderSubtle, RoundedCornerShape(20.dp))
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp)
+                                    ) {
+                                        ProfileAvatarBadge(
+                                            name = activeProfile.name,
+                                            avatarUrl = activeProfile.avatarUrl,
+                                            avatarColorHex = activeProfile.avatarColorHex,
+                                            size = 42.dp,
+                                            borderColor = colors.accent.copy(alpha = 0.55f)
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = activeProfile.name,
+                                                color = colors.textPrimary,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 14.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = activeProfile.subtitle,
+                                                color = colors.textSecondary,
+                                                fontSize = 12.sp,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+
+                                    HorizontalDivider(
+                                        color = colors.borderSubtle,
+                                        modifier = Modifier.padding(vertical = 8.dp)
                                     )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = activeProfile.name,
-                                            color = Color.White,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 14.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable {
+                                                menuExpanded = false
+                                                onSwitchProfile()
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.PersonOutline,
+                                            contentDescription = null,
+                                            tint = colors.textPrimary.copy(alpha = 0.88f),
+                                            modifier = Modifier.size(18.dp)
                                         )
                                         Text(
-                                            text = activeProfile.subtitle,
-                                            color = Color.White.copy(alpha = 0.58f),
-                                            fontSize = 12.sp,
-                                            maxLines = 1
+                                            text = "Switch Profile",
+                                            color = colors.textPrimary,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 14.sp
                                         )
                                     }
-                                }
 
-                                HorizontalDivider(
-                                    color = Color.White.copy(alpha = 0.10f),
-                                    modifier = Modifier.padding(vertical = 8.dp)
-                                )
+                                    Spacer(modifier = Modifier.height(4.dp))
 
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .clickable {
-                                            menuExpanded = false
-                                            onSwitchProfile()
-                                        }
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.PersonOutline,
-                                        contentDescription = null,
-                                        tint = Color.White.copy(alpha = 0.85f),
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Text(
-                                        text = "Switch Profile",
-                                        color = Color.White,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 14.sp
-                                    )
-                                }
-
-                                Spacer(modifier = Modifier.height(4.dp))
-
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(Color.White.copy(alpha = 0.10f))
-                                        .clickable {
-                                            menuExpanded = false
-                                            onOpenSettings()
-                                        }
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Settings,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Text(
-                                        text = "Settings",
-                                        color = Color.White,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 14.sp
-                                    )
-                                }
-
-                                Spacer(modifier = Modifier.height(4.dp))
-
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .clickable {
-                                            menuExpanded = false
-                                            onOpenManga()
-                                        }
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Book,
-                                        contentDescription = null,
-                                        tint = Color.White.copy(alpha = 0.85f),
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Text(
-                                        text = "Manga Reader",
-                                        color = Color.White.copy(alpha = 0.9f),
-                                        fontWeight = FontWeight.Medium,
-                                        fontSize = 14.sp
-                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(colors.accentDim)
+                                            .border(1.dp, colors.accentBorder, RoundedCornerShape(12.dp))
+                                            .clickable {
+                                                menuExpanded = false
+                                                onOpenSettings()
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Settings,
+                                            contentDescription = null,
+                                            tint = colors.accent,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = "Settings",
+                                            color = colors.textPrimary,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 14.sp
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -314,13 +374,12 @@ fun HubTopBar(
 
 /**
  * Reusable provider logo icon badge with AsyncImage + branded gradient fallback.
- * Placed in :core so both :app (KestrelAppShell) and :feature-home can render real provider icons.
  */
 @Composable
 fun ProviderLogoBadge(
     name: String,
     iconUrl: String?,
-    accentColor: Color = Color(0xFF4F46E5),
+    accentColor: Color = KestrelTheme.colors.accent,
     size: Dp = 36.dp,
     cornerRadius: Dp = 10.dp,
     modifier: Modifier = Modifier
@@ -365,7 +424,6 @@ fun ProviderLogoBadge(
 
 /**
  * Smooth Liquid-Glass Sliding Streaming Service Bar (All, Apple TV+, Netflix, Prime Video, Disney+, Max, Anime).
- * Measures each chip and slides a frosted glass pill smoothly with spring physics.
  */
 @Composable
 fun StreamingServicesGlassBar(
@@ -374,6 +432,7 @@ fun StreamingServicesGlassBar(
     onSelectService: (StreamingServiceFilter) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = KestrelTheme.colors
     val scrollState = rememberScrollState()
     val density = LocalDensity.current
     val boundsMap = remember { mutableStateMapOf<StreamingServiceFilter, Pair<Float, Float>>() }
@@ -381,14 +440,18 @@ fun StreamingServicesGlassBar(
     val selectedBounds = boundsMap[selectedService]
     val animLeftPx by animateFloatAsState(
         targetValue = selectedBounds?.first ?: 0f,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+        animationSpec = spring(dampingRatio = 0.76f, stiffness = 420f),
         label = "servicePillLeft"
     )
     val animWidthPx by animateFloatAsState(
         targetValue = selectedBounds?.second ?: 0f,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+        animationSpec = spring(dampingRatio = 0.76f, stiffness = 420f),
         label = "servicePillWidth"
     )
+
+    val containerBg = if (colors.amoledBlack) Color(0xFF101116).copy(alpha = 0.90f)
+    else colors.surfaceLow.copy(alpha = 0.88f)
+    val accentGlow = colors.accent
 
     Box(
         modifier = modifier
@@ -406,13 +469,13 @@ fun StreamingServicesGlassBar(
                     val r = h / 2f
                     val radius = CornerRadius(r, r)
 
-                    drawRoundRect(color = Color(0xFF13151D).copy(alpha = 0.84f), cornerRadius = radius)
+                    drawRoundRect(color = containerBg, cornerRadius = radius)
                     drawRoundRect(
                         brush = Brush.verticalGradient(
                             colors = listOf(
                                 Color.White.copy(alpha = 0.08f),
                                 Color.Transparent,
-                                Color.Black.copy(alpha = 0.18f)
+                                Color.Black.copy(alpha = 0.22f)
                             ),
                             startY = 0f,
                             endY = h
@@ -452,9 +515,9 @@ fun StreamingServicesGlassBar(
                             drawRoundRect(
                                 brush = Brush.verticalGradient(
                                     colors = listOf(
-                                        Color.White.copy(alpha = 0.22f),
-                                        Color.White.copy(alpha = 0.11f),
-                                        Color.White.copy(alpha = 0.07f)
+                                        accentGlow.copy(alpha = 0.28f),
+                                        accentGlow.copy(alpha = 0.14f),
+                                        Color.White.copy(alpha = 0.08f)
                                     )
                                 ),
                                 cornerRadius = radius
@@ -463,9 +526,9 @@ fun StreamingServicesGlassBar(
                             drawRoundRect(
                                 brush = Brush.linearGradient(
                                     colors = listOf(
-                                        Color.White.copy(alpha = 0.42f),
-                                        Color.White.copy(alpha = 0.12f),
-                                        Color.White.copy(alpha = 0.26f)
+                                        accentGlow.copy(alpha = 0.60f),
+                                        Color.White.copy(alpha = 0.16f),
+                                        accentGlow.copy(alpha = 0.35f)
                                     )
                                 ),
                                 topLeft = Offset(stroke / 2f, stroke / 2f),
@@ -595,8 +658,8 @@ data class HubNavTab(
 )
 
 /**
- * Liquid-Glass Bottom Navigation Dock with spring-sliding glass capsule & horizontal drag gesture
- * paired with the detached circular Search orb.
+ * Liquid-Glass Bottom Navigation Dock with spring-sliding glass capsule, stretch lens physics,
+ * and horizontal drag gesture paired with the detached circular Search orb.
  */
 @Composable
 fun HubBottomDock(
@@ -607,6 +670,7 @@ fun HubBottomDock(
     onOpenSearch: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = KestrelTheme.colors
     val count = tabs.size.coerceAtLeast(1)
     val selectedIndex = tabs.indexOfFirst { it.id == selectedTabId }.coerceAtLeast(0)
     val density = LocalDensity.current
@@ -615,8 +679,20 @@ fun HubBottomDock(
     val targetPos = dragPos ?: selectedIndex.toFloat()
     val slidePosition by animateFloatAsState(
         targetValue = targetPos,
-        animationSpec = spring(dampingRatio = 0.76f, stiffness = 420f),
+        animationSpec = spring(dampingRatio = 0.74f, stiffness = 400f),
         label = "hubDockGlassSlide"
+    )
+
+    val dockBg = if (colors.amoledBlack) Color(0xFF101116).copy(alpha = 0.90f)
+    else colors.surfaceLow.copy(alpha = 0.90f)
+    val accent = colors.accent
+
+    val orbInteraction = remember { MutableInteractionSource() }
+    val orbPressed by orbInteraction.collectIsPressedAsState()
+    val orbScale by animateFloatAsState(
+        targetValue = if (orbPressed) 0.90f else 1f,
+        animationSpec = spring(dampingRatio = 0.70f, stiffness = 450f),
+        label = "searchOrbScale"
     )
 
     Row(
@@ -637,7 +713,7 @@ fun HubBottomDock(
                     val radius = CornerRadius(r, r)
 
                     drawRoundRect(
-                        color = Color(0xFF15161D).copy(alpha = 0.88f),
+                        color = dockBg,
                         cornerRadius = radius
                     )
                     drawRoundRect(
@@ -645,7 +721,7 @@ fun HubBottomDock(
                             colors = listOf(
                                 Color.White.copy(alpha = 0.09f),
                                 Color.Transparent,
-                                Color.Black.copy(alpha = 0.22f)
+                                Color.Black.copy(alpha = 0.24f)
                             )
                         ),
                         cornerRadius = radius
@@ -672,13 +748,18 @@ fun HubBottomDock(
             val itemWidthPx = innerWidthPx / count
             val clampedSlide = slidePosition.coerceIn(0f, (count - 1).toFloat())
 
-            // Sliding liquid-glass pill indicator
+            // Sliding liquid-glass pill indicator with subtle stretch during slide
             if (!isSearchSelected) {
                 Box(
                     modifier = Modifier
-                        .offset { IntOffset((clampedSlide * itemWidthPx).roundToInt(), 0) }
                         .width(itemWidth)
                         .fillMaxHeight()
+                        .graphicsLayer {
+                            val travel = kotlin.math.min(kotlin.math.abs(clampedSlide - targetPos), 1f)
+                            translationX = clampedSlide * itemWidthPx
+                            scaleX = 1f + 0.12f * travel
+                            scaleY = 1f - 0.04f * travel
+                        }
                         .clip(CircleShape)
                         .drawBehind {
                             val w = size.width
@@ -689,8 +770,8 @@ fun HubBottomDock(
                             drawRoundRect(
                                 brush = Brush.verticalGradient(
                                     colors = listOf(
-                                        Color.White.copy(alpha = 0.22f),
-                                        Color.White.copy(alpha = 0.13f),
+                                        accent.copy(alpha = 0.28f),
+                                        accent.copy(alpha = 0.14f),
                                         Color.White.copy(alpha = 0.07f)
                                     )
                                 ),
@@ -700,9 +781,9 @@ fun HubBottomDock(
                             drawRoundRect(
                                 brush = Brush.linearGradient(
                                     colors = listOf(
-                                        Color.White.copy(alpha = 0.42f),
-                                        Color.White.copy(alpha = 0.10f),
-                                        Color.White.copy(alpha = 0.24f)
+                                        accent.copy(alpha = 0.62f),
+                                        Color.White.copy(alpha = 0.14f),
+                                        accent.copy(alpha = 0.34f)
                                     )
                                 ),
                                 topLeft = Offset(stroke / 2f, stroke / 2f),
@@ -746,6 +827,11 @@ fun HubBottomDock(
             ) {
                 tabs.forEach { tab ->
                     val active = tab.id == selectedTabId && !isSearchSelected
+                    val iconScale by animateFloatAsState(
+                        targetValue = if (active) 1.08f else 1f,
+                        animationSpec = spring(dampingRatio = 0.68f, stiffness = 420f),
+                        label = "dockTabScale"
+                    )
                     Column(
                         modifier = Modifier
                             .weight(1f)
@@ -762,7 +848,12 @@ fun HubBottomDock(
                             imageVector = tab.icon,
                             contentDescription = tab.label,
                             tint = if (active) Color.White else Color.White.copy(alpha = 0.62f),
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier
+                                .size(20.dp)
+                                .graphicsLayer {
+                                    scaleX = iconScale
+                                    scaleY = iconScale
+                                }
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
@@ -780,16 +871,28 @@ fun HubBottomDock(
         Box(
             modifier = Modifier
                 .size(62.dp)
+                .graphicsLayer {
+                    scaleX = orbScale
+                    scaleY = orbScale
+                }
                 .clip(CircleShape)
-                .background(if (isSearchSelected) Color.White else Color(0xFF15161D).copy(alpha = 0.88f))
-                .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
-                .clickable(onClick = onOpenSearch),
+                .background(if (isSearchSelected) accent else dockBg)
+                .border(
+                    1.dp,
+                    if (isSearchSelected) accent.copy(alpha = 0.8f) else Color.White.copy(alpha = 0.18f),
+                    CircleShape
+                )
+                .clickable(
+                    interactionSource = orbInteraction,
+                    indication = null,
+                    onClick = onOpenSearch
+                ),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = Icons.Outlined.Search,
                 contentDescription = "Search",
-                tint = if (isSearchSelected) Color.Black else Color.White,
+                tint = if (isSearchSelected) colors.onAccent else Color.White,
                 modifier = Modifier.size(24.dp)
             )
         }

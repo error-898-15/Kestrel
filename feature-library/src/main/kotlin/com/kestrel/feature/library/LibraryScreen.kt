@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.feature.library
 
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -163,7 +165,11 @@ fun LibraryScreen(
                                     entry = entry,
                                     showRemove = state.selectedTab == LibraryTab.HISTORY,
                                     onClick = { onOpenEntry(entry) },
-                                    onRemove = { viewModel.removeFromHistory(entry.mediaId) }
+                                    onRemove = { viewModel.removeFromHistory(entry.mediaId) },
+                                    modifier = Modifier.animateItem(
+                                        fadeInSpec = tween(240),
+                                        placementSpec = spring(dampingRatio = 0.82f, stiffness = 360f)
+                                    )
                                 )
                             }
                         }
@@ -179,14 +185,15 @@ private fun LibraryEntryCard(
     entry: LibraryEntry,
     showRemove: Boolean,
     onClick: () -> Unit,
-    onRemove: () -> Unit
+    onRemove: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val colors = KestrelTheme.colors
     val posterRequest = rememberKestrelImageRequest(entry.posterUrl, emptyMap(), 240, 360)
 
     KestrelCard(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         contentPadding = PaddingValues(12.dp)
     ) {
         Row(

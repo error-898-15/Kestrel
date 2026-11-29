@@ -5,6 +5,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 
 val LocalKestrelColors = staticCompositionLocalOf { DefaultKestrelColors }
@@ -28,12 +29,13 @@ fun KestrelTheme(
     spacing: KestrelSpacingTokens = DefaultKestrelSpacing,
     content: @Composable () -> Unit
 ) {
+    val colorScheme = remember(colors) { kestrelDarkColorSchemeFor(colors) }
     CompositionLocalProvider(
         LocalKestrelColors provides colors,
         LocalKestrelSpacing provides spacing
     ) {
         MaterialTheme(
-            colorScheme = KestrelDarkColorScheme,
+            colorScheme = colorScheme,
             typography = KestrelTypography,
             shapes = KestrelShapes,
             content = content

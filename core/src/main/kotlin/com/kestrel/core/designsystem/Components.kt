@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.core.designsystem
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +24,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -30,12 +36,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -49,6 +57,12 @@ import coil3.network.NetworkHeaders
 import coil3.network.httpHeaders
 import coil3.request.ImageRequest
 import java.util.Locale
+
+private val MediaTypeBadgeBlacklist = setOf(
+    "MOVIE", "MOVIES",
+    "TV_SERIES", "TV SERIES", "TVSERIES", "SERIES",
+    "ANIME", "OVA", "MANGA", "OTHER", "UNKNOWN"
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -102,12 +116,12 @@ fun KestrelCard(
     val colors = KestrelTheme.colors
     val shape = RoundedCornerShape(18.dp)
     val tint = if (highlighted) {
-        colors.accentAmber.copy(alpha = 0.14f)
+        colors.accent.copy(alpha = 0.14f)
     } else {
-        Color.White.copy(alpha = 0.06f)
+        colors.surfaceLow.copy(alpha = 0.72f)
     }
-    val rimColor = if (highlighted) colors.accentAmber else Color.White
-    val rimAlpha = if (highlighted) 0.78f else 0.36f
+    val rimColor = if (highlighted) colors.accent else Color.White
+    val rimAlpha = if (highlighted) 0.78f else 0.24f
 
     Box(
         modifier = modifier
@@ -131,9 +145,10 @@ fun KestrelCard(
 fun SourceBadge(
     label: String,
     modifier: Modifier = Modifier,
-    accent: Color = KestrelTheme.colors.accentTeal,
-    container: Color = KestrelTheme.colors.accentTealDim
+    accent: Color = KestrelTheme.colors.accent,
+    container: Color = KestrelTheme.colors.accentDim
 ) {
+    if (label.isBlank()) return
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(6.dp))
@@ -232,8 +247,8 @@ fun SectionHeader(
             if (!badge.isNullOrBlank()) {
                 SourceBadge(
                     label = badge,
-                    accent = colors.accentAmber,
-                    container = colors.accentAmberDim
+                    accent = colors.accent,
+                    container = colors.accentDim
                 )
             }
         }
@@ -241,22 +256,36 @@ fun SectionHeader(
     }
 }
 
+/**
+ * Poster card displaying clean artwork, smooth press spring scale, and a crisp ★ Rating badge
+ * (suppressing raw MOVIE / TV_SERIES / ANIME type badges so ratings are clearly visible).
+ */
 @Composable
 fun MediaPosterCard(
     title: String,
     posterUrl: String?,
-    sourceTag: String,
+    sourceTag: String = "",
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
+    rating: Double? = null,
     posterHeaders: Map<String, String> = emptyMap()
 ) {
     val colors = KestrelTheme.colors
     val spacing = KestrelTheme.spacing
     val context = LocalContext.current
+
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.955f else 1f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f),
+        label = "posterPressScale"
+    )
+
     val gradientBrush = remember {
         Brush.verticalGradient(
-            colors = listOf(Color.Transparent, Color(0xAA090B10)),
+            colors = listOf(Color.Transparent, Color(0xAA06070A)),
             startY = 180f
         )
     }
@@ -278,11 +307,24 @@ fun MediaPosterCard(
         }
     }
 
+    val cleanTag = sourceTag.trim()
+    val showCustomTag = cleanTag.isNotEmpty() &&
+        cleanTag.uppercase(Locale.US) !in MediaTypeBadgeBlacklist &&
+        !cleanTag.replace('_', ' ').uppercase(Locale.US).let { it in MediaTypeBadgeBlacklist }
+
     Column(
         modifier = modifier
             .width(spacing.posterWidth)
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
             .clip(RoundedCornerShape(spacing.posterCorner))
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
     ) {
         Box(
             modifier = Modifier
@@ -290,7 +332,7 @@ fun MediaPosterCard(
                 .aspectRatio(2f / 3f)
                 .clip(RoundedCornerShape(spacing.posterCorner))
                 .background(colors.surface)
-                .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(spacing.posterCorner))
+                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(spacing.posterCorner))
         ) {
             if (imageRequest != null) {
                 AsyncImage(
@@ -305,12 +347,40 @@ fun MediaPosterCard(
                     .fillMaxSize()
                     .background(gradientBrush)
             )
-            SourceBadge(
-                label = sourceTag,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(6.dp)
-            )
+            if (rating != null && rating > 0.0) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.Black.copy(alpha = 0.78f))
+                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Star,
+                        contentDescription = null,
+                        tint = Color(0xFFF5C518),
+                        modifier = Modifier.size(11.dp)
+                    )
+                    Text(
+                        text = String.format(Locale.US, "%.1f", rating),
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                }
+            } else if (showCustomTag) {
+                SourceBadge(
+                    label = cleanTag,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(6.dp)
+                )
+            }
         }
         Spacer(modifier = Modifier.height(6.dp))
         Text(
@@ -354,7 +424,8 @@ fun EmptyStateView(
                 .size(68.dp)
                 .glassPanel(
                     cornerRadius = 20.dp,
-                    tint = Color.White.copy(alpha = 0.08f),
+                    tint = colors.accent.copy(alpha = 0.12f),
+                    rimColor = colors.accent,
                     rimAlpha = 0.45f
                 ),
             contentAlignment = Alignment.Center
@@ -362,7 +433,7 @@ fun EmptyStateView(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = colors.accentAmber,
+                tint = colors.accent,
                 modifier = Modifier.size(30.dp)
             )
         }
@@ -401,8 +472,8 @@ fun KestrelPrimaryButton(
         modifier = modifier,
         shape = RoundedCornerShape(14.dp),
         colors = ButtonDefaults.buttonColors(
-            containerColor = colors.accentAmber,
-            contentColor = Color(0xFF1A1102),
+            containerColor = colors.accent,
+            contentColor = colors.onAccent,
             disabledContainerColor = colors.surfaceHigh,
             disabledContentColor = colors.textMuted
         )

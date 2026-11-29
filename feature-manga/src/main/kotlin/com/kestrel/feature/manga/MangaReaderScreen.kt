@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.feature.manga
 
+import com.kestrel.core.designsystem.KestrelTheme
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -168,7 +169,7 @@ fun MangaReaderScreen(
         when {
             state.isLoadingPages -> {
                 CircularProgressIndicator(
-                    color = Color(0xFFC0A4E8),
+                    color = KestrelTheme.colors.accent,
                     modifier = Modifier.align(Alignment.Center)
                 )
             }
@@ -265,7 +266,7 @@ fun MangaReaderScreen(
                             modifier = Modifier
                                 .size(44.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xEB1C1924))
+                                .background(KestrelTheme.colors.surfaceLow.copy(alpha = 0.92f))
                                 .border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape)
                                 .clickable(onClick = onBack),
                             contentAlignment = Alignment.Center
@@ -281,7 +282,7 @@ fun MangaReaderScreen(
                                 .weight(1f)
                                 .height(46.dp)
                                 .clip(RoundedCornerShape(23.dp))
-                                .background(Color(0xEB1C1924))
+                                .background(KestrelTheme.colors.surfaceLow.copy(alpha = 0.92f))
                                 .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(23.dp))
                                 .clickable { showChaptersSheet = true }
                                 .padding(horizontal = 14.dp),
@@ -290,14 +291,14 @@ fun MangaReaderScreen(
                         ) {
                             Canvas(modifier = Modifier.size(20.dp)) {
                                 drawArc(
-                                    color = Color(0x40C0A4E8),
+                                    color = KestrelTheme.colors.accentDim,
                                     startAngle = 0f,
                                     sweepAngle = 360f,
                                     useCenter = false,
                                     style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
                                 )
                                 drawArc(
-                                    color = Color(0xFFC0A4E8),
+                                    color = KestrelTheme.colors.accent,
                                     startAngle = -90f,
                                     sweepAngle = 240f,
                                     useCenter = false,
@@ -315,7 +316,7 @@ fun MangaReaderScreen(
                                 )
                                 Text(
                                     text = "Chapter ${state.currentChapterIndex + 1} of ${maxOf(1, state.chapters.size)}",
-                                    color = Color(0xFFB8B4C4),
+                                    color = KestrelTheme.colors.textSecondary,
                                     fontSize = 11.sp,
                                     maxLines = 1
                                 )
@@ -323,14 +324,14 @@ fun MangaReaderScreen(
                             Icon(
                                 imageVector = Icons.Outlined.KeyboardArrowDown,
                                 contentDescription = "Select chapter",
-                                tint = Color(0xFFB8B4C4)
+                                tint = KestrelTheme.colors.textSecondary
                             )
                         }
                         Box(
                             modifier = Modifier
                                 .size(44.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xEB1C1924))
+                                .background(KestrelTheme.colors.surfaceLow.copy(alpha = 0.92f))
                                 .border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape)
                                 .clickable { showSettingsSheet = true },
                             contentAlignment = Alignment.Center
@@ -346,7 +347,7 @@ fun MangaReaderScreen(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
-                        .background(Color(0xE01C1924))
+                        .background(KestrelTheme.colors.surfaceLow.copy(alpha = 0.90f))
                         .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(50))
                         .padding(horizontal = 14.dp, vertical = 4.dp)
                 ) {
@@ -372,7 +373,7 @@ fun MangaReaderScreen(
             Column(
                 modifier = Modifier
                     .clip(RoundedCornerShape(24.dp))
-                    .background(Color(0xEB1C1924))
+                    .background(KestrelTheme.colors.surfaceLow.copy(alpha = 0.92f))
                     .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(24.dp))
                     .padding(6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -385,7 +386,7 @@ fun MangaReaderScreen(
                     Icon(
                         imageVector = if (autoScrolling) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
                         contentDescription = "Auto scroll",
-                        tint = if (autoScrolling) Color(0xFFC0A4E8) else Color.White
+                        tint = if (autoScrolling) KestrelTheme.colors.accent else Color.White
                     )
                 }
                 IconButton(onClick = { zoomScale = (zoomScale - 0.15f).coerceAtLeast(0.75f) }) {
@@ -409,7 +410,7 @@ fun MangaReaderScreen(
                     .fillMaxWidth()
                     .height(54.dp)
                     .clip(RoundedCornerShape(22.dp))
-                    .background(Color(0xF01C1924))
+                    .background(KestrelTheme.colors.surfaceLow.copy(alpha = 0.95f))
                     .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(22.dp))
                     .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -436,9 +437,9 @@ fun MangaReaderScreen(
                     },
                     valueRange = 0f..maxIdx.toFloat(),
                     colors = SliderDefaults.colors(
-                        thumbColor = Color(0xFFE9DDFF),
-                        activeTrackColor = Color(0xFFC0A4E8),
-                        inactiveTrackColor = Color(0xFF3A3548)
+                        thumbColor = KestrelTheme.colors.accent,
+                        activeTrackColor = KestrelTheme.colors.accent,
+                        inactiveTrackColor = KestrelTheme.colors.surfaceHigh
                     ),
                     modifier = Modifier.weight(1f)
                 )
@@ -519,13 +520,13 @@ private fun MangaReaderPageItem(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     CircularProgressIndicator(
-                        color = Color(0xFFC0A4E8),
+                        color = KestrelTheme.colors.accent,
                         strokeWidth = 2.5.dp,
                         modifier = Modifier.size(28.dp)
                     )
                     Text(
                         text = "Loading page ${pageIndex + 1}...",
-                        color = Color(0xFF9F96B8),
+                        color = KestrelTheme.colors.textSecondary,
                         fontSize = 12.sp
                     )
                 }
@@ -540,7 +541,7 @@ private fun MangaReaderPageItem(
                 } else {
                     Modifier.fillMaxSize()
                 })
-                    .background(Color(0xFF161220))
+                    .background(KestrelTheme.colors.surfaceLow)
                     .clickable { retryNonce++ },
                 contentAlignment = Alignment.Center
             ) {
@@ -551,12 +552,12 @@ private fun MangaReaderPageItem(
                     Icon(
                         imageVector = Icons.Outlined.Refresh,
                         contentDescription = "Retry page",
-                        tint = Color(0xFFC0A4E8),
+                        tint = KestrelTheme.colors.accent,
                         modifier = Modifier.size(28.dp)
                     )
                     Text(
                         text = "Page ${pageIndex + 1} failed to load · Tap to retry",
-                        color = Color(0xFFD6CEE8),
+                        color = KestrelTheme.colors.textPrimary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium
                     )

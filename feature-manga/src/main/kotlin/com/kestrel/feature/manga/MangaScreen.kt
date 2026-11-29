@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.feature.manga
 
+import com.kestrel.core.designsystem.KestrelTheme
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -83,13 +86,13 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import java.util.Calendar
 import java.util.Locale
 
-private val PlumBgTop = Color(0xFF151120)
-private val PlumBgBottom = Color(0xFF0E0C14)
-private val PlumSurface = Color(0xFF181422)
-private val PlumSurfaceElevated = Color(0xFF221D30)
-private val LavenderAccent = Color(0xFFC0A4E8)
-private val LavenderBright = Color(0xFFE9DDFF)
-private val TextMutedPlum = Color(0xFFA7A0B8)
+private val PlumBgTop: Color @Composable get() = KestrelTheme.colors.canvas
+private val PlumBgBottom: Color @Composable get() = KestrelTheme.colors.canvas
+private val PlumSurface: Color @Composable get() = KestrelTheme.colors.surfaceLow
+private val PlumSurfaceElevated: Color @Composable get() = KestrelTheme.colors.surface
+private val LavenderAccent: Color @Composable get() = KestrelTheme.colors.accent
+private val LavenderBright: Color @Composable get() = KestrelTheme.colors.textPrimary
+private val TextMutedPlum: Color @Composable get() = KestrelTheme.colors.textSecondary
 
 @Composable
 fun MangaScreen(
@@ -522,9 +525,9 @@ private fun MangaHeroCarousel(
                         .background(
                             Brush.verticalGradient(
                                 colors = listOf(
-                                    Color(0x28100C18),
-                                    Color(0x88100C18),
-                                    Color(0xF20E0C14)
+                                    KestrelTheme.colors.canvas.copy(alpha = 0.22f),
+                                    KestrelTheme.colors.canvas.copy(alpha = 0.56f),
+                                    KestrelTheme.colors.canvas.copy(alpha = 0.96f)
                                 )
                             )
                         )
@@ -540,7 +543,7 @@ private fun MangaHeroCarousel(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
-                            .background(Color(0xBB181422))
+                            .background(KestrelTheme.colors.surfaceLow.copy(alpha = 0.78f))
                             .border(1.dp, LavenderAccent.copy(alpha = 0.35f), RoundedCornerShape(50))
                             .padding(horizontal = 10.dp, vertical = 4.dp)
                     ) {
@@ -576,7 +579,7 @@ private fun MangaHeroCarousel(
                         modifier = Modifier
                             .size(30.dp)
                             .clip(CircleShape)
-                            .background(Color(0xBB181422))
+                            .background(KestrelTheme.colors.surfaceLow.copy(alpha = 0.78f))
                             .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
@@ -631,7 +634,7 @@ private fun MangaHeroCarousel(
                             .height(6.dp)
                             .width(if (selected) 20.dp else 6.dp)
                             .clip(CircleShape)
-                            .background(if (selected) LavenderAccent else Color(0xFF423B54))
+                            .background(if (selected) LavenderAccent else KestrelTheme.colors.borderStrong)
                     )
                 }
             }
@@ -674,7 +677,7 @@ private fun ContinueReadingCard(
                     .align(Alignment.TopStart)
                     .padding(6.dp)
                     .clip(RoundedCornerShape(6.dp))
-                    .background(Color(0xCC151120))
+                    .background(KestrelTheme.colors.surfaceLow.copy(alpha = 0.85f))
                     .padding(horizontal = 6.dp, vertical = 2.dp)
             ) {
                 Text(
@@ -709,7 +712,7 @@ private fun ContinueReadingCard(
         LinearProgressIndicator(
             progress = { progress },
             color = LavenderAccent,
-            trackColor = Color(0xFF312A42),
+            trackColor = KestrelTheme.colors.surfaceHigh,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(3.dp)
@@ -825,7 +828,7 @@ private fun MangaPosterTile(
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
-                            colors = listOf(Color.Transparent, Color(0x990E0C14)),
+                            colors = listOf(Color.Transparent, KestrelTheme.colors.canvas.copy(alpha = 0.65f)),
                             startY = 160f
                         )
                     )
@@ -835,7 +838,7 @@ private fun MangaPosterTile(
                     .align(Alignment.TopStart)
                     .padding(6.dp)
                     .clip(RoundedCornerShape(6.dp))
-                    .background(Color(0xCC161221))
+                    .background(KestrelTheme.colors.surfaceLow.copy(alpha = 0.86f))
                     .border(1.dp, LavenderAccent.copy(alpha = 0.28f), RoundedCornerShape(6.dp))
                     .padding(horizontal = 6.dp, vertical = 2.dp)
             ) {
@@ -991,7 +994,7 @@ private fun PlumModePill(
     ) {
         Text(
             text = label,
-            color = if (selected) Color(0xFF140F1D) else TextMutedPlum,
+            color = if (selected) KestrelTheme.colors.onAccent else TextMutedPlum,
             fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold
         )

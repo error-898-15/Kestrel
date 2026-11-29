@@ -3,7 +3,9 @@ package com.kestrel.feature.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.kestrel.domain.model.AppAppearanceSettings
 import com.kestrel.domain.model.AppCustomizeSettings
+import com.kestrel.domain.model.AppThemePreset
 import com.kestrel.domain.model.PlaybackStartMode
 import com.kestrel.domain.model.PlayerOrientationMode
 import com.kestrel.domain.model.PluginInstallState
@@ -68,6 +70,7 @@ data class SettingsActionState(
 data class SettingsUiState(
     val settings: ServerSearchSettings = ServerSearchSettings(),
     val appCustomize: AppCustomizeSettings = AppCustomizeSettings(),
+    val appAppearance: AppAppearanceSettings = AppAppearanceSettings(),
     val defaultPlaybackSpeed: Float = 1.0f,
     val playerOrientationMode: PlayerOrientationMode = PlayerOrientationMode.LANDSCAPE,
     val nuvioExtensions: List<InstalledServerExtension> = emptyList(),
@@ -124,12 +127,19 @@ class SettingsViewModel @Inject constructor(
             catalogRepository.syncEnabledPlugins(force = false)
         }
         viewModelScope.launch {
+            val displayPrefsFlow = combine(
+                settingsRepository.appCustomizeSettings,
+                settingsRepository.appAppearanceSettings
+            ) { appCustomize, appAppearance ->
+                Pair(appCustomize, appAppearance)
+            }
+
             val playbackPrefsFlow = combine(
                 settingsRepository.defaultPlaybackSpeed,
                 settingsRepository.playerOrientationMode,
-                settingsRepository.appCustomizeSettings
-            ) { speed, orientation, appCustomize ->
-                Triple(speed, orientation, appCustomize)
+                displayPrefsFlow
+            ) { speed, orientation, displayPrefs ->
+                Triple(speed, orientation, displayPrefs)
             }
             val serverSliceFlow = combine(
                 settingsRepository.serverSearchSettings,
@@ -220,7 +230,8 @@ class SettingsViewModel @Inject constructor(
                 actionState,
                 debouncedQueryFlow
             ) { (serverSettings, playbackPrefs, activeProviders), repoData, actions, query ->
-                val (playbackSpeed, playerOrientationMode, appCustomize) = playbackPrefs
+                val (playbackSpeed, playerOrientationMode, displayPrefs) = playbackPrefs
+                val (appCustomize, appAppearance) = displayPrefs
                 val byPluginId = LinkedHashMap<String, InstalledServerExtension>()
 
                 activeProviders.forEach { provider ->
@@ -264,6 +275,7 @@ class SettingsViewModel @Inject constructor(
                 SettingsUiState(
                     settings = serverSettings,
                     appCustomize = appCustomize,
+                    appAppearance = appAppearance,
                     defaultPlaybackSpeed = playbackSpeed,
                     playerOrientationMode = playerOrientationMode,
                     nuvioExtensions = sortedActive.filter { it.repoType == RepoType.NUVIO },
@@ -303,24 +315,7 @@ class SettingsViewModel @Inject constructor(
 
     fun setTallHeroHeader(enabled: Boolean) {
         viewModelScope.launch {
-            settingsRepository.updateAppCustomizeSettings { current ->
-                current.copy(
-                    tallHeroHeader = enabled,
-                    heroHeightDp = if (enabled) current.heroHeightDp.coerceAtLeast(580) else 440
-                )
-            }
-        }
-    }
-
-    fun setHeroHeightDp(heightDp: Int) {
-        val clamped = heightDp.coerceIn(360, 720)
-        viewModelScope.launch {
-            settingsRepository.updateAppCustomizeSettings { current ->
-                current.copy(
-                    heroHeightDp = clamped,
-                    tallHeroHeader = clamped >= 520
-                )
-            }
+            settingsRepository.updateAppCustomizeSettings { it.copy(tallHeroHeader = enabled) }
         }
     }
 
@@ -339,6 +334,32 @@ class SettingsViewModel @Inject constructor(
     fun setShowProviderButton(enabled: Boolean) {
         viewModelScope.launch {
             settingsRepository.updateAppCustomizeSettings { it.copy(showProviderButton = enabled) }
+        }
+    }
+
+    // ==================== APP APPEARANCE ====================
+
+    fun setThemePreset(preset: AppThemePreset) {
+        viewModelScope.launch {
+            settingsRepository.updateAppAppearanceSettings { it.copy(themePreset = preset) }
+        }
+    }
+
+    fun setCustomAccentColor(hex: String) {
+        val clean = if (hex.trim().startsWith("#")) hex.trim().uppercase(Locale.US) else "#${hex.trim().uppercase(Locale.US)}"
+        viewModelScope.launch {
+            settingsRepository.updateAppAppearanceSettings {
+                it.copy(
+                    themePreset = AppThemePreset.CUSTOM,
+                    customAccentHex = clean
+                )
+            }
+        }
+    }
+
+    fun setAmoledBlack(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.updateAppAppearanceSettings { it.copy(amoledBlack = enabled) }
         }
     }
 

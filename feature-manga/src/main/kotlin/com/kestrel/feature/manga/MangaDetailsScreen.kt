@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.feature.manga
 
+import com.kestrel.core.designsystem.KestrelTheme
 import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -89,12 +90,12 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val DetailsBg = Color(0xFF0E0C14)
-private val DetailsCard = Color(0xFF181422)
-private val DetailsCardElevated = Color(0xFF221D30)
-private val DetailsLavender = Color(0xFFC0A4E8)
-private val DetailsLavenderBright = Color(0xFFE9DDFF)
-private val DetailsTextMuted = Color(0xFFA7A0B8)
+private val DetailsBg: Color @Composable get() = KestrelTheme.colors.canvas
+private val DetailsCard: Color @Composable get() = KestrelTheme.colors.surfaceLow
+private val DetailsCardElevated: Color @Composable get() = KestrelTheme.colors.surface
+private val DetailsLavender: Color @Composable get() = KestrelTheme.colors.accent
+private val DetailsLavenderBright: Color @Composable get() = KestrelTheme.colors.textPrimary
+private val DetailsTextMuted: Color @Composable get() = KestrelTheme.colors.textSecondary
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -188,8 +189,8 @@ fun MangaDetailsScreen(
                                     .background(
                                         Brush.verticalGradient(
                                             colors = listOf(
-                                                Color(0x88151120),
-                                                Color(0xD60E0C14),
+                                                KestrelTheme.colors.canvas.copy(alpha = 0.56f),
+                                                KestrelTheme.colors.canvas.copy(alpha = 0.88f),
                                                 DetailsBg
                                             )
                                         )
@@ -213,7 +214,7 @@ fun MangaDetailsScreen(
                                         modifier = Modifier
                                             .size(40.dp)
                                             .clip(CircleShape)
-                                            .background(Color(0xCC1B1726))
+                                            .background(KestrelTheme.colors.surfaceLow.copy(alpha = 0.86f))
                                             .border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape)
                                             .clickable(onClick = onBack),
                                         contentAlignment = Alignment.Center
@@ -229,7 +230,7 @@ fun MangaDetailsScreen(
                                     Row(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(50))
-                                            .background(Color(0xCC1B1726))
+                                            .background(KestrelTheme.colors.surfaceLow.copy(alpha = 0.86f))
                                             .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(50))
                                             .padding(horizontal = 6.dp, vertical = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically,
@@ -713,7 +714,7 @@ fun MangaDetailsScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(18.dp))
-                                .background(Color(0xF01C1828))
+                                .background(KestrelTheme.colors.surfaceLow.copy(alpha = 0.94f))
                                 .border(1.dp, DetailsLavender.copy(alpha = 0.28f), RoundedCornerShape(18.dp))
                                 .clickable {
                                     onReadChapter(
@@ -768,7 +769,7 @@ fun MangaDetailsScreen(
                                 LinearProgressIndicator(
                                     progress = { if (fraction > 0f) fraction else 0.08f },
                                     color = DetailsLavender,
-                                    trackColor = Color(0xFF342D47),
+                                    trackColor = KestrelTheme.colors.surfaceHigh,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(3.dp)
@@ -785,7 +786,7 @@ fun MangaDetailsScreen(
                                 Icon(
                                     imageVector = Icons.Outlined.PlayArrow,
                                     contentDescription = "Read chapter",
-                                    tint = Color(0xFF140F1D),
+                                    tint = KestrelTheme.colors.onAccent,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
@@ -796,7 +797,7 @@ fun MangaDetailsScreen(
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
-                            .background(Color(0xF51A1625))
+                            .background(KestrelTheme.colors.surfaceLow.copy(alpha = 0.96f))
                             .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(50))
                             .padding(horizontal = 8.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1101,7 +1102,7 @@ private fun InfoProgressCard(
         LinearProgressIndicator(
             progress = { fraction },
             color = DetailsLavender,
-            trackColor = Color(0xFF312A42),
+            trackColor = KestrelTheme.colors.surfaceHigh,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(5.dp)
@@ -1312,7 +1313,7 @@ private fun WrongTitleSearchSheet(
                     Icon(
                         imageVector = Icons.Outlined.Search,
                         contentDescription = "Search",
-                        tint = Color(0xFF140F1D)
+                        tint = KestrelTheme.colors.onAccent
                     )
                 }
             }
@@ -1430,7 +1431,7 @@ private fun DetailsSegmentPill(
     ) {
         Text(
             text = label,
-            color = if (selected) Color(0xFF140F1D) else DetailsTextMuted,
+            color = if (selected) KestrelTheme.colors.onAccent else DetailsTextMuted,
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold
         )

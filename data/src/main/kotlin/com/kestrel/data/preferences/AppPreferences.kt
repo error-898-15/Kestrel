@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.kestrel.domain.model.AppAppearanceSettings
 import com.kestrel.domain.model.AppCustomizeSettings
 import com.kestrel.domain.model.MangaReaderSettings
 import com.kestrel.domain.model.PlayerOrientationMode
@@ -41,6 +42,7 @@ class AppPreferences @Inject constructor(
         val SEEDED_MANGA_REPO_URLS = stringSetPreferencesKey("seeded_manga_repo_urls")
         val MANGA_READER_SETTINGS = stringPreferencesKey("manga_reader_settings_json")
         val APP_CUSTOMIZE_SETTINGS = stringPreferencesKey("app_customize_settings_json")
+        val APP_APPEARANCE_SETTINGS = stringPreferencesKey("app_appearance_settings_json")
         val PROFILES_STATE = stringPreferencesKey("profiles_state_json")
     }
 
@@ -81,6 +83,17 @@ class AppPreferences @Inject constructor(
             runCatching {
                 json.decodeFromString(AppCustomizeSettings.serializer(), raw)
             }.getOrDefault(AppCustomizeSettings())
+        }
+    }
+
+    override val appAppearanceSettings: Flow<AppAppearanceSettings> = context.kestrelDataStore.data.map { prefs ->
+        val raw = prefs[Keys.APP_APPEARANCE_SETTINGS]
+        if (raw.isNullOrBlank()) {
+            AppAppearanceSettings()
+        } else {
+            runCatching {
+                json.decodeFromString(AppAppearanceSettings.serializer(), raw)
+            }.getOrDefault(AppAppearanceSettings())
         }
     }
 
@@ -209,6 +222,21 @@ class AppPreferences @Inject constructor(
                 ?: AppCustomizeSettings()
             val updated = transform(current)
             prefs[Keys.APP_CUSTOMIZE_SETTINGS] = json.encodeToString(AppCustomizeSettings.serializer(), updated)
+        }
+    }
+
+    override suspend fun updateAppAppearanceSettings(
+        transform: (AppAppearanceSettings) -> AppAppearanceSettings
+    ) {
+        context.kestrelDataStore.edit { prefs ->
+            val current = prefs[Keys.APP_APPEARANCE_SETTINGS]
+                ?.takeIf { it.isNotBlank() }
+                ?.let { raw ->
+                    runCatching { json.decodeFromString(AppAppearanceSettings.serializer(), raw) }.getOrNull()
+                }
+                ?: AppAppearanceSettings()
+            val updated = transform(current)
+            prefs[Keys.APP_APPEARANCE_SETTINGS] = json.encodeToString(AppAppearanceSettings.serializer(), updated)
         }
     }
 

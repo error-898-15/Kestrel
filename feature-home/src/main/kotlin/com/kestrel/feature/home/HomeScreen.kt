@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.feature.home
 
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,6 +37,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -57,6 +64,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
@@ -89,6 +97,7 @@ import com.kestrel.domain.model.StreamingServiceFilter
 import com.kestrel.domain.model.UiLayoutMode
 import kotlinx.coroutines.delay
 import java.util.Locale
+import kotlin.math.absoluteValue
 
 enum class HomeFeedFilter { ALL, MOVIES, SERIES, ANIME }
 
@@ -144,7 +153,6 @@ fun HomeScreen(
                 }
                 if (items.isEmpty()) null else row.copy(items = items)
             }
-            // Never wipe out a dedicated selected provider's rows if its plugin doesn't tag subtypes
             if (matched.isEmpty() && state.selectedProviderId != null && state.rows.isNotEmpty() &&
                 selectedService == StreamingServiceFilter.ALL
             ) {
@@ -164,7 +172,7 @@ fun HomeScreen(
 
     val isModern = customizeSettings.uiLayoutMode == UiLayoutMode.MODERN_HUB
     val screenH = LocalConfiguration.current.screenHeightDp.toFloat()
-    val heroHeight = if (isModern) {
+    val targetHeroHeight = if (isModern) {
         customizeSettings.heroHeightDp.coerceIn(360, 720).toFloat()
             .coerceAtMost((screenH * 0.85f).coerceAtLeast(580f)).dp
     } else if (customizeSettings.tallHeroHeader) {
@@ -172,17 +180,22 @@ fun HomeScreen(
     } else {
         (screenH * 0.50f).dp
     }
+    val heroHeight by animateDpAsState(
+        targetValue = targetHeroHeight,
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = 320f),
+        label = "heroHeightAnim"
+    )
 
     KestrelBackground(
         modifier = modifier
             .fillMaxSize()
-            .then(if (isModern) Modifier.background(Color.Black) else Modifier),
+            .then(if (isModern) Modifier.background(colors.canvas) else Modifier),
         style = KestrelBackdrop.Dark
     ) {
         if (state.providers.isEmpty()) {
             if (state.isLoading) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = colors.accentAmber)
+                    CircularProgressIndicator(color = colors.accent)
                 }
             } else {
                 EmptyStateView(
@@ -209,13 +222,26 @@ fun HomeScreen(
                         if (heroItems.size > 1) {
                             while (true) {
                                 delay(5800)
-                                pagerState.animateScrollToPage((pagerState.currentPage + 1) % heroItems.size)
+                                pagerState.animateScrollToPage(
+                                    page = (pagerState.currentPage + 1) % heroItems.size,
+                                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 260f)
+                                )
                             }
                         }
                     }
+
                     Box(modifier = Modifier.fillMaxWidth().height(heroHeight)) {
-                        HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
+                        HorizontalPager(
+                            state = pagerState,
+                            modifier = Modifier.fillMaxSize()
+                        ) { page ->
                             val item = heroItems[page]
+                            val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
+                                .absoluteValue.coerceIn(0f, 1f)
+                            val imageScale = 1f + (1f - pageOffset) * 0.04f
+                            val contentAlpha = (1f - pageOffset * 0.7f).coerceIn(0f, 1f)
+                            val contentSlideY = pageOffset * 28f
+
                             val req = rememberKestrelImageRequest(item.posterUrl, item.posterHeaders, 1080, 1440)
                             Box(modifier = Modifier.fillMaxSize()) {
                                 if (req != null) {
@@ -224,7 +250,12 @@ fun HomeScreen(
                                         contentDescription = item.title,
                                         contentScale = ContentScale.Crop,
                                         alignment = Alignment.TopCenter,
-                                        modifier = Modifier.fillMaxSize()
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .graphicsLayer {
+                                                scaleX = imageScale
+                                                scaleY = imageScale
+                                            }
                                     )
                                 }
                                 Box(
@@ -232,11 +263,11 @@ fun HomeScreen(
                                         .fillMaxSize()
                                         .background(
                                             Brush.verticalGradient(
-                                                0f to Color(0x99000000),
+                                                0f to colors.canvas.copy(alpha = 0.60f),
                                                 0.30f to Color.Transparent,
-                                                0.55f to Color(0x66000000),
-                                                0.88f to Color(0xEE000000),
-                                                1f to Color.Black
+                                                0.55f to colors.canvas.copy(alpha = 0.40f),
+                                                0.88f to colors.canvas.copy(alpha = 0.92f),
+                                                1f to colors.canvas
                                             )
                                         )
                                 )
@@ -244,7 +275,11 @@ fun HomeScreen(
                                     modifier = Modifier
                                         .align(Alignment.BottomCenter)
                                         .padding(horizontal = 24.dp)
-                                        .padding(bottom = 36.dp),
+                                        .padding(bottom = 36.dp)
+                                        .graphicsLayer {
+                                            alpha = contentAlpha
+                                            translationY = contentSlideY
+                                        },
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
@@ -252,8 +287,8 @@ fun HomeScreen(
                                         Box(
                                             modifier = Modifier
                                                 .clip(CircleShape)
-                                                .background(Color.Black.copy(alpha = 0.55f))
-                                                .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                                                .background(colors.canvas.copy(alpha = 0.62f))
+                                                .border(1.dp, colors.accent.copy(alpha = 0.45f), CircleShape)
                                                 .padding(horizontal = 12.dp, vertical = 4.dp)
                                         ) {
                                             Text(
@@ -269,7 +304,6 @@ fun HomeScreen(
                                             )
                                         }
                                     }
-
                                     Text(
                                         text = item.title.uppercase(Locale.US),
                                         fontSize = 28.sp,
@@ -280,16 +314,15 @@ fun HomeScreen(
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
-
                                     Text(
                                         text = listOfNotNull(
-                                            item.type.name.replace('_', ' '),
-                                            item.year?.toString()
+                                            item.rating?.takeIf { it > 0.0 }?.let { "★ %.1f".format(Locale.US, it) },
+                                            item.year?.toString(),
+                                            item.providerName.takeIf { it.isNotBlank() }
                                         ).joinToString(" • "),
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = Color.White.copy(alpha = 0.82f)
                                     )
-
                                     if (isModern) {
                                         Row(
                                             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -299,14 +332,14 @@ fun HomeScreen(
                                                 modifier = Modifier
                                                     .height(44.dp)
                                                     .clip(CircleShape)
-                                                    .background(Color.White)
+                                                    .background(colors.accent)
                                                     .clickable { onOpenMedia(item) }
                                                     .padding(horizontal = 24.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
-                                                Icon(Icons.Outlined.PlayArrow, null, tint = Color.Black, modifier = Modifier.size(18.dp))
-                                                Text("Play", color = Color.Black, fontWeight = FontWeight.Bold)
+                                                Icon(Icons.Outlined.PlayArrow, null, tint = colors.onAccent, modifier = Modifier.size(18.dp))
+                                                Text("Play", color = colors.onAccent, fontWeight = FontWeight.Bold)
                                             }
                                             Box(
                                                 modifier = Modifier
@@ -347,19 +380,23 @@ fun HomeScreen(
                         ) {
                             repeat(heroItems.size) { index ->
                                 val active = pagerState.currentPage == index
+                                val dotWidth by animateDpAsState(
+                                    targetValue = if (active) 22.dp else 6.dp,
+                                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+                                    label = "heroDotWidth"
+                                )
                                 Box(
                                     modifier = Modifier
                                         .height(6.dp)
-                                        .width(if (active) 20.dp else 6.dp)
+                                        .width(dotWidth)
                                         .clip(CircleShape)
-                                        .background(if (active) Color.White else Color.White.copy(alpha = 0.35f))
+                                        .background(if (active) colors.accent else Color.White.copy(alpha = 0.35f))
                                 )
                             }
                         }
                     }
                 }
             } else {
-                // Prevents StreamingServicesGlassBar or rows from overlapping the Android status bar
                 item(key = "top_spacer") {
                     Spacer(
                         modifier = Modifier
@@ -369,7 +406,6 @@ fun HomeScreen(
                 }
             }
 
-            // Smooth Liquid-Glass Sliding Streaming Service Icons Bar
             if (isModern && feedFilter == HomeFeedFilter.ALL && customizeSettings.showStreamingServices) {
                 item(key = "streaming_services_bar") {
                     StreamingServicesGlassBar(
@@ -398,7 +434,8 @@ fun HomeScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = state.providerErrors.joinToString("\n"),
+                                text = state.providerErrors.joinToString("
+"),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = colors.textSecondary
                             )
@@ -410,7 +447,7 @@ fun HomeScreen(
             if (state.isLoading && filteredRows.isEmpty()) {
                 item(key = "loading") {
                     Box(modifier = Modifier.fillMaxWidth().height(260.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = Color.White)
+                        CircularProgressIndicator(color = colors.accent)
                     }
                 }
             } else if (filteredRows.isEmpty()) {
@@ -424,7 +461,7 @@ fun HomeScreen(
                                 "No catalog rows returned"
                             },
                             description = if (selectedService != StreamingServiceFilter.ALL) {
-                                "Tap Reset Filter or switch back to All."
+                                "Tap Show All to see all content."
                             } else {
                                 "This provider returned no catalog rows right now. Try refreshing or picking another source."
                             },
@@ -442,7 +479,13 @@ fun HomeScreen(
             } else {
                 itemsIndexed(filteredRows, key = { idx, row -> "${row.id}_$idx" }) { idx, row ->
                     val useLandscapeCards = isModern && idx % 2 == 0
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(
+                        modifier = Modifier.animateItem(
+                            fadeInSpec = tween(260),
+                            placementSpec = spring(dampingRatio = 0.82f, stiffness = 340f)
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
                         SectionHeader(
                             title = row.title,
                             modifier = Modifier.padding(horizontal = 16.dp),
@@ -460,16 +503,26 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             itemsIndexed(row.items, key = { i, item -> "${item.id}_$i" }) { _, item ->
+                                val itemMod = Modifier.animateItem(
+                                    fadeInSpec = tween(240),
+                                    placementSpec = spring(dampingRatio = 0.80f, stiffness = 360f)
+                                )
                                 if (useLandscapeCards) {
-                                    LandscapeCatalogCard(item = item, onClick = { onOpenMedia(item) })
+                                    LandscapeCatalogCard(
+                                        item = item,
+                                        onClick = { onOpenMedia(item) },
+                                        modifier = itemMod
+                                    )
                                 } else {
                                     MediaPosterCard(
                                         title = item.title,
                                         posterUrl = item.posterUrl,
-                                        sourceTag = item.qualityLabel ?: item.type.name,
+                                        sourceTag = "",
+                                        rating = item.rating,
                                         subtitle = item.year?.toString(),
                                         posterHeaders = item.posterHeaders,
-                                        onClick = { onOpenMedia(item) }
+                                        onClick = { onOpenMedia(item) },
+                                        modifier = itemMod
                                     )
                                 }
                             }
@@ -479,7 +532,6 @@ fun HomeScreen(
             }
         }
 
-        // Classic Kestrel top provider filter chips when CLASSIC_KESTREL is selected in App Customize
         if (!isModern) {
             Row(
                 modifier = Modifier
@@ -513,7 +565,7 @@ fun HomeScreen(
                     icon = Icons.Outlined.Refresh,
                     contentDescription = "Refresh Catalogs",
                     onClick = viewModel::refreshCatalogs,
-                    tint = colors.accentAmber,
+                    tint = colors.accent,
                     modifier = Modifier.padding(end = 20.dp)
                 )
             }
@@ -524,21 +576,39 @@ fun HomeScreen(
 @Composable
 private fun LandscapeCatalogCard(
     item: MediaSummary,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
+    val colors = KestrelTheme.colors
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.96f else 1f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f),
+        label = "landscapePressScale"
+    )
     val req = rememberKestrelImageRequest(item.posterUrl, item.posterHeaders, 640, 360)
+
     Column(
-        modifier = Modifier
+        modifier = modifier
             .width(232.dp)
-            .clickable(onClick = onClick)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
                 .clip(RoundedCornerShape(14.dp))
-                .background(Color(0xFF141418))
-                .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(14.dp))
+                .background(colors.surface)
+                .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(14.dp))
         ) {
             if (req != null) {
                 AsyncImage(
@@ -550,22 +620,43 @@ private fun LandscapeCatalogCard(
                 )
             }
             item.rating?.takeIf { it > 0 }?.let { r ->
-                Box(
+                Row(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(8.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color.Black.copy(alpha = 0.72f))
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.Black.copy(alpha = 0.78f))
+                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
-                    Text("%.1f".format(r), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Icon(
+                        imageVector = Icons.Filled.Star,
+                        contentDescription = null,
+                        tint = Color(0xFFF5C518),
+                        modifier = Modifier.size(11.dp)
+                    )
+                    Text(
+                        text = String.format(Locale.US, "%.1f", r),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
                 }
             }
         }
         Spacer(modifier = Modifier.height(6.dp))
-        Text(item.title, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+            item.title,
+            color = colors.textPrimary,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 13.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
         item.year?.let {
-            Text(it.toString(), color = Color.White.copy(alpha = 0.52f), fontSize = 11.sp)
+            Text(it.toString(), color = colors.textSecondary, fontSize = 11.sp)
         }
     }
 }
@@ -577,6 +668,7 @@ fun ProviderSelectorSheet(
     onSelectProvider: (String?) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val colors = KestrelTheme.colors
     var query by remember { mutableStateOf("") }
     var selectedFamily by remember { mutableStateOf<RepoType?>(null) }
 
@@ -585,13 +677,12 @@ fun ProviderSelectorSheet(
     }
 
     val filtered = remember(providers, query, selectedFamily) {
-        val q = query.trim().lowercase(Locale.US)
         providers.filter { p ->
-            val matchesFamily = selectedFamily == null || p.repoType == selectedFamily
-            val matchesQuery = q.isEmpty() ||
-                p.name.lowercase(Locale.US).contains(q) ||
-                p.repoType.name.lowercase(Locale.US).contains(q)
-            matchesFamily && matchesQuery
+            val matchesFam = selectedFamily == null || p.repoType == selectedFamily
+            val matchesQuery = query.isBlank() ||
+                p.name.contains(query, ignoreCase = true) ||
+                p.repoType.name.contains(query, ignoreCase = true)
+            matchesFam && matchesQuery
         }
     }
 
@@ -600,13 +691,16 @@ fun ProviderSelectorSheet(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
-            modifier = Modifier.fillMaxSize(),
-            color = Color(0xEB0A0C15)
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 48.dp)
+                .border(1.dp, colors.borderSubtle, RoundedCornerShape(24.dp)),
+            shape = RoundedCornerShape(24.dp),
+            color = colors.surfaceLow.copy(alpha = 0.97f)
         ) {
             Column(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding()
+                    .fillMaxWidth()
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -616,55 +710,51 @@ fun ProviderSelectorSheet(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Select Provider", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        Text("Select Provider", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                         Text(
-                            "Choose a dedicated provider or browse across all installed plugins",
-                            fontSize = 12.sp,
-                            color = Color.White.copy(alpha = 0.6f)
+                            "Choose a dedicated source or view all plugins",
+                            color = colors.textSecondary,
+                            fontSize = 12.sp
                         )
                     }
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(
-                                if (selectedProviderId == null) Color(0x448B5CF6)
-                                else Color.White.copy(alpha = 0.12f)
-                            )
-                            .border(
-                                1.dp,
-                                if (selectedProviderId == null) Color(0xFFA78BFA) else Color.White.copy(alpha = 0.14f),
-                                RoundedCornerShape(12.dp)
-                            )
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (selectedProviderId == null) colors.accent else colors.surface)
                             .clickable { onSelectProvider(null) }
                             .padding(horizontal = 12.dp, vertical = 8.dp)
                     ) {
-                        Text("All Plugins (Global)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                        Text(
+                            text = "All Plugins",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (selectedProviderId == null) colors.onAccent else colors.textPrimary
+                        )
                     }
                 }
 
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text("Filter providers...", color = Color.White.copy(alpha = 0.45f)) },
-                    leadingIcon = { Icon(Icons.Outlined.Search, null, tint = Color.White.copy(alpha = 0.6f)) },
-                    trailingIcon = if (query.isNotEmpty()) {
-                        {
+                    placeholder = { Text("Filter providers...") },
+                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (query.isNotEmpty()) {
                             Icon(
                                 Icons.Outlined.Close,
-                                null,
-                                tint = Color.White.copy(alpha = 0.7f),
+                                contentDescription = "Clear",
                                 modifier = Modifier.clickable { query = "" }
                             )
                         }
-                    } else null,
+                    },
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
-                        focusedBorderColor = Color(0xFFA78BFA),
-                        unfocusedBorderColor = Color.White.copy(alpha = 0.16f),
-                        focusedContainerColor = Color.White.copy(alpha = 0.05f),
-                        unfocusedContainerColor = Color.White.copy(alpha = 0.04f)
+                        focusedTextColor = colors.textPrimary,
+                        unfocusedTextColor = colors.textPrimary,
+                        focusedBorderColor = colors.accent,
+                        unfocusedBorderColor = colors.borderSubtle,
+                        focusedContainerColor = colors.surface,
+                        unfocusedContainerColor = colors.surface
                     ),
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -677,8 +767,8 @@ fun ProviderSelectorSheet(
                             Box(
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .background(if (active) Color(0xFFA78BFA) else Color.White.copy(alpha = 0.06f))
-                                    .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                                    .background(if (active) colors.accent else colors.surface)
+                                    .border(1.dp, colors.borderSubtle, CircleShape)
                                     .clickable { selectedFamily = null }
                                     .padding(horizontal = 16.dp, vertical = 7.dp)
                             ) {
@@ -686,7 +776,7 @@ fun ProviderSelectorSheet(
                                     text = "All",
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = if (active) Color.Black else Color.White
+                                    color = if (active) colors.onAccent else colors.textPrimary
                                 )
                             }
                         }
@@ -695,8 +785,8 @@ fun ProviderSelectorSheet(
                             Box(
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .background(if (active) Color(0xFFA78BFA) else Color.White.copy(alpha = 0.06f))
-                                    .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                                    .background(if (active) colors.accent else colors.surface)
+                                    .border(1.dp, colors.borderSubtle, CircleShape)
                                     .clickable { selectedFamily = fam }
                                     .padding(horizontal = 16.dp, vertical = 7.dp)
                             ) {
@@ -704,7 +794,7 @@ fun ProviderSelectorSheet(
                                     text = fam.name.lowercase(Locale.US).replaceFirstChar { it.uppercaseChar() },
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = if (active) Color.Black else Color.White
+                                    color = if (active) colors.onAccent else colors.textPrimary
                                 )
                             }
                         }
@@ -732,10 +822,10 @@ fun ProviderSelectorSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(16.dp))
-                                .background(if (active) Color(0x338B5CF6) else Color.White.copy(alpha = 0.05f))
+                                .background(if (active) colors.accentDim else colors.surface)
                                 .border(
                                     1.dp,
-                                    if (active) Color(0xFFA78BFA) else Color.White.copy(alpha = 0.12f),
+                                    if (active) colors.accent else colors.borderSubtle,
                                     RoundedCornerShape(16.dp)
                                 )
                                 .clickable { onSelectProvider(provider.providerId) }
@@ -757,24 +847,24 @@ fun ProviderSelectorSheet(
                                 ) {
                                     Text(
                                         text = provider.name,
-                                        color = Color.White,
+                                        color = colors.textPrimary,
                                         fontWeight = FontWeight.SemiBold,
                                         fontSize = 13.sp,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f, fill = false)
                                     )
-                                    if (provider.language.isNotBlank()) {
+                                    if (provider.isAnimeSource) {
                                         Box(
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(4.dp))
-                                                .background(Color(0x338B5CF6))
+                                                .background(colors.accentDim)
                                                 .padding(horizontal = 4.dp, vertical = 1.dp)
                                         ) {
                                             Text(
-                                                text = provider.language.uppercase(Locale.US),
-                                                color = Color(0xFFD8B4FE),
-                                                fontSize = 9.sp,
+                                                text = "ANIME",
+                                                color = colors.accent,
+                                                fontSize = 8.sp,
                                                 fontWeight = FontWeight.Bold
                                             )
                                         }
@@ -788,7 +878,7 @@ fun ProviderSelectorSheet(
                                             append(it)
                                         }
                                     },
-                                    color = Color.White.copy(alpha = 0.52f),
+                                    color = colors.textSecondary,
                                     fontSize = 10.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -802,11 +892,11 @@ fun ProviderSelectorSheet(
                     Box(
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.16f))
+                            .background(colors.surfaceHigh)
                             .clickable(onClick = onDismiss)
                             .padding(horizontal = 20.dp, vertical = 10.dp)
                     ) {
-                        Text("Close", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Text("Close", color = colors.textPrimary, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }

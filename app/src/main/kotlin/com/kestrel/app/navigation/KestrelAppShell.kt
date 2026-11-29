@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.app.navigation
 
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -9,7 +13,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -20,7 +23,6 @@ import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.Bookmarks
 import androidx.compose.material.icons.outlined.Explore
@@ -31,11 +33,8 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Tv
 import androidx.compose.material.icons.outlined.VideoLibrary
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -68,6 +67,7 @@ import com.kestrel.core.designsystem.GlassNavItem
 import com.kestrel.core.designsystem.HubBottomDock
 import com.kestrel.core.designsystem.HubNavTab
 import com.kestrel.core.designsystem.HubTopBar
+import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.ProviderLogoBadge
 import com.kestrel.domain.model.AppCustomizeSettings
 import com.kestrel.domain.model.ProfilesState
@@ -170,7 +170,12 @@ sealed class KestrelRoute(
     val selectedIcon: ImageVector
 ) {
     data object Home : KestrelRoute("home", "Discover", Icons.Outlined.Explore, Icons.Filled.Explore)
-    data object Search : KestrelRoute("search", "Search", Icons.Outlined.Search, Icons.Filled.Search)
+    data object Search : KestrelRoute(
+        "search?providerId={providerId}&singleProvider={singleProvider}",
+        "Search",
+        Icons.Outlined.Search,
+        Icons.Filled.Search
+    )
     data object Manga : KestrelRoute("manga", "Manga", Icons.Outlined.AutoStories, Icons.Filled.AutoStories)
     data object Library : KestrelRoute("library", "Library", Icons.Outlined.Bookmarks, Icons.Filled.Bookmarks)
     data object Settings : KestrelRoute("settings", "Settings", Icons.Outlined.Settings, Icons.Filled.Settings)
@@ -183,6 +188,11 @@ private val ClassicTopLevelRoutes = listOf(
     KestrelRoute.Library,
     KestrelRoute.Settings
 )
+
+private fun searchRoute(providerId: String? = null, singleProvider: Boolean = false): String {
+    val encoded = URLEncoder.encode(providerId.orEmpty(), "UTF-8")
+    return "search?providerId=$encoded&singleProvider=$singleProvider"
+}
 
 private fun detailsRoute(providerId: String, url: String): String =
     "details?providerId=${URLEncoder.encode(providerId, "UTF-8")}&url=${URLEncoder.encode(url, "UTF-8")}"
@@ -198,6 +208,7 @@ fun KestrelAppShell(
     shellViewModel: AppShellPreferencesViewModel = hiltViewModel(),
     homeViewModel: HomeViewModel = hiltViewModel()
 ) {
+    val colors = KestrelTheme.colors
     val navController = rememberNavController()
     val scope = rememberCoroutineScope()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -217,28 +228,27 @@ fun KestrelAppShell(
     var pendingSettingsDestination by remember { mutableStateOf<SettingsDestination?>(null) }
     var settingsNavNonce by remember { mutableIntStateOf(0) }
 
-    val showModernBottomDock = currentRoute in setOf(
+    val isSearchRoute = currentRoute?.startsWith("search") == true
+    val isTopLevelModern = isSearchRoute || currentRoute in setOf(
         KestrelRoute.Home.route,
         KestrelRoute.Library.route,
-        KestrelRoute.Search.route,
         KestrelRoute.Manga.route
     )
 
-    // Hide the floating profile icon on Manga/Library so it never collides with their headers
-    val showTopProfileButton = currentRoute in setOf(
-        KestrelRoute.Home.route,
-        KestrelRoute.Search.route
-    )
+    val showModernTopBar = customize.uiLayoutMode == UiLayoutMode.MODERN_HUB &&
+        (currentRoute == KestrelRoute.Home.route || isSearchRoute)
 
     val classicSelectedIndex = ClassicTopLevelRoutes.indexOfFirst { route ->
-        currentDestination?.hierarchy?.any { it.route == route.route } == true
+        currentDestination?.hierarchy?.any {
+            it.route == route.route || (route == KestrelRoute.Search && it.route?.startsWith("search") == true)
+        } == true
     }
 
     val navigateToTopTab: (String) -> Unit = { route ->
         navController.navigate(route) {
             popUpTo(navController.graph.findStartDestination().id) { saveState = true }
             launchSingleTop = true
-            restoreState = true
+            restoreState = route != KestrelRoute.Search.route && !route.startsWith("search")
         }
     }
 
@@ -248,6 +258,11 @@ fun KestrelAppShell(
         navigateToTopTab(KestrelRoute.Settings.route)
     }
 
+    val activeProvider = homeState.providers.firstOrNull {
+        it.providerId == homeState.selectedProviderId
+    }
+
+    // Bottom dock tabs: Home | Movies | Series | Manga | Library (+ Search orb)
     val hubTabs = remember {
         listOf(
             HubNavTab("all", "Home", Icons.Outlined.Home),
@@ -258,10 +273,42 @@ fun KestrelAppShell(
         )
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.canvas)
+    ) {
         NavHost(
             navController = navController,
             startDestination = KestrelRoute.Home.route,
+            enterTransition = {
+                fadeIn(animationSpec = tween(220)) + slideIntoContainer(
+                    towards = AnimatedContentTransitionScope.SlideDirection.Start,
+                    animationSpec = tween(240),
+                    initialOffset = { it / 16 }
+                )
+            },
+            exitTransition = {
+                fadeOut(animationSpec = tween(180)) + slideOutOfContainer(
+                    towards = AnimatedContentTransitionScope.SlideDirection.Start,
+                    animationSpec = tween(220),
+                    targetOffset = { it / 24 }
+                )
+            },
+            popEnterTransition = {
+                fadeIn(animationSpec = tween(220)) + slideIntoContainer(
+                    towards = AnimatedContentTransitionScope.SlideDirection.End,
+                    animationSpec = tween(240),
+                    initialOffset = { it / 16 }
+                )
+            },
+            popExitTransition = {
+                fadeOut(animationSpec = tween(180)) + slideOutOfContainer(
+                    towards = AnimatedContentTransitionScope.SlideDirection.End,
+                    animationSpec = tween(220),
+                    targetOffset = { it / 24 }
+                )
+            },
             modifier = Modifier.fillMaxSize()
         ) {
             composable(KestrelRoute.Home.route) {
@@ -273,8 +320,18 @@ fun KestrelAppShell(
                     viewModel = homeViewModel
                 )
             }
-            composable(KestrelRoute.Search.route) {
+            composable(
+                route = KestrelRoute.Search.route,
+                arguments = listOf(
+                    navArgument("providerId") { type = NavType.StringType; defaultValue = "" },
+                    navArgument("singleProvider") { type = NavType.BoolType; defaultValue = false }
+                )
+            ) { entry ->
+                val argProviderId = entry.arguments?.getString("providerId").orEmpty().ifBlank { null }
+                val argSingle = entry.arguments?.getBoolean("singleProvider") ?: false
                 SearchScreen(
+                    singleProviderMode = argSingle,
+                    initialProviderId = argProviderId,
                     onOpenExtensions = { openSettingsAt(SettingsDestination.PLUGINS) },
                     onOpenMedia = { media -> navController.navigate(detailsRoute(media.providerId, media.url)) }
                 )
@@ -290,14 +347,14 @@ fun KestrelAppShell(
             composable(KestrelRoute.Library.route) {
                 LibraryScreen(
                     onOpenEntry = { entry -> navController.navigate(detailsRoute(entry.providerId, entry.url)) },
-                    onOpenExtensions = { openSettingsAt(SettingsDestination.HUB) }
+                    onOpenExtensions = { openSettingsAt(SettingsDestination.PLUGINS) }
                 )
             }
             composable(KestrelRoute.Settings.route) {
                 SettingsScreen(
                     initialDestination = pendingSettingsDestination,
                     navigationNonce = settingsNavNonce,
-                    onExitSettings = { navController.popBackStack() }
+                    onExitSettings = { navigateToTopTab(KestrelRoute.Home.route) }
                 )
             }
             composable(
@@ -313,9 +370,6 @@ fun KestrelAppShell(
                     onOpenMedia = { media -> navController.navigate(detailsRoute(media.providerId, media.url)) }
                 )
             }
-            composable("player") {
-                PlayerScreen(onBack = { navController.popBackStack() })
-            }
             composable(
                 route = "manga_details?extensionId={extensionId}&sourceId={sourceId}&mangaUrl={mangaUrl}",
                 arguments = listOf(
@@ -326,8 +380,8 @@ fun KestrelAppShell(
             ) {
                 MangaDetailsScreen(
                     onBack = { navController.popBackStack() },
-                    onReadChapter = { extId, srcId, mangaUrl, chapterUrl ->
-                        navController.navigate(mangaReaderRoute(extId, srcId, mangaUrl, chapterUrl))
+                    onReadChapter = { extId, srcId, mUrl, chUrl ->
+                        navController.navigate(mangaReaderRoute(extId, srcId, mUrl, chUrl))
                     },
                     onOpenManga = { manga ->
                         navController.navigate(mangaDetailsRoute(manga.extensionId, manga.sourceId, manga.url))
@@ -345,38 +399,43 @@ fun KestrelAppShell(
             ) {
                 MangaReaderScreen(onBack = { navController.popBackStack() })
             }
+            composable("player") {
+                PlayerScreen(onBack = { navController.popBackStack() })
+            }
         }
 
-        // Top-Right Profile Avatar Only (no KESTREL HUB text on the left)
-        if (customize.uiLayoutMode == UiLayoutMode.MODERN_HUB && showTopProfileButton) {
+        if (showModernTopBar) {
+            val targetSingleProviderId = homeState.selectedProviderId
+                ?: homeState.providers.firstOrNull()?.providerId
             HubTopBar(
                 activeProfile = activeProfile,
+                activeProviderName = activeProvider?.name,
+                onOpenSingleProviderSearch = {
+                    navigateToTopTab(searchRoute(providerId = targetSingleProviderId, singleProvider = true))
+                },
                 onSwitchProfile = { showProfileDialog = true },
                 onOpenSettings = { openSettingsAt(SettingsDestination.HUB) },
-                onOpenManga = { navigateToTopTab(KestrelRoute.Manga.route) },
                 modifier = Modifier.align(Alignment.TopCenter)
             )
         }
 
-        // Bottom Navigation (Modern Hub vs Classic Kestrel)
-        if (customize.uiLayoutMode == UiLayoutMode.MODERN_HUB && showModernBottomDock) {
-            val activeProvider = homeState.providers
-                .firstOrNull { it.providerId == homeState.selectedProviderId }
-
+        if (customize.uiLayoutMode == UiLayoutMode.MODERN_HUB && isTopLevelModern) {
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 horizontalAlignment = Alignment.End,
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (customize.showProviderButton && currentRoute != KestrelRoute.Manga.route) {
+                if (customize.showProviderButton &&
+                    (currentRoute == KestrelRoute.Home.route || isSearchRoute)
+                ) {
                     Row(
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(Color(0xFF1C2032).copy(alpha = 0.90f))
-                            .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                            .background(colors.surfaceLow.copy(alpha = 0.90f))
+                            .border(1.dp, colors.accent.copy(alpha = 0.42f), CircleShape)
                             .clickable { showProviderSheet = true }
                             .padding(start = 10.dp, end = 14.dp, top = 7.dp, bottom = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -393,7 +452,7 @@ fun KestrelAppShell(
                             Icon(
                                 imageVector = Icons.Outlined.List,
                                 contentDescription = "Select Provider",
-                                tint = Color(0xFFA78BFA),
+                                tint = colors.accent,
                                 modifier = Modifier.size(16.dp)
                             )
                         }
@@ -401,7 +460,7 @@ fun KestrelAppShell(
                             text = activeProvider?.name ?: "All Providers",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = Color.White,
+                            color = colors.textPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -412,20 +471,20 @@ fun KestrelAppShell(
                     KestrelRoute.Library.route -> "library"
                     KestrelRoute.Manga.route -> "manga"
                     else -> when (modernFeedTab) {
-                        HomeFeedFilter.ALL -> "all"
                         HomeFeedFilter.MOVIES -> "movies"
                         HomeFeedFilter.SERIES -> "series"
-                        HomeFeedFilter.ANIME -> "all"
+                        else -> "all"
                     }
                 }
 
                 HubBottomDock(
                     tabs = hubTabs,
                     selectedTabId = selectedDockId,
-                    isSearchSelected = currentRoute == KestrelRoute.Search.route,
+                    isSearchSelected = isSearchRoute,
                     onSelectTab = { id ->
                         when (id) {
                             "library" -> navigateToTopTab(KestrelRoute.Library.route)
+                            "manga" -> navigateToTopTab(KestrelRoute.Manga.route)
                             "movies" -> {
                                 modernFeedTab = HomeFeedFilter.MOVIES
                                 navigateToTopTab(KestrelRoute.Home.route)
@@ -434,14 +493,15 @@ fun KestrelAppShell(
                                 modernFeedTab = HomeFeedFilter.SERIES
                                 navigateToTopTab(KestrelRoute.Home.route)
                             }
-                            "manga" -> navigateToTopTab(KestrelRoute.Manga.route)
                             else -> {
                                 modernFeedTab = HomeFeedFilter.ALL
                                 navigateToTopTab(KestrelRoute.Home.route)
                             }
                         }
                     },
-                    onOpenSearch = { navigateToTopTab(KestrelRoute.Search.route) }
+                    onOpenSearch = {
+                        navigateToTopTab(searchRoute(providerId = null, singleProvider = false))
+                    }
                 )
             }
         } else if (customize.uiLayoutMode == UiLayoutMode.CLASSIC_KESTREL && classicSelectedIndex >= 0) {
@@ -454,7 +514,8 @@ fun KestrelAppShell(
                 onSelect = { index ->
                     val dest = ClassicTopLevelRoutes[index]
                     if (dest == KestrelRoute.Settings) pendingSettingsDestination = null
-                    navigateToTopTab(dest.route)
+                    val target = if (dest == KestrelRoute.Search) searchRoute() else dest.route
+                    navigateToTopTab(target)
                 },
                 collapsed = false,
                 modifier = Modifier

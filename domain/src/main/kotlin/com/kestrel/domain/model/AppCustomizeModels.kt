@@ -21,20 +21,42 @@ enum class StreamingServiceFilter(val label: String) {
 }
 
 @Serializable
+enum class AppThemePreset(
+    val displayName: String,
+    val swatchHex: Long
+) {
+    CUSTOM("Custom", 0xFFEC2E47),
+    WHITE("White", 0xFFFFFFFF),
+    CRIMSON("Crimson", 0xFFE53935),
+    OCEAN("Ocean", 0xFF2563EB),
+    VIOLET("Violet", 0xFFA855F7),
+    EMERALD("Emerald", 0xFF10B981),
+    AMBER("Amber", 0xFFF59E0B),
+    ROSE("Rose", 0xFFF43F5E)
+}
+
+@Serializable
+data class AppAppearanceSettings(
+    val themePreset: AppThemePreset = AppThemePreset.CRIMSON,
+    val customAccentHex: String = "#EC2E47",
+    val amoledBlack: Boolean = true
+)
+
+@Serializable
 data class AppCustomizeSettings(
     val uiLayoutMode: UiLayoutMode = UiLayoutMode.MODERN_HUB,
     val tallHeroHeader: Boolean = true,
+    val heroHeightDp: Int = 580,
     val showStreamingServices: Boolean = true,
     val verticalEpisodeList: Boolean = true,
-    val showProviderButton: Boolean = true,
-    val heroHeightDp: Int = 580
+    val showProviderButton: Boolean = true
 )
 
 @Serializable
 data class UserProfile(
     val id: String,
     val name: String,
-    val subtitle: String = "Standard Profile",
+    val subtitle: String = "Local account",
     val avatarColorHex: Long = 0xFF1976D2,
     val avatarUrl: String? = null
 )
@@ -45,9 +67,10 @@ data class ProfilesState(
     val profiles: List<UserProfile> = listOf(
         UserProfile(
             id = "profile_default",
-            name = "Kestrel User",
-            subtitle = "Standard Profile",
-            avatarColorHex = 0xFF1976D2
+            name = "Guest",
+            subtitle = "Local account",
+            avatarColorHex = 0xFF1976D2,
+            avatarUrl = null
         )
     )
 )

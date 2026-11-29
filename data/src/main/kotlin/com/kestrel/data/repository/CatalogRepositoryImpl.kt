@@ -161,11 +161,17 @@ class CatalogRepositoryImpl @Inject constructor(
 
     override suspend fun searchAll(
         query: String,
-        page: Int
+        page: Int,
+        providerFilterId: String?
     ): List<ProviderSearchResult> = withContext(ioDispatcher) {
         if (query.isBlank()) return@withContext emptyList()
         syncEnabledPlugins(force = false)
-        val providers = runtimeLoader.activeProviders.first()
+        val allProviders = runtimeLoader.activeProviders.first()
+        val providers = if (!providerFilterId.isNullOrBlank()) {
+            allProviders.filter { it.providerId == providerFilterId }
+        } else {
+            allProviders
+        }
         val semaphore = Semaphore(MAX_CONCURRENT_PROVIDERS)
 
         supervisorScope {
