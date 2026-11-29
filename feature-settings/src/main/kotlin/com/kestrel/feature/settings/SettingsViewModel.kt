@@ -344,6 +344,12 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun setDynamicBackground(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.updateAppCustomizeSettings { it.copy(dynamicBackground = enabled) }
+        }
+    }
+
     // ==================== APP APPEARANCE ====================
 
     fun setThemePreset(preset: AppThemePreset) {

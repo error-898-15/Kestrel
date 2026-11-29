@@ -54,6 +54,7 @@ internal fun AppCustomizePage(
     onToggleStreamingServices: (Boolean) -> Unit,
     onToggleVerticalEpisodes: (Boolean) -> Unit,
     onToggleProviderButton: (Boolean) -> Unit,
+    onToggleDynamicBackground: (Boolean) -> Unit,
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val colors = KestrelTheme.colors
@@ -339,6 +340,13 @@ internal fun AppCustomizePage(
                     subtitle = "Quick provider switcher above bottom navigation",
                     checked = settings.showProviderButton,
                     onCheckedChange = onToggleProviderButton
+                )
+                HorizontalDivider(color = dividerLine)
+                CustomizeToggleRow(
+                    title = "Dynamic Background",
+                    subtitle = "Screen background follows the colors of the hero poster on Home & Details",
+                    checked = settings.dynamicBackground,
+                    onCheckedChange = onToggleDynamicBackground
                 )
             }
         }

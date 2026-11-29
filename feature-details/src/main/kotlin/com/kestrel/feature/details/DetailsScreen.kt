@@ -62,6 +62,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -96,6 +97,7 @@ import com.kestrel.core.designsystem.SourceBadge
 import com.kestrel.core.designsystem.glassPanel
 import com.kestrel.core.designsystem.glassSource
 import com.kestrel.core.designsystem.rememberGlassState
+import com.kestrel.core.designsystem.rememberDynamicBackdropColor
 import com.kestrel.core.designsystem.rememberKestrelImageRequest
 import com.kestrel.domain.model.ActorCredit
 import com.kestrel.domain.model.Episode
@@ -130,6 +132,13 @@ fun DetailsScreen(
     }
 
     val isModernHub = state.appCustomize.uiLayoutMode == UiLayoutMode.MODERN_HUB
+    // Dynamic background: the whole screen takes its colour from the content's hero image.
+    val dynamicEnabled = state.appCustomize.dynamicBackground
+    val dynamicBgState = rememberDynamicBackdropColor(
+        imageUrl = state.details?.let { it.backdropUrl ?: it.posterUrl },
+        headers = state.details?.posterHeaders.orEmpty(),
+        enabled = dynamicEnabled
+    )
     var showMorePlot by remember { mutableStateOf(false) }
     var usePosterEpisodeCards by remember { mutableStateOf(true) }
     var showMoreSheet by remember { mutableStateOf(false) }
@@ -145,7 +154,8 @@ fun DetailsScreen(
         modifier = modifier
             .fillMaxSize()
             .then(if (isModernHub) Modifier.background(Color.Black) else Modifier),
-        style = KestrelBackdrop.Dark
+        style = KestrelBackdrop.Dark,
+        baseColorProvider = { dynamicBgState.value }
     ) {
         when {
             state.isLoading -> {
@@ -221,7 +231,7 @@ fun DetailsScreen(
                         state = listState,
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(colors.canvas)
+                            .drawBehind { drawRect(dynamicBgState.value) }
                             .glassSource(glassState),
                         contentPadding = PaddingValues(bottom = 36.dp),
                         verticalArrangement = Arrangement.spacedBy(20.dp)
@@ -231,7 +241,9 @@ fun DetailsScreen(
                             ModernHubHeroSection(
                                 details = details,
                                 seasonsCount = seasons.size,
-                                heroHeight = heroHeight
+                                heroHeight = heroHeight,
+                                backdropColor = { dynamicBgState.value },
+                                dynamicEnabled = dynamicEnabled
                             )
                         }
 
@@ -485,7 +497,7 @@ fun DetailsScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .background(colors.canvas.copy(alpha = 0.92f))
+                                        .drawBehind { drawRect(dynamicBgState.value.copy(alpha = 0.92f)) }
                                         .statusBarsPadding()
                                         .padding(horizontal = 16.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -586,7 +598,8 @@ fun DetailsScreen(
                                 onPlay = { viewModel.resolveForPlay(primaryEpisode) },
                                 onToggleWatched = viewModel::markWatched,
                                 onToggleFavorite = viewModel::toggleFavorite,
-                                onMore = { showMoreSheet = true }
+                                onMore = { showMoreSheet = true },
+                                backdropColor = { dynamicBgState.value }
                             )
                         }
 
@@ -855,7 +868,7 @@ fun DetailsScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .background(colors.canvas.copy(alpha = 0.88f))
+                                        .drawBehind { drawRect(dynamicBgState.value.copy(alpha = 0.88f)) }
                                         .statusBarsPadding()
                                         .padding(horizontal = 16.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -1068,7 +1081,9 @@ fun DetailsScreen(
 private fun ModernHubHeroSection(
     details: MediaDetails,
     seasonsCount: Int,
-    heroHeight: Dp
+    heroHeight: Dp,
+    backdropColor: () -> Color,
+    dynamicEnabled: Boolean
 ) {
     val colors = KestrelTheme.colors
     val backdropReq = rememberKestrelImageRequest(
@@ -1101,15 +1116,18 @@ private fun ModernHubHeroSection(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0f to colors.canvas.copy(alpha = 0.55f),
-                        0.32f to Color.Transparent,
-                        0.66f to colors.canvas.copy(alpha = 0.60f),
-                        0.92f to colors.canvas.copy(alpha = 0.94f),
-                        1f to Color.Black
+                .drawBehind {
+                    val bg = backdropColor()
+                    drawRect(
+                        Brush.verticalGradient(
+                            0f to bg.copy(alpha = 0.55f),
+                            0.32f to Color.Transparent,
+                            0.66f to bg.copy(alpha = 0.60f),
+                            0.92f to bg.copy(alpha = 0.94f),
+                            1f to (if (dynamicEnabled) bg else Color.Black)
+                        )
                     )
-                )
+                }
         )
 
         Column(
@@ -1410,7 +1428,8 @@ private fun CinematicHeroSection(
     onPlay: () -> Unit,
     onToggleWatched: () -> Unit,
     onToggleFavorite: () -> Unit,
-    onMore: () -> Unit
+    onMore: () -> Unit,
+    backdropColor: () -> Color
 ) {
     val colors = KestrelTheme.colors
     val backdropReq = rememberKestrelImageRequest(
@@ -1444,15 +1463,18 @@ private fun CinematicHeroSection(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            0f to colors.canvas.copy(alpha = 0.40f),
-                            0.35f to Color.Transparent,
-                            0.68f to colors.canvas.copy(alpha = 0.67f),
-                            0.92f to colors.canvas.copy(alpha = 0.92f),
-                            1f to colors.canvas
+                    .drawBehind {
+                        val bg = backdropColor()
+                        drawRect(
+                            Brush.verticalGradient(
+                                0f to bg.copy(alpha = 0.40f),
+                                0.35f to Color.Transparent,
+                                0.68f to bg.copy(alpha = 0.67f),
+                                0.92f to bg.copy(alpha = 0.92f),
+                                1f to bg
+                            )
                         )
-                    )
+                    }
             )
 
             Column(

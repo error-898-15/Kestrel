@@ -49,7 +49,8 @@ data class AppCustomizeSettings(
     val heroHeightDp: Int = 580,
     val showStreamingServices: Boolean = true,
     val verticalEpisodeList: Boolean = true,
-    val showProviderButton: Boolean = true
+    val showProviderButton: Boolean = true,
+    val dynamicBackground: Boolean = true
 )
 
 @Serializable

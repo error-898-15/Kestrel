@@ -269,7 +269,8 @@ fun SettingsScreen(
                         onToggleTallHero = viewModel::setTallHeroHeader,
                         onToggleStreamingServices = viewModel::setShowStreamingServices,
                         onToggleVerticalEpisodes = viewModel::setVerticalEpisodeList,
-                        onToggleProviderButton = viewModel::setShowProviderButton
+                        onToggleProviderButton = viewModel::setShowProviderButton,
+                        onToggleDynamicBackground = viewModel::setDynamicBackground
                     )
                 }
 

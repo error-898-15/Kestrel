@@ -169,6 +169,7 @@ enum class KestrelBackdrop { Dark, Purple }
 fun KestrelBackground(
     modifier: Modifier = Modifier,
     style: KestrelBackdrop = KestrelBackdrop.Dark,
+    baseColorProvider: (() -> Color)? = null,
     content: @Composable BoxScope.() -> Unit
 ) {
     val colors = KestrelTheme.colors
@@ -180,7 +181,7 @@ fun KestrelBackground(
                 val h = size.height
                 when (style) {
                     KestrelBackdrop.Dark -> {
-                        drawRect(color = colors.canvas)
+                        drawRect(color = baseColorProvider?.invoke() ?: colors.canvas)
                         if (!colors.amoledBlack) {
                             drawRect(
                                 brush = Brush.radialGradient(

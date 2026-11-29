@@ -63,6 +63,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -89,6 +90,7 @@ import com.kestrel.core.designsystem.MediaPosterCard
 import com.kestrel.core.designsystem.ProviderLogoBadge
 import com.kestrel.core.designsystem.SectionHeader
 import com.kestrel.core.designsystem.StreamingServicesGlassBar
+import com.kestrel.core.designsystem.rememberDynamicBackdropColor
 import com.kestrel.core.designsystem.rememberKestrelImageRequest
 import com.kestrel.domain.model.AppCustomizeSettings
 import com.kestrel.domain.model.MediaSummary
@@ -187,11 +189,21 @@ fun HomeScreen(
         label = "heroHeightAnim"
     )
 
+    // Hoisted so the screen background can follow whichever hero poster is currently shown.
+    val pagerState = rememberPagerState(pageCount = { heroItems.size })
+    val currentHero = heroItems.getOrNull(pagerState.currentPage)
+    val dynamicBgState = rememberDynamicBackdropColor(
+        imageUrl = currentHero?.posterUrl,
+        headers = currentHero?.posterHeaders.orEmpty(),
+        enabled = customizeSettings.dynamicBackground
+    )
+
     KestrelBackground(
         modifier = modifier
             .fillMaxSize()
             .then(if (isModern) Modifier.background(colors.canvas) else Modifier),
-        style = KestrelBackdrop.Dark
+        style = KestrelBackdrop.Dark,
+        baseColorProvider = { dynamicBgState.value }
     ) {
         if (state.providers.isEmpty()) {
             if (state.isLoading) {
@@ -218,7 +230,6 @@ fun HomeScreen(
         ) {
             if (heroItems.isNotEmpty()) {
                 item(key = "hero") {
-                    val pagerState = rememberPagerState(pageCount = { heroItems.size })
                     LaunchedEffect(heroItems.size) {
                         if (heroItems.size > 1) {
                             while (true) {
@@ -263,15 +274,19 @@ fun HomeScreen(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .background(
-                                            Brush.verticalGradient(
-                                                0f to colors.canvas.copy(alpha = 0.60f),
-                                                0.30f to Color.Transparent,
-                                                0.55f to colors.canvas.copy(alpha = 0.40f),
-                                                0.88f to colors.canvas.copy(alpha = 0.92f),
-                                                1f to colors.canvas
+                                        .drawBehind {
+                                            // Fade into the (dynamic) screen background colour.
+                                            val bg = dynamicBgState.value
+                                            drawRect(
+                                                Brush.verticalGradient(
+                                                    0f to bg.copy(alpha = 0.60f),
+                                                    0.30f to Color.Transparent,
+                                                    0.55f to bg.copy(alpha = 0.40f),
+                                                    0.88f to bg.copy(alpha = 0.92f),
+                                                    1f to bg
+                                                )
                                             )
-                                        )
+                                        }
                                 )
                                 Column(
                                     modifier = Modifier
