@@ -170,9 +170,9 @@ fun SearchScreen(
                                 icon = Icons.Outlined.Search,
                                 title = "No results found",
                                 description = if (state.singleProviderMode) {
-                                    "$activeSingleName returned no matches for "${state.query}"."
+                                    "$activeSingleName returned no matches for \"${state.query}\"."
                                 } else {
-                                    "None of the enabled providers matched "${state.query}"."
+                                    "None of the enabled providers matched \"${state.query}\"."
                                 },
                                 modifier = Modifier.padding(bottom = navClearance)
                             )
