@@ -289,16 +289,18 @@ fun MangaReaderScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
+                            val ringTrackColor = KestrelTheme.colors.accentDim
+                            val ringArcColor = KestrelTheme.colors.accent
                             Canvas(modifier = Modifier.size(20.dp)) {
                                 drawArc(
-                                    color = KestrelTheme.colors.accentDim,
+                                    color = ringTrackColor,
                                     startAngle = 0f,
                                     sweepAngle = 360f,
                                     useCenter = false,
                                     style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
                                 )
                                 drawArc(
-                                    color = KestrelTheme.colors.accent,
+                                    color = ringArcColor,
                                     startAngle = -90f,
                                     sweepAngle = 240f,
                                     useCenter = false,
