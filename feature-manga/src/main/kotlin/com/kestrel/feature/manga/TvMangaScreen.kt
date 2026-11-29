@@ -188,7 +188,7 @@ fun TvMangaScreen(
                     modifier = Modifier.weight(1f)
                 ) {
                     items(displayItems, key = { "${it.sourceId}_${it.url}" }) { manga ->
-                        val req = rememberKestrelImageRequest(manga.thumbnailUrl, emptyMap(), 300, 440)
+                        val req = rememberKestrelImageRequest(manga.coverUrl, manga.coverHeaders, 300, 440)
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Box(
                                 modifier = Modifier
