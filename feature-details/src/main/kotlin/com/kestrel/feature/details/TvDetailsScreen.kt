@@ -54,11 +54,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -75,9 +77,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.kestrel.core.designsystem.KestrelTheme
+import com.kestrel.core.designsystem.TvModalFocusScope
+import com.kestrel.core.designsystem.tvBlockFocus
 import com.kestrel.core.designsystem.rememberDynamicBackdropColor
 import com.kestrel.core.designsystem.rememberKestrelImageRequest
 import com.kestrel.core.designsystem.tvFocusable
+import kotlinx.coroutines.delay
 import com.kestrel.domain.model.ActorCredit
 import com.kestrel.domain.model.Episode
 import com.kestrel.domain.model.MediaSummary
@@ -120,12 +125,17 @@ fun TvDetailsScreen(
     val safePosterScale = state.appCustomize.tvPosterScale.coerceIn(0.75f, 1.45f)
     val recWidth = (150f * safePosterScale).dp
     val recHeight = (220f * safePosterScale).dp
+    // New TV customize options: episode thumbnail size + episode text size (default 130%)
+    val episodeThumbScale = state.appCustomize.tvEpisodeScale.coerceIn(0.8f, 2.0f)
+    val episodeTextScale = state.appCustomize.tvEpisodeTextScale.coerceIn(0.8f, 2.0f)
 
     var antiSpoiler by remember { mutableStateOf(false) }
     var sortDescending by remember { mutableStateOf(false) }
     var compactEpisodeList by remember { mutableStateOf(false) }
     var showFullPlotDialog by remember { mutableStateOf(false) }
     var activeLowerTab by remember(details?.id) { mutableStateOf(TvLowerTab.CAST) }
+    // True while ANY overlay (synopsis / where-to-play / server drawer) is on screen.
+    val overlayOpen = showFullPlotDialog || state.isSourceSheetOpen || state.isAskWhereToPlayOpen
 
     Box(
         modifier = modifier
@@ -265,7 +275,8 @@ fun TvDetailsScreen(
         val isWatched = (state.libraryEntry?.lastPositionMs ?: 0L) > 0L
 
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            // Screen behind an overlay must not keep D-Pad focus (server list was unselectable).
+            modifier = Modifier.fillMaxSize().tvBlockFocus(overlayOpen),
             contentPadding = PaddingValues(bottom = 52.dp),
             verticalArrangement = Arrangement.spacedBy(26.dp)
         ) {
@@ -714,6 +725,8 @@ fun TvDetailsScreen(
                                     fallbackPoster = details.backdropUrl ?: details.posterUrl,
                                     headers = details.posterHeaders,
                                     antiSpoiler = antiSpoiler,
+                                    thumbScale = episodeThumbScale,
+                                    textScale = episodeTextScale,
                                     onClick = { viewModel.resolveForPlay(ep) }
                                 )
                             }
@@ -727,6 +740,8 @@ fun TvDetailsScreen(
                             fallbackPoster = details.backdropUrl ?: details.posterUrl,
                             headers = details.posterHeaders,
                             antiSpoiler = antiSpoiler,
+                            thumbScale = episodeThumbScale,
+                            textScale = episodeTextScale,
                             onClick = { viewModel.resolveForPlay(ep) },
                             modifier = Modifier.padding(horizontal = 42.dp)
                         )
@@ -985,7 +1000,7 @@ fun TvDetailsScreen(
 
         // Full Synopsis Modal Dialog
         if (showFullPlotDialog && !details.plot.isNullOrBlank()) {
-            Box(
+            TvModalFocusScope(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = 0.78f)),
@@ -1038,7 +1053,7 @@ fun TvDetailsScreen(
 
         // TV "Ask Where To Play" Dialog (when AskWhereToPlay is enabled in Settings)
         if (state.isAskWhereToPlayOpen) {
-            Box(
+            TvModalFocusScope(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = 0.78f)),
@@ -1238,9 +1253,11 @@ private fun TvBigEpisodeCard(
     fallbackPoster: String?,
     headers: Map<String, String>,
     antiSpoiler: Boolean,
+    thumbScale: Float = 1.3f,
+    textScale: Float = 1.3f,
     onClick: () -> Unit
 ) {
-    val req = rememberKestrelImageRequest(episode.posterUrl ?: fallbackPoster, headers, 680, 390)
+    val req = rememberKestrelImageRequest(episode.posterUrl ?: fallbackPoster, headers, (680 * thumbScale).toInt().coerceAtMost(1400), (390 * thumbScale).toInt().coerceAtMost(800))
     val seasonNum = episode.season ?: 1
     val epNum = episode.episodeNumber ?: fallbackIndex
     val formattedDate = remember(episode.airDateEpochMs) {
@@ -1251,8 +1268,8 @@ private fun TvBigEpisodeCard(
 
     Box(
         modifier = Modifier
-            .width(348.dp)
-            .height(196.dp)
+            .width((348f * thumbScale).dp)
+            .height((196f * thumbScale).dp)
             .tvFocusable(
                 shape = RoundedCornerShape(16.dp),
                 focusedScale = 1.04f,
@@ -1304,7 +1321,7 @@ private fun TvBigEpisodeCard(
             ) {
                 Text(
                     text = "TMDB ${String.format(Locale.US, "%.1f", r)}",
-                    fontSize = 11.sp,
+                    fontSize = (11f * textScale).sp,
                     fontWeight = FontWeight.Bold,
                     color = Color(0xFF38BDF8)
                 )
@@ -1321,14 +1338,14 @@ private fun TvBigEpisodeCard(
         ) {
             Text(
                 text = "S$seasonNum • EPISODE $epNum",
-                fontSize = 11.sp,
+                fontSize = (11f * textScale).sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 0.6.sp,
                 color = Color.White.copy(alpha = 0.80f)
             )
             Text(
                 text = episode.name,
-                fontSize = 16.sp,
+                fontSize = (16f * textScale).sp,
                 fontWeight = FontWeight.Bold,
                 color = Color.White,
                 maxLines = 1,
@@ -1342,8 +1359,8 @@ private fun TvBigEpisodeCard(
             if (desc.isNotBlank()) {
                 Text(
                     text = desc,
-                    fontSize = 12.sp,
-                    lineHeight = 16.sp,
+                    fontSize = (12f * textScale).sp,
+                    lineHeight = (16f * textScale).sp,
                     color = Color.White.copy(alpha = 0.78f),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
@@ -1358,14 +1375,14 @@ private fun TvBigEpisodeCard(
             ) {
                 Text(
                     text = episode.runtimeMinutes?.let { "${it}m" } ?: "",
-                    fontSize = 11.sp,
+                    fontSize = (11f * textScale).sp,
                     fontWeight = FontWeight.SemiBold,
                     color = Color.White.copy(alpha = 0.75f)
                 )
                 if (!formattedDate.isNullOrBlank()) {
                     Text(
                         text = formattedDate,
-                        fontSize = 11.sp,
+                        fontSize = (11f * textScale).sp,
                         fontWeight = FontWeight.SemiBold,
                         color = Color.White.copy(alpha = 0.75f)
                     )
@@ -1383,9 +1400,11 @@ private fun TvCompactEpisodeRow(
     headers: Map<String, String>,
     antiSpoiler: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    thumbScale: Float = 1.3f,
+    textScale: Float = 1.3f
 ) {
-    val req = rememberKestrelImageRequest(episode.posterUrl ?: fallbackPoster, headers, 320, 180)
+    val req = rememberKestrelImageRequest(episode.posterUrl ?: fallbackPoster, headers, (320 * thumbScale).toInt().coerceAtMost(900), (180 * thumbScale).toInt().coerceAtMost(520))
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -1404,8 +1423,8 @@ private fun TvCompactEpisodeRow(
     ) {
         Box(
             modifier = Modifier
-                .width(150.dp)
-                .height(86.dp)
+                .width((150f * thumbScale).dp)
+                .height((86f * thumbScale).dp)
                 .clip(RoundedCornerShape(10.dp))
                 .background(Color(0xFF1A1D26))
         ) {
@@ -1424,7 +1443,7 @@ private fun TvCompactEpisodeRow(
         ) {
             Text(
                 text = "S${episode.season ?: 1} • E${episode.episodeNumber ?: fallbackIndex} — ${episode.name}",
-                fontSize = 15.sp,
+                fontSize = (15f * textScale).sp,
                 fontWeight = FontWeight.Bold,
                 color = Color.White,
                 maxLines = 1,
@@ -1433,7 +1452,7 @@ private fun TvCompactEpisodeRow(
             if (!antiSpoiler && !episode.description.isNullOrBlank()) {
                 Text(
                     text = episode.description!!,
-                    fontSize = 12.sp,
+                    fontSize = (12f * textScale).sp,
                     color = Color.White.copy(alpha = 0.75f),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
@@ -1443,7 +1462,7 @@ private fun TvCompactEpisodeRow(
         episode.runtimeMinutes?.let {
             Text(
                 text = "${it}m",
-                fontSize = 12.sp,
+                fontSize = (12f * textScale).sp,
                 color = Color.White.copy(alpha = 0.75f)
             )
         }
@@ -1551,13 +1570,24 @@ private fun TvStreamSourceDrawer(
         allStreams.distinctBy { it.providerId }.map { it.providerId to it.providerName }
     }
 
-    Box(
+    // D-Pad focus goes straight to the first stream (server) when the drawer opens and is
+    // trapped inside the drawer, so every server can now be selected with the remote.
+    val firstStreamFocus = remember { FocusRequester() }
+    LaunchedEffect(allStreams.isNotEmpty()) {
+        if (allStreams.isNotEmpty()) {
+            delay(120)
+            runCatching { firstStreamFocus.requestFocus() }
+        }
+    }
+
+    TvModalFocusScope(
         modifier = Modifier
             .fillMaxHeight()
             .fillMaxWidth(0.54f)
             .background(Color.Black.copy(alpha = 0.88f))
             .border(1.dp, Color.White.copy(alpha = 0.16f))
-            .padding(horizontal = 24.dp, vertical = 26.dp)
+            .padding(horizontal = 24.dp, vertical = 26.dp),
+        initialFocus = if (allStreams.isNotEmpty()) firstStreamFocus else null
     ) {
         Column(
             modifier = Modifier.fillMaxSize(),
@@ -1710,7 +1740,7 @@ private fun TvStreamSourceDrawer(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     contentPadding = PaddingValues(bottom = 20.dp)
                 ) {
-                    itemsIndexed(filteredStreams, key = { idx, s -> "${s.id}_$idx" }) { _, stream ->
+                    itemsIndexed(filteredStreams, key = { idx, s -> "${s.id}_$idx" }) { idx, stream ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1721,6 +1751,7 @@ private fun TvStreamSourceDrawer(
                                     unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
                                     focusedBackground = Color.White.copy(alpha = 0.22f),
                                     unfocusedBackground = Color.White.copy(alpha = 0.08f),
+                                    focusRequester = if (idx == 0) firstStreamFocus else null,
                                     onClick = { onSelectStream(stream) }
                                 )
                                 .padding(horizontal = 16.dp, vertical = 14.dp),

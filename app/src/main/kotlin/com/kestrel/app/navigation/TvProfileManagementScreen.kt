@@ -68,7 +68,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.kestrel.core.designsystem.TvModalFocusScope
 import com.kestrel.core.designsystem.rememberKestrelImageRequest
+import com.kestrel.core.designsystem.tvBlockFocus
 import com.kestrel.core.designsystem.tvFocusable
 import com.kestrel.core.network.AvatarSearchClient
 import com.kestrel.core.network.OnlineAvatarResult
@@ -273,12 +275,14 @@ fun TvProfileManagementScreen(
     )
     val avatarReq = rememberKestrelImageRequest(draftAvatarUrl, emptyMap(), 360, 360)
 
-    Box(
+    // Full-screen overlay: pull D-Pad focus into this screen and keep it here
+    // (before this, the screen behind kept focus so nothing here could be selected).
+    TvModalFocusScope(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xFF0A0B0E))
     ) {
-        Row(modifier = Modifier.fillMaxSize()) {
+        Row(modifier = Modifier.fillMaxSize().tvBlockFocus(showNameDialog)) {
             // LEFT 40% PANEL: Textured/Gradient Backdrop + White-Ringed Circular Avatar + Name
             Box(
                 modifier = Modifier
@@ -1064,7 +1068,7 @@ private fun TvProfileNameDialog(
     onDismiss: () -> Unit
 ) {
     var nameInput by remember(initialName) { mutableStateOf(initialName) }
-    Box(
+    TvModalFocusScope(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black.copy(alpha = 0.78f)),

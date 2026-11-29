@@ -70,6 +70,7 @@ import com.kestrel.core.designsystem.HubTopBar
 import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.ProviderLogoBadge
 import com.kestrel.core.designsystem.rememberIsTvLayout
+import com.kestrel.core.designsystem.tvBlockFocus
 import com.kestrel.domain.model.AppCustomizeSettings
 import com.kestrel.domain.model.ProfilesState
 import com.kestrel.domain.model.UiLayoutMode
@@ -444,6 +445,9 @@ fun KestrelAppShell(
                     navigateToTopTab(target)
                 },
                 onOpenProfilePicker = { showTvProfilePicker = true },
+                // While the profile picker / profile editor is open, the screen behind it must not
+                // keep D-Pad focus (this was why Profiles / Edit Profile could not be selected).
+                modifier = Modifier.tvBlockFocus(showTvProfilePicker || showProfileDialog),
                 content = navHostContent
             )
         } else {

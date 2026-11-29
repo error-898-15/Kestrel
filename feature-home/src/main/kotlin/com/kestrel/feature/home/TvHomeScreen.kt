@@ -384,30 +384,17 @@ private fun TvHomeModernSidebarLayout(
                         .padding(horizontal = 28.dp, vertical = 18.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    // Header now shows: big title, type • year, and rating / quality / provider badges
                     Text(
                         text = focusedMedia.title,
-                        fontSize = 34.sp,
-                        lineHeight = 38.sp,
+                        fontSize = 36.sp,
+                        lineHeight = 40.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        color = Color.White,
+                        color = Color(0xFFFFD54F),
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
-                    val meta = buildList {
-                        add(focusedMedia.type.name.lowercase().replaceFirstChar { it.uppercase() })
-                        focusedMedia.year?.let { add(it.toString()) }
-                        focusedMedia.qualityLabel?.let { add(it) }
-                        add(focusedMedia.providerName)
-                        focusedMedia.rating?.let { add("IMDb ${String.format(Locale.US, "%.1f", it)}") }
-                    }.joinToString("  •  ")
-                    Text(
-                        text = meta,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = Color.White.copy(alpha = 0.78f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    TvHeroMetaBlock(focusedMedia)
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
                             modifier = Modifier
@@ -652,18 +639,7 @@ private fun TvHomeClassicBillboardLayout(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
-                        val meta = buildList {
-                            add(focusedMedia.type.name.lowercase().replaceFirstChar { it.uppercase() })
-                            focusedMedia.year?.let { add(it.toString()) }
-                            focusedMedia.qualityLabel?.let { add(it) }
-                            focusedMedia.rating?.let { add("IMDb ${String.format(Locale.US, "%.1f", it)}") }
-                        }.joinToString("  •  ")
-                        Text(
-                            text = meta,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White.copy(alpha = 0.85f)
-                        )
+                        TvHeroMetaBlock(focusedMedia)
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             Row(
                                 modifier = Modifier
@@ -1209,4 +1185,66 @@ private fun TvLibraryContinueRow(
             }
         }
     }
+}
+
+/**
+ * Hero header metadata: "Series  •  2026" line + IMDb rating chip + quality / provider badges.
+ */
+@Composable
+private fun TvHeroMetaBlock(media: MediaSummary) {
+    val typeLabel = media.type.name.lowercase().replaceFirstChar { it.uppercase() }
+    val line = listOfNotNull(typeLabel, media.year?.toString()).joinToString("  •  ")
+    Text(
+        text = line,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = Color.White.copy(alpha = 0.85f),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis
+    )
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        media.rating?.let { rating ->
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(Color(0xFFF5C518))
+                    .padding(horizontal = 7.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Text(
+                    text = "IMDb",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color.Black
+                )
+                Text(
+                    text = String.format(Locale.US, "%.1f", rating),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color.Black
+                )
+            }
+        }
+        media.qualityLabel?.takeIf { it.isNotBlank() }?.let { TvHeroOutlinedBadge(it) }
+        if (media.providerName.isNotBlank()) TvHeroOutlinedBadge(media.providerName)
+    }
+}
+
+@Composable
+private fun TvHeroOutlinedBadge(text: String) {
+    Text(
+        text = text.uppercase(Locale.US),
+        fontSize = 10.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = Color.White.copy(alpha = 0.9f),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier
+            .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(4.dp))
+            .padding(horizontal = 7.dp, vertical = 2.dp)
+    )
 }

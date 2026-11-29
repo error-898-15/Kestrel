@@ -337,6 +337,20 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun setTvEpisodeScale(scale: Float) {
+        val clamped = (Math.round(scale * 20f) / 20f).coerceIn(0.8f, 2.0f)
+        viewModelScope.launch {
+            settingsRepository.updateAppCustomizeSettings { it.copy(tvEpisodeScale = clamped) }
+        }
+    }
+
+    fun setTvEpisodeTextScale(scale: Float) {
+        val clamped = (Math.round(scale * 20f) / 20f).coerceIn(0.8f, 2.0f)
+        viewModelScope.launch {
+            settingsRepository.updateAppCustomizeSettings { it.copy(tvEpisodeTextScale = clamped) }
+        }
+    }
+
     fun setShowStreamingServices(enabled: Boolean) {
         viewModelScope.launch {
             settingsRepository.updateAppCustomizeSettings { it.copy(showStreamingServices = enabled) }

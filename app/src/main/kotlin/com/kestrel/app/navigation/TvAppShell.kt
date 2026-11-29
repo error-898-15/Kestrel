@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.app.navigation
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
@@ -37,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -47,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.ProfileAvatarBadge
+import com.kestrel.core.designsystem.TvModalFocusScope
 import com.kestrel.core.designsystem.rememberKestrelImageRequest
 import com.kestrel.core.designsystem.tvFocusable
 import com.kestrel.domain.model.AppCustomizeSettings
@@ -408,10 +411,14 @@ fun TvProfileSelectorScreen(
     onAddProfile: (() -> Unit)? = null
 ) {
     val colors = KestrelTheme.colors
-    Box(
+    // Remote Back closes the picker; focus starts on the currently active profile.
+    BackHandler(onBack = onDismiss)
+    val activeProfileFocus = remember { FocusRequester() }
+    TvModalFocusScope(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black),
+        initialFocus = activeProfileFocus,
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -458,6 +465,7 @@ fun TvProfileSelectorScreen(
                                     unfocusedBorderColor = if (selected) Color.White.copy(alpha = 0.5f) else Color.Transparent,
                                     focusedBackground = Color(profile.avatarColorHex),
                                     unfocusedBackground = Color(profile.avatarColorHex),
+                                    focusRequester = if (selected) activeProfileFocus else null,
                                     onClick = {
                                         onSelectProfile(profile.id)
                                         onDismiss()

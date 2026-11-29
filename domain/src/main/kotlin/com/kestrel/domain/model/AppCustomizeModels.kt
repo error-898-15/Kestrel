@@ -106,7 +106,10 @@ data class AppCustomizeSettings(
     val tvSettingsStyle: TvSettingsStyle = TvSettingsStyle.SIDEBAR,
     val tvProfilePickerOnLaunch: Boolean = false,
     val tvPureBlackSurfaces: Boolean = false,
-    val tvPosterScale: Float = 1.0f
+    val tvPosterScale: Float = 1.0f,
+    // TV Details: size of episode thumbnails / episode text (1.0 = old size, default 130%, max 200%)
+    val tvEpisodeScale: Float = 1.3f,
+    val tvEpisodeTextScale: Float = 1.3f
 )
 
 @Serializable

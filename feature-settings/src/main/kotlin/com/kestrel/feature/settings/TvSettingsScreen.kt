@@ -737,6 +737,24 @@ fun TvSettingsScreen(
                                     }
                                 }
                             }
+                            item(key = "tv_cust_episode_thumb_size") {
+                                TvScaleSettingCard(
+                                    title = "Episode Thumbnail Size",
+                                    subtitle = "How big episode thumbnails are drawn on TV",
+                                    value = state.appCustomize.tvEpisodeScale,
+                                    rowBg = rowBg,
+                                    onChange = viewModel::setTvEpisodeScale
+                                )
+                            }
+                            item(key = "tv_cust_episode_text_size") {
+                                TvScaleSettingCard(
+                                    title = "Episode Text Size",
+                                    subtitle = "How big episode text is drawn on TV",
+                                    value = state.appCustomize.tvEpisodeTextScale,
+                                    rowBg = rowBg,
+                                    onChange = viewModel::setTvEpisodeTextScale
+                                )
+                            }
                             item(key = "tv_cust_services") {
                                 TvSettingToggleRow(
                                     title = "Streaming Service Hub Bar",
@@ -1028,5 +1046,144 @@ private fun TvSettingToggleRow(
                 checkedTrackColor = colors.accent
             )
         )
+    }
+}
+
+/**
+ * Reusable "-  ====o====  +" size card (80% .. 200%, 5% steps) with quick presets.
+ * Used for the TV Episode Thumbnail Size and Episode Text Size options.
+ */
+@Composable
+private fun TvScaleSettingCard(
+    title: String,
+    subtitle: String,
+    value: Float,
+    rowBg: Color,
+    onChange: (Float) -> Unit
+) {
+    val colors = KestrelTheme.colors
+    val minScale = 0.8f
+    val maxScale = 2.0f
+    val current = value.coerceIn(minScale, maxScale)
+    val pct = Math.round(current * 100f)
+    val presets = listOf("100%" to 1.0f, "130%" to 1.3f, "150%" to 1.5f, "175%" to 1.75f, "200%" to 2.0f)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(rowBg)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.textPrimary
+                )
+                Text(
+                    text = subtitle,
+                    fontSize = 12.sp,
+                    color = colors.textSecondary
+                )
+            }
+            Text(
+                text = "$pct%",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                color = colors.accent
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .tvFocusable(
+                        shape = CircleShape,
+                        focusedScale = 1.08f,
+                        focusedBorderColor = Color.White,
+                        unfocusedBorderColor = colors.borderSubtle,
+                        focusedBackground = colors.surfaceHigh,
+                        unfocusedBackground = colors.surfaceLow,
+                        onClick = { onChange(current - 0.05f) }
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("−", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(8.dp)
+                    .clip(CircleShape)
+                    .background(colors.surfaceLow)
+            ) {
+                val frac = ((current - minScale) / (maxScale - minScale)).coerceIn(0f, 1f)
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(frac)
+                        .clip(CircleShape)
+                        .background(colors.accent)
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .tvFocusable(
+                        shape = CircleShape,
+                        focusedScale = 1.08f,
+                        focusedBorderColor = Color.White,
+                        unfocusedBorderColor = colors.borderSubtle,
+                        focusedBackground = colors.surfaceHigh,
+                        unfocusedBackground = colors.surfaceLow,
+                        onClick = { onChange(current + 0.05f) }
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("+", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            presets.forEach { (label, preset) ->
+                val selected = kotlin.math.abs(current - preset) < 0.025f
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .tvFocusable(
+                            shape = RoundedCornerShape(10.dp),
+                            focusedScale = 1.04f,
+                            focusedBorderColor = Color.White,
+                            unfocusedBorderColor = if (selected) colors.accent else colors.borderSubtle,
+                            focusedBackground = if (selected) colors.accentDim else colors.surfaceHigh,
+                            unfocusedBackground = if (selected) colors.accentDim else colors.surfaceLow,
+                            onClick = { onChange(preset) }
+                        )
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = label,
+                        fontSize = 12.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (selected) colors.accent else colors.textPrimary
+                    )
+                }
+            }
+        }
     }
 }
