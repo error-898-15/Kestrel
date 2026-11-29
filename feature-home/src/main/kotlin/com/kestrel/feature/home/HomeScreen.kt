@@ -46,6 +46,8 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.VolumeOff
+import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -90,6 +92,7 @@ import com.kestrel.core.designsystem.MediaPosterCard
 import com.kestrel.core.designsystem.ProviderLogoBadge
 import com.kestrel.core.designsystem.SectionHeader
 import com.kestrel.core.designsystem.StreamingServicesGlassBar
+import com.kestrel.core.designsystem.TrailerVideoLayer
 import com.kestrel.core.designsystem.rememberDynamicBackdropColor
 import com.kestrel.core.designsystem.rememberKestrelImageRequest
 import com.kestrel.domain.model.AppCustomizeSettings
@@ -221,6 +224,19 @@ fun HomeScreen(
         enabled = customizeSettings.dynamicBackground
     )
 
+    // Trailer preview behind the hero banner: muted by default, plays for the visible page only.
+    var heroMuted by remember { mutableStateOf(true) }
+    var heroFinished by remember { mutableStateOf(setOf<String>()) }
+    var heroPlayingIndex by remember { mutableStateOf(-1) }
+    // Look up the trailer of the visible hero title (and the next one, so it is ready in time).
+    LaunchedEffect(pagerState.currentPage, heroItems) {
+        heroItems.getOrNull(pagerState.currentPage)?.let { viewModel.requestHeroTrailer(it) }
+        if (heroItems.size > 1) {
+            heroItems.getOrNull((pagerState.currentPage + 1) % heroItems.size)
+                ?.let { viewModel.requestHeroTrailer(it) }
+        }
+    }
+
     KestrelBackground(
         modifier = modifier
             .fillMaxSize()
@@ -253,8 +269,10 @@ fun HomeScreen(
         ) {
             if (heroItems.isNotEmpty()) {
                 item(key = "hero") {
-                    LaunchedEffect(heroItems.size) {
-                        if (heroItems.size > 1) {
+                    // The carousel waits while a trailer is playing on the visible page.
+                    val trailerHoldsHero = heroPlayingIndex >= 0 && heroPlayingIndex == pagerState.currentPage
+                    LaunchedEffect(heroItems.size, trailerHoldsHero) {
+                        if (heroItems.size > 1 && !trailerHoldsHero) {
                             while (true) {
                                 delay(5800)
                                 pagerState.animateScrollToPage(
@@ -294,6 +312,23 @@ fun HomeScreen(
                                             }
                                     )
                                 }
+                                val trailerKey = heroKey(item)
+                                TrailerVideoLayer(
+                                    trailerUrls = listOfNotNull(state.heroTrailers[trailerKey]),
+                                    active = pagerState.currentPage == page,
+                                    muted = heroMuted,
+                                    modifier = Modifier.fillMaxSize(),
+                                    finished = trailerKey in heroFinished,
+                                    maxPlayMs = HERO_TRAILER_MAX_MS,
+                                    onPlayingChanged = { playing ->
+                                        if (playing) {
+                                            heroPlayingIndex = page
+                                        } else if (heroPlayingIndex == page) {
+                                            heroPlayingIndex = -1
+                                        }
+                                    },
+                                    onFinished = { heroFinished = heroFinished + trailerKey }
+                                )
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
@@ -407,6 +442,18 @@ fun HomeScreen(
                                     }
                                 }
                             }
+                        }
+
+                        if (heroPlayingIndex >= 0 && heroPlayingIndex == pagerState.currentPage) {
+                            GlassCircleButton(
+                                icon = if (heroMuted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp,
+                                contentDescription = if (heroMuted) "Unmute trailer" else "Mute trailer",
+                                onClick = { heroMuted = !heroMuted },
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(end = 14.dp, bottom = 6.dp),
+                                diameter = 36.dp
+                            )
                         }
 
                         Row(
@@ -945,3 +992,6 @@ fun ProviderSelectorSheet(
         }
     }
 }
+
+/** A hero trailer preview stops after this long, then the carousel moves on. */
+private const val HERO_TRAILER_MAX_MS = 30_000L

@@ -12,11 +12,23 @@ import com.kestrel.domain.model.StreamingServiceFilter
 import com.kestrel.domain.model.TrailerInfo
 import com.kestrel.pluginhost.nuvio.CinemetaCatalogClient
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.transformWhile
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -38,6 +50,7 @@ import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.resume
@@ -130,6 +143,9 @@ class MetaAddonHub @Inject constructor(
 
     private class ServiceCodes(val streamingCatalogsId: String, val plusCode: String)
 
+    /** Docs found so far for one title. [done] is true once every addon answered or timed out. */
+    private class DocsSnapshot(val docs: List<ParsedDoc>, val done: Boolean)
+
     /** A title split into its searchable base name and the season it names ("Show Season 2"). */
     private class SeasonTitle(val base: String, val season: Int?)
 
@@ -140,6 +156,38 @@ class MetaAddonHub @Inject constructor(
     private val docCache = ConcurrentHashMap<String, CachedDocs>()
     private val idCache = ConcurrentHashMap<String, ExtIds>()
     private val rowCache = ConcurrentHashMap<StreamingServiceFilter, Pair<Long, List<CatalogRow>>>()
+    private val trailerCache = ConcurrentHashMap<String, Pair<Long, List<TrailerInfo>>>()
+    private val trailerMisses = ConcurrentHashMap<String, Long>()
+    private val similarCache = ConcurrentHashMap<String, Pair<Long, List<MediaSummary>>>()
+    private val ratingCache = ConcurrentHashMap<String, Pair<Long, RatingHint>>()
+    private val kitsuCache = ConcurrentHashMap<String, ParsedDoc>()
+
+    /** Metadata requests that are in flight, shared so the details page and its enrichment never fetch twice. */
+    private val docRuns = ConcurrentHashMap<String, MutableStateFlow<DocsSnapshot>>()
+
+    /** Owns work that must outlive a single screen (shared doc fetches, manifest warm-up). */
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    init {
+        // Manifests are the first request of every addon call. Loading them as soon as the app
+        // starts means a title opened later only has to wait for its actual metadata request.
+        scope.launch { warmUp() }
+    }
+
+    private suspend fun warmUp() {
+        val urls = LinkedHashSet<String>()
+        urls.addAll(MetaAddonConfig.METADATA_ADDON_URLS)
+        urls.add(MetaAddonConfig.KITSU_URL)
+        urls.add(MetaAddonConfig.YOUTUBIO_URL)
+        urls.add(MetaAddonConfig.STREAILER_URL)
+        urls.add(MetaAddonConfig.MORE_LIKE_THIS_URL)
+        urls.add(MetaAddonConfig.RATINGS_URL)
+        urls.add(MetaAddonConfig.STREAMING_CATALOGS_URL)
+        urls.add(MetaAddonConfig.STREAMING_CATALOGS_PLUS_URL)
+        coroutineScope {
+            for (url in urls) launch { manifestOf(url) }
+        }
+    }
 
     // ================================================================ PUBLIC API
 
@@ -160,11 +208,51 @@ class MetaAddonHub @Inject constructor(
 
     /** Fills metadata of [details] from the addons. Returns [details] itself when nothing changed. */
     suspend fun enrich(details: MediaDetails): MediaDetails = withContext(Dispatchers.IO) {
-        if (details.providerId == MetaAddons.PROVIDER_ID) return@withContext details
-        if (details.type == MediaType.LIVE || details.title.isBlank()) return@withContext details
-        val result = withTimeoutOrNull(ENRICH_BUDGET_MS) { enrichInternal(details) }
-        result ?: details
+        var last = details
+        enrichProgressive(details).collect { last = it }
+        last
     }
+
+    /**
+     * Same as [enrich] but emits an improved [MediaDetails] every time another piece of metadata
+     * lands (first addon answer, ratings, trailers, similar titles, ...), so the page fills in
+     * within a second or two instead of waiting for the slowest addon.
+     */
+    fun enrichProgressive(details: MediaDetails): Flow<MediaDetails> {
+        if (details.type == MediaType.LIVE || details.title.isBlank()) return emptyFlow()
+        return enrichFlow(details).flowOn(Dispatchers.IO)
+    }
+
+    /**
+     * First trailer for a hero banner (home carousel). Needs only the title, so it is independent
+     * of the id lookups. Results (also misses) are cached.
+     */
+    suspend fun heroTrailer(title: String, year: Int?, isMovie: Boolean, url: String): TrailerInfo? =
+        withContext(Dispatchers.IO) {
+            if (title.isBlank()) return@withContext null
+            val split = splitSeasonTitle(title)
+            val type = if (isMovie) "movie" else "series"
+            val trailerYear = if (split.season != null) null else year
+            val key = trailerKey(type, split.base, trailerYear)
+            val now = System.currentTimeMillis()
+            trailerCache[key]?.let { (at, list) -> if (now - at < TRAILER_TTL_MS) return@withContext list.firstOrNull() }
+            trailerMisses[key]?.let { at -> if (now - at < TRAILER_MISS_TTL_MS) return@withContext null }
+            var list = withTimeoutOrNull(TRAILER_BUDGET_MS) { youtubioTrailers(split.base, trailerYear) }.orEmpty()
+            if (list.isEmpty()) {
+                val ids = idsFromStremioId(url)
+                if (ids.imdb != null || ids.tmdb != null || ids.kitsu != null) {
+                    list = withTimeoutOrNull(TRAILER_BUDGET_MS) { streailerTrailers(type, ids) }.orEmpty()
+                }
+            }
+            if (list.isNotEmpty()) {
+                if (trailerCache.size > 200) trailerCache.clear()
+                trailerCache[key] = now to list
+                trailerMisses.remove(key)
+            } else {
+                trailerMisses[key] = now
+            }
+            list.firstOrNull()
+        }
 
     /** Details of a title that came from a service catalog (url format: `movie::tt123`). */
     suspend fun loadVirtualDetails(url: String): Result<MediaDetails> = withContext(Dispatchers.IO) {
@@ -184,10 +272,10 @@ class MetaAddonHub @Inject constructor(
             }
 
             var usedType = type
-            var docs = withTimeoutOrNull(VIRTUAL_BUDGET_MS) { fetchDocs(type, ids, null) }.orEmpty()
+            var docs = firstDocs(type, ids, null)
             if (docs.isEmpty()) {
                 val other = if (type == "movie") "series" else "movie"
-                val alt = withTimeoutOrNull(VIRTUAL_BUDGET_MS) { fetchDocs(other, ids, null) }.orEmpty()
+                val alt = firstDocs(other, ids, null)
                 if (alt.isNotEmpty()) {
                     docs = alt
                     usedType = other
@@ -199,12 +287,9 @@ class MetaAddonHub @Inject constructor(
                 )
             }
 
+            // The page opens as soon as the first addon answered. Ratings, trailers, similar titles
+            // and the remaining addons are merged in afterwards by [enrichProgressive].
             val imdb = ids.imdb ?: docs.firstNotNullOfOrNull { it.imdbId }
-            val ratings = if (imdb != null && docs.none { it.imdbRating != null }) {
-                withTimeoutOrNull(RATINGS_BUDGET_MS) { ratingsFor(usedType, imdb) }
-            } else {
-                null
-            }
             val playId = imdb ?: rawId
             val title = docs.firstNotNullOfOrNull { it.name } ?: rawId
             val mediaType = if (usedType == "movie") MediaType.MOVIE else MediaType.TV_SERIES
@@ -218,14 +303,14 @@ class MetaAddonHub @Inject constructor(
                 type = mediaType,
                 playDataUrl = "$usedType::$playId"
             )
-            val merged = applyDocs(skeleton, docs, ratings)
+            val merged = applyDocs(skeleton, docs, null)
             val episodes = if (usedType == "series") buildEpisodes(playId, docs) else emptyList()
             val finalDetails = merged.copy(
                 episodes = episodes,
                 playDataUrl = episodes.firstOrNull()?.dataUrl ?: "$usedType::$playId"
             )
-            val extras = fetchExtras(usedType, ExtIds(imdb, ids.tmdb), finalDetails.title, finalDetails.year)
-            Result.success(withExtras(finalDetails, extras))
+            if (imdb != null || ids.tmdb != null) idCache[finalDetails.id] = ExtIds(imdb, ids.tmdb)
+            Result.success(finalDetails)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -235,60 +320,164 @@ class MetaAddonHub @Inject constructor(
 
     // ================================================================ ENRICHMENT
 
-    private suspend fun enrichInternal(details: MediaDetails): MediaDetails {
-        val split = splitSeasonTitle(details.title)
-        val ids = idsFor(details, split)
-        val anime = isAnime(details)
-        if (ids.imdb == null && ids.tmdb == null && ids.kitsu == null && !anime) return details
+    private fun enrichFlow(details: MediaDetails): Flow<MediaDetails> = channelFlow {
+        val out = this@channelFlow
+        withTimeoutOrNull(ENRICH_BUDGET_MS) {
+            coroutineScope {
+                val cs: CoroutineScope = this
+                val split = splitSeasonTitle(details.title)
+                val anime = isAnime(details)
+                val isVirtual = details.providerId == MetaAddons.PROVIDER_ID
+                val extrasType = if (details.type == MediaType.MOVIE) "movie" else "series"
+                val trailerYear = if (split.season != null) null else details.year
 
-        // Anime metadata (Kitsu), trailers (YouTubio) and similar titles (More Like This) are
-        // looked up in parallel with the general metadata addons below.
-        val extrasType = if (details.type == MediaType.MOVIE) "movie" else "series"
-        val trailerYear = if (split.season != null) null else details.year
-        val (kitsuMeta, extras) = coroutineScope {
-            val kitsuJob = async {
-                if (anime) {
-                    withTimeoutOrNull(SOURCE_BUDGET_MS) {
-                        kitsuDoc(ids, listOf(details.title, split.base), details.year)
+                // Everything below runs in parallel and calls publish() when it has something.
+                // publish() always re-merges from the untouched [details], so the result only
+                // depends on which pieces have arrived, never on their arrival order.
+                val lock = Any()
+                var docs: List<ParsedDoc> = emptyList()
+                var kitsu: ParsedDoc? = null
+                var ratings: RatingHint? = null
+                var trailers: List<TrailerInfo> = emptyList()
+                var similar: List<MediaSummary> = emptyList()
+                var usedType = "series"
+                var knownIds: ExtIds? = null
+                var last: MediaDetails = details
+
+                fun publish() {
+                    synchronized(lock) {
+                        val all = listOfNotNull(kitsu) + docs
+                        var merged = if (all.isEmpty() && ratings == null) {
+                            details
+                        } else {
+                            applyDocs(details, all, ratings, split.season)
+                        }
+                        // A catalog title whose first addon had no episode list gets it here.
+                        if (isVirtual && merged.episodes.isEmpty() && usedType == "series" &&
+                            all.any { it.videos.isNotEmpty() }
+                        ) {
+                            val eps = buildEpisodes(virtualPlayId(details, knownIds, all), all)
+                            if (eps.isNotEmpty()) {
+                                merged = merged.copy(episodes = eps, playDataUrl = eps.first().dataUrl)
+                            }
+                        }
+                        val result = withExtras(merged, Extras(trailers, similar))
+                        if (result != last) {
+                            last = result
+                            out.trySend(result)
+                        }
                     }
-                } else {
-                    null
                 }
-            }
-            val extrasJob = async { fetchExtras(extrasType, ids, split.base, trailerYear) }
-            kitsuJob.await() to extrasJob.await()
-        }
 
-        var docs: List<ParsedDoc> = emptyList()
-        var usedType = "series"
-        for (type in typeOrder(details)) {
-            val found = fetchDocs(type, ids, split.base)
-            if (found.isNotEmpty()) {
-                docs = found
-                usedType = type
-                break
+                val idsDeferred = CompletableDeferred<ExtIds>()
+
+                // Trailers: the YouTube search needs only the title, so it starts immediately.
+                cs.launch {
+                    val key = trailerKey(extrasType, split.base, trailerYear)
+                    val cached = trailerCache[key]
+                    var found: List<TrailerInfo> =
+                        if (cached != null && System.currentTimeMillis() - cached.first < TRAILER_TTL_MS) {
+                            cached.second
+                        } else {
+                            emptyList()
+                        }
+                    if (found.isEmpty()) {
+                        found = withTimeoutOrNull(TRAILER_BUDGET_MS) {
+                            youtubioTrailers(split.base, trailerYear)
+                        }.orEmpty()
+                    }
+                    if (found.isEmpty()) {
+                        val resolved = idsDeferred.await()
+                        found = withTimeoutOrNull(TRAILER_BUDGET_MS) {
+                            streailerTrailers(extrasType, resolved)
+                        }.orEmpty()
+                    }
+                    if (found.isNotEmpty()) {
+                        trailerCache[key] = System.currentTimeMillis() to found
+                        synchronized(lock) { trailers = found }
+                        publish()
+                    }
+                }
+
+                val ids = idsFor(details, split)
+                knownIds = ids
+                idsDeferred.complete(ids)
+                if (ids.imdb == null && ids.tmdb == null && ids.kitsu == null && !anime) {
+                    return@coroutineScope
+                }
+
+                // Ratings and similar titles only need the IMDb id.
+                val ratingsStarted = AtomicBoolean(false)
+                val similarStarted = AtomicBoolean(false)
+                fun startImdbJobs(imdb: String?, type: String) {
+                    if (imdb == null) return
+                    val wantsRatings = details.rating == null || details.contentRating == null
+                    if (wantsRatings && ratingsStarted.compareAndSet(false, true)) {
+                        cs.launch {
+                            val r = withTimeoutOrNull(RATINGS_BUDGET_MS) { ratingsFor(type, imdb) }
+                            if (r != null) {
+                                synchronized(lock) { ratings = r }
+                                publish()
+                            }
+                        }
+                    }
+                    if (similarStarted.compareAndSet(false, true)) {
+                        cs.launch {
+                            val list = withTimeoutOrNull(SIMILAR_BUDGET_MS) { similarCached(extrasType, imdb) }.orEmpty()
+                            if (list.isNotEmpty()) {
+                                synchronized(lock) { similar = list }
+                                publish()
+                            }
+                        }
+                    }
+                }
+                startImdbJobs(ids.imdb, typeOrder(details).first())
+
+                // Anime metadata (Kitsu) runs next to the general addons.
+                if (anime) {
+                    cs.launch {
+                        val k = withTimeoutOrNull(SOURCE_BUDGET_MS) {
+                            kitsuDoc(ids, listOf(details.title, split.base), details.year)
+                        }
+                        if (k != null) {
+                            synchronized(lock) { kitsu = k }
+                            publish()
+                        }
+                    }
+                }
+
+                // General metadata addons: every answer that arrives is merged right away.
+                for (type in typeOrder(details)) {
+                    var got = false
+                    docsFlow(type, ids, split.base).collect { snap ->
+                        if (snap.docs.isNotEmpty()) {
+                            got = true
+                            synchronized(lock) {
+                                docs = snap.docs
+                                usedType = type
+                            }
+                            startImdbJobs(ids.imdb ?: snap.docs.firstNotNullOfOrNull { it.imdbId }, type)
+                            publish()
+                        }
+                    }
+                    if (got) break
+                }
+                Unit
             }
         }
-        if (kitsuMeta != null) docs = listOf(kitsuMeta) + docs
-
-        val imdb = ids.imdb ?: docs.firstNotNullOfOrNull { it.imdbId }
-        val docRating = docs.filter { it.source != KITSU_SOURCE }.firstNotNullOfOrNull { it.imdbRating }
-        val docAge = docs.firstNotNullOfOrNull { it.certification }
-        val needsRatings = imdb != null &&
-            ((docRating == null && details.rating == null) || (docAge == null && details.contentRating == null))
-        val ratings = if (needsRatings && imdb != null) {
-            withTimeoutOrNull(RATINGS_BUDGET_MS) { ratingsFor(usedType, imdb) }
-        } else {
-            null
-        }
-        if (docs.isEmpty() && ratings == null && extras.isEmpty()) return details
-        val merged = if (docs.isEmpty() && ratings == null) {
-            details
-        } else {
-            applyDocs(details, docs, ratings, split.season)
-        }
-        return withExtras(merged, extras)
     }
+
+    /** Play id of a catalog title (the id its episode data urls are built from). */
+    private fun virtualPlayId(details: MediaDetails, ids: ExtIds?, docs: List<ParsedDoc>): String {
+        val raw = details.url.substringAfter("::").trim()
+        if (details.type == MediaType.ANIME) {
+            ids?.kitsu?.let { return "kitsu:$it" }
+        }
+        return ids?.imdb ?: docs.firstNotNullOfOrNull { it.imdbId } ?: raw
+    }
+
+    private fun trailerKey(type: String, title: String, year: Int?): String =
+        "$type|${normTitle(title)}|${year ?: 0}"
 
     private fun isAnime(d: MediaDetails): Boolean =
         d.type == MediaType.ANIME || d.type == MediaType.OVA || d.tags.any { it.equals("anime", ignoreCase = true) }
@@ -361,33 +550,99 @@ class MetaAddonHub @Inject constructor(
 
     // ================================================================ DOC FETCHING
 
-    private suspend fun fetchDocs(type: String, ids: ExtIds, title: String?): List<ParsedDoc> {
+    /**
+     * Metadata of a title from every addon, emitted cumulatively: the first emission arrives as soon
+     * as the fastest addon answered, later ones add the slower addons (kept in priority order).
+     * The fetch runs in the hub's own scope and is shared, so it also finishes (and fills the cache)
+     * when the screen that asked for it is gone.
+     */
+    private fun docsFlow(type: String, ids: ExtIds, title: String?): Flow<DocsSnapshot> {
         val key = "$type|${ids.imdb}|${ids.tmdb}"
         val now = System.currentTimeMillis()
         val cached = docCache[key]
-        if (cached != null && now - cached.at < DOC_TTL_MS) return cached.docs
-
-        val docs: List<ParsedDoc> = coroutineScope {
-            val manifestJobs = MetaAddonConfig.METADATA_ADDON_URLS.map { url ->
-                async { withTimeoutOrNull(SOURCE_BUDGET_MS) { docFromManifest(url, type, ids, title) } }
+        if (cached != null && now - cached.at < DOC_TTL_MS) return flowOf(DocsSnapshot(cached.docs, true))
+        val state = synchronized(docRuns) {
+            docRuns[key] ?: MutableStateFlow(DocsSnapshot(emptyList(), false)).also { fresh ->
+                docRuns[key] = fresh
+                scope.launch { runDocs(key, fresh, type, ids, title) }
             }
-            val cinemetaJob = async {
-                withTimeoutOrNull(SOURCE_BUDGET_MS) {
-                    docFromEndpoint(
-                        Endpoint("Cinemeta", MetaAddonConfig.CINEMETA_BASE_URL, listOf("tt")),
-                        type,
-                        ids,
-                        title
-                    )
+        }
+        return state.transformWhile { snapshot ->
+            emit(snapshot)
+            !snapshot.done
+        }
+    }
+
+    private suspend fun runDocs(
+        key: String,
+        state: MutableStateFlow<DocsSnapshot>,
+        type: String,
+        ids: ExtIds,
+        title: String?
+    ) {
+        val sourceCount = MetaAddonConfig.METADATA_ADDON_URLS.size + 1
+        val results = arrayOfNulls<ParsedDoc>(sourceCount)
+        try {
+            coroutineScope {
+                for (index in 0 until sourceCount) {
+                    launch {
+                        val doc = withTimeoutOrNull(SOURCE_BUDGET_MS) { fetchDocFromSource(index, type, ids, title) }
+                        if (doc != null) {
+                            synchronized(results) {
+                                results[index] = doc
+                                state.value = DocsSnapshot(results.filterNotNull(), false)
+                            }
+                        }
+                    }
                 }
             }
-            (manifestJobs + cinemetaJob).awaitAll().filterNotNull()
+            val finalDocs = synchronized(results) { results.filterNotNull() }
+            if (finalDocs.isNotEmpty()) {
+                if (docCache.size > 80) docCache.clear()
+                docCache[key] = CachedDocs(System.currentTimeMillis(), finalDocs)
+            }
+            state.value = DocsSnapshot(finalDocs, true)
+        } finally {
+            synchronized(docRuns) { docRuns.remove(key) }
+            val current = state.value
+            if (!current.done) state.value = DocsSnapshot(current.docs, true)
         }
-        if (docs.isNotEmpty()) {
-            if (docCache.size > 80) docCache.clear()
-            docCache[key] = CachedDocs(now, docs)
+    }
+
+    /** Source order = priority: the configured addons first, Cinemeta last. */
+    private suspend fun fetchDocFromSource(index: Int, type: String, ids: ExtIds, title: String?): ParsedDoc? {
+        val urls = MetaAddonConfig.METADATA_ADDON_URLS
+        if (index < urls.size) return docFromManifest(urls[index], type, ids, title)
+        return docFromEndpoint(
+            Endpoint("Cinemeta", MetaAddonConfig.CINEMETA_BASE_URL, listOf("tt")),
+            type,
+            ids,
+            title
+        )
+    }
+
+    /**
+     * Docs for a page that must open fast: returns once the first addon answered (plus a short
+     * grace period for a better one), or an empty list when nothing answered.
+     */
+    private suspend fun firstDocs(type: String, ids: ExtIds, title: String?): List<ParsedDoc> {
+        var latest = DocsSnapshot(emptyList(), false)
+        withTimeoutOrNull(VIRTUAL_BUDGET_MS) {
+            val flow = docsFlow(type, ids, title)
+            flow.first {
+                latest = it
+                it.docs.isNotEmpty() || it.done
+            }
+            if (!latest.done && latest.docs.isNotEmpty()) {
+                withTimeoutOrNull(QUICK_GRACE_MS) {
+                    flow.first {
+                        latest = it
+                        it.done
+                    }
+                }
+            }
         }
-        return docs
+        return latest.docs
     }
 
     private suspend fun docFromManifest(manifestUrl: String, type: String, ids: ExtIds, title: String?): ParsedDoc? {
@@ -870,6 +1125,10 @@ class MetaAddonHub @Inject constructor(
      * text. That addon needs its own configuration to answer, so a miss is normal and silent.
      */
     private suspend fun ratingsFor(type: String, imdb: String): RatingHint? {
+        val cacheKey = "$type|$imdb"
+        ratingCache[cacheKey]?.let { (at, hint) ->
+            if (System.currentTimeMillis() - at < DOC_TTL_MS) return hint
+        }
         val addon = manifestOf(MetaAddonConfig.RATINGS_URL) ?: return null
         if (!declaresResource(addon, "stream")) return null
         val root = fetchJson("${addon.baseUrl}/stream/${enc(type)}/${enc(imdb)}.json", ATTEMPT_MS) ?: return null
@@ -887,7 +1146,10 @@ class MetaAddonHub @Inject constructor(
             ?.groupValues?.get(1)?.toDoubleOrNull()?.takeIf { it > 0.0 && it <= 10.0 }
         val age = Regex("\\b(TV-(?:Y7|Y|G|PG|14|MA)|NC-17|PG-13)\\b").find(body)?.groupValues?.get(1)
         if (score == null && age == null) return null
-        return RatingHint(score, age)
+        val hint = RatingHint(score, age)
+        if (ratingCache.size > 200) ratingCache.clear()
+        ratingCache[cacheKey] = System.currentTimeMillis() to hint
+        return hint
     }
 
     // ================================================================ SERVICE CATALOGS
@@ -1051,6 +1313,7 @@ class MetaAddonHub @Inject constructor(
      * otherwise the Kitsu catalog is searched by [titles] and the closest name wins.
      */
     private suspend fun kitsuDoc(ids: ExtIds, titles: List<String>, year: Int?): ParsedDoc? {
+        ids.kitsu?.let { kitsuCache["kitsu:$it"] }?.let { return it }
         val addon = manifestOf(MetaAddonConfig.KITSU_URL) ?: return null
         if (!declaresResource(addon, "meta")) return null
         var kitsuId: String? = ids.kitsu?.let { "kitsu:$it" }
@@ -1086,7 +1349,10 @@ class MetaAddonHub @Inject constructor(
         val id = kitsuId ?: return null
         val root = fetchJson("${addon.baseUrl}/meta/anime/${enc(id)}.json", ATTEMPT_MS) ?: return null
         val meta = root["meta"] as? JsonObject ?: return null
-        return parseDoc(KITSU_SOURCE, meta, seasonLocal = true)
+        val doc = parseDoc(KITSU_SOURCE, meta, seasonLocal = true)
+        if (kitsuCache.size > 60) kitsuCache.clear()
+        kitsuCache[id] = doc
+        return doc
     }
 
     /** Details of an anime that came from the Kitsu catalog rows (url format: `anime::kitsu:123`). */
@@ -1095,11 +1361,9 @@ class MetaAddonHub @Inject constructor(
             ?: return Result.failure(IllegalStateException("Unsupported anime reference $rawId"))
         val kitsu = withTimeoutOrNull(VIRTUAL_BUDGET_MS) { kitsuDoc(ids, emptyList(), null) }
             ?: return Result.failure(IllegalStateException("No metadata addon returned data for $rawId"))
-        // Cast, production info and artwork of the whole franchise come from the other addons.
-        val others = kitsu.imdbId?.let { imdb ->
-            withTimeoutOrNull(VIRTUAL_BUDGET_MS) { fetchDocs("series", ExtIds(imdb, null), kitsu.name) }.orEmpty()
-        }.orEmpty()
-        val docs = listOf(kitsu) + others
+        // Cast / artwork of the whole franchise, trailers and similar titles are merged in
+        // afterwards by [enrichProgressive], so the page opens as soon as Kitsu answered.
+        val docs = listOf(kitsu)
         val playId = "kitsu:$kitsuNumeric"
         val title = kitsu.name ?: rawId
         val skeleton = MediaDetails(
@@ -1117,21 +1381,11 @@ class MetaAddonHub @Inject constructor(
             episodes = episodes,
             playDataUrl = episodes.firstOrNull()?.dataUrl ?: "movie::$playId"
         )
-        val extras = fetchExtras("series", ExtIds(kitsu.imdbId, null, kitsuNumeric), title, kitsu.year)
-        return Result.success(withExtras(finalDetails, extras))
+        idCache[finalDetails.id] = ExtIds(kitsu.imdbId, null, kitsuNumeric)
+        return Result.success(finalDetails)
     }
 
     // ================================================================ TRAILERS + SIMILAR TITLES
-
-    private suspend fun fetchExtras(type: String, ids: ExtIds, title: String, year: Int?): Extras = coroutineScope {
-        val trailers = async {
-            withTimeoutOrNull(TRAILER_BUDGET_MS) { trailersFor(type, ids, title, year) }.orEmpty()
-        }
-        val similar = async {
-            withTimeoutOrNull(SIMILAR_BUDGET_MS) { similarFor(type, ids) }.orEmpty()
-        }
-        Extras(trailers.await(), similar.await())
-    }
 
     /** Trailers go first, similar titles are added after the recommendations the title already has. */
     private fun withExtras(d: MediaDetails, x: Extras): MediaDetails {
@@ -1147,12 +1401,6 @@ class MetaAddonHub @Inject constructor(
             if (seen.add(r.url)) recs.add(r)
         }
         return d.copy(trailers = trailers.values.take(10), recommendations = recs)
-    }
-
-    private suspend fun trailersFor(type: String, ids: ExtIds, title: String, year: Int?): List<TrailerInfo> {
-        val fromYoutubio = youtubioTrailers(title, year)
-        if (fromYoutubio.isNotEmpty()) return fromYoutubio
-        return streailerTrailers(type, ids)
     }
 
     /** Searches YouTube through the YouTubio catalog for the official trailer of [title]. */
@@ -1215,6 +1463,18 @@ class MetaAddonHub @Inject constructor(
             )
         }
         return out.values.toList()
+    }
+
+    private suspend fun similarCached(type: String, imdb: String): List<MediaSummary> {
+        val key = "$type|$imdb"
+        val now = System.currentTimeMillis()
+        similarCache[key]?.let { (at, list) -> if (now - at < DOC_TTL_MS) return list }
+        val list = similarFor(type, ExtIds(imdb, null))
+        if (list.isNotEmpty()) {
+            if (similarCache.size > 80) similarCache.clear()
+            similarCache[key] = now to list
+        }
+        return list
     }
 
     /**
@@ -1527,20 +1787,26 @@ class MetaAddonHub @Inject constructor(
         private const val DOC_TTL_MS = 6L * 60 * 60 * 1000
         private const val ROW_TTL_MS = 10L * 60 * 1000
 
-        private const val MANIFEST_MS = 7_000L
-        private const val ATTEMPT_MS = 5_000L
+        private const val TRAILER_TTL_MS = 6L * 60 * 60 * 1000
+        private const val TRAILER_MISS_TTL_MS = 5L * 60 * 1000
+
+        // Short budgets on purpose: every answer is merged the moment it arrives, so a slow or dead
+        // addon can no longer hold the page back; it is simply left out after its budget.
+        private const val MANIFEST_MS = 4_000L
+        private const val ATTEMPT_MS = 3_500L
         private const val CATALOG_MS = 9_000L
-        private const val SOURCE_BUDGET_MS = 14_000L
-        private const val ID_RESOLVE_BUDGET_MS = 10_000L
-        private const val RATINGS_BUDGET_MS = 5_000L
-        private const val ENRICH_BUDGET_MS = 32_000L
-        private const val VIRTUAL_BUDGET_MS = 16_000L
+        private const val SOURCE_BUDGET_MS = 6_000L
+        private const val ID_RESOLVE_BUDGET_MS = 4_000L
+        private const val RATINGS_BUDGET_MS = 4_000L
+        private const val ENRICH_BUDGET_MS = 14_000L
+        private const val VIRTUAL_BUDGET_MS = 7_000L
+        private const val QUICK_GRACE_MS = 450L
         private const val SERVICE_BUDGET_MS = 32_000L
         private const val MAX_ROW_ITEMS = 100
         private const val EXTRA_PAGES = 2
         private const val PAGE_MS = 6_000L
-        private const val TRAILER_BUDGET_MS = 10_000L
-        private const val SIMILAR_BUDGET_MS = 10_000L
+        private const val TRAILER_BUDGET_MS = 6_000L
+        private const val SIMILAR_BUDGET_MS = 6_000L
         private const val MAX_SIMILAR = 12
         private const val MAX_RECOMMENDATIONS = 30
     }

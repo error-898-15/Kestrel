@@ -7,6 +7,7 @@ import com.kestrel.data.local.toDomain
 import com.kestrel.data.local.toEntity
 import com.kestrel.domain.model.CatalogRow
 import com.kestrel.domain.model.MediaDetails
+import com.kestrel.domain.model.MediaSummary
 import com.kestrel.domain.model.MediaType
 import com.kestrel.domain.model.MetaAddons
 import com.kestrel.domain.model.MultiServerResolutionUpdate
@@ -19,6 +20,7 @@ import com.kestrel.domain.model.ServerSearchTarget
 import com.kestrel.domain.model.StreamSource
 import com.kestrel.domain.model.StreamingServiceFilter
 import com.kestrel.domain.model.SubtitleTrack
+import com.kestrel.domain.model.TrailerInfo
 import com.kestrel.domain.provider.SourceProvider
 import com.kestrel.domain.repository.CatalogRepository
 import com.kestrel.domain.repository.PluginRuntimeLoader
@@ -33,6 +35,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
@@ -218,6 +221,28 @@ class CatalogRepositoryImpl @Inject constructor(
                 throw e
             } catch (e: Exception) {
                 details
+            }
+        }
+
+    override fun enrichDetailsProgressive(details: MediaDetails): Flow<MediaDetails> =
+        metaAddonHub.enrichProgressive(details)
+            .catch { }
+            .flowOn(ioDispatcher)
+
+    override suspend fun heroTrailer(item: MediaSummary): TrailerInfo? =
+        withContext(ioDispatcher) {
+            if (item.type == MediaType.LIVE) return@withContext null
+            try {
+                metaAddonHub.heroTrailer(
+                    title = item.title,
+                    year = item.year,
+                    isMovie = item.type == MediaType.MOVIE,
+                    url = item.url
+                )
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
             }
         }
 

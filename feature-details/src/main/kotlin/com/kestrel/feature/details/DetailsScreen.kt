@@ -97,6 +97,7 @@ import com.kestrel.core.designsystem.SourceBadge
 import com.kestrel.core.designsystem.glassPanel
 import com.kestrel.core.designsystem.glassSource
 import com.kestrel.core.designsystem.rememberGlassState
+import com.kestrel.core.designsystem.TrailerVideoLayer
 import com.kestrel.core.designsystem.rememberDynamicBackdropColor
 import com.kestrel.core.designsystem.rememberKestrelImageRequest
 import com.kestrel.domain.model.ActorCredit
@@ -143,6 +144,8 @@ fun DetailsScreen(
     var usePosterEpisodeCards by remember { mutableStateOf(true) }
     var showMoreSheet by remember { mutableStateOf(false) }
     var backdropMuted by remember { mutableStateOf(true) }
+    // The hero trailer plays once; after it ended (or failed) the poster simply stays.
+    var trailerDone by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.autoPlayEvent) {
         if (state.autoPlayEvent > 0) {
@@ -243,7 +246,11 @@ fun DetailsScreen(
                                 seasonsCount = seasons.size,
                                 heroHeight = heroHeight,
                                 backdropColor = { dynamicBgState.value },
-                                dynamicEnabled = dynamicEnabled
+                                dynamicEnabled = dynamicEnabled,
+                                trailerMuted = backdropMuted,
+                                trailerActive = !showStickyTopBar,
+                                trailerFinished = trailerDone,
+                                onTrailerFinished = { trailerDone = true }
                             )
                         }
 
@@ -599,7 +606,10 @@ fun DetailsScreen(
                                 onToggleWatched = viewModel::markWatched,
                                 onToggleFavorite = viewModel::toggleFavorite,
                                 onMore = { showMoreSheet = true },
-                                backdropColor = { dynamicBgState.value }
+                                backdropColor = { dynamicBgState.value },
+                                trailerActive = !showStickyTopBar,
+                                trailerFinished = trailerDone,
+                                onTrailerFinished = { trailerDone = true }
                             )
                         }
 
@@ -1077,15 +1087,35 @@ fun DetailsScreen(
     }
 }
 
+/**
+ * Trailer links for the hero preview. The first non-empty list is kept for this title, so trailers
+ * that arrive later from slower addons never restart a preview that is already playing.
+ */
+@Composable
+private fun rememberHeroTrailerUrls(details: MediaDetails): List<String> {
+    var locked by remember(details.id) { mutableStateOf<List<String>>(emptyList()) }
+    LaunchedEffect(details.id, details.trailers) {
+        if (locked.isEmpty() && details.trailers.isNotEmpty()) {
+            locked = details.trailers.take(3).map { it.url }
+        }
+    }
+    return locked
+}
+
 @Composable
 private fun ModernHubHeroSection(
     details: MediaDetails,
     seasonsCount: Int,
     heroHeight: Dp,
     backdropColor: () -> Color,
-    dynamicEnabled: Boolean
+    dynamicEnabled: Boolean,
+    trailerMuted: Boolean = true,
+    trailerActive: Boolean = true,
+    trailerFinished: Boolean = false,
+    onTrailerFinished: () -> Unit = {}
 ) {
     val colors = KestrelTheme.colors
+    val trailerUrls = rememberHeroTrailerUrls(details)
     val backdropReq = rememberKestrelImageRequest(
         details.backdropUrl ?: details.posterUrl,
         details.posterHeaders,
@@ -1113,6 +1143,16 @@ private fun ModernHubHeroSection(
                 modifier = Modifier.fillMaxSize()
             )
         }
+        // Trailer preview: fades in over the poster once it plays, fades out when it ended.
+        TrailerVideoLayer(
+            trailerUrls = trailerUrls,
+            active = trailerActive,
+            muted = trailerMuted,
+            modifier = Modifier.fillMaxSize(),
+            finished = trailerFinished,
+            keepAliveWhenInactive = true,
+            onFinished = onTrailerFinished
+        )
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -1429,9 +1469,13 @@ private fun CinematicHeroSection(
     onToggleWatched: () -> Unit,
     onToggleFavorite: () -> Unit,
     onMore: () -> Unit,
-    backdropColor: () -> Color
+    backdropColor: () -> Color,
+    trailerActive: Boolean = true,
+    trailerFinished: Boolean = false,
+    onTrailerFinished: () -> Unit = {}
 ) {
     val colors = KestrelTheme.colors
+    val trailerUrls = rememberHeroTrailerUrls(details)
     val backdropReq = rememberKestrelImageRequest(
         details.backdropUrl ?: details.posterUrl,
         details.posterHeaders,
@@ -1460,6 +1504,16 @@ private fun CinematicHeroSection(
                     modifier = Modifier.fillMaxSize()
                 )
             }
+            // Trailer preview (silent here: the classic layout has no audio toggle).
+            TrailerVideoLayer(
+                trailerUrls = trailerUrls,
+                active = trailerActive,
+                muted = true,
+                modifier = Modifier.fillMaxSize(),
+                finished = trailerFinished,
+                keepAliveWhenInactive = true,
+                onFinished = onTrailerFinished
+            )
             Box(
                 modifier = Modifier
                     .fillMaxSize()

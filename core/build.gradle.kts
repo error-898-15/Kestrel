@@ -29,6 +29,7 @@ dependencies {
     implementation(project(":domain"))
 
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.lifecycle.runtime.compose)
     // api (not implementation) so the BOM versions reach modules that consume the api() compose deps below.
     api(platform(libs.androidx.compose.bom))
     api(libs.androidx.compose.ui)

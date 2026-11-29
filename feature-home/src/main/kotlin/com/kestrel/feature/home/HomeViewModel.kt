@@ -4,6 +4,7 @@ package com.kestrel.feature.home
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kestrel.domain.model.CatalogRow
+import com.kestrel.domain.model.MediaSummary
 import com.kestrel.domain.model.MediaType
 import com.kestrel.domain.model.RepoType
 import com.kestrel.domain.model.StreamingServiceFilter
@@ -44,8 +45,14 @@ data class HomeUiState(
     val providerErrors: List<String> = emptyList(),
     /** Catalog rows of each streaming service, served by the Stremio catalog addons. */
     val serviceRows: Map<StreamingServiceFilter, List<CatalogRow>> = emptyMap(),
-    val loadingServices: Set<StreamingServiceFilter> = emptySet()
+    val loadingServices: Set<StreamingServiceFilter> = emptySet(),
+    /** Trailer url (YouTube) of hero banner titles, by [heroKey]; absent = not looked up yet or none. */
+    val heroTrailers: Map<String, String> = emptyMap()
 )
+
+/** Stable key of a hero banner title. */
+fun heroKey(item: MediaSummary): String = "${item.providerId}:${item.id}"
+
 
 @OptIn(FlowPreview::class)
 @HiltViewModel
@@ -62,6 +69,7 @@ class HomeViewModel @Inject constructor(
     private var allCachedErrors: Map<String, String> = emptyMap()
     private var lastLoadedProviderIds: Set<String> = emptySet()
     private val serviceJobs = HashMap<StreamingServiceFilter, Job>()
+    private val heroTrailerRequested = HashSet<String>()
 
     init {
         viewModelScope.launch {
@@ -174,6 +182,18 @@ class HomeViewModel @Inject constructor(
      * Loads the catalog rows of a streaming service (Netflix, Prime Video, ...) from the Stremio
      * catalog addons. Playback of those titles still goes through the installed providers.
      */
+    /** Looks up the trailer of a hero banner title once; the result lands in [HomeUiState.heroTrailers]. */
+    fun requestHeroTrailer(item: MediaSummary) {
+        val key = heroKey(item)
+        if (!heroTrailerRequested.add(key)) return
+        viewModelScope.launch {
+            val trailer = catalogRepository.heroTrailer(item)
+            if (trailer != null) {
+                _uiState.update { it.copy(heroTrailers = it.heroTrailers + (key to trailer.url)) }
+            }
+        }
+    }
+
     fun loadServiceRows(service: StreamingServiceFilter) {
         if (service == StreamingServiceFilter.ALL) return
         if (_uiState.value.serviceRows[service].orEmpty().isNotEmpty()) return

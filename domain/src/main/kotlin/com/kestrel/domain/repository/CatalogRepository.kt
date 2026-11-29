@@ -9,6 +9,7 @@ import com.kestrel.domain.model.ResolvedLinks
 import com.kestrel.domain.model.ServerSearchSettings
 import com.kestrel.domain.model.ServerSearchTarget
 import com.kestrel.domain.model.StreamingServiceFilter
+import com.kestrel.domain.model.TrailerInfo
 import com.kestrel.domain.provider.SourceProvider
 import kotlinx.coroutines.flow.Flow
 
@@ -56,6 +57,16 @@ interface CatalogRepository {
      * addon had anything to add; never throws.
      */
     suspend fun enrichDetails(details: MediaDetails): MediaDetails
+
+    /**
+     * Same as [enrichDetails], but emits an improved copy of [details] every time another piece of
+     * metadata arrives (first addon answer, ratings, trailers, similar titles, ...), so the page
+     * fills in within a second or two. Emits nothing when no addon had anything to add; never throws.
+     */
+    fun enrichDetailsProgressive(details: MediaDetails): Flow<MediaDetails>
+
+    /** First trailer of a hero banner title (home carousel), or null. Cached; never throws. */
+    suspend fun heroTrailer(item: MediaSummary): TrailerInfo?
 
     /** Catalog rows of one streaming service (Netflix, Prime Video, ...), served by Stremio addons. */
     suspend fun fetchServiceRows(service: StreamingServiceFilter): List<CatalogRow>

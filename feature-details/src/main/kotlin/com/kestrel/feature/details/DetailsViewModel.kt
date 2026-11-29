@@ -74,6 +74,7 @@ class DetailsViewModel @Inject constructor(
     val uiState: StateFlow<DetailsUiState> = _uiState.asStateFlow()
 
     private var resolutionJob: Job? = null
+    private var enrichJob: Job? = null
     private var lastOnlyOriginProvider: Boolean = false
     private var autoPlayedInCurrentSearch: Boolean = false
 
@@ -123,16 +124,19 @@ class DetailsViewModel @Inject constructor(
 
     /**
      * Page opens instantly with the provider's own data; plot, artwork, cast, trailers, ratings and
-     * episode details from the Stremio metadata addons are merged in as soon as they arrive.
+     * episode details from the Stremio metadata addons are merged in piece by piece, each one the
+     * moment it arrives (no waiting for the slowest addon).
      */
     private fun enrichInBackground(base: MediaDetails) {
-        viewModelScope.launch {
-            val enriched = catalogRepository.enrichDetails(base)
-            if (enriched != base) {
-                _uiState.update { state ->
-                    if (state.details?.id == base.id) state.copy(details = enriched) else state
+        enrichJob?.cancel()
+        enrichJob = viewModelScope.launch {
+            catalogRepository.enrichDetailsProgressive(base)
+                .catch { }
+                .collect { enriched ->
+                    _uiState.update { state ->
+                        if (state.details?.id == base.id) state.copy(details = enriched) else state
+                    }
                 }
-            }
         }
     }
 
@@ -395,6 +399,7 @@ class DetailsViewModel @Inject constructor(
 
     override fun onCleared() {
         resolutionJob?.cancel()
+        enrichJob?.cancel()
         super.onCleared()
     }
 
