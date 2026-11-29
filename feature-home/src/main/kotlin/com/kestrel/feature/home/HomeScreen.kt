@@ -136,6 +136,20 @@ fun HomeScreen(
     val useServiceRows = serviceAddonRows.isNotEmpty() && selectedService != StreamingServiceFilter.ANIME
     val serviceLoading = selectedService in state.loadingServices
 
+    // A streaming service chip (Netflix, Prime Video, ...) shows an endless feed of that service,
+    // without genre / category rows. Only the Anime chip keeps its catalog rows.
+    val isFeedService = selectedService != StreamingServiceFilter.ALL &&
+        selectedService != StreamingServiceFilter.ANIME
+    val serviceFeed = if (isFeedService) state.serviceFeeds[selectedService] else null
+    val feedItems = serviceFeed?.items.orEmpty()
+
+    // Poster grid of the feed: the same poster cards, as many columns as fit (at least three).
+    val feedGapDp = 12
+    val feedPosterDp = KestrelTheme.spacing.posterWidth.value.toInt()
+    val feedScreenDp = LocalConfiguration.current.screenWidthDp
+    val feedColumns = maxOf(3, (feedScreenDp - 32 + feedGapDp) / (feedPosterDp + feedGapDp))
+    val feedCardWidth = ((feedScreenDp - 32 - feedGapDp * (feedColumns - 1)) / feedColumns).dp
+
     val providerFilteredRows = remember(
         state.rows, feedFilter, selectedService, state.selectedProviderId, providersById, serviceAddonRows
     ) {
@@ -192,11 +206,20 @@ fun HomeScreen(
         }
     }
 
-    val heroItems = remember(filteredRows) {
-        filteredRows.flatMap { it.items }
+    val heroItems = remember(filteredRows, feedItems, isFeedService) {
+        (if (isFeedService) feedItems else filteredRows.flatMap { it.items })
             .filter { !it.posterUrl.isNullOrBlank() }
             .distinctBy { "${it.providerId}:${it.id}" }
             .take(8)
+            .map { item ->
+                // The hero is full width, so it gets the larger TMDB poster size.
+                val url = item.posterUrl
+                if (url != null && url.startsWith("https://image.tmdb.org/t/p/w500/")) {
+                    item.copy(posterUrl = url.replace("/t/p/w500/", "/t/p/w780/"))
+                } else {
+                    item
+                }
+            }
     }
 
     val isModern = customizeSettings.uiLayoutMode == UiLayoutMode.MODERN_HUB
@@ -533,7 +556,72 @@ fun HomeScreen(
                 }
             }
 
-            if ((state.isLoading || serviceLoading) && filteredRows.isEmpty()) {
+            if (isFeedService) {
+                if (feedItems.isEmpty()) {
+                    if (serviceLoading) {
+                        item(key = "loading") {
+                            Box(modifier = Modifier.fillMaxWidth().height(260.dp), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(color = colors.accent)
+                            }
+                        }
+                    } else {
+                        item(key = "empty_rows") {
+                            Box(modifier = Modifier.fillMaxWidth().height(280.dp)) {
+                                EmptyStateView(
+                                    icon = Icons.Outlined.Explore,
+                                    title = "No titles found for ${selectedService.label}",
+                                    description = "Check your connection and try again.",
+                                    actionLabel = "Retry",
+                                    onAction = { viewModel.loadServiceRows(selectedService) }
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    val feedRows = feedItems.chunked(feedColumns)
+                    itemsIndexed(feedRows, key = { idx, _ -> "feed_${selectedService.name}_$idx" }) { idx, rowItems ->
+                        // Close to the end of the list: load the next page.
+                        if (idx >= feedRows.size - 3) {
+                            LaunchedEffect(selectedService, serviceFeed?.nextPage) {
+                                viewModel.loadMoreServiceFeed(selectedService)
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
+                                .animateItem(fadeInSpec = tween(240)),
+                            horizontalArrangement = Arrangement.spacedBy(feedGapDp.dp)
+                        ) {
+                            rowItems.forEach { item ->
+                                MediaPosterCard(
+                                    title = item.title,
+                                    posterUrl = item.posterUrl,
+                                    sourceTag = "",
+                                    rating = item.rating,
+                                    subtitle = item.year?.toString(),
+                                    posterHeaders = item.posterHeaders,
+                                    onClick = { onOpenMedia(item) },
+                                    modifier = Modifier.width(feedCardWidth)
+                                )
+                            }
+                        }
+                    }
+                    if (serviceFeed?.hasMore == true) {
+                        item(key = "feed_more") {
+                            Box(
+                                modifier = Modifier.fillMaxWidth().height(56.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator(
+                                    color = colors.accent,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            } else if ((state.isLoading || serviceLoading) && filteredRows.isEmpty()) {
                 item(key = "loading") {
                     Box(modifier = Modifier.fillMaxWidth().height(260.dp), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(color = colors.accent)

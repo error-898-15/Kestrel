@@ -8,6 +8,7 @@ import com.kestrel.domain.model.MultiServerResolutionUpdate
 import com.kestrel.domain.model.ResolvedLinks
 import com.kestrel.domain.model.ServerSearchSettings
 import com.kestrel.domain.model.ServerSearchTarget
+import com.kestrel.domain.model.ServicePage
 import com.kestrel.domain.model.StreamingServiceFilter
 import com.kestrel.domain.model.TrailerInfo
 import com.kestrel.domain.provider.SourceProvider
@@ -70,6 +71,13 @@ interface CatalogRepository {
 
     /** Catalog rows of one streaming service (Netflix, Prime Video, ...), served by Stremio addons. */
     suspend fun fetchServiceRows(service: StreamingServiceFilter): List<CatalogRow>
+
+    /**
+     * One page (1-based) of the endless, genre-less catalog of a streaming service (Netflix,
+     * Prime Video, ...): movies and series of the service by popularity, page after page.
+     * Never throws; an unreachable source comes back as [ServicePage.failed].
+     */
+    suspend fun fetchServicePage(service: StreamingServiceFilter, page: Int): ServicePage
 
     suspend fun resolveLinks(providerId: String, dataUrl: String): Result<ResolvedLinks>
 

@@ -17,6 +17,7 @@ import com.kestrel.domain.model.RepoType
 import com.kestrel.domain.model.ResolvedLinks
 import com.kestrel.domain.model.ServerSearchSettings
 import com.kestrel.domain.model.ServerSearchTarget
+import com.kestrel.domain.model.ServicePage
 import com.kestrel.domain.model.StreamSource
 import com.kestrel.domain.model.StreamingServiceFilter
 import com.kestrel.domain.model.SubtitleTrack
@@ -254,6 +255,17 @@ class CatalogRepositoryImpl @Inject constructor(
                 throw e
             } catch (e: Exception) {
                 emptyList()
+            }
+        }
+
+    override suspend fun fetchServicePage(service: StreamingServiceFilter, page: Int): ServicePage =
+        withContext(ioDispatcher) {
+            try {
+                metaAddonHub.servicePage(service, page)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ServicePage(emptyList(), hasMore = true, failed = true)
             }
         }
 

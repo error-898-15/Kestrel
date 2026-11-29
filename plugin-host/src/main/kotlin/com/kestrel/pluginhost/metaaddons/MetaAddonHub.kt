@@ -8,6 +8,7 @@ import com.kestrel.domain.model.MediaDetails
 import com.kestrel.domain.model.MediaSummary
 import com.kestrel.domain.model.MediaType
 import com.kestrel.domain.model.MetaAddons
+import com.kestrel.domain.model.ServicePage
 import com.kestrel.domain.model.StreamingServiceFilter
 import com.kestrel.domain.model.TrailerInfo
 import com.kestrel.pluginhost.nuvio.CinemetaCatalogClient
@@ -72,7 +73,8 @@ import kotlin.coroutines.resumeWithException
 class MetaAddonHub @Inject constructor(
     private val okHttpClient: OkHttpClient,
     private val json: Json,
-    private val cinemeta: CinemetaCatalogClient
+    private val cinemeta: CinemetaCatalogClient,
+    private val tmdbCatalog: TmdbServiceCatalog
 ) {
 
     // ---------------------------------------------------------------- internal models
@@ -206,6 +208,18 @@ class MetaAddonHub @Inject constructor(
             rows
         }
 
+    /**
+     * One page of the endless, genre-less catalog of a streaming service (TMDB discover by watch
+     * provider, see [TmdbServiceCatalog]). Empty and not [ServicePage.failed] for services this feed
+     * does not cover (All, Anime).
+     */
+    suspend fun servicePage(service: StreamingServiceFilter, page: Int): ServicePage =
+        if (tmdbCatalog.supports(service)) {
+            tmdbCatalog.page(service, page)
+        } else {
+            ServicePage(emptyList(), hasMore = false)
+        }
+
     /** Fills metadata of [details] from the addons. Returns [details] itself when nothing changed. */
     suspend fun enrich(details: MediaDetails): MediaDetails = withContext(Dispatchers.IO) {
         var last = details
@@ -264,7 +278,23 @@ class MetaAddonHub @Inject constructor(
                 return@withContext Result.failure(IllegalStateException("Missing media reference"))
             }
             val type = if (rawType == "movie") "movie" else "series"
-            val ids = idsFromStremioId(rawId)
+            var ids = idsFromStremioId(rawId)
+
+            // Titles of the endless service feed only carry a TMDB id. Playback providers work with
+            // the IMDb id, so it is looked up first (the details page still opens without it).
+            val tmdbOnly = ids.tmdb
+            if (ids.imdb == null && ids.kitsu == null && tmdbOnly != null) {
+                val imdbFromTmdb = withTimeoutOrNull(ID_RESOLVE_BUDGET_MS) {
+                    try {
+                        tmdbCatalog.imdbIdOf(type, tmdbOnly)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        null
+                    }
+                }
+                if (imdbFromTmdb != null) ids = ExtIds(imdbFromTmdb, tmdbOnly, ids.kitsu)
+            }
 
             // Anime catalog titles (Kitsu) carry a kitsu id and are described by the Kitsu addon.
             if (rawType == "anime" || ids.kitsu != null) {

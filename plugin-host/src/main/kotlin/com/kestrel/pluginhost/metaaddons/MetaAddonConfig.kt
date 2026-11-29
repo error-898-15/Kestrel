@@ -61,6 +61,19 @@ object MetaAddonConfig {
     const val STREAMING_CATALOGS_PLUS_URL: String =
         "https://scplus.duckdns.org/manifest.json"
 
+    /** TMDB v3 REST API, used for the endless catalog of every streaming service (see [TmdbServiceCatalog]). */
+    const val TMDB_API_BASE: String = "https://api.themoviedb.org/3"
+
+    /**
+     * TMDB v3 API keys (the same keys the Hikari project ships). They are tried in this order and
+     * the first one TMDB accepts wins, so one revoked key never breaks the service catalogs. Put
+     * your own key first to use it instead.
+     */
+    val TMDB_API_KEYS: List<String> = listOf(
+        "68e094699525b18a70bab2f86b1fa706",
+        "439c478a771f35c05022f9feabcca01c"
+    )
+
     /** Last-resort metadata source (Stremio's public Cinemeta). */
     const val CINEMETA_BASE_URL: String = "https://v3-cinemeta.strem.io"
 

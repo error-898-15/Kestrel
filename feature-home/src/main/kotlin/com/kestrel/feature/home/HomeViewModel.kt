@@ -13,6 +13,7 @@ import com.kestrel.domain.repository.ExtensionRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -46,8 +47,18 @@ data class HomeUiState(
     /** Catalog rows of each streaming service, served by the Stremio catalog addons. */
     val serviceRows: Map<StreamingServiceFilter, List<CatalogRow>> = emptyMap(),
     val loadingServices: Set<StreamingServiceFilter> = emptySet(),
+    /** Endless, genre-less feed of each streaming service (Netflix, Prime Video, ...). */
+    val serviceFeeds: Map<StreamingServiceFilter, ServiceFeed> = emptyMap(),
     /** Trailer url (YouTube) of hero banner titles, by [heroKey]; absent = not looked up yet or none. */
     val heroTrailers: Map<String, String> = emptyMap()
+)
+
+/** The titles of one streaming service loaded so far; more pages are appended while scrolling. */
+data class ServiceFeed(
+    val items: List<MediaSummary> = emptyList(),
+    val nextPage: Int = 1,
+    val hasMore: Boolean = true,
+    val loadingMore: Boolean = false
 )
 
 /** Stable key of a hero banner title. */
@@ -196,6 +207,12 @@ class HomeViewModel @Inject constructor(
 
     fun loadServiceRows(service: StreamingServiceFilter) {
         if (service == StreamingServiceFilter.ALL) return
+        // Every streaming service shows an endless feed without genre rows; only the Anime chip
+        // keeps its catalog rows.
+        if (service != StreamingServiceFilter.ANIME) {
+            loadServiceFeed(service)
+            return
+        }
         if (_uiState.value.serviceRows[service].orEmpty().isNotEmpty()) return
         if (serviceJobs[service]?.isActive == true) return
         serviceJobs[service] = viewModelScope.launch {
@@ -207,6 +224,67 @@ class HomeViewModel @Inject constructor(
                     loadingServices = it.loadingServices - service
                 )
             }
+        }
+    }
+
+    /** Loads the first page of a service feed (does nothing while it is loaded or loading). */
+    private fun loadServiceFeed(service: StreamingServiceFilter) {
+        if (_uiState.value.serviceFeeds[service]?.items.orEmpty().isNotEmpty()) return
+        if (serviceJobs[service]?.isActive == true) return
+        serviceJobs[service] = viewModelScope.launch {
+            _uiState.update { it.copy(loadingServices = it.loadingServices + service) }
+            val page = catalogRepository.fetchServicePage(service, 1)
+            _uiState.update {
+                it.copy(
+                    serviceFeeds = if (page.items.isNotEmpty()) {
+                        it.serviceFeeds + (service to ServiceFeed(
+                            items = page.items.distinctBy { item -> item.id },
+                            nextPage = 2,
+                            hasMore = page.hasMore
+                        ))
+                    } else {
+                        it.serviceFeeds
+                    },
+                    loadingServices = it.loadingServices - service
+                )
+            }
+        }
+    }
+
+    /** Appends the next page of a service feed; called while the end of the list scrolls into view. */
+    fun loadMoreServiceFeed(service: StreamingServiceFilter) {
+        val feed = _uiState.value.serviceFeeds[service] ?: return
+        if (!feed.hasMore || feed.loadingMore) return
+        if (serviceJobs[service]?.isActive == true) return
+        serviceJobs[service] = viewModelScope.launch {
+            setFeedLoadingMore(service, true)
+            val page = catalogRepository.fetchServicePage(service, feed.nextPage)
+            if (page.failed) {
+                // Wait before the next attempt so a dead connection does not turn into a request loop.
+                delay(4_000L)
+                setFeedLoadingMore(service, false)
+                return@launch
+            }
+            _uiState.update { state ->
+                val current = state.serviceFeeds[service] ?: return@update state
+                val known = current.items.mapTo(HashSet()) { it.id }
+                val fresh = page.items.filter { known.add(it.id) }
+                state.copy(
+                    serviceFeeds = state.serviceFeeds + (service to current.copy(
+                        items = current.items + fresh,
+                        nextPage = current.nextPage + 1,
+                        hasMore = page.hasMore,
+                        loadingMore = false
+                    ))
+                )
+            }
+        }
+    }
+
+    private fun setFeedLoadingMore(service: StreamingServiceFilter, loading: Boolean) {
+        _uiState.update { state ->
+            val current = state.serviceFeeds[service] ?: return@update state
+            state.copy(serviceFeeds = state.serviceFeeds + (service to current.copy(loadingMore = loading)))
         }
     }
 
