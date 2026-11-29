@@ -686,9 +686,8 @@ fun TvSettingsScreen(
                             }
                             item(key = "tv_srv_start_mode") {
                                 val nextMode = when (state.settings.playbackStartMode) {
-                                    PlaybackStartMode.FIRST_FASTEST -> PlaybackStartMode.HIGHEST_QUALITY
-                                    PlaybackStartMode.HIGHEST_QUALITY -> PlaybackStartMode.ASK_USER
-                                    PlaybackStartMode.ASK_USER -> PlaybackStartMode.FIRST_FASTEST
+                                    PlaybackStartMode.FIRST_FOUND -> PlaybackStartMode.WAIT_FOR_MORE
+                                    PlaybackStartMode.WAIT_FOR_MORE -> PlaybackStartMode.FIRST_FOUND
                                 }
                                 TvSettingActionRow(
                                     title = "Stream Start Behavior",
