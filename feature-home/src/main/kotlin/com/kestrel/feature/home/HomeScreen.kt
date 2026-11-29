@@ -434,8 +434,7 @@ fun HomeScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = state.providerErrors.joinToString("
-"),
+                                text = state.providerErrors.joinToString("\n"),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = colors.textSecondary
                             )
