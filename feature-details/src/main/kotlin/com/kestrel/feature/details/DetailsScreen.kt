@@ -207,9 +207,13 @@ fun DetailsScreen(
                     details.episodes.firstOrNull { it.id == lastId } ?: details.episodes.firstOrNull()
                 }
 
-                val heroFraction = if (isModernHub && state.appCustomize.tallHeroHeader) 0.58f else 0.50f
-                val heroHeight = (LocalConfiguration.current.screenHeightDp * heroFraction)
-                    .coerceIn(380f, 560f).dp
+                val screenH = LocalConfiguration.current.screenHeightDp.toFloat()
+                val heroHeight = if (isModernHub) {
+                    state.appCustomize.heroHeightDp.coerceIn(360, 720).toFloat()
+                        .coerceAtMost((screenH * 0.85f).coerceAtLeast(580f)).dp
+                } else {
+                    (screenH * 0.50f).coerceIn(380f, 560f).dp
+                }
 
                 if (isModernHub) {
                     // ==================== MODERN HUB DETAILS SCREEN ====================

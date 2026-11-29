@@ -163,10 +163,14 @@ fun HomeScreen(
     }
 
     val isModern = customizeSettings.uiLayoutMode == UiLayoutMode.MODERN_HUB
-    val heroHeight = if (customizeSettings.tallHeroHeader) {
-        (LocalConfiguration.current.screenHeightDp * 0.62f).dp
+    val screenH = LocalConfiguration.current.screenHeightDp.toFloat()
+    val heroHeight = if (isModern) {
+        customizeSettings.heroHeightDp.coerceIn(360, 720).toFloat()
+            .coerceAtMost((screenH * 0.85f).coerceAtLeast(580f)).dp
+    } else if (customizeSettings.tallHeroHeader) {
+        (screenH * 0.62f).dp
     } else {
-        (LocalConfiguration.current.screenHeightDp * 0.50f).dp
+        (screenH * 0.50f).dp
     }
 
     KestrelBackground(

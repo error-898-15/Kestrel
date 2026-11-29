@@ -4,7 +4,9 @@ package com.kestrel.feature.settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -14,6 +16,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -21,6 +25,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -32,9 +38,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.hilt.navigation.compose.hiltViewModel
 import com.kestrel.core.designsystem.kestrelNavClearance
 import com.kestrel.domain.model.AppCustomizeSettings
 import com.kestrel.domain.model.UiLayoutMode
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @Composable
 internal fun AppCustomizePage(
@@ -44,7 +53,8 @@ internal fun AppCustomizePage(
     onToggleTallHero: (Boolean) -> Unit,
     onToggleStreamingServices: (Boolean) -> Unit,
     onToggleVerticalEpisodes: (Boolean) -> Unit,
-    onToggleProviderButton: (Boolean) -> Unit
+    onToggleProviderButton: (Boolean) -> Unit,
+    viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val navClearance = kestrelNavClearance()
     val cardSurface = Color(0xFF141315)
@@ -54,6 +64,13 @@ internal fun AppCustomizePage(
     val crimsonIconBg = Color(0xFF2B1416)
     val inkPrimary = Color(0xFFF5F5F7)
     val inkSecondary = Color(0xFF9C9CA4)
+
+    val presets = listOf(
+        "Compact" to 420,
+        "Standard" to 500,
+        "Large (Default)" to 580,
+        "Cinema" to 660
+    )
 
     LazyColumn(
         modifier = Modifier
@@ -105,6 +122,7 @@ internal fun AppCustomizePage(
                     style = MaterialTheme.typography.bodyMedium,
                     color = inkSecondary
                 )
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -162,6 +180,125 @@ internal fun AppCustomizePage(
                             style = MaterialTheme.typography.bodySmall,
                             color = if (!isModern) crimsonAccent else inkSecondary
                         )
+                    }
+                }
+            }
+        }
+
+        // Poster Header Size Increase / Decrease Controls
+        item(key = "customize_header_size") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(cardSurface)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Poster Header Size",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = inkPrimary
+                        )
+                        Text(
+                            text = "Increase or decrease hero backdrop height on Home & Details",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = inkSecondary
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(crimsonIconBg)
+                            .border(1.dp, crimsonAccent.copy(alpha = 0.45f), CircleShape)
+                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = "${settings.heroHeightDp} dp",
+                            color = crimsonAccent,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(inputSurface)
+                            .border(1.dp, dividerLine, CircleShape)
+                            .clickable { viewModel.setHeroHeightDp(settings.heroHeightDp - 20) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("−", color = inkPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    }
+
+                    Slider(
+                        value = settings.heroHeightDp.coerceIn(360, 720).toFloat(),
+                        onValueChange = { viewModel.setHeroHeightDp((it / 10f).roundToInt() * 10) },
+                        valueRange = 360f..720f,
+                        steps = 17,
+                        colors = SliderDefaults.colors(
+                            thumbColor = crimsonAccent,
+                            activeTrackColor = crimsonAccent,
+                            inactiveTrackColor = inputSurface
+                        ),
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(inputSurface)
+                            .border(1.dp, dividerLine, CircleShape)
+                            .clickable { viewModel.setHeroHeightDp(settings.heroHeightDp + 20) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("+", color = inkPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    presets.forEach { (label, dpValue) ->
+                        val selected = abs(settings.heroHeightDp - dpValue) <= 10
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (selected) crimsonIconBg else inputSurface)
+                                .border(
+                                    1.dp,
+                                    if (selected) crimsonAccent else dividerLine,
+                                    CircleShape
+                                )
+                                .clickable { viewModel.setHeroHeightDp(dpValue) }
+                                .padding(horizontal = 14.dp, vertical = 7.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (selected) inkPrimary else inkSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            )
+                        }
                     }
                 }
             }

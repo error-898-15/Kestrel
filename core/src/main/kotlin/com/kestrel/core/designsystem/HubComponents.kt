@@ -79,6 +79,54 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
+ * Reusable circular user profile avatar badge displaying either avatarUrl image or colored initial.
+ * Placed in :core so both :app and feature modules can render custom uploaded / online avatars.
+ */
+@Composable
+fun ProfileAvatarBadge(
+    name: String,
+    avatarUrl: String?,
+    avatarColorHex: Long,
+    size: Dp = 36.dp,
+    borderColor: Color = Color.White.copy(alpha = 0.22f),
+    modifier: Modifier = Modifier
+) {
+    val initial = name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "G"
+    val req = rememberKestrelImageRequest(
+        url = avatarUrl,
+        headers = emptyMap(),
+        width = 192,
+        height = 192
+    )
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(Color(avatarColorHex))
+            .border(1.dp, borderColor, CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        if (req != null) {
+            AsyncImage(
+                model = req,
+                contentDescription = name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(CircleShape)
+            )
+        } else {
+            Text(
+                text = initial,
+                color = Color.White,
+                fontSize = (size.value * 0.42f).sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+/**
  * Top bar for Modern Hub: leaves the left side completely empty (no "KESTREL HUB" text)
  * and renders only the Profile Avatar icon on the top-right with its dropdown menu.
  */
@@ -91,7 +139,6 @@ fun HubTopBar(
     modifier: Modifier = Modifier
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
-    val initial = activeProfile.name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "K"
 
     Box(
         modifier = modifier
@@ -115,20 +162,13 @@ fun HubTopBar(
                         .padding(3.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .background(Color(activeProfile.avatarColorHex)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = initial,
-                            color = Color.White,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                    ProfileAvatarBadge(
+                        name = activeProfile.name,
+                        avatarUrl = activeProfile.avatarUrl,
+                        avatarColorHex = activeProfile.avatarColorHex,
+                        size = 32.dp,
+                        borderColor = Color.Transparent
+                    )
                 }
 
                 if (menuExpanded) {
@@ -152,20 +192,12 @@ fun HubTopBar(
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp)
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(40.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(activeProfile.avatarColorHex)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = initial,
-                                            color = Color.White,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 16.sp
-                                        )
-                                    }
+                                    ProfileAvatarBadge(
+                                        name = activeProfile.name,
+                                        avatarUrl = activeProfile.avatarUrl,
+                                        avatarColorHex = activeProfile.avatarColorHex,
+                                        size = 42.dp
+                                    )
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = activeProfile.name,

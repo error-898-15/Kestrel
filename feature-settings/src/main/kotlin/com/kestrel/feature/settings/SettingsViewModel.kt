@@ -303,7 +303,24 @@ class SettingsViewModel @Inject constructor(
 
     fun setTallHeroHeader(enabled: Boolean) {
         viewModelScope.launch {
-            settingsRepository.updateAppCustomizeSettings { it.copy(tallHeroHeader = enabled) }
+            settingsRepository.updateAppCustomizeSettings { current ->
+                current.copy(
+                    tallHeroHeader = enabled,
+                    heroHeightDp = if (enabled) current.heroHeightDp.coerceAtLeast(580) else 440
+                )
+            }
+        }
+    }
+
+    fun setHeroHeightDp(heightDp: Int) {
+        val clamped = heightDp.coerceIn(360, 720)
+        viewModelScope.launch {
+            settingsRepository.updateAppCustomizeSettings { current ->
+                current.copy(
+                    heroHeightDp = clamped,
+                    tallHeroHeader = clamped >= 520
+                )
+            }
         }
     }
 

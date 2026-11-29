@@ -26,7 +26,8 @@ data class AppCustomizeSettings(
     val tallHeroHeader: Boolean = true,
     val showStreamingServices: Boolean = true,
     val verticalEpisodeList: Boolean = true,
-    val showProviderButton: Boolean = true
+    val showProviderButton: Boolean = true,
+    val heroHeightDp: Int = 580
 )
 
 @Serializable
@@ -34,7 +35,8 @@ data class UserProfile(
     val id: String,
     val name: String,
     val subtitle: String = "Standard Profile",
-    val avatarColorHex: Long = 0xFF1976D2
+    val avatarColorHex: Long = 0xFF1976D2,
+    val avatarUrl: String? = null
 )
 
 @Serializable

@@ -89,12 +89,14 @@ import com.kestrel.feature.settings.SettingsDestination
 import com.kestrel.feature.settings.SettingsScreen
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
 import java.net.URLEncoder
 import javax.inject.Inject
 
 @HiltViewModel
 class AppShellPreferencesViewModel @Inject constructor(
-    private val settingsRepository: SettingsRepository
+    private val settingsRepository: SettingsRepository,
+    val okHttpClient: OkHttpClient
 ) : ViewModel() {
     val customize = settingsRepository.appCustomizeSettings
     val profiles = settingsRepository.profilesState
@@ -103,15 +105,60 @@ class AppShellPreferencesViewModel @Inject constructor(
         settingsRepository.updateProfilesState { it.copy(activeProfileId = id) }
     }
 
-    suspend fun addProfile(name: String) {
+    suspend fun addProfile(name: String, avatarColorHex: Long, avatarUrl: String?) {
         val clean = name.trim()
         if (clean.isEmpty()) return
         val newId = "profile_${System.currentTimeMillis()}"
         settingsRepository.updateProfilesState { state ->
             state.copy(
                 activeProfileId = newId,
-                profiles = state.profiles + UserProfile(id = newId, name = clean)
+                profiles = state.profiles + UserProfile(
+                    id = newId,
+                    name = clean,
+                    subtitle = "Local account",
+                    avatarColorHex = avatarColorHex,
+                    avatarUrl = avatarUrl
+                )
             )
+        }
+    }
+
+    suspend fun updateProfile(
+        id: String,
+        name: String,
+        avatarColorHex: Long,
+        avatarUrl: String?
+    ) {
+        val clean = name.trim().ifEmpty { "Guest" }
+        settingsRepository.updateProfilesState { state ->
+            state.copy(
+                profiles = state.profiles.map { profile ->
+                    if (profile.id == id) {
+                        profile.copy(
+                            name = clean,
+                            avatarColorHex = avatarColorHex,
+                            avatarUrl = avatarUrl
+                        )
+                    } else {
+                        profile
+                    }
+                }
+            )
+        }
+    }
+
+    suspend fun deleteProfile(id: String) {
+        settingsRepository.updateProfilesState { state ->
+            val remaining = state.profiles.filterNot { it.id == id }
+            if (remaining.isEmpty()) {
+                state
+            } else {
+                val nextActive = if (state.activeProfileId == id) remaining.first().id else state.activeProfileId
+                state.copy(
+                    activeProfileId = nextActive,
+                    profiles = remaining
+                )
+            }
         }
     }
 }
@@ -206,7 +253,7 @@ fun KestrelAppShell(
             HubNavTab("all", "Home", Icons.Outlined.Home),
             HubNavTab("movies", "Movies", Icons.Outlined.Movie),
             HubNavTab("series", "Series", Icons.Outlined.Tv),
-            HubNavTab("anime", "Anime", Icons.Outlined.AutoAwesome),
+            HubNavTab("manga", "Manga", Icons.Outlined.AutoStories),
             HubNavTab("library", "Library", Icons.Outlined.VideoLibrary)
         )
     }
@@ -363,11 +410,12 @@ fun KestrelAppShell(
 
                 val selectedDockId = when (currentRoute) {
                     KestrelRoute.Library.route -> "library"
+                    KestrelRoute.Manga.route -> "manga"
                     else -> when (modernFeedTab) {
                         HomeFeedFilter.ALL -> "all"
                         HomeFeedFilter.MOVIES -> "movies"
                         HomeFeedFilter.SERIES -> "series"
-                        HomeFeedFilter.ANIME -> "anime"
+                        HomeFeedFilter.ANIME -> "all"
                     }
                 }
 
@@ -386,10 +434,7 @@ fun KestrelAppShell(
                                 modernFeedTab = HomeFeedFilter.SERIES
                                 navigateToTopTab(KestrelRoute.Home.route)
                             }
-                            "anime" -> {
-                                modernFeedTab = HomeFeedFilter.ANIME
-                                navigateToTopTab(KestrelRoute.Home.route)
-                            }
+                            "manga" -> navigateToTopTab(KestrelRoute.Manga.route)
                             else -> {
                                 modernFeedTab = HomeFeedFilter.ALL
                                 navigateToTopTab(KestrelRoute.Home.route)
@@ -433,66 +478,23 @@ fun KestrelAppShell(
     }
 
     if (showProfileDialog) {
-        var newProfileName by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { showProfileDialog = false },
-            containerColor = Color(0xFF16171C),
-            titleContentColor = Color.White,
-            textContentColor = Color.White,
-            title = { Text("Switch Profile", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    profilesState.profiles.forEach { p ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(CircleShape)
-                                .background(
-                                    if (p.id == activeProfile.id) Color.White.copy(alpha = 0.14f)
-                                    else Color.White.copy(alpha = 0.05f)
-                                )
-                                .clickable {
-                                    scope.launch { shellViewModel.selectProfile(p.id) }
-                                    showProfileDialog = false
-                                }
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(28.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(p.avatarColorHex)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(p.name.take(1).uppercase(), color = Color.White, fontWeight = FontWeight.Bold)
-                            }
-                            Text(p.name, color = Color.White, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                    OutlinedTextField(
-                        value = newProfileName,
-                        onValueChange = { newProfileName = it },
-                        label = { Text("New profile name") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
+        ProfileManagementDialog(
+            profiles = profilesState.profiles,
+            activeProfileId = activeProfile.id,
+            okHttpClient = shellViewModel.okHttpClient,
+            onSelectProfile = { id ->
+                scope.launch { shellViewModel.selectProfile(id) }
             },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        if (newProfileName.isNotBlank()) {
-                            scope.launch { shellViewModel.addProfile(newProfileName) }
-                            showProfileDialog = false
-                        }
-                    }
-                ) { Text("Add & Switch") }
+            onAddProfile = { name, colorHex, avatarUrl ->
+                scope.launch { shellViewModel.addProfile(name, colorHex, avatarUrl) }
             },
-            dismissButton = {
-                TextButton(onClick = { showProfileDialog = false }) { Text("Close") }
-            }
+            onUpdateProfile = { id, name, colorHex, avatarUrl ->
+                scope.launch { shellViewModel.updateProfile(id, name, colorHex, avatarUrl) }
+            },
+            onDeleteProfile = { id ->
+                scope.launch { shellViewModel.deleteProfile(id) }
+            },
+            onDismiss = { showProfileDialog = false }
         )
     }
 }
