@@ -427,6 +427,7 @@ fun KestrelAppShell(
                 PlayerScreen(onBack = { navController.popBackStack() })
             }
         }
+    }
 
         if (isTvLayout) {
             TvNavigationChrome(
