@@ -319,6 +319,13 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun setHeroHeightDp(heightDp: Int) {
+        val clamped = heightDp.coerceIn(360, 720)
+        viewModelScope.launch {
+            settingsRepository.updateAppCustomizeSettings { it.copy(heroHeightDp = clamped) }
+        }
+    }
+
     fun setShowStreamingServices(enabled: Boolean) {
         viewModelScope.launch {
             settingsRepository.updateAppCustomizeSettings { it.copy(showStreamingServices = enabled) }
