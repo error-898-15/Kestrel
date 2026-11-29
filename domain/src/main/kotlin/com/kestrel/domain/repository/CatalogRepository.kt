@@ -8,6 +8,7 @@ import com.kestrel.domain.model.MultiServerResolutionUpdate
 import com.kestrel.domain.model.ResolvedLinks
 import com.kestrel.domain.model.ServerSearchSettings
 import com.kestrel.domain.model.ServerSearchTarget
+import com.kestrel.domain.model.StreamingServiceFilter
 import com.kestrel.domain.provider.SourceProvider
 import kotlinx.coroutines.flow.Flow
 
@@ -48,6 +49,16 @@ interface CatalogRepository {
     ): List<ProviderSearchResult>
 
     suspend fun loadDetails(providerId: String, url: String): Result<MediaDetails>
+
+    /**
+     * Fills plot, artwork, cast, trailers, ratings and episode data of [details] from the metadata
+     * addons. Playback identity (ids / urls) is never changed. Returns [details] itself when no
+     * addon had anything to add; never throws.
+     */
+    suspend fun enrichDetails(details: MediaDetails): MediaDetails
+
+    /** Catalog rows of one streaming service (Netflix, Prime Video, ...), served by Stremio addons. */
+    suspend fun fetchServiceRows(service: StreamingServiceFilter): List<CatalogRow>
 
     suspend fun resolveLinks(providerId: String, dataUrl: String): Result<ResolvedLinks>
 

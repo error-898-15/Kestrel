@@ -121,11 +121,25 @@ fun HomeScreen(
         state.providers.associateBy { it.providerId }
     }
 
-    val filteredRows = remember(state.rows, feedFilter, selectedService, state.selectedProviderId, providersById) {
-        if (feedFilter == HomeFeedFilter.ALL && selectedService == StreamingServiceFilter.ALL) {
-            state.rows
+    // A streaming service chip (Netflix, Prime Video, ...) shows that service's catalog from the addons.
+    val serviceAddonRows = remember(state.serviceRows, selectedService) {
+        if (selectedService != StreamingServiceFilter.ALL && selectedService != StreamingServiceFilter.ANIME) {
+            state.serviceRows[selectedService].orEmpty()
         } else {
-            val matched = state.rows.mapNotNull { row ->
+            emptyList()
+        }
+    }
+    val useServiceRows = serviceAddonRows.isNotEmpty()
+    val serviceLoading = selectedService in state.loadingServices
+
+    val filteredRows = remember(
+        state.rows, feedFilter, selectedService, state.selectedProviderId, providersById, serviceAddonRows
+    ) {
+        val sourceRows = if (useServiceRows) serviceAddonRows else state.rows
+        if (feedFilter == HomeFeedFilter.ALL && (selectedService == StreamingServiceFilter.ALL || useServiceRows)) {
+            sourceRows
+        } else {
+            val matched = sourceRows.mapNotNull { row ->
                 val prov = providersById[row.providerId]
                 val rowIsAnime = prov?.isAnimeSource == true ||
                     row.title.contains("anime", ignoreCase = true) ||
@@ -144,7 +158,7 @@ fun HomeScreen(
                             item.type == MediaType.OVA ||
                             rowIsAnime
                     }
-                    val matchesSvc = when (selectedService) {
+                    val matchesSvc = if (useServiceRows) true else when (selectedService) {
                         StreamingServiceFilter.ALL -> true
                         StreamingServiceFilter.ANIME -> item.type == MediaType.ANIME ||
                             item.type == MediaType.OVA ||
@@ -428,7 +442,10 @@ fun HomeScreen(
                     StreamingServicesGlassBar(
                         services = StreamingServiceFilter.entries,
                         selectedService = selectedService,
-                        onSelectService = { svc -> selectedService = svc }
+                        onSelectService = { svc ->
+                            selectedService = svc
+                            viewModel.loadServiceRows(svc)
+                        }
                     )
                 }
             }
@@ -460,7 +477,7 @@ fun HomeScreen(
                 }
             }
 
-            if (state.isLoading && filteredRows.isEmpty()) {
+            if ((state.isLoading || serviceLoading) && filteredRows.isEmpty()) {
                 item(key = "loading") {
                     Box(modifier = Modifier.fillMaxWidth().height(260.dp), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(color = colors.accent)

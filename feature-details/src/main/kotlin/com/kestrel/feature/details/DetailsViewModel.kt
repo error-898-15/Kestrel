@@ -108,6 +108,7 @@ class DetailsViewModel @Inject constructor(
                         )
                     }
                     observeLibrary(details.id)
+                    enrichInBackground(details)
                 }
                 .onFailure { err ->
                     _uiState.update {
@@ -117,6 +118,21 @@ class DetailsViewModel @Inject constructor(
                         )
                     }
                 }
+        }
+    }
+
+    /**
+     * Page opens instantly with the provider's own data; plot, artwork, cast, trailers, ratings and
+     * episode details from the Stremio metadata addons are merged in as soon as they arrive.
+     */
+    private fun enrichInBackground(base: MediaDetails) {
+        viewModelScope.launch {
+            val enriched = catalogRepository.enrichDetails(base)
+            if (enriched != base) {
+                _uiState.update { state ->
+                    if (state.details?.id == base.id) state.copy(details = enriched) else state
+                }
+            }
         }
     }
 

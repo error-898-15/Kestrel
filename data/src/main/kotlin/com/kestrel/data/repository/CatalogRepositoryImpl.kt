@@ -5,8 +5,10 @@ import com.kestrel.core.di.IoDispatcher
 import com.kestrel.data.local.PluginDao
 import com.kestrel.data.local.toDomain
 import com.kestrel.data.local.toEntity
+import com.kestrel.domain.model.CatalogRow
 import com.kestrel.domain.model.MediaDetails
 import com.kestrel.domain.model.MediaType
+import com.kestrel.domain.model.MetaAddons
 import com.kestrel.domain.model.MultiServerResolutionUpdate
 import com.kestrel.domain.model.PluginInstallState
 import com.kestrel.domain.model.ProviderServerProgress
@@ -15,12 +17,14 @@ import com.kestrel.domain.model.ResolvedLinks
 import com.kestrel.domain.model.ServerSearchSettings
 import com.kestrel.domain.model.ServerSearchTarget
 import com.kestrel.domain.model.StreamSource
+import com.kestrel.domain.model.StreamingServiceFilter
 import com.kestrel.domain.model.SubtitleTrack
 import com.kestrel.domain.provider.SourceProvider
 import com.kestrel.domain.repository.CatalogRepository
 import com.kestrel.domain.repository.PluginRuntimeLoader
 import com.kestrel.domain.repository.ProviderCatalogResult
 import com.kestrel.domain.repository.ProviderSearchResult
+import com.kestrel.pluginhost.metaaddons.MetaAddonHub
 import com.kestrel.pluginhost.nuvio.CinemetaCatalogClient
 import com.kestrel.pluginhost.nuvio.NuvioNiche
 import com.kestrel.pluginhost.nuvio.ResolvedExternalIds
@@ -53,6 +57,7 @@ class CatalogRepositoryImpl @Inject constructor(
     private val installer: PluginInstaller,
     private val runtimeLoader: PluginRuntimeLoader,
     private val cinemetaCatalogClient: CinemetaCatalogClient,
+    private val metaAddonHub: MetaAddonHub,
     private val providerSettingsStore: ProviderSettingsStore,
     private val json: Json,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher
@@ -193,12 +198,38 @@ class CatalogRepositoryImpl @Inject constructor(
 
     override suspend fun loadDetails(providerId: String, url: String): Result<MediaDetails> =
         withContext(ioDispatcher) {
+            // Titles opened from a streaming-service catalog are owned by no installed provider.
+            if (providerId == MetaAddons.PROVIDER_ID) {
+                return@withContext metaAddonHub.loadVirtualDetails(url)
+            }
             if (runtimeLoader.getProvider(providerId) == null) {
                 syncEnabledPlugins(force = true)
             }
             val provider = runtimeLoader.getProvider(providerId)
                 ?: return@withContext Result.failure(IllegalStateException("Provider unavailable"))
             provider.load(url)
+        }
+
+    override suspend fun enrichDetails(details: MediaDetails): MediaDetails =
+        withContext(ioDispatcher) {
+            try {
+                metaAddonHub.enrich(details)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                details
+            }
+        }
+
+    override suspend fun fetchServiceRows(service: StreamingServiceFilter): List<CatalogRow> =
+        withContext(ioDispatcher) {
+            try {
+                metaAddonHub.serviceRows(service)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                emptyList()
+            }
         }
 
     override suspend fun resolveLinks(providerId: String, dataUrl: String): Result<ResolvedLinks> =
@@ -221,7 +252,8 @@ class CatalogRepositoryImpl @Inject constructor(
         val originProvider = allActive.firstOrNull { it.providerId == target.originProviderId }
             ?: runtimeLoader.getProvider(target.originProviderId)
 
-        val candidates = if (onlyOriginProvider) {
+        // Catalog titles have no origin provider, so "origin only" falls back to the normal search.
+        val candidates = if (onlyOriginProvider && originProvider != null) {
             listOfNotNull(originProvider)
         } else {
             val selected = LinkedHashMap<String, SourceProvider>()

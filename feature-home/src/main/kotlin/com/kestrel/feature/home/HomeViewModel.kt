@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.kestrel.domain.model.CatalogRow
 import com.kestrel.domain.model.MediaType
 import com.kestrel.domain.model.RepoType
+import com.kestrel.domain.model.StreamingServiceFilter
 import com.kestrel.domain.repository.CatalogRepository
 import com.kestrel.domain.repository.ExtensionRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -40,7 +41,10 @@ data class HomeUiState(
     val providers: List<ProviderOption> = emptyList(),
     val selectedProviderId: String? = null,
     val rows: List<CatalogRow> = emptyList(),
-    val providerErrors: List<String> = emptyList()
+    val providerErrors: List<String> = emptyList(),
+    /** Catalog rows of each streaming service, served by the Stremio catalog addons. */
+    val serviceRows: Map<StreamingServiceFilter, List<CatalogRow>> = emptyMap(),
+    val loadingServices: Set<StreamingServiceFilter> = emptySet()
 )
 
 @OptIn(FlowPreview::class)
@@ -57,6 +61,7 @@ class HomeViewModel @Inject constructor(
     private var allCachedRows: List<CatalogRow> = emptyList()
     private var allCachedErrors: Map<String, String> = emptyMap()
     private var lastLoadedProviderIds: Set<String> = emptySet()
+    private val serviceJobs = HashMap<StreamingServiceFilter, Job>()
 
     init {
         viewModelScope.launch {
@@ -162,6 +167,26 @@ class HomeViewModel @Inject constructor(
             refreshCatalogs()
         } else if (providerId == null && allCachedRows.isEmpty()) {
             refreshCatalogs()
+        }
+    }
+
+    /**
+     * Loads the catalog rows of a streaming service (Netflix, Prime Video, ...) from the Stremio
+     * catalog addons. Playback of those titles still goes through the installed providers.
+     */
+    fun loadServiceRows(service: StreamingServiceFilter) {
+        if (service == StreamingServiceFilter.ALL || service == StreamingServiceFilter.ANIME) return
+        if (_uiState.value.serviceRows[service].orEmpty().isNotEmpty()) return
+        if (serviceJobs[service]?.isActive == true) return
+        serviceJobs[service] = viewModelScope.launch {
+            _uiState.update { it.copy(loadingServices = it.loadingServices + service) }
+            val rows = catalogRepository.fetchServiceRows(service)
+            _uiState.update {
+                it.copy(
+                    serviceRows = if (rows.isNotEmpty()) it.serviceRows + (service to rows) else it.serviceRows,
+                    loadingServices = it.loadingServices - service
+                )
+            }
         }
     }
 
