@@ -1070,6 +1070,7 @@ private fun ModernHubHeroSection(
     seasonsCount: Int,
     heroHeight: Dp
 ) {
+    val colors = KestrelTheme.colors
     val backdropReq = rememberKestrelImageRequest(
         details.backdropUrl ?: details.posterUrl,
         details.posterHeaders,
@@ -1225,6 +1226,7 @@ private fun ModernHubActionRow(
     onSelectStreams: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = KestrelTheme.colors
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1319,6 +1321,7 @@ private fun ModernHubEpisodeRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = KestrelTheme.colors
     val req = rememberKestrelImageRequest(episode.posterUrl ?: fallbackPoster, headers, 420, 236)
     val epPrefix = if (episode.episodeNumber != null) "${episode.episodeNumber}. " else ""
 
