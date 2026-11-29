@@ -343,8 +343,7 @@ fun TvDetailsScreen(
                         // Metadata Line with Bordered Badges (2026 • TV Series • [TV-14] • 25m • Genres)
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                            itemVerticalAlignment = Alignment.CenterVertically
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             val typeLabel = when (details.type) {
                                 MediaType.MOVIE -> "Movie"
