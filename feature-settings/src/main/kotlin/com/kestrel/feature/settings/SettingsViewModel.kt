@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kestrel.domain.model.AppAppearanceSettings
 import com.kestrel.domain.model.AppCustomizeSettings
+import com.kestrel.domain.model.AppDeviceMode
 import com.kestrel.domain.model.AppThemePreset
 import com.kestrel.domain.model.PlaybackStartMode
 import com.kestrel.domain.model.PlayerOrientationMode
@@ -14,6 +15,9 @@ import com.kestrel.domain.model.ProviderSettingsUiTarget
 import com.kestrel.domain.model.RepoConfig
 import com.kestrel.domain.model.RepoType
 import com.kestrel.domain.model.ServerSearchSettings
+import com.kestrel.domain.model.TvCardStyle
+import com.kestrel.domain.model.TvSettingsStyle
+import com.kestrel.domain.model.TvUiLayout
 import com.kestrel.domain.model.UiLayoutMode
 import com.kestrel.domain.repository.CatalogRepository
 import com.kestrel.domain.repository.ExtensionRepository
@@ -347,6 +351,62 @@ class SettingsViewModel @Inject constructor(
     fun setDynamicBackground(enabled: Boolean) {
         viewModelScope.launch {
             settingsRepository.updateAppCustomizeSettings { it.copy(dynamicBackground = enabled) }
+        }
+    }
+
+    // ==================== APP LAYOUT & TV UI ====================
+
+    fun setAppDeviceMode(mode: AppDeviceMode) {
+        viewModelScope.launch {
+            settingsRepository.updateAppCustomizeSettings { it.copy(appDeviceMode = mode) }
+        }
+    }
+
+    fun setTvUiLayout(layout: TvUiLayout) {
+        viewModelScope.launch {
+            settingsRepository.updateAppCustomizeSettings { it.copy(tvUiLayout = layout) }
+        }
+    }
+
+    fun setTvCardStyle(style: TvCardStyle) {
+        viewModelScope.launch {
+            settingsRepository.updateAppCustomizeSettings { it.copy(tvCardStyle = style) }
+        }
+    }
+
+    fun setTvNetflixStyleHome(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.updateAppCustomizeSettings { it.copy(tvNetflixStyleHome = enabled) }
+        }
+    }
+
+    fun setTvShowWatchlistOnHome(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.updateAppCustomizeSettings { it.copy(tvShowWatchlistOnHome = enabled) }
+        }
+    }
+
+    fun setTvFullscreenHero(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.updateAppCustomizeSettings { it.copy(tvFullscreenHero = enabled) }
+        }
+    }
+
+    fun setTvSettingsStyle(style: TvSettingsStyle) {
+        viewModelScope.launch {
+            settingsRepository.updateAppCustomizeSettings { it.copy(tvSettingsStyle = style) }
+        }
+    }
+
+    fun setTvProfilePickerOnLaunch(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.updateAppCustomizeSettings { it.copy(tvProfilePickerOnLaunch = enabled) }
+        }
+    }
+
+    fun setTvPureBlackSurfaces(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.updateAppCustomizeSettings { it.copy(tvPureBlackSurfaces = enabled) }
         }
     }
 

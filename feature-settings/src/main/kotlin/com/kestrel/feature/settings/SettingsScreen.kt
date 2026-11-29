@@ -132,6 +132,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.kestrel.core.designsystem.kestrelNavClearance
 import com.kestrel.core.designsystem.rememberKestrelImageRequest
+import androidx.compose.material.icons.outlined.DashboardCustomize
+import com.kestrel.core.designsystem.rememberIsTvLayout
 import com.kestrel.domain.model.MangaExtensionInstallState
 import com.kestrel.domain.model.MangaExtensionMetadata
 import com.kestrel.domain.model.MangaRepoConfig
@@ -145,12 +147,14 @@ import com.kestrel.domain.model.ProviderSettingsUiTarget
 import com.kestrel.domain.model.RepoType
 import com.kestrel.domain.model.ServerSearchSettings
 import com.kestrel.domain.model.UiLayoutMode
+import com.kestrel.domain.model.UserProfile
 import java.net.URLDecoder
 import java.util.Locale
 import kotlin.math.roundToInt
 
 enum class SettingsDestination {
     HUB,
+    APP_LAYOUT,
     APP_CUSTOMIZE,
     APP_APPEARANCE,
     ADDONS,
@@ -189,10 +193,13 @@ fun SettingsScreen(
     initialDestination: SettingsDestination? = null,
     navigationNonce: Int = 0,
     onExitSettings: () -> Unit = {},
+    activeProfile: UserProfile? = null,
+    onSwitchProfile: () -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val isTvLayout = rememberIsTvLayout(state.appCustomize.appDeviceMode)
     val mangaViewModel: MangaSourceViewModel = hiltViewModel()
     val mangaState by mangaViewModel.uiState.collectAsStateWithLifecycle()
     val backStack = remember { mutableStateListOf(SettingsDestination.HUB) }
@@ -248,16 +255,50 @@ fun SettingsScreen(
         ) { page ->
             when (page) {
                 SettingsDestination.HUB -> {
-                    SettingsHubPage(
-                        state = state,
-                        mangaRepoCount = mangaState.repos.size,
-                        mangaInstalledCount = mangaState.extensions.count {
-                            it.installState == MangaExtensionInstallState.INSTALLED
-                        },
-                        onSearchChanged = viewModel::onSettingsSearchChanged,
-                        onNavigate = navigateTo,
-                        onResetDisclaimer = viewModel::resetDisclaimer,
-                        onDismissBanner = viewModel::dismissBanner
+                    if (isTvLayout) {
+                        TvSettingsScreen(
+                            state = state,
+                            mangaRepoCount = mangaState.repos.size,
+                            mangaInstalledCount = mangaState.extensions.count {
+                                it.installState == MangaExtensionInstallState.INSTALLED
+                            },
+                            activeProfile = activeProfile,
+                            onSwitchProfile = onSwitchProfile,
+                            onOpenPhoneSubPage = navigateTo,
+                            onResetDisclaimer = viewModel::resetDisclaimer,
+                            viewModel = viewModel
+                        )
+                    } else {
+                        SettingsHubPage(
+                            state = state,
+                            mangaRepoCount = mangaState.repos.size,
+                            mangaInstalledCount = mangaState.extensions.count {
+                                it.installState == MangaExtensionInstallState.INSTALLED
+                            },
+                            onSearchChanged = viewModel::onSettingsSearchChanged,
+                            onNavigate = navigateTo,
+                            onResetDisclaimer = viewModel::resetDisclaimer,
+                            onDismissBanner = viewModel::dismissBanner
+                        )
+                    }
+                }
+
+                SettingsDestination.APP_LAYOUT -> {
+                    AppLayoutSettingsPage(
+                        customize = state.appCustomize,
+                        appearance = state.appAppearance,
+                        isTvCurrentlyActive = isTvLayout,
+                        onBack = navigateBack,
+                        onSelectDeviceMode = viewModel::setAppDeviceMode,
+                        onSelectTvUiLayout = viewModel::setTvUiLayout,
+                        onSelectTvCardStyle = viewModel::setTvCardStyle,
+                        onSelectTvSettingsStyle = viewModel::setTvSettingsStyle,
+                        onToggleNetflixStyleHome = viewModel::setTvNetflixStyleHome,
+                        onToggleShowWatchlistOnHome = viewModel::setTvShowWatchlistOnHome,
+                        onToggleFullscreenHero = viewModel::setTvFullscreenHero,
+                        onToggleProfilePickerOnLaunch = viewModel::setTvProfilePickerOnLaunch,
+                        onToggleAmoledBlack = viewModel::setAmoledBlack,
+                        onTogglePureBlackSurfaces = viewModel::setTvPureBlackSurfaces
                     )
                 }
 
@@ -451,6 +492,13 @@ private fun SettingsHubPage(
     val searchableItems = remember {
         listOf(
             SettingsSearchEntry(
+                title = "App Layout",
+                breadcrumb = "Display • Auto, Phone, or TV & 3 TV Layout Styles",
+                keywords = "app layout phone tv auto android tv sidebar top bar grid remote",
+                icon = Icons.Outlined.DashboardCustomize,
+                destination = SettingsDestination.APP_LAYOUT
+            ),
+            SettingsSearchEntry(
                 title = "App Customize",
                 breadcrumb = "Layout • Modern Hub, Classic Kestrel, Hero Size & Episodes",
                 keywords = "app customize ui layout modern hub classic kestrel hero header streaming icons",
@@ -617,6 +665,17 @@ private fun SettingsHubPage(
 
             item(key = "group_app_customize") {
                 OledGroupCard {
+                    val layoutSummary = "${state.appCustomize.appDeviceMode.displayName} • TV: ${state.appCustomize.tvUiLayout.displayName}"
+                    SettingsMenuRow(
+                        icon = Icons.Outlined.DashboardCustomize,
+                        title = "App Layout",
+                        subtitle = layoutSummary,
+                        onClick = { onNavigate(SettingsDestination.APP_LAYOUT) }
+                    )
+                    HorizontalDivider(
+                        color = DividerLine,
+                        modifier = Modifier.padding(start = 68.dp, end = 16.dp)
+                    )
                     val modeLabel = if (state.appCustomize.uiLayoutMode == UiLayoutMode.MODERN_HUB) {
                         "Modern Hub (Default)"
                     } else {

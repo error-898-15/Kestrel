@@ -47,12 +47,15 @@ import com.kestrel.core.designsystem.SectionHeader
 import com.kestrel.core.designsystem.glassSource
 import com.kestrel.core.designsystem.kestrelNavClearance
 import com.kestrel.core.designsystem.rememberGlassState
+import com.kestrel.core.designsystem.rememberIsTvLayout
+import com.kestrel.domain.model.AppDeviceMode
 import com.kestrel.domain.model.MediaSummary
 
 @Composable
 fun SearchScreen(
     singleProviderMode: Boolean = false,
     initialProviderId: String? = null,
+    appDeviceMode: AppDeviceMode = AppDeviceMode.AUTO,
     onOpenExtensions: () -> Unit,
     onOpenMedia: (MediaSummary) -> Unit,
     modifier: Modifier = Modifier,
@@ -65,6 +68,18 @@ fun SearchScreen(
 
     LaunchedEffect(singleProviderMode, initialProviderId) {
         viewModel.configureScope(singleProviderMode, initialProviderId)
+    }
+
+    if (rememberIsTvLayout(appDeviceMode)) {
+        TvSearchScreen(
+            state = state,
+            onQueryChanged = viewModel::onQueryChanged,
+            onSubmitSearch = viewModel::submitSearch,
+            onSelectSingleProvider = viewModel::selectSingleProvider,
+            onOpenMedia = onOpenMedia,
+            modifier = modifier
+        )
+        return
     }
 
     val activeSingleName = state.selectedProviderName ?: "selected provider"

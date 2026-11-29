@@ -76,7 +76,9 @@ import com.kestrel.core.designsystem.GlassSearchField
 import com.kestrel.core.designsystem.LocalGlassState
 import com.kestrel.core.designsystem.kestrelNavClearance
 import com.kestrel.core.designsystem.rememberGlassState
+import com.kestrel.core.designsystem.rememberIsTvLayout
 import com.kestrel.core.designsystem.rememberKestrelImageRequest
+import com.kestrel.domain.model.AppDeviceMode
 import com.kestrel.domain.model.MangaBrowseMode
 import com.kestrel.domain.model.MangaProgressInfo
 import com.kestrel.domain.model.MangaSectionRow
@@ -98,10 +100,22 @@ private val TextMutedPlum: Color @Composable get() = KestrelTheme.colors.textSec
 fun MangaScreen(
     onOpenMangaSourceSettings: () -> Unit,
     onOpenManga: (MangaSummary) -> Unit,
+    appDeviceMode: AppDeviceMode = AppDeviceMode.AUTO,
     modifier: Modifier = Modifier,
     viewModel: MangaViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    if (rememberIsTvLayout(appDeviceMode)) {
+        TvMangaScreen(
+            state = state,
+            onSelectSource = viewModel::selectSource,
+            onSelectBrowseMode = viewModel::selectBrowseMode,
+            onOpenMangaSourceSettings = onOpenMangaSourceSettings,
+            onOpenManga = onOpenManga,
+            modifier = modifier
+        )
+        return
+    }
     val navClearance = kestrelNavClearance()
     val mangaGlass = rememberGlassState()
     var searchExpanded by rememberSaveable { mutableStateOf(false) }

@@ -99,6 +99,7 @@ import com.kestrel.core.designsystem.glassSource
 import com.kestrel.core.designsystem.rememberGlassState
 import com.kestrel.core.designsystem.TrailerVideoLayer
 import com.kestrel.core.designsystem.rememberDynamicBackdropColor
+import com.kestrel.core.designsystem.rememberIsTvLayout
 import com.kestrel.core.designsystem.rememberKestrelImageRequest
 import com.kestrel.domain.model.ActorCredit
 import com.kestrel.domain.model.Episode
@@ -151,6 +152,17 @@ fun DetailsScreen(
         if (state.autoPlayEvent > 0) {
             onPlayStarted()
         }
+    }
+
+    if (rememberIsTvLayout(state.appCustomize.appDeviceMode)) {
+        TvDetailsScreen(
+            state = state,
+            onBack = onBack,
+            onOpenMedia = onOpenMedia,
+            viewModel = viewModel,
+            modifier = modifier
+        )
+        return
     }
 
     KestrelBackground(

@@ -10,6 +10,51 @@ enum class UiLayoutMode {
 }
 
 @Serializable
+enum class AppDeviceMode(
+    val displayName: String,
+    val subtitle: String
+) {
+    AUTO("Auto", "Phone layout on phones, TV layout on Android TV"),
+    PHONE("Phone", "Force touch-first Phone UI on all screens"),
+    TV("TV", "Force D-Pad remote TV UI on all screens")
+}
+
+@Serializable
+enum class TvUiLayout(
+    val displayName: String,
+    val subtitle: String
+) {
+    MODERN_SIDEBAR(
+        "Modern Sidebar",
+        "Collapsible left sidebar rail, ambient hero & streaming hubs"
+    ),
+    CLASSIC_TOP_BAR(
+        "Classic Top Bar",
+        "Floating top navigation bar, featured billboard & expand-on-focus cards"
+    ),
+    GRID_DISCOVERY(
+        "Grid Discovery",
+        "High-density multi-column catalog grid with left sidebar & quick filters"
+    )
+}
+
+@Serializable
+enum class TvCardStyle(val displayName: String) {
+    LANDSCAPE("Landscape (16:9)"),
+    POSTER("Poster (2:3)")
+}
+
+@Serializable
+enum class TvSettingsStyle(
+    val displayName: String,
+    val subtitle: String
+) {
+    SIDEBAR("Default", "Left category rail with grouped cards"),
+    MINIMAL("Minimal", "Simple, flat high-contrast list"),
+    TOP_BAR("Top Bar", "Navigation tabs at the top")
+}
+
+@Serializable
 enum class StreamingServiceFilter(val label: String) {
     ALL("All"),
     APPLE_TV("Apple TV+"),
@@ -50,7 +95,17 @@ data class AppCustomizeSettings(
     val showStreamingServices: Boolean = true,
     val verticalEpisodeList: Boolean = true,
     val showProviderButton: Boolean = true,
-    val dynamicBackground: Boolean = true
+    val dynamicBackground: Boolean = true,
+    // App Layout & TV UI preferences
+    val appDeviceMode: AppDeviceMode = AppDeviceMode.AUTO,
+    val tvUiLayout: TvUiLayout = TvUiLayout.MODERN_SIDEBAR,
+    val tvCardStyle: TvCardStyle = TvCardStyle.LANDSCAPE,
+    val tvNetflixStyleHome: Boolean = true,
+    val tvShowWatchlistOnHome: Boolean = true,
+    val tvFullscreenHero: Boolean = true,
+    val tvSettingsStyle: TvSettingsStyle = TvSettingsStyle.SIDEBAR,
+    val tvProfilePickerOnLaunch: Boolean = false,
+    val tvPureBlackSurfaces: Boolean = false
 )
 
 @Serializable

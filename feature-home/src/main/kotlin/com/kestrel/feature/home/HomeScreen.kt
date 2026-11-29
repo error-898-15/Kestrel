@@ -94,8 +94,10 @@ import com.kestrel.core.designsystem.SectionHeader
 import com.kestrel.core.designsystem.StreamingServicesGlassBar
 import com.kestrel.core.designsystem.TrailerVideoLayer
 import com.kestrel.core.designsystem.rememberDynamicBackdropColor
+import com.kestrel.core.designsystem.rememberIsTvLayout
 import com.kestrel.core.designsystem.rememberKestrelImageRequest
 import com.kestrel.domain.model.AppCustomizeSettings
+import com.kestrel.domain.model.LibraryEntry
 import com.kestrel.domain.model.MediaSummary
 import com.kestrel.domain.model.MediaType
 import com.kestrel.domain.model.RepoType
@@ -111,12 +113,33 @@ enum class HomeFeedFilter { ALL, MOVIES, SERIES, ANIME }
 fun HomeScreen(
     feedFilter: HomeFeedFilter = HomeFeedFilter.ALL,
     customizeSettings: AppCustomizeSettings = AppCustomizeSettings(),
+    continueWatching: List<LibraryEntry> = emptyList(),
+    watchlist: List<LibraryEntry> = emptyList(),
     onOpenExtensions: () -> Unit,
     onOpenMedia: (MediaSummary) -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: HomeViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    if (rememberIsTvLayout(customizeSettings.appDeviceMode)) {
+        TvHomeScreen(
+            state = state,
+            customizeSettings = customizeSettings,
+            continueWatching = continueWatching,
+            watchlist = watchlist,
+            onOpenExtensions = onOpenExtensions,
+            onOpenMedia = onOpenMedia,
+            onSelectService = { svc ->
+                if (svc != StreamingServiceFilter.ALL) {
+                    viewModel.loadServiceRows(svc)
+                }
+            },
+            onSelectProvider = viewModel::chooseProvider,
+            onRefresh = viewModel::refreshCatalogs,
+            modifier = modifier
+        )
+        return
+    }
     val colors = KestrelTheme.colors
     var selectedService by remember { mutableStateOf(StreamingServiceFilter.ALL) }
 

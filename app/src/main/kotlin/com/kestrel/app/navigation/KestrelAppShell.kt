@@ -69,6 +69,7 @@ import com.kestrel.core.designsystem.HubNavTab
 import com.kestrel.core.designsystem.HubTopBar
 import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.ProviderLogoBadge
+import com.kestrel.core.designsystem.rememberIsTvLayout
 import com.kestrel.domain.model.AppCustomizeSettings
 import com.kestrel.domain.model.ProfilesState
 import com.kestrel.domain.model.UiLayoutMode
@@ -80,6 +81,7 @@ import com.kestrel.feature.home.HomeScreen
 import com.kestrel.feature.home.HomeViewModel
 import com.kestrel.feature.home.ProviderSelectorSheet
 import com.kestrel.feature.library.LibraryScreen
+import com.kestrel.feature.library.LibraryViewModel
 import com.kestrel.feature.manga.MangaDetailsScreen
 import com.kestrel.feature.manga.MangaReaderScreen
 import com.kestrel.feature.manga.MangaScreen
@@ -206,7 +208,8 @@ private fun mangaReaderRoute(extensionId: String, sourceId: String, mangaUrl: St
 @Composable
 fun KestrelAppShell(
     shellViewModel: AppShellPreferencesViewModel = hiltViewModel(),
-    homeViewModel: HomeViewModel = hiltViewModel()
+    homeViewModel: HomeViewModel = hiltViewModel(),
+    libraryViewModel: LibraryViewModel = hiltViewModel()
 ) {
     val colors = KestrelTheme.colors
     val navController = rememberNavController()
@@ -218,12 +221,18 @@ fun KestrelAppShell(
     val customize by shellViewModel.customize.collectAsStateWithLifecycle(initialValue = AppCustomizeSettings())
     val profilesState by shellViewModel.profiles.collectAsStateWithLifecycle(initialValue = ProfilesState())
     val homeState by homeViewModel.uiState.collectAsStateWithLifecycle()
+    val libraryState by libraryViewModel.uiState.collectAsStateWithLifecycle()
+
+    val isTvLayout = rememberIsTvLayout(customize.appDeviceMode)
 
     val activeProfile = profilesState.profiles.firstOrNull { it.id == profilesState.activeProfileId }
         ?: profilesState.profiles.first()
 
     var modernFeedTab by remember { mutableStateOf(HomeFeedFilter.ALL) }
     var showProfileDialog by remember { mutableStateOf(false) }
+    var showTvProfilePicker by remember(isTvLayout, customize.tvProfilePickerOnLaunch) {
+        mutableStateOf(isTvLayout && customize.tvProfilePickerOnLaunch)
+    }
     var showProviderSheet by remember { mutableStateOf(false) }
     var pendingSettingsDestination by remember { mutableStateOf<SettingsDestination?>(null) }
     var settingsNavNonce by remember { mutableIntStateOf(0) }
@@ -235,9 +244,8 @@ fun KestrelAppShell(
         KestrelRoute.Manga.route
     )
 
-    // The floating hub top bar (provider search pill + profile avatar) belongs to Home only.
-    // Global search and single-provider search draw their own header, so keep the top area clear there.
-    val showModernTopBar = customize.uiLayoutMode == UiLayoutMode.MODERN_HUB &&
+    // The floating hub top bar (provider search pill + profile avatar) belongs to Home only on Phone.
+    val showModernTopBar = !isTvLayout && customize.uiLayoutMode == UiLayoutMode.MODERN_HUB &&
         currentRoute == KestrelRoute.Home.route
 
     val classicSelectedIndex = ClassicTopLevelRoutes.indexOfFirst { route ->
@@ -280,6 +288,7 @@ fun KestrelAppShell(
             .fillMaxSize()
             .background(colors.canvas)
     ) {
+    val navHostContent: @Composable () -> Unit = {
         NavHost(
             navController = navController,
             startDestination = KestrelRoute.Home.route,
@@ -317,6 +326,8 @@ fun KestrelAppShell(
                 HomeScreen(
                     feedFilter = if (customize.uiLayoutMode == UiLayoutMode.MODERN_HUB) modernFeedTab else HomeFeedFilter.ALL,
                     customizeSettings = customize,
+                    continueWatching = libraryState.continueWatching,
+                    watchlist = libraryState.favorites,
                     onOpenExtensions = { openSettingsAt(SettingsDestination.PLUGINS) },
                     onOpenMedia = { media -> navController.navigate(detailsRoute(media.providerId, media.url)) },
                     viewModel = homeViewModel
@@ -334,6 +345,7 @@ fun KestrelAppShell(
                 SearchScreen(
                     singleProviderMode = argSingle,
                     initialProviderId = argProviderId,
+                    appDeviceMode = customize.appDeviceMode,
                     onOpenExtensions = { openSettingsAt(SettingsDestination.PLUGINS) },
                     onOpenMedia = { media -> navController.navigate(detailsRoute(media.providerId, media.url)) }
                 )
@@ -343,20 +355,30 @@ fun KestrelAppShell(
                     onOpenMangaSourceSettings = { openSettingsAt(SettingsDestination.MANGA_SOURCE) },
                     onOpenManga = { manga ->
                         navController.navigate(mangaDetailsRoute(manga.extensionId, manga.sourceId, manga.url))
-                    }
+                    },
+                    appDeviceMode = customize.appDeviceMode
                 )
             }
             composable(KestrelRoute.Library.route) {
                 LibraryScreen(
                     onOpenEntry = { entry -> navController.navigate(detailsRoute(entry.providerId, entry.url)) },
-                    onOpenExtensions = { openSettingsAt(SettingsDestination.PLUGINS) }
+                    onOpenExtensions = { openSettingsAt(SettingsDestination.PLUGINS) },
+                    appDeviceMode = customize.appDeviceMode
                 )
             }
             composable(KestrelRoute.Settings.route) {
                 SettingsScreen(
                     initialDestination = pendingSettingsDestination,
                     navigationNonce = settingsNavNonce,
-                    onExitSettings = { navigateToTopTab(KestrelRoute.Home.route) }
+                    onExitSettings = { navigateToTopTab(KestrelRoute.Home.route) },
+                    activeProfile = activeProfile,
+                    onSwitchProfile = {
+                        if (isTvLayout) {
+                            showTvProfilePicker = true
+                        } else {
+                            showProfileDialog = true
+                        }
+                    }
                 )
             }
             composable(
@@ -406,6 +428,23 @@ fun KestrelAppShell(
             }
         }
 
+        if (isTvLayout) {
+            TvNavigationChrome(
+                customize = customize,
+                currentRoute = currentRoute,
+                activeProfile = activeProfile,
+                onNavigateRoute = { route ->
+                    if (route == KestrelRoute.Settings) pendingSettingsDestination = null
+                    val target = if (route == KestrelRoute.Search) searchRoute() else route.route
+                    navigateToTopTab(target)
+                },
+                onOpenProfilePicker = { showTvProfilePicker = true },
+                content = navHostContent
+            )
+        } else {
+            navHostContent()
+        }
+
         if (showModernTopBar) {
             val targetSingleProviderId = homeState.selectedProviderId
                 ?: homeState.providers.firstOrNull()?.providerId
@@ -421,7 +460,7 @@ fun KestrelAppShell(
             )
         }
 
-        if (customize.uiLayoutMode == UiLayoutMode.MODERN_HUB && isTopLevelModern) {
+        if (!isTvLayout && customize.uiLayoutMode == UiLayoutMode.MODERN_HUB && isTopLevelModern) {
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -506,7 +545,7 @@ fun KestrelAppShell(
                     }
                 )
             }
-        } else if (customize.uiLayoutMode == UiLayoutMode.CLASSIC_KESTREL && classicSelectedIndex >= 0) {
+        } else if (!isTvLayout && customize.uiLayoutMode == UiLayoutMode.CLASSIC_KESTREL && classicSelectedIndex >= 0) {
             val navItems = remember {
                 ClassicTopLevelRoutes.map { GlassNavItem(it.label, it.icon, it.selectedIcon) }
             }
@@ -524,6 +563,18 @@ fun KestrelAppShell(
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
                     .padding(horizontal = 24.dp, vertical = 14.dp)
+            )
+        }
+
+        if (isTvLayout && showTvProfilePicker) {
+            TvProfileSelectorScreen(
+                profiles = profilesState.profiles,
+                activeProfileId = activeProfile.id,
+                onSelectProfile = { id ->
+                    scope.launch { shellViewModel.selectProfile(id) }
+                },
+                onManageProfiles = { showProfileDialog = true },
+                onDismiss = { showTvProfilePicker = false }
             )
         }
     }

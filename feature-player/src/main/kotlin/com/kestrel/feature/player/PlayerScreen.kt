@@ -93,6 +93,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
@@ -132,6 +137,8 @@ import com.kestrel.core.designsystem.KestrelOutlinedButton
 import com.kestrel.core.designsystem.KestrelPrimaryButton
 import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.glassPanel
+import com.kestrel.core.designsystem.rememberIsTvLayout
+import com.kestrel.domain.model.AppCustomizeSettings
 import com.kestrel.domain.model.PlayerOrientationMode
 import com.kestrel.domain.model.StreamFormat
 import com.kestrel.domain.model.StreamSource
@@ -186,6 +193,8 @@ fun PlayerScreen(
     viewModel: PlayerViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val appCustomize by viewModel.appCustomize.collectAsStateWithLifecycle()
+    val isTvLayout = rememberIsTvLayout(appCustomize.appDeviceMode)
     val colors = KestrelTheme.colors
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
@@ -236,6 +245,7 @@ fun PlayerScreen(
         configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     var sheetMode by remember { mutableStateOf(PlayerSheetMode.NONE) }
+    var tvPopup by remember { mutableStateOf(TvPlayerPopup.NONE) }
     var controlsVisible by remember { mutableStateOf(true) }
     var isControlsLocked by remember { mutableStateOf(false) }
     var interactionNonce by remember { mutableIntStateOf(0) }
@@ -292,9 +302,9 @@ fun PlayerScreen(
         }
     }
 
-    // Gentle auto-hide when playing and no drawer is open.
-    LaunchedEffect(controlsVisible, isPlaying, sheetMode, isControlsLocked, interactionNonce) {
-        if (controlsVisible && isPlaying && sheetMode == PlayerSheetMode.NONE && !isControlsLocked) {
+    // Gentle auto-hide when playing and no drawer/popup is open.
+    LaunchedEffect(controlsVisible, isPlaying, sheetMode, tvPopup, isControlsLocked, interactionNonce) {
+        if (controlsVisible && isPlaying && sheetMode == PlayerSheetMode.NONE && tvPopup == TvPlayerPopup.NONE && !isControlsLocked) {
             delay(4_500L)
             controlsVisible = false
         }
@@ -430,6 +440,7 @@ fun PlayerScreen(
         }
     }
 
+    val prevEp = viewModel.previousEpisode()
     val nextEp = viewModel.nextEpisode()
     val clickInteraction = remember { MutableInteractionSource() }
     val episodeSubtitle = session.selectedEpisode?.let { ep ->
@@ -444,6 +455,84 @@ fun PlayerScreen(
         modifier = modifier
             .fillMaxSize()
             .background(Color.Black)
+            .onPreviewKeyEvent { ev ->
+                if (!isTvLayout) return@onPreviewKeyEvent false
+                if (ev.type == KeyEventType.KeyUp && ev.key == Key.Back) {
+                    when {
+                        tvPopup != TvPlayerPopup.NONE -> {
+                            tvPopup = TvPlayerPopup.NONE
+                            interactionNonce++
+                            true
+                        }
+                        sheetMode != PlayerSheetMode.NONE -> {
+                            sheetMode = PlayerSheetMode.NONE
+                            true
+                        }
+                        controlsVisible -> {
+                            controlsVisible = false
+                            true
+                        }
+                        else -> {
+                            onBack()
+                            true
+                        }
+                    }
+                } else if (ev.type == KeyEventType.KeyUp) {
+                    when (ev.key) {
+                        Key.MediaPlayPause -> {
+                            if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                            controlsVisible = true
+                            interactionNonce++
+                            true
+                        }
+                        Key.DirectionDown -> {
+                            if (!controlsVisible) {
+                                controlsVisible = true
+                                interactionNonce++
+                                true
+                            } else {
+                                interactionNonce++
+                                false
+                            }
+                        }
+                        Key.DirectionLeft -> {
+                            if (!controlsVisible && tvPopup == TvPlayerPopup.NONE && sheetMode == PlayerSheetMode.NONE) {
+                                exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L))
+                                controlsVisible = true
+                                interactionNonce++
+                                true
+                            } else {
+                                interactionNonce++
+                                false
+                            }
+                        }
+                        Key.DirectionRight -> {
+                            if (!controlsVisible && tvPopup == TvPlayerPopup.NONE && sheetMode == PlayerSheetMode.NONE) {
+                                exoPlayer.seekTo(exoPlayer.currentPosition + 10_000L)
+                                controlsVisible = true
+                                interactionNonce++
+                                true
+                            } else {
+                                interactionNonce++
+                                false
+                            }
+                        }
+                        Key.DirectionCenter, Key.Enter -> {
+                            if (!controlsVisible && tvPopup == TvPlayerPopup.NONE && sheetMode == PlayerSheetMode.NONE) {
+                                controlsVisible = true
+                                interactionNonce++
+                                true
+                            } else {
+                                interactionNonce++
+                                false
+                            }
+                        }
+                        else -> false
+                    }
+                } else {
+                    false
+                }
+            }
             .onSizeChanged { containerSize = it }
             .pointerInput(isControlsLocked, sheetMode) {
                 if (isControlsLocked || sheetMode != PlayerSheetMode.NONE) return@pointerInput
@@ -641,9 +730,107 @@ fun PlayerScreen(
             }
         }
 
-        // Main Player HUD (when unlocked and drawer closed)
+        if (isTvLayout && !isControlsLocked && sheetMode == PlayerSheetMode.NONE) {
+            val tvEpLabel = session.selectedEpisode?.let { ep ->
+                if (ep.season != null && ep.episodeNumber != null) {
+                    String.format(Locale.US, "S%02d E%02d", ep.season, ep.episodeNumber)
+                } else {
+                    ep.name
+                }
+            }
+            val audioOpts = remember(currentTracks) { extractTracks(currentTracks, C.TRACK_TYPE_AUDIO) }
+            val subOpts = remember(currentTracks) { extractTracks(currentTracks, C.TRACK_TYPE_TEXT) }
+            val anySubSelected = subOpts.any { it.isSelected }
+            TvPlayerHudOverlay(
+                visible = controlsVisible,
+                title = session.details.title,
+                episodeLabel = tvEpLabel,
+                isPlaying = isPlaying,
+                isBuffering = isBuffering,
+                positionMs = positionMs,
+                durationMs = durationMs,
+                currentSource = session.selectedSource,
+                allSources = session.links.streams,
+                playbackSpeed = state.playbackSpeed,
+                resizeMode = resizeModes[resizeModeIndex],
+                hasPrevEpisode = prevEp != null,
+                nextEpisode = nextEp,
+                audioTracks = audioOpts,
+                subtitleTracks = subOpts,
+                disableSubtitles = !anySubSelected,
+                hasCustomAudioOverride = hasCustomAudioOverride,
+                activePopup = tvPopup,
+                onChangePopup = { popup ->
+                    tvPopup = popup
+                    interactionNonce++
+                },
+                onTogglePlayPause = {
+                    if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                    interactionNonce++
+                },
+                onSeekTo = { targetMs ->
+                    exoPlayer.seekTo(targetMs)
+                    interactionNonce++
+                },
+                onPreviousEpisode = {
+                    prevEp?.let { viewModel.playEpisode(it) }
+                },
+                onNextEpisode = {
+                    nextEp?.let { viewModel.playEpisode(it) }
+                },
+                onSelectSource = { src ->
+                    viewModel.selectStreamSource(src, exoPlayer.currentPosition)
+                    tvPopup = TvPlayerPopup.NONE
+                },
+                onSelectSpeed = { spd ->
+                    viewModel.setPlaybackSpeed(spd)
+                    tvPopup = TvPlayerPopup.NONE
+                },
+                onSelectResizeMode = { mode ->
+                    val idx = resizeModes.indexOf(mode)
+                    if (idx >= 0) resizeModeIndex = idx
+                    tvPopup = TvPlayerPopup.NONE
+                },
+                onSelectAudio = { opt ->
+                    val group = currentTracks.groups.getOrNull(opt.groupIndex)
+                    if (group != null) {
+                        hasCustomAudioOverride = true
+                        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                            .buildUpon()
+                            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, opt.trackIndex))
+                            .build()
+                    }
+                },
+                onResetAudioDefault = {
+                    hasCustomAudioOverride = false
+                    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                        .buildUpon()
+                        .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                        .build()
+                },
+                onSelectSubtitle = { opt ->
+                    val group = currentTracks.groups.getOrNull(opt.groupIndex)
+                    if (group != null) {
+                        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                            .buildUpon()
+                            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, opt.trackIndex))
+                            .build()
+                    }
+                },
+                onDisableSubtitles = {
+                    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                        .buildUpon()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                        .build()
+                },
+                formatTimeFn = ::formatTime
+            )
+        }
+
+        // Main Phone Player HUD (when unlocked, non-TV layout, and drawer closed)
         AnimatedVisibility(
-            visible = controlsVisible && !isControlsLocked && sheetMode == PlayerSheetMode.NONE,
+            visible = !isTvLayout && controlsVisible && !isControlsLocked && sheetMode == PlayerSheetMode.NONE,
             enter = fadeIn(),
             exit = fadeOut()
         ) {

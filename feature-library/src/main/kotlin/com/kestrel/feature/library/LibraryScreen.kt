@@ -58,17 +58,30 @@ import com.kestrel.core.designsystem.SourceBadge
 import com.kestrel.core.designsystem.glassSource
 import com.kestrel.core.designsystem.kestrelNavClearance
 import com.kestrel.core.designsystem.rememberGlassState
+import com.kestrel.core.designsystem.rememberIsTvLayout
 import com.kestrel.core.designsystem.rememberKestrelImageRequest
+import com.kestrel.domain.model.AppDeviceMode
 import com.kestrel.domain.model.LibraryEntry
 
 @Composable
 fun LibraryScreen(
     onOpenEntry: (LibraryEntry) -> Unit = {},
     onOpenExtensions: () -> Unit = {},
+    appDeviceMode: AppDeviceMode = AppDeviceMode.AUTO,
     modifier: Modifier = Modifier,
     viewModel: LibraryViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    if (rememberIsTvLayout(appDeviceMode)) {
+        TvLibraryScreen(
+            state = state,
+            onSelectTab = viewModel::selectTab,
+            onClearHistory = viewModel::clearHistory,
+            onOpenEntry = onOpenEntry,
+            modifier = modifier
+        )
+        return
+    }
     val colors = KestrelTheme.colors
     val navClearance = kestrelNavClearance()
     val libraryGlass = rememberGlassState()

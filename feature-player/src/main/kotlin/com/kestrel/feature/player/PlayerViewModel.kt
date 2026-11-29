@@ -3,6 +3,7 @@ package com.kestrel.feature.player
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.kestrel.domain.model.AppCustomizeSettings
 import com.kestrel.domain.model.Episode
 import com.kestrel.domain.model.LibraryEntry
 import com.kestrel.domain.model.PlayerOrientationMode
@@ -17,10 +18,12 @@ import com.kestrel.domain.repository.SettingsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
@@ -55,6 +58,9 @@ class PlayerViewModel @Inject constructor(
 
     private val _uiState = MutableStateFlow(PlayerUiState(session = playbackSessionManager.session.value))
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
+
+    val appCustomize: StateFlow<AppCustomizeSettings> = settingsRepository.appCustomizeSettings
+        .stateIn(viewModelScope, SharingStarted.Eagerly, AppCustomizeSettings())
 
     private val failedSourceIds = mutableSetOf<String>()
     private var lastEpisodeKey: String? = null
@@ -207,6 +213,14 @@ class PlayerViewModel @Inject constructor(
                     }
                 }
         }
+    }
+
+    fun previousEpisode(): Episode? {
+        val session = _uiState.value.session ?: return null
+        val episodes = session.details.episodes
+        val currentId = session.selectedEpisode?.id ?: return null
+        val idx = episodes.indexOfFirst { it.id == currentId }
+        return if (idx > 0) episodes[idx - 1] else null
     }
 
     fun nextEpisode(): Episode? {
