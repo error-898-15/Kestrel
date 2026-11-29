@@ -71,9 +71,9 @@ class MetaAddonHub @Inject constructor(
         val fetchedAt: Long
     )
 
-    private class CatalogDesc(val type: String, val id: String, val name: String)
+    private class CatalogDesc(val type: String, val id: String, val name: String, val supportsSkip: Boolean)
 
-    private class ExtIds(val imdb: String?, val tmdb: String?)
+    private class ExtIds(val imdb: String?, val tmdb: String?, val kitsu: String? = null)
 
     private class Endpoint(val name: String, val base: String, val prefixes: List<String>)
 
@@ -106,7 +106,9 @@ class MetaAddonHub @Inject constructor(
         val status: String?,
         val videos: List<ParsedVideo>,
         val recommendations: List<MediaSummary>,
-        val imdbId: String?
+        val imdbId: String?,
+        /** True for docs that describe a single season (Kitsu lists every season as its own entry). */
+        val seasonLocal: Boolean = false
     )
 
     private class RatingHint(val imdb: Double?, val age: String?)
@@ -115,7 +117,16 @@ class MetaAddonHub @Inject constructor(
 
     private class OrderedRow(val order: Int, val row: CatalogRow)
 
-    private class VideoIndex(val byKey: Map<Long, ParsedVideo>, val absolute: Map<Int, ParsedVideo>)
+    private class VideoIndex(
+        val byKey: Map<Long, ParsedVideo>,
+        val absolute: Map<Int, ParsedVideo>,
+        val seasonLocal: Boolean
+    )
+
+    /** Trailers (YouTubio / Streailer) and similar titles (More Like This) found for one title. */
+    private class Extras(val trailers: List<TrailerInfo>, val similar: List<MediaSummary>) {
+        fun isEmpty(): Boolean = trailers.isEmpty() && similar.isEmpty()
+    }
 
     private class ServiceCodes(val streamingCatalogsId: String, val plusCode: String)
 
@@ -135,11 +146,14 @@ class MetaAddonHub @Inject constructor(
     /** Catalog rows for one streaming service, served by the Stremio catalog addons. */
     suspend fun serviceRows(service: StreamingServiceFilter): List<CatalogRow> =
         withContext(Dispatchers.IO) {
-            val codes = SERVICE_CODES[service] ?: return@withContext emptyList()
+            val codes = SERVICE_CODES[service]
+            if (codes == null && service != StreamingServiceFilter.ANIME) return@withContext emptyList()
             val now = System.currentTimeMillis()
             val cached = rowCache[service]
             if (cached != null && now - cached.first < ROW_TTL_MS) return@withContext cached.second
-            val rows = withTimeoutOrNull(SERVICE_BUDGET_MS) { buildServiceRows(service, codes) }.orEmpty()
+            val rows = withTimeoutOrNull(SERVICE_BUDGET_MS) {
+                if (codes == null) buildAnimeRows() else buildServiceRows(service, codes)
+            }.orEmpty()
             if (rows.isNotEmpty()) rowCache[service] = now to rows
             rows
         }
@@ -163,6 +177,11 @@ class MetaAddonHub @Inject constructor(
             }
             val type = if (rawType == "movie") "movie" else "series"
             val ids = idsFromStremioId(rawId)
+
+            // Anime catalog titles (Kitsu) carry a kitsu id and are described by the Kitsu addon.
+            if (rawType == "anime" || ids.kitsu != null) {
+                return@withContext loadAnimeVirtual(url, rawId, ids)
+            }
 
             var usedType = type
             var docs = withTimeoutOrNull(VIRTUAL_BUDGET_MS) { fetchDocs(type, ids, null) }.orEmpty()
@@ -205,7 +224,8 @@ class MetaAddonHub @Inject constructor(
                 episodes = episodes,
                 playDataUrl = episodes.firstOrNull()?.dataUrl ?: "$usedType::$playId"
             )
-            Result.success(finalDetails)
+            val extras = fetchExtras(usedType, ExtIds(imdb, ids.tmdb), finalDetails.title, finalDetails.year)
+            Result.success(withExtras(finalDetails, extras))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -218,7 +238,26 @@ class MetaAddonHub @Inject constructor(
     private suspend fun enrichInternal(details: MediaDetails): MediaDetails {
         val split = splitSeasonTitle(details.title)
         val ids = idsFor(details, split)
-        if (ids.imdb == null && ids.tmdb == null) return details
+        val anime = isAnime(details)
+        if (ids.imdb == null && ids.tmdb == null && ids.kitsu == null && !anime) return details
+
+        // Anime metadata (Kitsu), trailers (YouTubio) and similar titles (More Like This) are
+        // looked up in parallel with the general metadata addons below.
+        val extrasType = if (details.type == MediaType.MOVIE) "movie" else "series"
+        val trailerYear = if (split.season != null) null else details.year
+        val (kitsuMeta, extras) = coroutineScope {
+            val kitsuJob = async {
+                if (anime) {
+                    withTimeoutOrNull(SOURCE_BUDGET_MS) {
+                        kitsuDoc(ids, listOf(details.title, split.base), details.year)
+                    }
+                } else {
+                    null
+                }
+            }
+            val extrasJob = async { fetchExtras(extrasType, ids, split.base, trailerYear) }
+            kitsuJob.await() to extrasJob.await()
+        }
 
         var docs: List<ParsedDoc> = emptyList()
         var usedType = "series"
@@ -230,9 +269,10 @@ class MetaAddonHub @Inject constructor(
                 break
             }
         }
+        if (kitsuMeta != null) docs = listOf(kitsuMeta) + docs
 
         val imdb = ids.imdb ?: docs.firstNotNullOfOrNull { it.imdbId }
-        val docRating = docs.firstNotNullOfOrNull { it.imdbRating }
+        val docRating = docs.filter { it.source != KITSU_SOURCE }.firstNotNullOfOrNull { it.imdbRating }
         val docAge = docs.firstNotNullOfOrNull { it.certification }
         val needsRatings = imdb != null &&
             ((docRating == null && details.rating == null) || (docAge == null && details.contentRating == null))
@@ -241,9 +281,17 @@ class MetaAddonHub @Inject constructor(
         } else {
             null
         }
-        if (docs.isEmpty() && ratings == null) return details
-        return applyDocs(details, docs, ratings, split.season)
+        if (docs.isEmpty() && ratings == null && extras.isEmpty()) return details
+        val merged = if (docs.isEmpty() && ratings == null) {
+            details
+        } else {
+            applyDocs(details, docs, ratings, split.season)
+        }
+        return withExtras(merged, extras)
     }
+
+    private fun isAnime(d: MediaDetails): Boolean =
+        d.type == MediaType.ANIME || d.type == MediaType.OVA || d.tags.any { it.equals("anime", ignoreCase = true) }
 
     private suspend fun idsFor(details: MediaDetails, split: SeasonTitle): ExtIds {
         idCache[details.id]?.let { return it }
@@ -254,6 +302,7 @@ class MetaAddonHub @Inject constructor(
 
         val imdbHint = hints.firstNotNullOfOrNull { IMDB_REGEX.find(it)?.value?.lowercase(Locale.US) }
         val tmdbHint = hints.firstNotNullOfOrNull { TMDB_HINT_REGEX.find(it)?.groupValues?.get(1) }
+        val kitsuHint = hints.firstNotNullOfOrNull { KITSU_HINT_REGEX.find(it)?.groupValues?.get(1) }
 
         var imdb = imdbHint
         var tmdb = tmdbHint
@@ -280,15 +329,16 @@ class MetaAddonHub @Inject constructor(
                 if (tmdb == null) tmdb = resolved.tmdbId?.takeIf { it.isNotBlank() && it.all(Char::isDigit) }
             }
         }
-        val out = ExtIds(imdb, tmdb)
-        if (imdb != null || tmdb != null) idCache[details.id] = out
+        val out = ExtIds(imdb, tmdb, kitsuHint)
+        if (imdb != null || tmdb != null || kitsuHint != null) idCache[details.id] = out
         return out
     }
 
     private fun idsFromStremioId(raw: String): ExtIds {
         val imdb = IMDB_REGEX.find(raw)?.value?.lowercase(Locale.US)
         val tmdb = Regex("(?i)tmdb:(?:movie:|series:|tv:)?(\\d{1,9})").find(raw)?.groupValues?.get(1)
-        return ExtIds(imdb, tmdb)
+        val kitsu = KITSU_HINT_REGEX.find(raw)?.groupValues?.get(1)
+        return ExtIds(imdb, tmdb, kitsu)
     }
 
     private fun typeOrder(d: MediaDetails): List<String> = when {
@@ -395,7 +445,7 @@ class MetaAddonHub @Inject constructor(
 
     // ================================================================ DOC PARSING
 
-    private fun parseDoc(source: String, doc: JsonObject): ParsedDoc {
+    private fun parseDoc(source: String, doc: JsonObject, seasonLocal: Boolean = false): ParsedDoc {
         val extras = doc["app_extras"] as? JsonObject
         val rawId = jStr(doc, "id")
         val imdbId = jStr(doc, "imdb_id")?.takeIf { it.startsWith("tt", ignoreCase = true) }
@@ -439,7 +489,8 @@ class MetaAddonHub @Inject constructor(
             status = status,
             videos = parseVideos(doc),
             recommendations = parseRecommendations(doc, rawId),
-            imdbId = imdbId?.lowercase(Locale.US)
+            imdbId = imdbId?.lowercase(Locale.US),
+            seasonLocal = seasonLocal
         )
     }
 
@@ -643,7 +694,9 @@ class MetaAddonHub @Inject constructor(
         val logo = docs.firstNotNullOfOrNull { it.logo }
         val year = docs.firstNotNullOfOrNull { it.year }
         val runtime = docs.firstNotNullOfOrNull { it.runtime }
-        val rating = docs.firstNotNullOfOrNull { it.imdbRating } ?: ratings?.imdb
+        val rating = docs.firstOrNull { it.source != KITSU_SOURCE && it.imdbRating != null }?.imdbRating
+            ?: ratings?.imdb
+            ?: docs.firstNotNullOfOrNull { it.imdbRating }
         val cert = docs.firstNotNullOfOrNull { it.certification } ?: ratings?.age
         val status = docs.firstNotNullOfOrNull { it.status }
         val genres = docs.firstOrNull { it.genres.isNotEmpty() }?.genres
@@ -701,7 +754,7 @@ class MetaAddonHub @Inject constructor(
 
     private fun videoKey(season: Int, episode: Int): Long = season * 10_000L + episode
 
-    private fun indexVideos(videos: List<ParsedVideo>): VideoIndex {
+    private fun indexVideos(videos: List<ParsedVideo>, seasonLocal: Boolean = false): VideoIndex {
         val byKey = HashMap<Long, ParsedVideo>()
         for (v in videos) {
             val e = v.episode ?: continue
@@ -712,11 +765,13 @@ class MetaAddonHub @Inject constructor(
             .sortedWith(compareBy<ParsedVideo>({ it.season ?: 1 }, { it.episode ?: 0 }))
         val absolute = HashMap<Int, ParsedVideo>()
         ordered.forEachIndexed { i, v -> absolute[i + 1] = v }
-        return VideoIndex(byKey, absolute)
+        return VideoIndex(byKey, absolute, seasonLocal)
     }
 
     private fun matchVideo(idx: VideoIndex, ep: Episode, seasonHint: Int?): ParsedVideo? {
         val n = ep.episodeNumber ?: return null
+        // A single-season doc (Kitsu) is matched on the episode number alone.
+        if (idx.seasonLocal) return idx.byKey[videoKey(1, n)] ?: idx.absolute[n]
         val s = ep.season
         return when {
             s != null -> idx.byKey[videoKey(s, n)]
@@ -743,7 +798,12 @@ class MetaAddonHub @Inject constructor(
         val indexes = ArrayList<VideoIndex>()
         for (d in docs) {
             if (d.videos.isEmpty()) continue
-            val idx = indexVideos(d.videos)
+            if (d.seasonLocal) {
+                // Only trust a single-season doc when the provider's list is one season of similar size.
+                if (eps.mapNotNull { it.season }.distinct().size > 1) continue
+                if (seasonHint != null && seasonHint > 1 && d.videos.size > eps.size * 3 / 2 + 2) continue
+            }
+            val idx = indexVideos(d.videos, d.seasonLocal)
             val matched = eps.count { matchVideo(idx, it, seasonHint) != null }
             if (matched * 100 >= eps.size * 40) indexes.add(idx)
         }
@@ -879,16 +939,18 @@ class MetaAddonHub @Inject constructor(
             val type = jStr(o, "type") ?: continue
             // Catalogs that need an extra parameter (search, last-videos, ...) cannot be browsed.
             var requiresExtra = false
+            var skip = false
             val extra = o["extra"] as? JsonArray
             if (extra != null) {
                 for (e in extra) {
                     val eo = e as? JsonObject ?: continue
                     if (eo["isRequired"]?.toString() == "true") requiresExtra = true
+                    if (jStr(eo, "name").equals("skip", ignoreCase = true)) skip = true
                 }
             }
             val extraRequired = (o["extraRequired"] as? JsonArray)?.isNotEmpty() == true
             if (requiresExtra || extraRequired) continue
-            out.add(CatalogDesc(type = type, id = id, name = jStr(o, "name") ?: id))
+            out.add(CatalogDesc(type = type, id = id, name = jStr(o, "name") ?: id, supportsSkip = skip))
         }
         return out
     }
@@ -900,32 +962,60 @@ class MetaAddonHub @Inject constructor(
         title: String,
         order: Int
     ): OrderedRow? {
-        val root = fetchJson("${addon.baseUrl}/catalog/${enc(cat.type)}/${enc(cat.id)}.json", CATALOG_MS) ?: return null
-        val metas = root["metas"] as? JsonArray ?: return null
         val items = ArrayList<MediaSummary>()
         val seen = HashSet<String>()
-        for (el in metas) {
-            if (items.size >= MAX_ROW_ITEMS) break
-            val o = el as? JsonObject ?: continue
-            val id = jStr(o, "id") ?: continue
-            val name = jStr(o, "name") ?: continue
-            if (!seen.add(id)) continue
-            val rawType = (jStr(o, "type") ?: cat.type).lowercase(Locale.US)
-            val isMovie = rawType == "movie"
-            items.add(
-                MediaSummary(
-                    id = stableId("${MetaAddons.PROVIDER_ID}:$id"),
-                    providerId = MetaAddons.PROVIDER_ID,
-                    providerName = service.label,
-                    title = name,
-                    url = "${if (isMovie) "movie" else "series"}::$id",
-                    type = if (isMovie) MediaType.MOVIE else MediaType.TV_SERIES,
-                    posterUrl = jStr(o, "poster"),
-                    year = (jStr(o, "releaseInfo") ?: jStr(o, "year") ?: jStr(o, "released"))
-                        ?.take(4)?.toIntOrNull(),
-                    rating = jStr(o, "imdbRating")?.toDoubleOrNull()?.takeIf { it > 0.0 }
+        var rawCount = 0
+
+        fun collect(root: JsonObject): Int {
+            val metas = root["metas"] as? JsonArray ?: return 0
+            for (el in metas) {
+                val o = el as? JsonObject ?: continue
+                rawCount++
+                if (items.size >= MAX_ROW_ITEMS) continue
+                val id = jStr(o, "id") ?: continue
+                val name = jStr(o, "name") ?: continue
+                if (!seen.add(id)) continue
+                val rawType = (jStr(o, "type") ?: cat.type).lowercase(Locale.US)
+                val kind = when (rawType) {
+                    "movie" -> "movie"
+                    "anime" -> "anime"
+                    else -> "series"
+                }
+                items.add(
+                    MediaSummary(
+                        id = stableId("${MetaAddons.PROVIDER_ID}:$id"),
+                        providerId = MetaAddons.PROVIDER_ID,
+                        providerName = service.label,
+                        title = name,
+                        url = "$kind::$id",
+                        type = when (kind) {
+                            "movie" -> MediaType.MOVIE
+                            "anime" -> MediaType.ANIME
+                            else -> MediaType.TV_SERIES
+                        },
+                        posterUrl = jStr(o, "poster"),
+                        year = (jStr(o, "releaseInfo") ?: jStr(o, "year") ?: jStr(o, "released"))
+                            ?.take(4)?.toIntOrNull(),
+                        rating = jStr(o, "imdbRating")?.toDoubleOrNull()?.takeIf { it > 0.0 }
+                    )
                 )
-            )
+            }
+            return metas.size
+        }
+
+        val first = fetchJson("${addon.baseUrl}/catalog/${enc(cat.type)}/${enc(cat.id)}.json", CATALOG_MS) ?: return null
+        var lastCount = collect(first)
+        // Load a few more pages so every row is long enough to scroll through.
+        var page = 0
+        while (cat.supportsSkip && lastCount > 0 && items.size < MAX_ROW_ITEMS && page < EXTRA_PAGES) {
+            val next = fetchJson(
+                "${addon.baseUrl}/catalog/${enc(cat.type)}/${enc(cat.id)}/skip=$rawCount.json",
+                PAGE_MS
+            ) ?: break
+            val before = items.size
+            lastCount = collect(next)
+            if (items.size == before) break
+            page++
         }
         if (items.isEmpty()) return null
         val rowId = stableId("${MetaAddons.PROVIDER_ID}:${service.name}:${addon.name}:${cat.type}:${cat.id}")
@@ -939,6 +1029,250 @@ class MetaAddonHub @Inject constructor(
                 items = items
             )
         )
+    }
+
+    /** Anime rows (Trending, Top Airing, Most Popular, Highest Rated) from the Kitsu addon. */
+    private suspend fun buildAnimeRows(): List<CatalogRow> = coroutineScope {
+        val addon = manifestOf(MetaAddonConfig.KITSU_URL) ?: return@coroutineScope emptyList()
+        if (!declaresResource(addon, "catalog")) return@coroutineScope emptyList()
+        val gate = Semaphore(4)
+        val jobs = catalogsOf(addon)
+            .filter { it.type.equals("anime", ignoreCase = true) }
+            .mapIndexed { index, cat ->
+                async { gate.withPermit { fetchRow(addon, cat, StreamingServiceFilter.ANIME, cat.name, index) } }
+            }
+        jobs.awaitAll().filterNotNull().sortedBy { it.order }.map { it.row }
+    }
+
+    // ================================================================ ANIME (KITSU)
+
+    /**
+     * Finds the Kitsu entry of an anime and returns its metadata. A known kitsu id is used as is;
+     * otherwise the Kitsu catalog is searched by [titles] and the closest name wins.
+     */
+    private suspend fun kitsuDoc(ids: ExtIds, titles: List<String>, year: Int?): ParsedDoc? {
+        val addon = manifestOf(MetaAddonConfig.KITSU_URL) ?: return null
+        if (!declaresResource(addon, "meta")) return null
+        var kitsuId: String? = ids.kitsu?.let { "kitsu:$it" }
+        if (kitsuId == null) {
+            if (!declaresResource(addon, "catalog")) return null
+            for (query in titles.map { it.trim() }.filter { it.length >= 2 }.distinct().take(2)) {
+                val root = fetchJson(
+                    "${addon.baseUrl}/catalog/anime/${enc("kitsu-anime-list")}/search=${enc(query)}.json",
+                    ATTEMPT_MS
+                ) ?: continue
+                val metas = root["metas"] as? JsonArray ?: continue
+                var best: String? = null
+                var bestScore = 0.0
+                for (el in metas.take(10)) {
+                    val o = el as? JsonObject ?: continue
+                    val id = jStr(o, "id") ?: continue
+                    val name = jStr(o, "name") ?: continue
+                    var score = titleSimilarity(query, name)
+                    val y = (jStr(o, "releaseInfo") ?: jStr(o, "year") ?: jStr(o, "released"))
+                        ?.take(4)?.toIntOrNull()
+                    if (year != null && y != null && kotlin.math.abs(y - year) <= 1) score += 0.1
+                    if (score > bestScore) {
+                        best = id
+                        bestScore = score
+                    }
+                }
+                if (best != null && bestScore >= 0.6) {
+                    kitsuId = best
+                    break
+                }
+            }
+        }
+        val id = kitsuId ?: return null
+        val root = fetchJson("${addon.baseUrl}/meta/anime/${enc(id)}.json", ATTEMPT_MS) ?: return null
+        val meta = root["meta"] as? JsonObject ?: return null
+        return parseDoc(KITSU_SOURCE, meta, seasonLocal = true)
+    }
+
+    /** Details of an anime that came from the Kitsu catalog rows (url format: `anime::kitsu:123`). */
+    private suspend fun loadAnimeVirtual(url: String, rawId: String, ids: ExtIds): Result<MediaDetails> {
+        val kitsuNumeric = ids.kitsu
+            ?: return Result.failure(IllegalStateException("Unsupported anime reference $rawId"))
+        val kitsu = withTimeoutOrNull(VIRTUAL_BUDGET_MS) { kitsuDoc(ids, emptyList(), null) }
+            ?: return Result.failure(IllegalStateException("No metadata addon returned data for $rawId"))
+        // Cast, production info and artwork of the whole franchise come from the other addons.
+        val others = kitsu.imdbId?.let { imdb ->
+            withTimeoutOrNull(VIRTUAL_BUDGET_MS) { fetchDocs("series", ExtIds(imdb, null), kitsu.name) }.orEmpty()
+        }.orEmpty()
+        val docs = listOf(kitsu) + others
+        val playId = "kitsu:$kitsuNumeric"
+        val title = kitsu.name ?: rawId
+        val skeleton = MediaDetails(
+            id = stableId("${MetaAddons.PROVIDER_ID}:$playId"),
+            providerId = MetaAddons.PROVIDER_ID,
+            providerName = MetaAddons.PROVIDER_NAME,
+            title = title,
+            url = url,
+            type = MediaType.ANIME,
+            playDataUrl = "series::$playId"
+        )
+        val merged = applyDocs(skeleton, docs, null)
+        val episodes = buildEpisodes(playId, docs)
+        val finalDetails = merged.copy(
+            episodes = episodes,
+            playDataUrl = episodes.firstOrNull()?.dataUrl ?: "movie::$playId"
+        )
+        val extras = fetchExtras("series", ExtIds(kitsu.imdbId, null, kitsuNumeric), title, kitsu.year)
+        return Result.success(withExtras(finalDetails, extras))
+    }
+
+    // ================================================================ TRAILERS + SIMILAR TITLES
+
+    private suspend fun fetchExtras(type: String, ids: ExtIds, title: String, year: Int?): Extras = coroutineScope {
+        val trailers = async {
+            withTimeoutOrNull(TRAILER_BUDGET_MS) { trailersFor(type, ids, title, year) }.orEmpty()
+        }
+        val similar = async {
+            withTimeoutOrNull(SIMILAR_BUDGET_MS) { similarFor(type, ids) }.orEmpty()
+        }
+        Extras(trailers.await(), similar.await())
+    }
+
+    /** Trailers go first, similar titles are added after the recommendations the title already has. */
+    private fun withExtras(d: MediaDetails, x: Extras): MediaDetails {
+        if (x.isEmpty()) return d
+        val trailers = LinkedHashMap<String, TrailerInfo>()
+        x.trailers.forEach { trailers.putIfAbsent(it.url, it) }
+        d.trailers.forEach { trailers.putIfAbsent(it.url, it) }
+        val recs = ArrayList<MediaSummary>(d.recommendations)
+        val seen = HashSet<String>()
+        d.recommendations.forEach { seen.add(it.url) }
+        for (r in x.similar) {
+            if (recs.size >= MAX_RECOMMENDATIONS) break
+            if (seen.add(r.url)) recs.add(r)
+        }
+        return d.copy(trailers = trailers.values.take(10), recommendations = recs)
+    }
+
+    private suspend fun trailersFor(type: String, ids: ExtIds, title: String, year: Int?): List<TrailerInfo> {
+        val fromYoutubio = youtubioTrailers(title, year)
+        if (fromYoutubio.isNotEmpty()) return fromYoutubio
+        return streailerTrailers(type, ids)
+    }
+
+    /** Searches YouTube through the YouTubio catalog for the official trailer of [title]. */
+    private suspend fun youtubioTrailers(title: String, year: Int?): List<TrailerInfo> {
+        if (title.isBlank()) return emptyList()
+        val addon = manifestOf(MetaAddonConfig.YOUTUBIO_URL) ?: return emptyList()
+        if (!declaresResource(addon, "catalog")) return emptyList()
+        val query = listOfNotNull(title.trim(), year?.toString(), "official trailer").joinToString(" ")
+        val root = fetchJson(
+            "${addon.baseUrl}/catalog/YouTube/${enc("yt_id::ytsearch")}/search=${enc(query)}.json",
+            CATALOG_MS
+        ) ?: return emptyList()
+        val metas = root["metas"] as? JsonArray ?: return emptyList()
+        val wanted = normTitle(title)
+        val out = ArrayList<TrailerInfo>()
+        for (el in metas) {
+            if (out.size >= 3) break
+            val o = el as? JsonObject ?: continue
+            val rawId = jStr(o, "id") ?: continue
+            val key = youtubeKey(rawId.removePrefix("yt_id:")) ?: continue
+            val name = jStr(o, "name") ?: continue
+            val n = normTitle(name)
+            val isTrailer = n.contains("trailer") || n.contains("teaser") || n.contains("official preview")
+            if (!isTrailer || !n.contains(wanted)) continue
+            if (TRAILER_NOISE_REGEX.containsMatchIn(n)) continue
+            out.add(
+                TrailerInfo(
+                    url = "https://www.youtube.com/watch?v=$key",
+                    title = name,
+                    thumbnailUrl = "https://img.youtube.com/vi/$key/hqdefault.jpg"
+                )
+            )
+        }
+        return out
+    }
+
+    /** Fallback trailer source: the Streailer `stream` resource answers with YouTube trailers. */
+    private suspend fun streailerTrailers(type: String, ids: ExtIds): List<TrailerInfo> {
+        val addon = manifestOf(MetaAddonConfig.STREAILER_URL) ?: return emptyList()
+        if (!declaresResource(addon, "stream")) return emptyList()
+        val id = ids.imdb
+            ?: ids.tmdb?.let { "tmdb:$it" }
+            ?: ids.kitsu?.let { "kitsu:$it" }
+            ?: return emptyList()
+        val root = fetchJson("${addon.baseUrl}/stream/${enc(type)}/${enc(id)}.json", ATTEMPT_MS) ?: return emptyList()
+        val streams = root["streams"] as? JsonArray ?: return emptyList()
+        val out = LinkedHashMap<String, TrailerInfo>()
+        for (el in streams) {
+            if (out.size >= 3) break
+            val o = el as? JsonObject ?: continue
+            val key = youtubeKey(
+                jStr(o, "ytId") ?: jStr(o, "ytid") ?: jStr(o, "externalUrl") ?: jStr(o, "url")
+            ) ?: continue
+            if (out.containsKey(key)) continue
+            out[key] = TrailerInfo(
+                url = "https://www.youtube.com/watch?v=$key",
+                title = (jStr(o, "title") ?: jStr(o, "name"))?.lineSequence()?.firstOrNull()?.trim()
+                    ?.takeIf { it.isNotEmpty() } ?: "Trailer",
+                thumbnailUrl = "https://img.youtube.com/vi/$key/hqdefault.jpg"
+            )
+        }
+        return out.values.toList()
+    }
+
+    /**
+     * Reads the More Like This `stream` resource (a list of recommended titles) and turns each one
+     * into a poster card using Cinemeta. Needs an IMDb id; silently returns nothing otherwise.
+     */
+    private suspend fun similarFor(type: String, ids: ExtIds): List<MediaSummary> {
+        val imdb = ids.imdb ?: return emptyList()
+        val addon = manifestOf(MetaAddonConfig.MORE_LIKE_THIS_URL) ?: return emptyList()
+        if (!declaresResource(addon, "stream")) return emptyList()
+        val root = fetchJson("${addon.baseUrl}/stream/${enc(type)}/${enc(imdb)}.json", ATTEMPT_MS) ?: return emptyList()
+        val streams = root["streams"] as? JsonArray ?: return emptyList()
+
+        val wanted = LinkedHashMap<String, String>()
+        for (el in streams) {
+            val o = el as? JsonObject ?: continue
+            val blob = listOf("externalUrl", "url", "name", "title", "description")
+                .mapNotNull { jStr(o, it) }
+                .joinToString(" ")
+            val id = IMDB_REGEX.find(blob)?.value?.lowercase(Locale.US) ?: continue
+            if (id == imdb.lowercase(Locale.US)) continue
+            val kind = DETAIL_TYPE_REGEX.find(blob)?.groupValues?.get(1)?.lowercase(Locale.US) ?: type
+            wanted.putIfAbsent(id, kind)
+            if (wanted.size >= MAX_SIMILAR) break
+        }
+        if (wanted.isEmpty()) return emptyList()
+
+        val gate = Semaphore(5)
+        val found: List<MediaSummary?> = coroutineScope {
+            wanted.entries.map { (id, kind) ->
+                async {
+                    gate.withPermit {
+                        val meta = fetchJson(
+                            "${MetaAddonConfig.CINEMETA_BASE_URL}/meta/${enc(kind)}/${enc(id)}.json",
+                            ATTEMPT_MS
+                        )?.get("meta") as? JsonObject
+                        val name = meta?.let { jStr(it, "name") }
+                        val poster = meta?.let { jStr(it, "poster") }
+                        if (meta == null || name == null || poster == null) {
+                            null
+                        } else {
+                            MediaSummary(
+                                id = stableId("${MetaAddons.PROVIDER_ID}:rec:$id"),
+                                providerId = MetaAddons.PROVIDER_ID,
+                                providerName = MetaAddons.PROVIDER_NAME,
+                                title = name,
+                                url = "$kind::$id",
+                                type = if (kind == "movie") MediaType.MOVIE else MediaType.TV_SERIES,
+                                posterUrl = poster,
+                                year = (jStr(meta, "releaseInfo") ?: jStr(meta, "year"))?.take(4)?.toIntOrNull(),
+                                rating = jStr(meta, "imdbRating")?.toDoubleOrNull()?.takeIf { it > 0.0 }
+                            )
+                        }
+                    }
+                }
+            }.awaitAll()
+        }
+        return found.filterNotNull()
     }
 
     // ================================================================ MANIFESTS
@@ -1166,6 +1500,10 @@ class MetaAddonHub @Inject constructor(
     companion object {
         private val IMDB_REGEX = Regex("tt\\d{5,12}", RegexOption.IGNORE_CASE)
         private val TMDB_HINT_REGEX = Regex("(?i)(?:^|[^a-z])tmdb:(\\d{1,9})")
+        private val KITSU_HINT_REGEX = Regex("(?i)(?:^|[^a-z])kitsu[:/](\\d{1,9})")
+        private val DETAIL_TYPE_REGEX = Regex("(?i)/detail/(movie|series)/")
+        private val TRAILER_NOISE_REGEX = Regex("\\b(reaction|review|explained|breakdown|recap|ending|theory|fan made|fanmade)\\b")
+        private const val KITSU_SOURCE = "Kitsu"
         private val PLUS_PROVIDER_REGEX = Regex("^provider_([a-z0-9]+)_([a-z]+)_", RegexOption.IGNORE_CASE)
 
         /** "... Season 2", "... 2nd Season", optionally wrapped in brackets, at the end of a title. */
@@ -1197,7 +1535,13 @@ class MetaAddonHub @Inject constructor(
         private const val RATINGS_BUDGET_MS = 5_000L
         private const val ENRICH_BUDGET_MS = 32_000L
         private const val VIRTUAL_BUDGET_MS = 16_000L
-        private const val SERVICE_BUDGET_MS = 24_000L
-        private const val MAX_ROW_ITEMS = 60
+        private const val SERVICE_BUDGET_MS = 32_000L
+        private const val MAX_ROW_ITEMS = 100
+        private const val EXTRA_PAGES = 2
+        private const val PAGE_MS = 6_000L
+        private const val TRAILER_BUDGET_MS = 10_000L
+        private const val SIMILAR_BUDGET_MS = 10_000L
+        private const val MAX_SIMILAR = 12
+        private const val MAX_RECOMMENDATIONS = 30
     }
 }

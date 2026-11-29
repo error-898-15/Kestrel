@@ -123,16 +123,17 @@ fun HomeScreen(
 
     // A streaming service chip (Netflix, Prime Video, ...) shows that service's catalog from the addons.
     val serviceAddonRows = remember(state.serviceRows, selectedService) {
-        if (selectedService != StreamingServiceFilter.ALL && selectedService != StreamingServiceFilter.ANIME) {
+        if (selectedService != StreamingServiceFilter.ALL) {
             state.serviceRows[selectedService].orEmpty()
         } else {
             emptyList()
         }
     }
-    val useServiceRows = serviceAddonRows.isNotEmpty()
+    // The Anime chip keeps the installed anime providers' rows and adds the Kitsu rows on top.
+    val useServiceRows = serviceAddonRows.isNotEmpty() && selectedService != StreamingServiceFilter.ANIME
     val serviceLoading = selectedService in state.loadingServices
 
-    val filteredRows = remember(
+    val providerFilteredRows = remember(
         state.rows, feedFilter, selectedService, state.selectedProviderId, providersById, serviceAddonRows
     ) {
         val sourceRows = if (useServiceRows) serviceAddonRows else state.rows
@@ -177,6 +178,14 @@ fun HomeScreen(
             } else {
                 matched
             }
+        }
+    }
+
+    val filteredRows = remember(providerFilteredRows, serviceAddonRows, selectedService) {
+        if (selectedService == StreamingServiceFilter.ANIME && serviceAddonRows.isNotEmpty()) {
+            serviceAddonRows + providerFilteredRows
+        } else {
+            providerFilteredRows
         }
     }
 

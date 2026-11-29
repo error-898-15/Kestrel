@@ -8,7 +8,8 @@ package com.kestrel.pluginhost.metaaddons
  *
  * To switch an addon (for example to a personally configured AIOMetadata install link), change the
  * url below. Every addon is read through its manifest.json, so an addon is only used for what its
- * manifest declares: `catalog` for service catalogs, `meta` for metadata, `stream` for ratings.
+ * manifest declares: `catalog` for service catalogs, `meta` for metadata, `stream` for ratings and
+ * trailers.
  */
 object MetaAddonConfig {
 
@@ -28,6 +29,30 @@ object MetaAddonConfig {
     const val AIO_METADATA_URL: String =
         "https://aiometadata.elfhosted.com/manifest.json"
 
+    /** TMDB Discover+: extra TMDB metadata source (`meta` for tmdb:/tt ids). */
+    const val TMDB_DISCOVER_PLUS_URL: String =
+        "https://tmdb-discover-plus.elfhosted.com/manifest.json"
+
+    /** Anime Kitsu: anime metadata (plot, artwork, episodes with thumbnails, trailers) + anime catalogs. */
+    const val KITSU_URL: String =
+        "https://anime-kitsu.strem.fun/manifest.json"
+
+    /** YouTubio: YouTube search catalog. Used to find the official trailer of every title. */
+    const val YOUTUBIO_URL: String =
+        "https://youtubio.elfhosted.com/%7B%7D/manifest.json"
+
+    /**
+     * Streailer: trailer `stream` resource (tt / tmdb / kitsu ids). Fallback when YouTubio finds no
+     * trailer. The public link uses Italian trailers by default; replace it with your configured
+     * install link to change the language.
+     */
+    const val STREAILER_URL: String =
+        "https://streailer.elfhosted.com/manifest.json"
+
+    /** More Like This: recommendations for the "similar titles" row (`stream` resource). */
+    const val MORE_LIKE_THIS_URL: String =
+        "https://bbab4a35b833-more-like-this.baby-beamup.club/manifest.json"
+
     /** Ratings addon: scores and age ratings (reads its `stream` resource). */
     const val RATINGS_URL: String =
         "https://72059fbbd1e5-stremio-addon-ratings.baby-beamup.club/manifest.json"
@@ -43,6 +68,7 @@ object MetaAddonConfig {
     val METADATA_ADDON_URLS: List<String> = listOf(
         AIO_METADATA_URL,
         TMDB_ADDON_URL,
+        TMDB_DISCOVER_PLUS_URL,
         STREAMING_CATALOGS_PLUS_URL
     )
 }

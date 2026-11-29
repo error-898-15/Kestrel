@@ -175,7 +175,7 @@ class HomeViewModel @Inject constructor(
      * catalog addons. Playback of those titles still goes through the installed providers.
      */
     fun loadServiceRows(service: StreamingServiceFilter) {
-        if (service == StreamingServiceFilter.ALL || service == StreamingServiceFilter.ANIME) return
+        if (service == StreamingServiceFilter.ALL) return
         if (_uiState.value.serviceRows[service].orEmpty().isNotEmpty()) return
         if (serviceJobs[service]?.isActive == true) return
         serviceJobs[service] = viewModelScope.launch {
