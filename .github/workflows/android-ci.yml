@@ -72,11 +72,19 @@ jobs:
           path: build.log
           if-no-files-found: ignore
 
-      - name: Upload Debug APK
+      - name: Upload APK (armeabi-v7a / 32-bit)
         uses: actions/upload-artifact@v4
         with:
-          name: kestrel-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: kestrel-armeabi-v7a
+          path: app/build/outputs/apk/debug/*armeabi-v7a*.apk
+          if-no-files-found: error
+
+      - name: Upload APK (arm64-v8a / 64-bit)
+        uses: actions/upload-artifact@v4
+        with:
+          name: kestrel-arm64-v8a
+          path: app/build/outputs/apk/debug/*arm64-v8a*.apk
+          if-no-files-found: error
 
       - name: Run Unit Tests
         shell: bash
