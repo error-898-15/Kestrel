@@ -330,6 +330,13 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun setTvPosterScale(scale: Float) {
+        val clamped = ((scale * 20f).toInt() / 20f).coerceIn(0.75f, 1.45f)
+        viewModelScope.launch {
+            settingsRepository.updateAppCustomizeSettings { it.copy(tvPosterScale = clamped) }
+        }
+    }
+
     fun setShowStreamingServices(enabled: Boolean) {
         viewModelScope.launch {
             settingsRepository.updateAppCustomizeSettings { it.copy(showStreamingServices = enabled) }

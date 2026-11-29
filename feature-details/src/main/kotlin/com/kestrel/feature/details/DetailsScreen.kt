@@ -158,6 +158,7 @@ fun DetailsScreen(
         TvDetailsScreen(
             state = state,
             onBack = onBack,
+            onPlayStarted = onPlayStarted,
             onOpenMedia = onOpenMedia,
             viewModel = viewModel,
             modifier = modifier

@@ -609,6 +609,134 @@ fun TvSettingsScreen(
                         }
 
                         TvSettingsCategory.CUSTOMIZE -> {
+                            item(key = "tv_cust_poster_size") {
+                                val currentScale = state.appCustomize.tvPosterScale.coerceIn(0.75f, 1.45f)
+                                val scalePct = (currentScale * 100f).toInt()
+                                val scalePresets = listOf(
+                                    "Small" to 0.85f,
+                                    "Default" to 1.0f,
+                                    "Large" to 1.20f,
+                                    "XL" to 1.35f
+                                )
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(rowBg)
+                                        .padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "TV Poster Size",
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = colors.textPrimary
+                                            )
+                                            Text(
+                                                text = "Increase or decrease poster card size across TV screens",
+                                                fontSize = 12.sp,
+                                                color = colors.textSecondary
+                                            )
+                                        }
+                                        Text(
+                                            text = "$scalePct%",
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = colors.accent
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .tvFocusable(
+                                                    shape = CircleShape,
+                                                    focusedScale = 1.08f,
+                                                    focusedBorderColor = Color.White,
+                                                    unfocusedBorderColor = colors.borderSubtle,
+                                                    focusedBackground = colors.surfaceHigh,
+                                                    unfocusedBackground = colors.surfaceLow,
+                                                    onClick = { viewModel.setTvPosterScale(currentScale - 0.05f) }
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text("−", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(8.dp)
+                                                .clip(CircleShape)
+                                                .background(colors.surfaceLow)
+                                        ) {
+                                            val frac = ((currentScale - 0.75f) / (1.45f - 0.75f)).coerceIn(0f, 1f)
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxHeight()
+                                                    .fillMaxWidth(frac)
+                                                    .clip(CircleShape)
+                                                    .background(colors.accent)
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .tvFocusable(
+                                                    shape = CircleShape,
+                                                    focusedScale = 1.08f,
+                                                    focusedBorderColor = Color.White,
+                                                    unfocusedBorderColor = colors.borderSubtle,
+                                                    focusedBackground = colors.surfaceHigh,
+                                                    unfocusedBackground = colors.surfaceLow,
+                                                    onClick = { viewModel.setTvPosterScale(currentScale + 0.05f) }
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text("+", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        scalePresets.forEach { (label, value) ->
+                                            val selected = kotlin.math.abs(currentScale - value) < 0.04f
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .tvFocusable(
+                                                        shape = RoundedCornerShape(10.dp),
+                                                        focusedScale = 1.04f,
+                                                        focusedBorderColor = Color.White,
+                                                        unfocusedBorderColor = if (selected) colors.accent else colors.borderSubtle,
+                                                        focusedBackground = if (selected) colors.accentDim else colors.surfaceHigh,
+                                                        unfocusedBackground = if (selected) colors.accentDim else colors.surfaceLow,
+                                                        onClick = { viewModel.setTvPosterScale(value) }
+                                                    )
+                                                    .padding(vertical = 8.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = label,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                    color = if (selected) colors.accent else colors.textPrimary
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             item(key = "tv_cust_services") {
                                 TvSettingToggleRow(
                                     title = "Streaming Service Hub Bar",

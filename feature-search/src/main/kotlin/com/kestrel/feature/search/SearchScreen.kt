@@ -56,6 +56,7 @@ fun SearchScreen(
     singleProviderMode: Boolean = false,
     initialProviderId: String? = null,
     appDeviceMode: AppDeviceMode = AppDeviceMode.AUTO,
+    tvPosterScale: Float = 1.0f,
     onOpenExtensions: () -> Unit,
     onOpenMedia: (MediaSummary) -> Unit,
     modifier: Modifier = Modifier,
@@ -73,9 +74,11 @@ fun SearchScreen(
     if (rememberIsTvLayout(appDeviceMode)) {
         TvSearchScreen(
             state = state,
+            tvPosterScale = tvPosterScale,
             onQueryChanged = viewModel::onQueryChanged,
             onSubmitSearch = viewModel::submitSearch,
             onSelectSingleProvider = viewModel::selectSingleProvider,
+            onOpenExtensions = onOpenExtensions,
             onOpenMedia = onOpenMedia,
             modifier = modifier
         )

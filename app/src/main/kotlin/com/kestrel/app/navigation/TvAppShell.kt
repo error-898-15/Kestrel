@@ -404,7 +404,8 @@ fun TvProfileSelectorScreen(
     activeProfileId: String,
     onSelectProfile: (String) -> Unit,
     onManageProfiles: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onAddProfile: (() -> Unit)? = null
 ) {
     val colors = KestrelTheme.colors
     Box(
@@ -504,7 +505,7 @@ fun TvProfileSelectorScreen(
                                     unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
                                     focusedBackground = colors.surfaceHigh,
                                     unfocusedBackground = colors.surfaceLow,
-                                    onClick = onManageProfiles
+                                    onClick = { onAddProfile?.invoke() ?: onManageProfiles() }
                                 ),
                             contentAlignment = Alignment.Center
                         ) {

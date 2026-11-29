@@ -68,6 +68,7 @@ fun LibraryScreen(
     onOpenEntry: (LibraryEntry) -> Unit = {},
     onOpenExtensions: () -> Unit = {},
     appDeviceMode: AppDeviceMode = AppDeviceMode.AUTO,
+    tvPosterScale: Float = 1.0f,
     modifier: Modifier = Modifier,
     viewModel: LibraryViewModel = hiltViewModel()
 ) {
@@ -78,6 +79,7 @@ fun LibraryScreen(
             onSelectTab = viewModel::selectTab,
             onClearHistory = viewModel::clearHistory,
             onOpenEntry = onOpenEntry,
+            posterScale = tvPosterScale,
             modifier = modifier
         )
         return

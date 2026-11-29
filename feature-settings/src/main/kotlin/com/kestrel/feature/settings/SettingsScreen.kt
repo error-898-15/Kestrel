@@ -387,23 +387,43 @@ fun SettingsScreen(
                 }
 
                 SettingsDestination.PLUGINS -> {
-                    PluginsPage(
-                        state = state,
-                        onBack = navigateBack,
-                        onRepoInputChanged = viewModel::onPluginRepoInputChanged,
-                        onAddRepo = viewModel::addPluginRepository,
-                        onRefreshRepo = viewModel::refreshRepository,
-                        onInstallAllRepo = viewModel::installAllInRepo,
-                        onDeleteRepo = viewModel::removeRepository,
-                        onSearchChanged = viewModel::onPluginSearchChanged,
-                        onSelectRepoFilter = viewModel::selectPluginRepoFilter,
-                        onSelectFilterMode = viewModel::setPluginFilterMode,
-                        onInstallOrUpdatePlugin = viewModel::installOrUpdatePlugin,
-                        onUninstallPlugin = viewModel::uninstallPlugin,
-                        onToggleEnabled = viewModel::togglePluginEnabled,
-                        onOpenSettings = viewModel::openPluginSettings,
-                        onDismissBanner = viewModel::dismissBanner
-                    )
+                    if (isTvLayout) {
+                        TvPluginsScreen(
+                            state = state,
+                            onBack = navigateBack,
+                            onRepoInputChanged = viewModel::onPluginRepoInputChanged,
+                            onAddRepo = viewModel::addPluginRepository,
+                            onRefreshRepo = viewModel::refreshRepository,
+                            onInstallAllRepo = viewModel::installAllInRepo,
+                            onDeleteRepo = viewModel::removeRepository,
+                            onSearchChanged = viewModel::onPluginSearchChanged,
+                            onSelectRepoFilter = viewModel::selectPluginRepoFilter,
+                            onSelectFilterMode = viewModel::setPluginFilterMode,
+                            onInstallOrUpdatePlugin = viewModel::installOrUpdatePlugin,
+                            onUninstallPlugin = viewModel::uninstallPlugin,
+                            onToggleEnabled = viewModel::togglePluginEnabled,
+                            onOpenSettings = viewModel::openPluginSettings,
+                            onDismissBanner = viewModel::dismissBanner
+                        )
+                    } else {
+                        PluginsPage(
+                            state = state,
+                            onBack = navigateBack,
+                            onRepoInputChanged = viewModel::onPluginRepoInputChanged,
+                            onAddRepo = viewModel::addPluginRepository,
+                            onRefreshRepo = viewModel::refreshRepository,
+                            onInstallAllRepo = viewModel::installAllInRepo,
+                            onDeleteRepo = viewModel::removeRepository,
+                            onSearchChanged = viewModel::onPluginSearchChanged,
+                            onSelectRepoFilter = viewModel::selectPluginRepoFilter,
+                            onSelectFilterMode = viewModel::setPluginFilterMode,
+                            onInstallOrUpdatePlugin = viewModel::installOrUpdatePlugin,
+                            onUninstallPlugin = viewModel::uninstallPlugin,
+                            onToggleEnabled = viewModel::togglePluginEnabled,
+                            onOpenSettings = viewModel::openPluginSettings,
+                            onDismissBanner = viewModel::dismissBanner
+                        )
+                    }
                 }
 
                 SettingsDestination.SERVERS -> {

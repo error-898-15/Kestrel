@@ -101,6 +101,7 @@ fun MangaScreen(
     onOpenMangaSourceSettings: () -> Unit,
     onOpenManga: (MangaSummary) -> Unit,
     appDeviceMode: AppDeviceMode = AppDeviceMode.AUTO,
+    tvPosterScale: Float = 1.0f,
     modifier: Modifier = Modifier,
     viewModel: MangaViewModel = hiltViewModel()
 ) {
@@ -112,6 +113,7 @@ fun MangaScreen(
             onSelectBrowseMode = viewModel::selectBrowseMode,
             onOpenMangaSourceSettings = onOpenMangaSourceSettings,
             onOpenManga = onOpenManga,
+            posterScale = tvPosterScale,
             modifier = modifier
         )
         return

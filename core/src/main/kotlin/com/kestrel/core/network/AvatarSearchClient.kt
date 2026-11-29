@@ -130,6 +130,35 @@ object AvatarSearchClient {
         }
     }
 
+    suspend fun downloadAvatarToInternalStorage(
+        context: Context,
+        okHttpClient: OkHttpClient,
+        imageUrl: String
+    ): String? = withContext(Dispatchers.IO) {
+        if (imageUrl.startsWith("file://", ignoreCase = true)) return@withContext imageUrl
+        runCatching {
+            val req = Request.Builder()
+                .url(imageUrl)
+                .header("User-Agent", "Kestrel/1.0")
+                .get()
+                .build()
+            okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext null
+                val bytes = resp.body?.bytes() ?: return@withContext null
+                if (bytes.isEmpty()) return@withContext null
+                val dir = File(context.filesDir, "profile_avatars").apply { mkdirs() }
+                val ext = when {
+                    imageUrl.contains(".png", ignoreCase = true) -> "png"
+                    imageUrl.contains(".webp", ignoreCase = true) -> "webp"
+                    else -> "jpg"
+                }
+                val dest = File(dir, "avatar_${System.currentTimeMillis()}.$ext")
+                dest.writeBytes(bytes)
+                if (dest.length() <= 0L) null else "file://${dest.absolutePath}"
+            }
+        }.getOrNull()
+    }
+
     suspend fun savePickedImageToInternalStorage(
         context: Context,
         uri: Uri

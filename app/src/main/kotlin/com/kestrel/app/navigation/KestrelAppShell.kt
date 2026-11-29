@@ -230,6 +230,7 @@ fun KestrelAppShell(
 
     var modernFeedTab by remember { mutableStateOf(HomeFeedFilter.ALL) }
     var showProfileDialog by remember { mutableStateOf(false) }
+    var tvProfileCreateMode by remember { mutableStateOf(false) }
     var showTvProfilePicker by remember(isTvLayout, customize.tvProfilePickerOnLaunch) {
         mutableStateOf(isTvLayout && customize.tvProfilePickerOnLaunch)
     }
@@ -346,6 +347,7 @@ fun KestrelAppShell(
                     singleProviderMode = argSingle,
                     initialProviderId = argProviderId,
                     appDeviceMode = customize.appDeviceMode,
+                    tvPosterScale = customize.tvPosterScale,
                     onOpenExtensions = { openSettingsAt(SettingsDestination.PLUGINS) },
                     onOpenMedia = { media -> navController.navigate(detailsRoute(media.providerId, media.url)) }
                 )
@@ -356,14 +358,16 @@ fun KestrelAppShell(
                     onOpenManga = { manga ->
                         navController.navigate(mangaDetailsRoute(manga.extensionId, manga.sourceId, manga.url))
                     },
-                    appDeviceMode = customize.appDeviceMode
+                    appDeviceMode = customize.appDeviceMode,
+                    tvPosterScale = customize.tvPosterScale
                 )
             }
             composable(KestrelRoute.Library.route) {
                 LibraryScreen(
                     onOpenEntry = { entry -> navController.navigate(detailsRoute(entry.providerId, entry.url)) },
                     onOpenExtensions = { openSettingsAt(SettingsDestination.PLUGINS) },
-                    appDeviceMode = customize.appDeviceMode
+                    appDeviceMode = customize.appDeviceMode,
+                    tvPosterScale = customize.tvPosterScale
                 )
             }
             composable(KestrelRoute.Settings.route) {
@@ -574,7 +578,14 @@ fun KestrelAppShell(
                 onSelectProfile = { id ->
                     scope.launch { shellViewModel.selectProfile(id) }
                 },
-                onManageProfiles = { showProfileDialog = true },
+                onManageProfiles = {
+                    tvProfileCreateMode = false
+                    showProfileDialog = true
+                },
+                onAddProfile = {
+                    tvProfileCreateMode = true
+                    showProfileDialog = true
+                },
                 onDismiss = { showTvProfilePicker = false }
             )
         }
@@ -593,23 +604,45 @@ fun KestrelAppShell(
     }
 
     if (showProfileDialog) {
-        ProfileManagementDialog(
-            profiles = profilesState.profiles,
-            activeProfileId = activeProfile.id,
-            okHttpClient = shellViewModel.okHttpClient,
-            onSelectProfile = { id ->
-                scope.launch { shellViewModel.selectProfile(id) }
-            },
-            onAddProfile = { name, colorHex, avatarUrl ->
-                scope.launch { shellViewModel.addProfile(name, colorHex, avatarUrl) }
-            },
-            onUpdateProfile = { id, name, colorHex, avatarUrl ->
-                scope.launch { shellViewModel.updateProfile(id, name, colorHex, avatarUrl) }
-            },
-            onDeleteProfile = { id ->
-                scope.launch { shellViewModel.deleteProfile(id) }
-            },
-            onDismiss = { showProfileDialog = false }
-        )
+        if (isTvLayout) {
+            TvProfileManagementScreen(
+                profiles = profilesState.profiles,
+                activeProfileId = activeProfile.id,
+                startInCreateMode = tvProfileCreateMode,
+                okHttpClient = shellViewModel.okHttpClient,
+                onSelectProfile = { id ->
+                    scope.launch { shellViewModel.selectProfile(id) }
+                },
+                onAddProfile = { name, colorHex, avatarUrl ->
+                    scope.launch { shellViewModel.addProfile(name, colorHex, avatarUrl) }
+                },
+                onUpdateProfile = { id, name, colorHex, avatarUrl ->
+                    scope.launch { shellViewModel.updateProfile(id, name, colorHex, avatarUrl) }
+                },
+                onDeleteProfile = { id ->
+                    scope.launch { shellViewModel.deleteProfile(id) }
+                },
+                onDismiss = { showProfileDialog = false }
+            )
+        } else {
+            ProfileManagementDialog(
+                profiles = profilesState.profiles,
+                activeProfileId = activeProfile.id,
+                okHttpClient = shellViewModel.okHttpClient,
+                onSelectProfile = { id ->
+                    scope.launch { shellViewModel.selectProfile(id) }
+                },
+                onAddProfile = { name, colorHex, avatarUrl ->
+                    scope.launch { shellViewModel.addProfile(name, colorHex, avatarUrl) }
+                },
+                onUpdateProfile = { id, name, colorHex, avatarUrl ->
+                    scope.launch { shellViewModel.updateProfile(id, name, colorHex, avatarUrl) }
+                },
+                onDeleteProfile = { id ->
+                    scope.launch { shellViewModel.deleteProfile(id) }
+                },
+                onDismiss = { showProfileDialog = false }
+            )
+        }
     }
 }

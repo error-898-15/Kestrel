@@ -105,7 +105,8 @@ data class AppCustomizeSettings(
     val tvFullscreenHero: Boolean = true,
     val tvSettingsStyle: TvSettingsStyle = TvSettingsStyle.SIDEBAR,
     val tvProfilePickerOnLaunch: Boolean = false,
-    val tvPureBlackSurfaces: Boolean = false
+    val tvPureBlackSurfaces: Boolean = false,
+    val tvPosterScale: Float = 1.0f
 )
 
 @Serializable

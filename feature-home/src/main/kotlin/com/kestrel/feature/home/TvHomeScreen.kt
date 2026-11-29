@@ -201,6 +201,7 @@ fun TvHomeScreen(
         TvUiLayout.GRID_DISCOVERY -> {
             TvHomeGridDiscoveryLayout(
                 state = state,
+                posterScale = customizeSettings.tvPosterScale,
                 rows = filteredRows,
                 activeFilter = activeFilter,
                 selectedService = selectedService,
@@ -452,6 +453,7 @@ private fun TvHomeModernSidebarLayout(
                 item(key = "tv_continue_watching") {
                     TvLibraryContinueRow(
                         title = "Continue Watching",
+                        posterScale = customizeSettings.tvPosterScale,
                         entries = continueWatching,
                         onClickEntry = { entry ->
                             onOpenMedia(
@@ -520,6 +522,7 @@ private fun TvHomeModernSidebarLayout(
                 item(key = "tv_watchlist_row") {
                     TvLibraryContinueRow(
                         title = "Watchlist",
+                        posterScale = customizeSettings.tvPosterScale,
                         entries = watchlist,
                         onClickEntry = { entry ->
                             onOpenMedia(
@@ -542,6 +545,7 @@ private fun TvHomeModernSidebarLayout(
                 TvCatalogCarouselRow(
                     row = row,
                     cardStyle = customizeSettings.tvCardStyle,
+                    posterScale = customizeSettings.tvPosterScale,
                     expandOnFocus = false,
                     onFocusItem = onFocusMedia,
                     onOpenMedia = onOpenMedia
@@ -725,6 +729,7 @@ private fun TvHomeClassicBillboardLayout(
             item(key = "tv_classic_cw") {
                 TvLibraryContinueRow(
                     title = "Continue Watching",
+                    posterScale = customizeSettings.tvPosterScale,
                     entries = continueWatching,
                     onClickEntry = { entry ->
                         onOpenMedia(
@@ -748,6 +753,7 @@ private fun TvHomeClassicBillboardLayout(
                 TvCatalogCarouselRow(
                     row = row,
                     cardStyle = customizeSettings.tvCardStyle,
+                    posterScale = customizeSettings.tvPosterScale,
                     expandOnFocus = customizeSettings.tvNetflixStyleHome,
                     onFocusItem = { item ->
                         activeRowFocusedItem = item
@@ -791,6 +797,7 @@ private fun TvHomeClassicBillboardLayout(
 @Composable
 private fun TvHomeGridDiscoveryLayout(
     state: HomeUiState,
+    posterScale: Float,
     rows: List<CatalogRow>,
     activeFilter: HomeFeedFilter,
     selectedService: StreamingServiceFilter,
@@ -904,7 +911,7 @@ private fun TvHomeGridDiscoveryLayout(
             }
         } else {
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 165.dp),
+                columns = GridCells.Adaptive(minSize = 165.dp * posterScale.coerceIn(0.75f, 1.45f)),
                 contentPadding = PaddingValues(bottom = 32.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -915,6 +922,7 @@ private fun TvHomeGridDiscoveryLayout(
                         item = item,
                         isLandscape = false,
                         expandOnFocus = false,
+                        posterScale = posterScale,
                         onFocused = {},
                         onClick = { onOpenMedia(item) }
                     )
@@ -929,6 +937,7 @@ private fun TvCatalogCarouselRow(
     row: CatalogRow,
     cardStyle: TvCardStyle,
     expandOnFocus: Boolean,
+    posterScale: Float = 1.0f,
     onFocusItem: (MediaSummary) -> Unit,
     onOpenMedia: (MediaSummary) -> Unit
 ) {
@@ -961,6 +970,7 @@ private fun TvCatalogCarouselRow(
                     item = item,
                     isLandscape = isLandscape,
                     expandOnFocus = expandOnFocus,
+                    posterScale = posterScale,
                     onFocused = { onFocusItem(item) },
                     onClick = { onOpenMedia(item) }
                 )
@@ -974,23 +984,25 @@ private fun TvMediaCard(
     item: MediaSummary,
     isLandscape: Boolean,
     expandOnFocus: Boolean,
+    posterScale: Float = 1.0f,
     onFocused: () -> Unit,
     onClick: () -> Unit
 ) {
     val colors = KestrelTheme.colors
+    val scale = posterScale.coerceIn(0.75f, 1.45f)
     var focused by remember { mutableStateOf(false) }
     val targetWidth = when {
-        expandOnFocus && focused -> 276.dp
-        expandOnFocus -> 142.dp
-        isLandscape -> 236.dp
-        else -> 148.dp
+        expandOnFocus && focused -> 276.dp * scale
+        expandOnFocus -> 142.dp * scale
+        isLandscape -> 236.dp * scale
+        else -> 148.dp * scale
     }
     val cardWidth by animateDpAsState(
         targetValue = targetWidth,
         animationSpec = spring(dampingRatio = 0.82f, stiffness = 360f),
         label = "tvCardExpand"
     )
-    val cardHeight = if (isLandscape || (expandOnFocus && focused)) 156.dp else 212.dp
+    val cardHeight = if (isLandscape || (expandOnFocus && focused)) 156.dp * scale else 212.dp * scale
     val req = rememberKestrelImageRequest(item.posterUrl, item.posterHeaders, 480, 320)
 
     Column(
@@ -1100,8 +1112,10 @@ private fun TvMediaCard(
 private fun TvLibraryContinueRow(
     title: String,
     entries: List<LibraryEntry>,
+    posterScale: Float = 1.0f,
     onClickEntry: (LibraryEntry) -> Unit
 ) {
+    val scale = posterScale.coerceIn(0.75f, 1.45f)
     val colors = KestrelTheme.colors
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
@@ -1124,8 +1138,8 @@ private fun TvLibraryContinueRow(
                 }
                 Box(
                     modifier = Modifier
-                        .width(236.dp)
-                        .height(136.dp)
+                        .width(236.dp * scale)
+                        .height(136.dp * scale)
                         .tvFocusable(
                             shape = RoundedCornerShape(14.dp),
                             focusedScale = 1.05f,

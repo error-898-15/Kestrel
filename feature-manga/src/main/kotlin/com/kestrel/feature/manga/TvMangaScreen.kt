@@ -49,8 +49,10 @@ fun TvMangaScreen(
     onSelectBrowseMode: (MangaBrowseMode) -> Unit,
     onOpenMangaSourceSettings: () -> Unit,
     onOpenManga: (MangaSummary) -> Unit,
+    posterScale: Float = 1.0f,
     modifier: Modifier = Modifier
 ) {
+    val scale = posterScale.coerceIn(0.75f, 1.45f)
     val colors = KestrelTheme.colors
     val sources = remember(state.installedExtensions) {
         state.installedExtensions
@@ -181,7 +183,7 @@ fun TvMangaScreen(
 
             else -> {
                 LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 152.dp),
+                    columns = GridCells.Adaptive(minSize = 152.dp * scale),
                     contentPadding = PaddingValues(bottom = 32.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -193,7 +195,7 @@ fun TvMangaScreen(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(210.dp)
+                                    .height(210.dp * scale)
                                     .tvFocusable(
                                         shape = RoundedCornerShape(14.dp),
                                         focusedScale = 1.05f,

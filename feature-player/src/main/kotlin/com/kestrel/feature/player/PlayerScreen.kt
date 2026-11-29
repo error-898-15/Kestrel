@@ -479,11 +479,21 @@ fun PlayerScreen(
                     }
                 } else if (ev.type == KeyEventType.KeyUp) {
                     when (ev.key) {
-                        Key.MediaPlayPause -> {
+                        Key.MediaPlayPause, Key.MediaPlay, Key.MediaPause -> {
                             if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
                             controlsVisible = true
                             interactionNonce++
                             true
+                        }
+                        Key.DirectionUp -> {
+                            if (!controlsVisible) {
+                                controlsVisible = true
+                                interactionNonce++
+                                true
+                            } else {
+                                interactionNonce++
+                                false
+                            }
                         }
                         Key.DirectionDown -> {
                             if (!controlsVisible) {
@@ -605,7 +615,7 @@ fun PlayerScreen(
         )
 
         // Edge vertical brightness & volume HUD pills
-        if (activeDragHud == EdgeDragHud.BRIGHTNESS || (controlsVisible && !isControlsLocked && sheetMode == PlayerSheetMode.NONE && isLandscapeLayout)) {
+        if (activeDragHud == EdgeDragHud.BRIGHTNESS || (!isTvLayout && controlsVisible && !isControlsLocked && sheetMode == PlayerSheetMode.NONE && isLandscapeLayout)) {
             EdgeVerticalMeter(
                 icon = Icons.Outlined.WbSunny,
                 level = brightnessLevel,

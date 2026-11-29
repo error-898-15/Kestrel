@@ -305,6 +305,127 @@ internal fun AppCustomizePage(
             }
         }
 
+        item(key = "customize_tv_poster_size") {
+            val currentTvScale = settings.tvPosterScale.coerceIn(0.75f, 1.45f)
+            val tvScalePct = (currentTvScale * 100f).roundToInt()
+            val tvPosterPresets = listOf(
+                "Small (85%)" to 0.85f,
+                "Default (100%)" to 1.0f,
+                "Large (120%)" to 1.20f,
+                "XL (135%)" to 1.35f
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(cardSurface)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "TV Poster Card Size",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = inkPrimary
+                        )
+                        Text(
+                            text = "Increase or decrease poster sizes on TV Home, Search, Library & Details",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = inkSecondary
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(accentBg)
+                            .border(1.dp, colors.accentBorder, CircleShape)
+                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = "$tvScalePct%",
+                            color = accentColor,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(inputSurface)
+                            .border(1.dp, dividerLine, CircleShape)
+                            .clickable { viewModel.setTvPosterScale(currentTvScale - 0.05f) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("−", color = inkPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Slider(
+                        value = currentTvScale,
+                        onValueChange = { viewModel.setTvPosterScale((it * 20f).roundToInt() / 20f) },
+                        valueRange = 0.75f..1.45f,
+                        steps = 13,
+                        colors = SliderDefaults.colors(
+                            thumbColor = accentColor,
+                            activeTrackColor = accentColor,
+                            inactiveTrackColor = inputSurface
+                        ),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(inputSurface)
+                            .border(1.dp, dividerLine, CircleShape)
+                            .clickable { viewModel.setTvPosterScale(currentTvScale + 0.05f) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("+", color = inkPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    tvPosterPresets.forEach { (label, scaleValue) ->
+                        val selected = abs(currentTvScale - scaleValue) < 0.04f
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (selected) accentBg else inputSurface)
+                                .border(
+                                    1.dp,
+                                    if (selected) accentColor else dividerLine,
+                                    CircleShape
+                                )
+                                .clickable { viewModel.setTvPosterScale(scaleValue) }
+                                .padding(horizontal = 14.dp, vertical = 7.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (selected) inkPrimary else inkSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+            }
+        }
         item(key = "customize_toggles") {
             Column(
                 modifier = Modifier

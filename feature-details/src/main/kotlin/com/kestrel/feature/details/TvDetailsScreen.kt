@@ -11,6 +11,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,23 +20,33 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CheckCircleOutline
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Star
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -47,6 +59,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
@@ -55,6 +68,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -64,26 +78,37 @@ import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.rememberDynamicBackdropColor
 import com.kestrel.core.designsystem.rememberKestrelImageRequest
 import com.kestrel.core.designsystem.tvFocusable
+import com.kestrel.domain.model.ActorCredit
 import com.kestrel.domain.model.Episode
 import com.kestrel.domain.model.MediaSummary
+import com.kestrel.domain.model.MediaType
+import com.kestrel.domain.model.SeasonInfo
 import com.kestrel.domain.model.StreamSource
+import com.kestrel.domain.model.TrailerInfo
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
-private enum class TvDetailsTab(val label: String) {
-    EPISODES("Episodes"),
+private enum class TvLowerTab(val label: String) {
     CAST("Creator and Cast"),
-    MORE("More like this")
+    MORE("More like this"),
+    TRAILER("Trailer")
 }
 
+private val FocusGold = Color(0xFFFACC15)
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TvDetailsScreen(
     state: DetailsUiState,
     onBack: () -> Unit,
+    onPlayStarted: () -> Unit,
     onOpenMedia: (MediaSummary) -> Unit,
     viewModel: DetailsViewModel,
     modifier: Modifier = Modifier
 ) {
     val colors = KestrelTheme.colors
+    val uriHandler = LocalUriHandler.current
     val details = state.details
     val heroUrl = details?.backdropUrl ?: details?.posterUrl
     val dynamicColor by rememberDynamicBackdropColor(
@@ -92,15 +117,15 @@ fun TvDetailsScreen(
         enabled = state.appCustomize.dynamicBackground
     )
 
-    val availableTabs = remember(details?.episodes?.size, details?.actors?.size, details?.recommendations?.size) {
-        buildList {
-            if (!details?.episodes.isNullOrEmpty()) add(TvDetailsTab.EPISODES)
-            if (!details?.actors.isNullOrEmpty()) add(TvDetailsTab.CAST)
-            if (!details?.recommendations.isNullOrEmpty()) add(TvDetailsTab.MORE)
-            if (isEmpty()) add(TvDetailsTab.CAST)
-        }
-    }
-    var activeTab by remember(availableTabs) { mutableStateOf(availableTabs.first()) }
+    val safePosterScale = state.appCustomize.tvPosterScale.coerceIn(0.75f, 1.45f)
+    val recWidth = (150f * safePosterScale).dp
+    val recHeight = (220f * safePosterScale).dp
+
+    var antiSpoiler by remember { mutableStateOf(false) }
+    var sortDescending by remember { mutableStateOf(false) }
+    var compactEpisodeList by remember { mutableStateOf(false) }
+    var showFullPlotDialog by remember { mutableStateOf(false) }
+    var activeLowerTab by remember(details?.id) { mutableStateOf(TvLowerTab.CAST) }
 
     Box(
         modifier = modifier
@@ -109,6 +134,10 @@ fun TvDetailsScreen(
             .onPreviewKeyEvent { ev ->
                 if (ev.type == KeyEventType.KeyUp && ev.key == Key.Back) {
                     when {
+                        showFullPlotDialog -> {
+                            showFullPlotDialog = false
+                            true
+                        }
                         state.isSourceSheetOpen -> {
                             viewModel.dismissSourcePicker()
                             true
@@ -163,8 +192,8 @@ fun TvDetailsScreen(
             return
         }
 
-        // Full-bleed Ambient Backdrop
-        val backdropReq = rememberKestrelImageRequest(heroUrl, details.posterHeaders, 1440, 810)
+        // Full-bleed Ambient Backdrop spanning behind the entire screen (Images 1, 4, 6, 10)
+        val backdropReq = rememberKestrelImageRequest(heroUrl, details.posterHeaders, 1600, 900)
         if (backdropReq != null) {
             AsyncImage(
                 model = backdropReq,
@@ -173,265 +202,479 @@ fun TvDetailsScreen(
                 modifier = Modifier.fillMaxSize()
             )
         }
+        // Horizontal cinematic readability scrim
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.horizontalGradient(
                         colorStops = arrayOf(
-                            0.0f to Color.Black.copy(alpha = 0.94f),
-                            0.45f to Color.Black.copy(alpha = 0.72f),
-                            1.0f to dynamicColor.copy(alpha = 0.18f)
+                            0.0f to Color.Black.copy(alpha = 0.88f),
+                            0.38f to Color.Black.copy(alpha = 0.56f),
+                            0.72f to dynamicColor.copy(alpha = 0.16f),
+                            1.0f to Color.Transparent
                         )
                     )
                 )
         )
+        // Vertical gradient fading smoothly into deep cinema black below the hero
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
                         colorStops = arrayOf(
-                            0.0f to Color.Transparent,
-                            0.65f to Color.Black.copy(alpha = 0.68f),
+                            0.0f to Color.Black.copy(alpha = 0.25f),
+                            0.36f to Color.Transparent,
+                            0.72f to Color.Black.copy(alpha = 0.72f),
                             1.0f to Color.Black.copy(alpha = 0.96f)
                         )
                     )
                 )
         )
 
-        // Left Content Column + Lower Horizontal Section
+        val seasons = remember(details.episodes, details.seasons) {
+            if (details.seasons.isNotEmpty()) {
+                details.seasons
+            } else {
+                details.episodes
+                    .mapNotNull { it.season }
+                    .distinct()
+                    .sorted()
+                    .map { SeasonInfo(season = it, name = "Season $it") }
+            }
+        }
+
+        val seasonEpisodes = remember(details.episodes, state.selectedSeason, sortDescending) {
+            val filtered = if (state.selectedSeason != null) {
+                details.episodes.filter { it.season == state.selectedSeason }
+            } else {
+                details.episodes
+            }
+            if (sortDescending) filtered.reversed() else filtered
+        }
+
+        val primaryEpisode = remember(details.episodes, state.libraryEntry, state.selectedSeason) {
+            val resumeEp = state.libraryEntry?.lastEpisodeId?.let { id ->
+                details.episodes.firstOrNull { it.id == id }
+            }
+            resumeEp ?: seasonEpisodes.firstOrNull() ?: details.episodes.firstOrNull()
+        }
+
+        val isFav = state.libraryEntry?.isFavorite == true
+        val isWatched = (state.libraryEntry?.lastPositionMs ?: 0L) > 0L
+
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 36.dp, vertical = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+            contentPadding = PaddingValues(bottom = 52.dp),
+            verticalArrangement = Arrangement.spacedBy(26.dp)
         ) {
-            item(key = "tv_details_top") {
-                Column(
-                    modifier = Modifier.fillMaxWidth(0.60f),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+            // 1. TALL FULL-BLEED CINEMA HERO HEADER (Matches Image 1 & Image 10)
+            item(key = "tv_hero_header") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 500.dp)
+                        .padding(horizontal = 42.dp, vertical = 26.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    // Top-Left Circular Back Button
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .size(44.dp)
+                            .tvFocusable(
+                                shape = CircleShape,
+                                focusedScale = 1.08f,
+                                focusedBorderColor = Color.White,
+                                unfocusedBorderColor = Color.White.copy(alpha = 0.24f),
+                                focusedBackground = Color.White.copy(alpha = 0.28f),
+                                unfocusedBackground = Color.Black.copy(alpha = 0.42f),
+                                onClick = onBack
+                            ),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .tvFocusable(
-                                    shape = CircleShape,
-                                    focusedScale = 1.08f,
-                                    focusedBorderColor = Color.White,
-                                    focusedBackground = Color.White.copy(alpha = 0.24f),
-                                    unfocusedBackground = Color.White.copy(alpha = 0.12f),
-                                    onClick = onBack
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                                contentDescription = "Back",
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = "Back",
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+
+                    // Bottom-Left Metadata + Title/Logo + Ratings + Plot + Action Row
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth(0.68f)
+                            .padding(top = 86.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        // Provider Eyebrow (e.g. AnimePahe)
                         Text(
                             text = details.providerName,
-                            color = Color.White.copy(alpha = 0.72f),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF38BDF8)
                         )
-                    }
 
-                    val logoReq = rememberKestrelImageRequest(details.logoUrl, details.posterHeaders, 640, 240)
-                    if (logoReq != null) {
-                        AsyncImage(
-                            model = logoReq,
-                            contentDescription = details.title,
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier
-                                .height(84.dp)
-                                .fillMaxWidth(0.65f)
-                        )
-                    } else {
-                        Text(
-                            text = details.title,
-                            fontSize = 40.sp,
-                            lineHeight = 44.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color.White,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    // Action Buttons Row (Video 3: Play White Pill, Add to Library, Mark Watched)
-                    val primaryEpisode = remember(details, state.selectedSeason, state.libraryEntry) {
-                        val seasonEps = if (state.selectedSeason != null) {
-                            details.episodes.filter { it.season == state.selectedSeason }
+                        // Show Logo or Big Display Title
+                        val logoReq = rememberKestrelImageRequest(details.logoUrl, details.posterHeaders, 640, 260)
+                        if (logoReq != null) {
+                            AsyncImage(
+                                model = logoReq,
+                                contentDescription = details.title,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .widthIn(max = 380.dp)
+                                    .heightIn(max = 115.dp)
+                            )
                         } else {
-                            details.episodes
+                            Text(
+                                text = details.title,
+                                fontSize = 40.sp,
+                                lineHeight = 44.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
-                        val resumeEp = state.libraryEntry?.lastEpisodeId?.let { id ->
-                            details.episodes.firstOrNull { it.id == id }
+
+                        // Metadata Line with Bordered Badges (2026 • TV Series • [TV-14] • 25m • Genres)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val typeLabel = when (details.type) {
+                                MediaType.MOVIE -> "Movie"
+                                MediaType.TV_SERIES -> "TV Series"
+                                MediaType.ANIME -> "Anime"
+                                else -> details.type.name.lowercase().replaceFirstChar { it.uppercase() }
+                            }
+                            details.year?.let {
+                                TvMetaText("$it")
+                                TvMetaDot()
+                            }
+                            TvMetaText(typeLabel)
+                            details.contentRating?.takeIf { it.isNotBlank() }?.let { cert ->
+                                TvOutlinedBadge(text = cert, borderColor = FocusGold, textColor = FocusGold)
+                            }
+                            details.showStatus?.takeIf { it.isNotBlank() }?.let { status ->
+                                TvOutlinedBadge(text = status.uppercase(Locale.US))
+                            }
+                            details.durationMinutes?.let { mins ->
+                                TvMetaDot()
+                                val fmt = if (mins >= 60) "${mins / 60}h ${mins % 60}m" else "${mins}m"
+                                TvMetaText(fmt)
+                            }
+                            if (details.tags.isNotEmpty()) {
+                                TvMetaDot()
+                                TvMetaText(details.tags.take(3).joinToString(", "))
+                            }
                         }
-                        resumeEp ?: seasonEps.firstOrNull()
+
+                        // IMDb & TMDB Rating Badges Row (Image 10)
+                        details.rating?.let { rating ->
+                            val tmdbPercent = (rating * 10.0).toInt().coerceIn(0, 100)
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(Color(0xFFF5C518))
+                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(
+                                            text = "IMDb",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = Color.Black
+                                        )
+                                    }
+                                    Text(
+                                        text = String.format(Locale.US, "%.1f", rating),
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White
+                                    )
+                                }
+
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(Color(0xFF01B4E4))
+                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(
+                                            text = "TMDB",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = Color.Black
+                                        )
+                                    }
+                                    Text(
+                                        text = "$tmdbPercent%",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                        }
+
+                        details.director?.takeIf { it.isNotBlank() }?.let { director ->
+                            Text(
+                                text = "Director: $director",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White.copy(alpha = 0.88f)
+                            )
+                        }
+
+                        // Synopsis + "More" button
+                        details.plot?.takeIf { it.isNotBlank() }?.let { plot ->
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = plot,
+                                    fontSize = 14.sp,
+                                    lineHeight = 20.sp,
+                                    color = Color.White.copy(alpha = 0.86f),
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .tvFocusable(
+                                            shape = CircleShape,
+                                            focusedScale = 1.05f,
+                                            focusedBorderColor = Color.White,
+                                            unfocusedBorderColor = Color.Transparent,
+                                            focusedBackground = Color.White.copy(alpha = 0.22f),
+                                            unfocusedBackground = Color.White.copy(alpha = 0.08f),
+                                            onClick = { showFullPlotDialog = true }
+                                        )
+                                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = "More",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White.copy(alpha = 0.85f)
+                                    )
+                                }
+                            }
+                        }
+
+                        // Primary Action Row (Play Pill + Heart + Watched + Trailer)
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(top = 4.dp)
+                        ) {
+                            val playText = when {
+                                primaryEpisode != null -> {
+                                    val epNum = primaryEpisode.episodeNumber ?: 1
+                                    if (primaryEpisode.season != null && seasons.size > 1) {
+                                        "Play S${primaryEpisode.season} E$epNum"
+                                    } else {
+                                        "Play E$epNum"
+                                    }
+                                }
+                                else -> "Play"
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .tvFocusable(
+                                        shape = CircleShape,
+                                        focusedScale = 1.06f,
+                                        focusedBorderColor = FocusGold,
+                                        unfocusedBorderColor = Color.White,
+                                        focusedBackground = Color.White,
+                                        unfocusedBackground = Color.White,
+                                        onClick = { viewModel.resolveForPlay(primaryEpisode) }
+                                    )
+                                    .padding(horizontal = 26.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.PlayArrow,
+                                    contentDescription = "Play",
+                                    tint = Color.Black,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Text(
+                                    text = playText,
+                                    color = Color.Black,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp
+                                )
+                            }
+
+                            // Favorite Heart Button
+                            Box(
+                                modifier = Modifier
+                                    .size(46.dp)
+                                    .tvFocusable(
+                                        shape = CircleShape,
+                                        focusedScale = 1.08f,
+                                        focusedBorderColor = Color.White,
+                                        unfocusedBorderColor = Color.White.copy(alpha = 0.22f),
+                                        focusedBackground = if (isFav) colors.accent else Color.White.copy(alpha = 0.24f),
+                                        unfocusedBackground = if (isFav) colors.accent.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.14f),
+                                        onClick = viewModel::toggleFavorite
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (isFav) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                    contentDescription = "Favorite",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+
+                            // Mark Watched Button
+                            Box(
+                                modifier = Modifier
+                                    .size(46.dp)
+                                    .tvFocusable(
+                                        shape = CircleShape,
+                                        focusedScale = 1.08f,
+                                        focusedBorderColor = Color.White,
+                                        unfocusedBorderColor = Color.White.copy(alpha = 0.22f),
+                                        focusedBackground = if (isWatched) Color(0xFF16A34A) else Color.White.copy(alpha = 0.24f),
+                                        unfocusedBackground = if (isWatched) Color(0xFF16A34A).copy(alpha = 0.75f) else Color.White.copy(alpha = 0.14f),
+                                        onClick = viewModel::markWatched
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (isWatched) Icons.Outlined.Check else Icons.Outlined.CheckCircleOutline,
+                                    contentDescription = "Mark Watched",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+
+                            // Quick Trailer Button if available
+                            details.trailers.firstOrNull()?.let { trailer ->
+                                Box(
+                                    modifier = Modifier
+                                        .size(46.dp)
+                                        .tvFocusable(
+                                            shape = CircleShape,
+                                            focusedScale = 1.08f,
+                                            focusedBorderColor = Color.White,
+                                            unfocusedBorderColor = Color.White.copy(alpha = 0.22f),
+                                            focusedBackground = Color.White.copy(alpha = 0.24f),
+                                            unfocusedBackground = Color.White.copy(alpha = 0.14f),
+                                            onClick = { runCatching { uriHandler.openUri(trailer.url) } }
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Movie,
+                                        contentDescription = "Watch Trailer",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                }
+            }
+
+            // 2. BIG EPISODES SECTION (Matches Image 6)
+            if (details.episodes.isNotEmpty()) {
+                item(key = "tv_episodes_header") {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 42.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         Row(
-                            modifier = Modifier
-                                .tvFocusable(
-                                    shape = CircleShape,
-                                    focusedScale = 1.06f,
-                                    focusedBorderColor = colors.accent,
-                                    focusedBackground = Color.White,
-                                    unfocusedBackground = Color.White,
-                                    onClick = { viewModel.resolveForPlay(primaryEpisode) }
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = "Episodes",
+                                    fontSize = 20.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
                                 )
-                                .padding(horizontal = 24.dp, vertical = 11.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.PlayArrow,
-                                contentDescription = "Play",
-                                tint = Color.Black,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Text(
-                                text = if (primaryEpisode != null) "Play S${primaryEpisode.season ?: 1} E${primaryEpisode.episodeNumber ?: 1}" else "Play",
-                                color = Color.Black,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp
-                            )
-                        }
+                                Text(
+                                    text = "•  ${seasonEpisodes.size} Episodes",
+                                    fontSize = 14.sp,
+                                    color = Color.White.copy(alpha = 0.72f)
+                                )
+                            }
 
-                        val isFav = state.libraryEntry?.isFavorite == true
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .tvFocusable(
-                                    shape = CircleShape,
-                                    focusedScale = 1.08f,
-                                    focusedBorderColor = Color.White,
-                                    focusedBackground = if (isFav) colors.accent else Color.White.copy(alpha = 0.25f),
-                                    unfocusedBackground = if (isFav) colors.accent.copy(alpha = 0.8f) else Color.White.copy(alpha = 0.14f),
-                                    onClick = viewModel::toggleFavorite
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = if (isFav) Icons.Outlined.Check else Icons.Outlined.Add,
-                                contentDescription = "Library",
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .tvFocusable(
-                                    shape = CircleShape,
-                                    focusedScale = 1.08f,
-                                    focusedBorderColor = Color.White,
-                                    focusedBackground = Color.White.copy(alpha = 0.25f),
-                                    unfocusedBackground = Color.White.copy(alpha = 0.14f),
+                            // Right Episode Toolbar: Mark Season Watched | Anti-spoiler | Sort | View Toggle
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                TvEpisodeToolbarButton(
+                                    label = "Mark Season Watched",
+                                    active = isWatched,
                                     onClick = viewModel::markWatched
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.CheckCircleOutline,
-                                contentDescription = "Mark Watched",
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-
-                    details.director?.takeIf { it.isNotBlank() }?.let { director ->
-                        Text(
-                            text = "Director: $director",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White.copy(alpha = 0.86f)
-                        )
-                    }
-
-                    details.plot?.takeIf { it.isNotBlank() }?.let { plot ->
-                        Text(
-                            text = plot,
-                            fontSize = 14.sp,
-                            lineHeight = 20.sp,
-                            color = Color.White.copy(alpha = 0.82f),
-                            maxLines = 4,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    // Metadata line
-                    val metaParts = buildList {
-                        if (details.tags.isNotEmpty()) add(details.tags.take(3).joinToString(" • "))
-                        details.year?.let { add(it.toString()) }
-                        details.durationMinutes?.let { add("${it / 60}h ${it % 60}m") }
-                        details.contentRating?.let { add(it) }
-                        details.showStatus?.let { add(it) }
-                        details.rating?.let { add("IMDb ${String.format(Locale.US, "%.1f", it)}") }
-                    }
-                    if (metaParts.isNotEmpty()) {
-                        Text(
-                            text = metaParts.joinToString("  •  "),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = Color.White.copy(alpha = 0.78f)
-                        )
-                    }
-                }
-            }
-
-            // Tab Strip (Episodes | Creator and Cast | More like this)
-            item(key = "tv_details_tabs") {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    availableTabs.forEach { tab ->
-                        val selected = tab == activeTab
-                        Box(
-                            modifier = Modifier
-                                .tvFocusable(
-                                    shape = CircleShape,
-                                    focusedScale = 1.05f,
-                                    focusedBorderColor = Color.White,
-                                    unfocusedBorderColor = if (selected) Color.White.copy(alpha = 0.45f) else Color.Transparent,
-                                    focusedBackground = Color.White.copy(alpha = 0.20f),
-                                    unfocusedBackground = if (selected) Color.White.copy(alpha = 0.14f) else Color.Transparent,
-                                    onClick = { activeTab = tab }
                                 )
-                                .padding(horizontal = 16.dp, vertical = 8.dp)
-                        ) {
-                            Text(
-                                text = tab.label,
-                                fontSize = 14.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (selected) Color.White else Color.White.copy(alpha = 0.65f)
-                            )
+                                TvEpisodeToolbarButton(
+                                    label = if (antiSpoiler) "Anti-spoiler: ON" else "Anti-spoiler",
+                                    active = antiSpoiler,
+                                    leadingIcon = Icons.Outlined.VisibilityOff,
+                                    onClick = { antiSpoiler = !antiSpoiler }
+                                )
+                                TvEpisodeToolbarButton(
+                                    label = "Sort",
+                                    active = sortDescending,
+                                    trailingIcon = if (sortDescending) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
+                                    onClick = { sortDescending = !sortDescending }
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .tvFocusable(
+                                            shape = RoundedCornerShape(10.dp),
+                                            focusedScale = 1.05f,
+                                            focusedBorderColor = Color.White,
+                                            unfocusedBorderColor = Color.White.copy(alpha = 0.22f),
+                                            focusedBackground = Color.White.copy(alpha = 0.24f),
+                                            unfocusedBackground = Color.Black.copy(alpha = 0.45f),
+                                            onClick = { compactEpisodeList = !compactEpisodeList }
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = if (compactEpisodeList) Icons.Outlined.GridView else Icons.AutoMirrored.Outlined.FormatListBulleted,
+                                        contentDescription = "Toggle Episode Layout",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
                         }
-                    }
-                }
-            }
 
-            // Tab Content
-            when (activeTab) {
-                TvDetailsTab.EPISODES -> {
-                    if (details.seasons.size > 1) {
-                        item(key = "tv_season_pills") {
+                        if (seasons.size > 1) {
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(details.seasons, key = { it.season }) { seasonInfo ->
+                                items(seasons, key = { it.season }) { seasonInfo ->
                                     val selected = state.selectedSeason == seasonInfo.season
                                     Box(
                                         modifier = Modifier
@@ -439,9 +682,9 @@ fun TvDetailsScreen(
                                                 shape = CircleShape,
                                                 focusedScale = 1.05f,
                                                 focusedBorderColor = Color.White,
-                                                unfocusedBorderColor = if (selected) colors.accent else Color.White.copy(alpha = 0.16f),
-                                                focusedBackground = if (selected) colors.accent else Color.White.copy(alpha = 0.18f),
-                                                unfocusedBackground = if (selected) colors.accentDim else Color.Black.copy(alpha = 0.45f),
+                                                unfocusedBorderColor = if (selected) FocusGold else Color.White.copy(alpha = 0.18f),
+                                                focusedBackground = if (selected) Color.White else Color.White.copy(alpha = 0.20f),
+                                                unfocusedBackground = if (selected) Color.White else Color.Black.copy(alpha = 0.45f),
                                                 onClick = { viewModel.selectSeason(seasonInfo.season) }
                                             )
                                             .padding(horizontal = 16.dp, vertical = 8.dp)
@@ -450,89 +693,168 @@ fun TvDetailsScreen(
                                             text = seasonInfo.name ?: "Season ${seasonInfo.season}",
                                             fontSize = 13.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = Color.White
+                                            color = if (selected) Color.Black else Color.White
                                         )
                                     }
                                 }
                             }
                         }
                     }
-                    item(key = "tv_episodes_row") {
-                        val seasonEps = if (state.selectedSeason != null) {
-                            details.episodes.filter { it.season == state.selectedSeason }
-                        } else {
-                            details.episodes
-                        }
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                            itemsIndexed(seasonEps, key = { idx, ep -> "${ep.id}_$idx" }) { _, ep ->
-                                TvEpisodeCard(
+                }
+
+                if (!compactEpisodeList) {
+                    item(key = "tv_episodes_big_bar") {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 42.dp),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            itemsIndexed(seasonEpisodes, key = { idx, ep -> "${ep.id}_$idx" }) { idx, ep ->
+                                TvBigEpisodeCard(
                                     episode = ep,
+                                    fallbackIndex = idx + 1,
                                     fallbackPoster = details.backdropUrl ?: details.posterUrl,
+                                    headers = details.posterHeaders,
+                                    antiSpoiler = antiSpoiler,
                                     onClick = { viewModel.resolveForPlay(ep) }
                                 )
                             }
                         }
                     }
+                } else {
+                    itemsIndexed(seasonEpisodes, key = { idx, ep -> "compact_${ep.id}_$idx" }) { idx, ep ->
+                        TvCompactEpisodeRow(
+                            episode = ep,
+                            fallbackIndex = idx + 1,
+                            fallbackPoster = details.backdropUrl ?: details.posterUrl,
+                            headers = details.posterHeaders,
+                            antiSpoiler = antiSpoiler,
+                            onClick = { viewModel.resolveForPlay(ep) },
+                            modifier = Modifier.padding(horizontal = 42.dp)
+                        )
+                    }
                 }
+            }
 
-                TvDetailsTab.CAST -> {
-                    item(key = "tv_cast_row") {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                            itemsIndexed(details.actors, key = { idx, a -> "${a.name}_$idx" }) { _, actor ->
-                                val avatarReq = rememberKestrelImageRequest(actor.imageUrl, details.posterHeaders, 220, 220)
-                                Column(
-                                    modifier = Modifier
-                                        .width(106.dp)
-                                        .tvFocusable(
-                                            shape = RoundedCornerShape(14.dp),
-                                            focusedScale = 1.05f,
-                                            focusedBorderColor = Color.White,
-                                            unfocusedBorderColor = Color.Transparent,
-                                            onClick = {}
-                                        )
-                                        .padding(8.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Box(
+            // 3. CREATOR AND CAST | MORE LIKE THIS | TRAILER (Matches Image 4)
+            item(key = "tv_lower_tabs") {
+                Row(
+                    modifier = Modifier.padding(horizontal = 42.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TvLowerTab.entries.forEachIndexed { idx, tab ->
+                        val selected = activeLowerTab == tab
+                        Box(
+                            modifier = Modifier
+                                .tvFocusable(
+                                    shape = RoundedCornerShape(10.dp),
+                                    focusedScale = 1.05f,
+                                    focusedBorderColor = Color.White,
+                                    unfocusedBorderColor = Color.Transparent,
+                                    focusedBackground = Color.White.copy(alpha = 0.22f),
+                                    unfocusedBackground = if (selected) Color.White.copy(alpha = 0.12f) else Color.Transparent,
+                                    onClick = { activeLowerTab = tab }
+                                )
+                                .padding(horizontal = 14.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = tab.label,
+                                fontSize = 16.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) Color.White else Color.White.copy(alpha = 0.62f)
+                            )
+                        }
+                        if (idx != TvLowerTab.entries.lastIndex) {
+                            Text(
+                                text = "|",
+                                fontSize = 16.sp,
+                                color = Color.White.copy(alpha = 0.30f)
+                            )
+                        }
+                    }
+                }
+            }
+
+            when (activeLowerTab) {
+                TvLowerTab.CAST -> {
+                    item(key = "tv_cast_content") {
+                        val credits = remember(details.director, details.actors) {
+                            buildList {
+                                val dir = details.director?.trim()
+                                if (!dir.isNullOrBlank() && details.actors.none { it.name.equals(dir, ignoreCase = true) }) {
+                                    add(ActorCredit(name = dir, role = "Director", imageUrl = null))
+                                }
+                                addAll(details.actors)
+                            }
+                        }
+                        if (credits.isEmpty()) {
+                            Text(
+                                text = "No cast information available.",
+                                color = Color.White.copy(alpha = 0.62f),
+                                fontSize = 14.sp,
+                                modifier = Modifier.padding(horizontal = 42.dp)
+                            )
+                        } else {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 42.dp),
+                                horizontalArrangement = Arrangement.spacedBy(20.dp)
+                            ) {
+                                itemsIndexed(credits, key = { idx, a -> "${a.name}_$idx" }) { _, actor ->
+                                    val avatarReq = rememberKestrelImageRequest(actor.imageUrl, details.posterHeaders, 240, 240)
+                                    Column(
                                         modifier = Modifier
-                                            .size(72.dp)
-                                            .clip(CircleShape)
-                                            .background(Color.White.copy(alpha = 0.14f)),
-                                        contentAlignment = Alignment.Center
+                                            .width(114.dp)
+                                            .tvFocusable(
+                                                shape = RoundedCornerShape(14.dp),
+                                                focusedScale = 1.05f,
+                                                focusedBorderColor = Color.White,
+                                                unfocusedBorderColor = Color.Transparent,
+                                                onClick = {}
+                                            )
+                                            .padding(6.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        if (avatarReq != null) {
-                                            AsyncImage(
-                                                model = avatarReq,
-                                                contentDescription = actor.name,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.fillMaxSize()
-                                            )
-                                        } else {
-                                            Text(
-                                                text = actor.name.take(1),
-                                                fontSize = 22.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = Color.White
-                                            )
+                                        Box(
+                                            modifier = Modifier
+                                                .size(92.dp)
+                                                .clip(CircleShape)
+                                                .background(Color.White.copy(alpha = 0.14f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            if (avatarReq != null) {
+                                                AsyncImage(
+                                                    model = avatarReq,
+                                                    contentDescription = actor.name,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                            } else {
+                                                Text(
+                                                    text = actor.name.take(1).uppercase(),
+                                                    fontSize = 26.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color.White
+                                                )
+                                            }
                                         }
-                                    }
-                                    Text(
-                                        text = actor.name,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = Color.White,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    actor.role?.let { role ->
                                         Text(
-                                            text = role,
-                                            fontSize = 11.sp,
-                                            color = Color.White.copy(alpha = 0.65f),
+                                            text = actor.name,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color.White,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
+                                        actor.role?.let { role ->
+                                            Text(
+                                                text = role,
+                                                fontSize = 11.sp,
+                                                color = Color.White.copy(alpha = 0.68f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -540,43 +862,89 @@ fun TvDetailsScreen(
                     }
                 }
 
-                TvDetailsTab.MORE -> {
-                    item(key = "tv_more_row") {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                            itemsIndexed(details.recommendations, key = { idx, m -> "${m.id}_$idx" }) { _, rec ->
-                                val req = rememberKestrelImageRequest(rec.posterUrl, rec.posterHeaders, 300, 440)
-                                Column(
-                                    modifier = Modifier.width(142.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(206.dp)
-                                            .tvFocusable(
-                                                shape = RoundedCornerShape(14.dp),
-                                                focusedScale = 1.05f,
-                                                focusedBorderColor = Color.White,
-                                                unfocusedBorderColor = Color.White.copy(alpha = 0.10f),
-                                                onClick = { onOpenMedia(rec) }
-                                            )
+                TvLowerTab.MORE -> {
+                    item(key = "tv_more_content") {
+                        if (details.recommendations.isEmpty()) {
+                            Text(
+                                text = "No similar titles available.",
+                                color = Color.White.copy(alpha = 0.62f),
+                                fontSize = 14.sp,
+                                modifier = Modifier.padding(horizontal = 42.dp)
+                            )
+                        } else {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 42.dp),
+                                horizontalArrangement = Arrangement.spacedBy(16.dp)
+                            ) {
+                                itemsIndexed(details.recommendations, key = { idx, m -> "${m.id}_$idx" }) { _, rec ->
+                                    val req = rememberKestrelImageRequest(rec.posterUrl, rec.posterHeaders, 320, 460)
+                                    Column(
+                                        modifier = Modifier.width(recWidth),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        if (req != null) {
-                                            AsyncImage(
-                                                model = req,
-                                                contentDescription = rec.title,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.fillMaxSize()
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(recHeight)
+                                                .tvFocusable(
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    focusedScale = 1.05f,
+                                                    focusedBorderColor = Color.White,
+                                                    unfocusedBorderColor = Color.White.copy(alpha = 0.12f),
+                                                    onClick = { onOpenMedia(rec) }
+                                                )
+                                        ) {
+                                            if (req != null) {
+                                                AsyncImage(
+                                                    model = req,
+                                                    contentDescription = rec.title,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = rec.title,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        rec.year?.let { y ->
+                                            Text(
+                                                text = y.toString(),
+                                                fontSize = 11.sp,
+                                                color = Color.White.copy(alpha = 0.65f)
                                             )
                                         }
                                     }
-                                    Text(
-                                        text = rec.title,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = Color.White,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                }
+                            }
+                        }
+                    }
+                }
+
+                TvLowerTab.TRAILER -> {
+                    item(key = "tv_trailer_content") {
+                        if (details.trailers.isEmpty()) {
+                            Text(
+                                text = "No trailers available.",
+                                color = Color.White.copy(alpha = 0.62f),
+                                fontSize = 14.sp,
+                                modifier = Modifier.padding(horizontal = 42.dp)
+                            )
+                        } else {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 42.dp),
+                                horizontalArrangement = Arrangement.spacedBy(16.dp)
+                            ) {
+                                itemsIndexed(details.trailers, key = { idx, t -> "${t.url}_$idx" }) { _, trailer ->
+                                    TvTrailerCard(
+                                        trailer = trailer,
+                                        fallbackThumb = details.backdropUrl ?: details.posterUrl,
+                                        headers = details.posterHeaders,
+                                        onClick = { runCatching { uriHandler.openUri(trailer.url) } }
                                     )
                                 }
                             }
@@ -584,9 +952,175 @@ fun TvDetailsScreen(
                     }
                 }
             }
+
+            // 4. SHOW DETAILS FOOTER STRIP (Matches Image 6 bottom)
+            item(key = "tv_show_details") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 42.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "Show Details",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(36.dp)
+                    ) {
+                        TvDetailStat("Status", details.showStatus ?: "Released")
+                        details.year?.let { TvDetailStat("Year", it.toString()) }
+                        details.durationMinutes?.let { TvDetailStat("Runtime", "${it}m") }
+                        details.rating?.let { TvDetailStat("Rating", String.format(Locale.US, "%.1f / 10", it)) }
+                        details.director?.takeIf { it.isNotBlank() }?.let { TvDetailStat("Director", it) }
+                        if (details.tags.isNotEmpty()) {
+                            TvDetailStat("Genres", details.tags.take(3).joinToString(", "))
+                        }
+                    }
+                }
+            }
         }
 
-        // Right-Side Glass Stream Source Drawer (Matching Video 3 00:58-01:15)
+        // Full Synopsis Modal Dialog
+        if (showFullPlotDialog && !details.plot.isNullOrBlank()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.78f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth(0.56f)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(Color(0xFF14161D))
+                        .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(22.dp))
+                        .padding(28.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Text(
+                        text = details.title,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                    Column(
+                        modifier = Modifier
+                            .heightIn(max = 260.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        Text(
+                            text = details.plot!!,
+                            fontSize = 15.sp,
+                            lineHeight = 22.sp,
+                            color = Color.White.copy(alpha = 0.88f)
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.End)
+                            .tvFocusable(
+                                shape = CircleShape,
+                                focusedBorderColor = FocusGold,
+                                focusedBackground = Color.White,
+                                unfocusedBackground = Color.White.copy(alpha = 0.16f),
+                                onClick = { showFullPlotDialog = false }
+                            )
+                            .padding(horizontal = 22.dp, vertical = 10.dp)
+                    ) {
+                        Text("Close", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    }
+                }
+            }
+        }
+
+        // TV "Ask Where To Play" Dialog (when AskWhereToPlay is enabled in Settings)
+        if (state.isAskWhereToPlayOpen) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.78f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth(0.46f)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(Color(0xFF14161D))
+                        .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(22.dp))
+                        .padding(26.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Text(
+                        text = "Where to search streams?",
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                    Text(
+                        text = "Choose whether to query all enabled providers or only ${details.providerName}.",
+                        fontSize = 13.sp,
+                        color = Color.White.copy(alpha = 0.75f)
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .tvFocusable(
+                                    shape = RoundedCornerShape(14.dp),
+                                    focusedScale = 1.04f,
+                                    focusedBorderColor = Color.White,
+                                    focusedBackground = Color.White,
+                                    unfocusedBackground = colors.accent,
+                                    onClick = { viewModel.confirmAskWhereToPlay(onlyOriginProvider = false) }
+                                )
+                                .padding(vertical = 13.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("All Servers", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .tvFocusable(
+                                    shape = RoundedCornerShape(14.dp),
+                                    focusedScale = 1.04f,
+                                    focusedBorderColor = Color.White,
+                                    focusedBackground = Color.White,
+                                    unfocusedBackground = Color.White.copy(alpha = 0.14f),
+                                    onClick = { viewModel.confirmAskWhereToPlay(onlyOriginProvider = true) }
+                                )
+                                .padding(vertical = 13.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("Origin Only", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.End)
+                            .tvFocusable(
+                                shape = CircleShape,
+                                focusedBorderColor = Color.White,
+                                focusedBackground = Color.White.copy(alpha = 0.22f),
+                                unfocusedBackground = Color.Transparent,
+                                onClick = viewModel::dismissAskWhereToPlay
+                            )
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                    ) {
+                        Text("Cancel", color = Color.White.copy(alpha = 0.78f), fontSize = 13.sp)
+                    }
+                }
+            }
+        }
+
+        // Right-Side Glass Stream Source Drawer (Calls onPlayStarted after startPlayback!)
         AnimatedVisibility(
             visible = state.isSourceSheetOpen,
             enter = fadeIn() + slideInHorizontally(initialOffsetX = { it / 2 }),
@@ -596,7 +1130,10 @@ fun TvDetailsScreen(
             TvStreamSourceDrawer(
                 state = state,
                 onSelectFilter = viewModel::selectServerFilter,
-                onSelectStream = viewModel::startPlayback,
+                onSelectStream = { stream ->
+                    viewModel.startPlayback(stream)
+                    onPlayStarted()
+                },
                 onRefresh = viewModel::refreshStreams,
                 onDismiss = viewModel::dismissSourcePicker
             )
@@ -605,29 +1142,275 @@ fun TvDetailsScreen(
 }
 
 @Composable
-private fun TvEpisodeCard(
-    episode: Episode,
-    fallbackPoster: String?,
+private fun TvMetaText(text: String) {
+    Text(
+        text = text,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Medium,
+        color = Color.White.copy(alpha = 0.88f)
+    )
+}
+
+@Composable
+private fun TvMetaDot() {
+    Text(
+        text = "•",
+        fontSize = 13.sp,
+        color = Color.White.copy(alpha = 0.55f)
+    )
+}
+
+@Composable
+private fun TvOutlinedBadge(
+    text: String,
+    borderColor: Color = Color.White.copy(alpha = 0.45f),
+    textColor: Color = Color.White
+) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(5.dp))
+            .background(Color.Black.copy(alpha = 0.42f))
+            .border(1.dp, borderColor, RoundedCornerShape(5.dp))
+            .padding(horizontal = 7.dp, vertical = 2.dp)
+    ) {
+        Text(
+            text = text,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            color = textColor
+        )
+    }
+}
+
+@Composable
+private fun TvEpisodeToolbarButton(
+    label: String,
+    active: Boolean,
+    leadingIcon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    trailingIcon: androidx.compose.ui.graphics.vector.ImageVector? = null,
     onClick: () -> Unit
 ) {
-    val req = rememberKestrelImageRequest(episode.posterUrl ?: fallbackPoster, emptyMap(), 420, 240)
-    Column(
-        modifier = Modifier.width(240.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+    var focused by remember { mutableStateOf(false) }
+    Row(
+        modifier = Modifier
+            .onFocusChanged { focused = it.isFocused }
+            .tvFocusable(
+                shape = RoundedCornerShape(10.dp),
+                focusedScale = 1.04f,
+                focusedBorderColor = Color.White,
+                unfocusedBorderColor = if (active) FocusGold else Color.White.copy(alpha = 0.20f),
+                focusedBackground = Color.White,
+                unfocusedBackground = if (active) Color.White.copy(alpha = 0.18f) else Color.Black.copy(alpha = 0.48f),
+                onClick = onClick
+            )
+            .padding(horizontal = 13.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        if (leadingIcon != null) {
+            Icon(
+                imageVector = leadingIcon,
+                contentDescription = null,
+                tint = if (focused) Color.Black else Color.White,
+                modifier = Modifier.size(15.dp)
+            )
+        }
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (focused) Color.Black else Color.White
+        )
+        if (trailingIcon != null) {
+            Icon(
+                imageVector = trailingIcon,
+                contentDescription = null,
+                tint = if (focused) Color.Black else Color.White,
+                modifier = Modifier.size(15.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun TvBigEpisodeCard(
+    episode: Episode,
+    fallbackIndex: Int,
+    fallbackPoster: String?,
+    headers: Map<String, String>,
+    antiSpoiler: Boolean,
+    onClick: () -> Unit
+) {
+    val req = rememberKestrelImageRequest(episode.posterUrl ?: fallbackPoster, headers, 680, 390)
+    val seasonNum = episode.season ?: 1
+    val epNum = episode.episodeNumber ?: fallbackIndex
+    val formattedDate = remember(episode.airDateEpochMs) {
+        episode.airDateEpochMs?.let { ms ->
+            runCatching { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(ms)) }.getOrNull()
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .width(348.dp)
+            .height(196.dp)
+            .tvFocusable(
+                shape = RoundedCornerShape(16.dp),
+                focusedScale = 1.04f,
+                focusedBorderColor = FocusGold,
+                unfocusedBorderColor = Color.White.copy(alpha = 0.16f),
+                focusedBorderWidth = 2.5.dp,
+                onClick = onClick
+            )
+    ) {
+        if (req != null && !antiSpoiler) {
+            AsyncImage(
+                model = req,
+                contentDescription = episode.name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFF1A1D26))
+            )
+        }
+
+        // Cinema Gradient Scrim
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.0f to Color.Black.copy(alpha = 0.18f),
+                            0.38f to Color.Black.copy(alpha = 0.45f),
+                            1.0f to Color.Black.copy(alpha = 0.92f)
+                        )
+                    )
+                )
+        )
+
+        // Top-Left Rating Badge (e.g. TMDB 6.0)
+        episode.rating?.let { r ->
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(12.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color(0xCC1E293B))
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = "TMDB ${String.format(Locale.US, "%.1f", r)}",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF38BDF8)
+                )
+            }
+        }
+
+        // Bottom Info Stack
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = "S$seasonNum • EPISODE $epNum",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.6.sp,
+                color = Color.White.copy(alpha = 0.80f)
+            )
+            Text(
+                text = episode.name,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            val desc = if (antiSpoiler) {
+                "Description hidden (Anti-spoiler enabled)"
+            } else {
+                episode.description.orEmpty()
+            }
+            if (desc.isNotBlank()) {
+                Text(
+                    text = desc,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    color = Color.White.copy(alpha = 0.78f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = episode.runtimeMinutes?.let { "${it}m" } ?: "",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White.copy(alpha = 0.75f)
+                )
+                if (!formattedDate.isNullOrBlank()) {
+                    Text(
+                        text = formattedDate,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White.copy(alpha = 0.75f)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvCompactEpisodeRow(
+    episode: Episode,
+    fallbackIndex: Int,
+    fallbackPoster: String?,
+    headers: Map<String, String>,
+    antiSpoiler: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val req = rememberKestrelImageRequest(episode.posterUrl ?: fallbackPoster, headers, 320, 180)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .tvFocusable(
+                shape = RoundedCornerShape(14.dp),
+                focusedScale = 1.02f,
+                focusedBorderColor = FocusGold,
+                unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
+                focusedBackground = Color.White.copy(alpha = 0.18f),
+                unfocusedBackground = Color.Black.copy(alpha = 0.50f),
+                onClick = onClick
+            )
+            .padding(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .height(136.dp)
-                .tvFocusable(
-                    shape = RoundedCornerShape(14.dp),
-                    focusedScale = 1.04f,
-                    focusedBorderColor = Color.White,
-                    unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
-                    onClick = onClick
-                )
+                .width(150.dp)
+                .height(86.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color(0xFF1A1D26))
         ) {
-            if (req != null) {
+            if (req != null && !antiSpoiler) {
                 AsyncImage(
                     model = req,
                     contentDescription = episode.name,
@@ -635,34 +1418,118 @@ private fun TvEpisodeCard(
                     modifier = Modifier.fillMaxSize()
                 )
             }
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = "S${episode.season ?: 1} • E${episode.episodeNumber ?: fallbackIndex} — ${episode.name}",
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!antiSpoiler && !episode.description.isNullOrBlank()) {
+                Text(
+                    text = episode.description!!,
+                    fontSize = 12.sp,
+                    color = Color.White.copy(alpha = 0.75f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        episode.runtimeMinutes?.let {
+            Text(
+                text = "${it}m",
+                fontSize = 12.sp,
+                color = Color.White.copy(alpha = 0.75f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun TvTrailerCard(
+    trailer: TrailerInfo,
+    fallbackThumb: String?,
+    headers: Map<String, String>,
+    onClick: () -> Unit
+) {
+    val req = rememberKestrelImageRequest(trailer.thumbnailUrl ?: fallbackThumb, headers, 600, 340)
+    Column(
+        modifier = Modifier.width(296.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(166.dp)
+                .tvFocusable(
+                    shape = RoundedCornerShape(14.dp),
+                    focusedScale = 1.04f,
+                    focusedBorderColor = FocusGold,
+                    unfocusedBorderColor = Color.White.copy(alpha = 0.16f),
+                    onClick = onClick
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            if (req != null) {
+                AsyncImage(
+                    model = req,
+                    contentDescription = trailer.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.25f))
+                    .background(Color.Black.copy(alpha = 0.35f))
             )
             Box(
                 modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(8.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.72f))
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                    .background(Color.Black.copy(alpha = 0.65f))
+                    .border(1.5.dp, Color.White, CircleShape),
+                contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = "S${episode.season ?: 1} • E${episode.episodeNumber ?: 1}",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
+                Icon(
+                    imageVector = Icons.Outlined.PlayArrow,
+                    contentDescription = "Play Trailer",
+                    tint = Color.White,
+                    modifier = Modifier.size(26.dp)
                 )
             }
         }
         Text(
-            text = episode.name,
+            text = trailer.title,
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
             color = Color.White,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun TvDetailStat(label: String, value: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            color = Color.White.copy(alpha = 0.56f)
+        )
+        Text(
+            text = value,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = Color.White
         )
     }
 }
@@ -689,8 +1556,8 @@ private fun TvStreamSourceDrawer(
         modifier = Modifier
             .fillMaxHeight()
             .fillMaxWidth(0.54f)
-            .background(Color.Black.copy(alpha = 0.84f))
-            .border(1.dp, Color.White.copy(alpha = 0.14f))
+            .background(Color.Black.copy(alpha = 0.88f))
+            .border(1.dp, Color.White.copy(alpha = 0.16f))
             .padding(horizontal = 24.dp, vertical = 26.dp)
     ) {
         Column(
@@ -702,7 +1569,10 @@ private fun TvStreamSourceDrawer(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
                     Text(
                         text = state.resolvingEpisode?.let { "S${it.season ?: 1} E${it.episodeNumber ?: 1} • ${it.name}" }
                             ?: "Select Stream Source",
@@ -774,7 +1644,6 @@ private fun TvStreamSourceDrawer(
                 )
             }
 
-            // Provider Filter Tabs (Matching Video 3: All | Provider 1 | Provider 2...)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 item(key = "filter_all") {
                     val selected = state.selectedServerFilterProviderId == null
@@ -849,9 +1718,9 @@ private fun TvStreamSourceDrawer(
                                 .tvFocusable(
                                     shape = RoundedCornerShape(16.dp),
                                     focusedScale = 1.02f,
-                                    focusedBorderColor = Color.White,
+                                    focusedBorderColor = FocusGold,
                                     unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
-                                    focusedBackground = Color.White.copy(alpha = 0.20f),
+                                    focusedBackground = Color.White.copy(alpha = 0.22f),
                                     unfocusedBackground = Color.White.copy(alpha = 0.08f),
                                     onClick = { onSelectStream(stream) }
                                 )

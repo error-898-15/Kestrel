@@ -53,8 +53,10 @@ fun TvLibraryScreen(
     onSelectTab: (LibraryTab) -> Unit,
     onClearHistory: () -> Unit,
     onOpenEntry: (LibraryEntry) -> Unit,
+    posterScale: Float = 1.0f,
     modifier: Modifier = Modifier
 ) {
+    val scale = posterScale.coerceIn(0.75f, 1.45f)
     val colors = KestrelTheme.colors
     var typeFilter by remember { mutableStateOf<MediaType?>(null) }
 
@@ -211,7 +213,7 @@ fun TvLibraryScreen(
             }
         } else {
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 180.dp),
+                columns = GridCells.Adaptive(minSize = 180.dp * scale),
                 contentPadding = PaddingValues(bottom = 32.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -227,7 +229,7 @@ fun TvLibraryScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(130.dp)
+                                .height(130.dp * scale)
                                 .tvFocusable(
                                     shape = RoundedCornerShape(14.dp),
                                     focusedScale = 1.05f,

@@ -25,6 +25,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -38,10 +40,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -65,32 +75,41 @@ private enum class TvSearchTypeFilter(val label: String) {
 @Composable
 fun TvSearchScreen(
     state: SearchUiState,
+    tvPosterScale: Float = 1.0f,
     onQueryChanged: (String) -> Unit,
     onSubmitSearch: () -> Unit,
     onSelectSingleProvider: (String) -> Unit,
+    onOpenExtensions: () -> Unit,
     onOpenMedia: (MediaSummary) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colors = KestrelTheme.colors
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val inputFocusRequester = remember { FocusRequester() }
     var searchFocused by remember { mutableStateOf(false) }
     var typeFilter by remember { mutableStateOf(TvSearchTypeFilter.ALL) }
     val recentSearches = remember {
         mutableStateListOf("Inception", "Assassination Classroom", "Dune", "Spirited Away")
     }
 
-    val submitAndSave = {
+    val safeScale = tvPosterScale.coerceIn(0.75f, 1.45f)
+    val posterWidth = (146f * safeScale).dp
+    val posterHeight = (210f * safeScale).dp
+
+    val submitAndSave: () -> Unit = {
         val trimmed = state.query.trim()
         if (trimmed.length >= 2) {
             recentSearches.remove(trimmed)
             recentSearches.add(0, trimmed)
             if (recentSearches.size > 6) recentSearches.removeAt(recentSearches.lastIndex)
         }
+        keyboardController?.hide()
         onSubmitSearch()
     }
 
     val filteredGroups = remember(state.groups, typeFilter) {
         if (typeFilter == TvSearchTypeFilter.ALL) {
-            state.groups
+            state.groups.filter { it.items.isNotEmpty() || it.errorMessage != null }
         } else {
             state.groups.mapNotNull { group ->
                 val items = group.items.filter { item ->
@@ -101,7 +120,7 @@ fun TvSearchScreen(
                         TvSearchTypeFilter.ANIME -> item.type == MediaType.ANIME
                     }
                 }
-                if (items.isEmpty()) null else group.copy(items = items)
+                if (items.isEmpty() && group.errorMessage == null) null else group.copy(items = items)
             }
         }
     }
@@ -113,7 +132,7 @@ fun TvSearchScreen(
             .padding(horizontal = 32.dp, vertical = 22.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Large TV Search Bar (Matching Image 6 & Video 1 01:52)
+        // Large TV Search Bar with focusable input + dedicated Search action button
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -123,12 +142,17 @@ fun TvSearchScreen(
                 modifier = Modifier
                     .weight(1f)
                     .height(54.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(colors.surface)
-                    .border(
-                        width = if (searchFocused) 2.5.dp else 1.dp,
-                        color = if (searchFocused) Color.White else colors.borderSubtle,
-                        shape = RoundedCornerShape(16.dp)
+                    .tvFocusable(
+                        shape = RoundedCornerShape(16.dp),
+                        focusedScale = 1.01f,
+                        focusedBorderColor = Color.White,
+                        unfocusedBorderColor = if (searchFocused) Color.White else colors.borderSubtle,
+                        focusedBackground = colors.surface,
+                        unfocusedBackground = colors.surface,
+                        onClick = {
+                            runCatching { inputFocusRequester.requestFocus() }
+                            keyboardController?.show()
+                        }
                     )
                     .padding(horizontal = 18.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -163,10 +187,24 @@ fun TvSearchScreen(
                         ),
                         cursorBrush = SolidColor(colors.accent),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = { submitAndSave() }),
+                        keyboardActions = KeyboardActions(
+                            onSearch = { submitAndSave() },
+                            onDone = { submitAndSave() }
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .focusRequester(inputFocusRequester)
                             .onFocusChanged { searchFocused = it.isFocused }
+                            .onPreviewKeyEvent { ev ->
+                                if (ev.type == KeyEventType.KeyUp &&
+                                    (ev.key == Key.Enter || ev.key == Key.NumPadEnter)
+                                ) {
+                                    submitAndSave()
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
                     )
                 }
                 if (state.query.isNotEmpty()) {
@@ -182,13 +220,49 @@ fun TvSearchScreen(
                             ),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Outlined.Close, contentDescription = "Clear", tint = colors.textPrimary, modifier = Modifier.size(16.dp))
+                        Icon(
+                            Icons.Outlined.Close,
+                            contentDescription = "Clear",
+                            tint = colors.textPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
                     }
                 }
             }
+
+            // Dedicated TV-focusable Search Submit Button
+            Row(
+                modifier = Modifier
+                    .height(54.dp)
+                    .tvFocusable(
+                        shape = RoundedCornerShape(16.dp),
+                        focusedScale = 1.04f,
+                        focusedBorderColor = Color.White,
+                        unfocusedBorderColor = colors.accent.copy(alpha = 0.65f),
+                        focusedBackground = colors.accent,
+                        unfocusedBackground = colors.accent.copy(alpha = 0.85f),
+                        onClick = { submitAndSave() }
+                    )
+                    .padding(horizontal = 22.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Search,
+                    contentDescription = "Search",
+                    tint = colors.onAccent,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = "Search",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.onAccent
+                )
+            }
         }
 
-        // Content Type & Provider Filter Chips (Matching Image 6)
+        // Content Type & Provider Filter Chips
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(TvSearchTypeFilter.entries) { filter ->
                 val selected = typeFilter == filter
@@ -240,11 +314,67 @@ fun TvSearchScreen(
             }
         }
 
-        // Body: Recent Searches or Multi-Provider Result Rows
+        // Body: Provider check, Loading, Recent Searches, or Multi-Provider Result Rows
         when {
-            state.isSearching && state.groups.isEmpty() -> {
+            state.activeProviderCount == 0 -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = colors.accent)
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Extension,
+                            contentDescription = null,
+                            tint = colors.accent,
+                            modifier = Modifier.size(44.dp)
+                        )
+                        Text(
+                            text = "No providers enabled",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.textPrimary
+                        )
+                        Text(
+                            text = "Install and enable at least one plugin to search across repositories.",
+                            fontSize = 13.sp,
+                            color = colors.textSecondary
+                        )
+                        Box(
+                            modifier = Modifier
+                                .tvFocusable(
+                                    shape = CircleShape,
+                                    focusedScale = 1.05f,
+                                    focusedBorderColor = Color.White,
+                                    focusedBackground = colors.accent,
+                                    unfocusedBackground = colors.accent,
+                                    onClick = onOpenExtensions
+                                )
+                                .padding(horizontal = 22.dp, vertical = 10.dp)
+                        ) {
+                            Text(
+                                text = "Open Extensions",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.onAccent
+                            )
+                        }
+                    }
+                }
+            }
+
+            state.isSearching -> {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CircularProgressIndicator(color = colors.accent)
+                        Text(
+                            text = "Searching ${state.activeProviderCount} provider(s)...",
+                            fontSize = 14.sp,
+                            color = colors.textSecondary
+                        )
+                    }
                 }
             }
 
@@ -320,7 +450,7 @@ fun TvSearchScreen(
                 }
             }
 
-            filteredGroups.isEmpty() -> {
+            filteredGroups.isEmpty() || filteredGroups.all { it.items.isEmpty() && it.errorMessage == null } -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
                         text = "No results found for \"${state.query}\"",
@@ -337,60 +467,89 @@ fun TvSearchScreen(
                     contentPadding = PaddingValues(bottom = 32.dp)
                 ) {
                     itemsIndexed(filteredGroups, key = { idx, g -> "${g.providerId}_$idx" }) { _, group ->
-                        if (group.items.isNotEmpty()) {
+                        if (group.items.isNotEmpty() || group.errorMessage != null) {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Text(
-                                    text = "${group.providerName} (${group.items.size})",
+                                    text = if (group.errorMessage != null) {
+                                        "${group.providerName} (Error)"
+                                    } else {
+                                        "${group.providerName} (${group.items.size})"
+                                    },
                                     fontSize = 17.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = colors.textPrimary
                                 )
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                                    itemsIndexed(group.items, key = { idx, item -> "${item.id}_$idx" }) { _, item ->
-                                        val req = rememberKestrelImageRequest(item.posterUrl, item.posterHeaders, 320, 460)
-                                        Column(
-                                            modifier = Modifier.width(146.dp),
-                                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .height(210.dp)
-                                                    .tvFocusable(
-                                                        shape = RoundedCornerShape(14.dp),
-                                                        focusedScale = 1.05f,
-                                                        focusedBorderColor = Color.White,
-                                                        unfocusedBorderColor = Color.White.copy(alpha = 0.10f),
-                                                        focusedBackground = colors.surfaceHigh,
-                                                        unfocusedBackground = colors.surfaceLow,
-                                                        onClick = { onOpenMedia(item) }
-                                                    )
+                                if (group.errorMessage != null) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(colors.surfaceLow)
+                                            .border(1.dp, colors.borderSubtle, RoundedCornerShape(14.dp))
+                                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.ErrorOutline,
+                                            contentDescription = null,
+                                            tint = colors.statusError,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = group.errorMessage!!,
+                                            fontSize = 13.sp,
+                                            color = colors.textSecondary
+                                        )
+                                    }
+                                } else {
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                        itemsIndexed(group.items, key = { idx, item -> "${item.id}_$idx" }) { _, item ->
+                                            val req = rememberKestrelImageRequest(item.posterUrl, item.posterHeaders, 320, 460)
+                                            Column(
+                                                modifier = Modifier.width(posterWidth),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
-                                                if (req != null) {
-                                                    AsyncImage(
-                                                        model = req,
-                                                        contentDescription = item.title,
-                                                        contentScale = ContentScale.Crop,
-                                                        modifier = Modifier.fillMaxSize()
-                                                    )
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(posterHeight)
+                                                        .tvFocusable(
+                                                            shape = RoundedCornerShape(14.dp),
+                                                            focusedScale = 1.05f,
+                                                            focusedBorderColor = Color.White,
+                                                            unfocusedBorderColor = Color.White.copy(alpha = 0.10f),
+                                                            focusedBackground = colors.surfaceHigh,
+                                                            unfocusedBackground = colors.surfaceLow,
+                                                            onClick = { onOpenMedia(item) }
+                                                        )
+                                                ) {
+                                                    if (req != null) {
+                                                        AsyncImage(
+                                                            model = req,
+                                                            contentDescription = item.title,
+                                                            contentScale = ContentScale.Crop,
+                                                            modifier = Modifier.fillMaxSize()
+                                                        )
+                                                    }
                                                 }
+                                                Text(
+                                                    text = item.title,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = colors.textPrimary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = listOfNotNull(
+                                                        item.type.name.lowercase().replaceFirstChar { it.uppercase() },
+                                                        item.year?.toString()
+                                                    ).joinToString(" • "),
+                                                    fontSize = 11.sp,
+                                                    color = colors.textSecondary
+                                                )
                                             }
-                                            Text(
-                                                text = item.title,
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = colors.textPrimary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = listOfNotNull(
-                                                    item.type.name.lowercase().replaceFirstChar { it.uppercase() },
-                                                    item.year?.toString()
-                                                ).joinToString(" • "),
-                                                fontSize = 11.sp,
-                                                color = colors.textSecondary
-                                            )
                                         }
                                     }
                                 }
