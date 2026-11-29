@@ -174,6 +174,7 @@ private val CardSurface: Color @Composable get() = KestrelTheme.colors.surfaceLo
 private val InputSurface: Color @Composable get() = KestrelTheme.colors.surface
 private val DividerLine: Color @Composable get() = KestrelTheme.colors.borderSubtle
 private val CrimsonAccent: Color @Composable get() = KestrelTheme.colors.accent
+private val OnCrimson: Color @Composable get() = KestrelTheme.colors.onAccent
 private val CrimsonIconBg: Color @Composable get() = KestrelTheme.colors.accentDim
 private val CrimsonMutedButton: Color @Composable get() = KestrelTheme.colors.accent.copy(alpha = 0.28f)
 private val PillSurface: Color @Composable get() = KestrelTheme.colors.surfaceHigh
@@ -2285,7 +2286,7 @@ private fun OledCrimsonButton(
         shape = RoundedCornerShape(14.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = CrimsonAccent,
-            contentColor = Color.White,
+            contentColor = OnCrimson,
             disabledContainerColor = CrimsonMutedButton,
             disabledContentColor = Color.White.copy(alpha = 0.55f)
         )
@@ -2507,7 +2508,7 @@ private fun OledSwitch(
         enabled = enabled,
         colors = SwitchDefaults.colors(
             checkedTrackColor = CrimsonAccent,
-            checkedThumbColor = Color.White,
+            checkedThumbColor = OnCrimson,
             uncheckedTrackColor = KestrelTheme.colors.surfaceHigh,
             uncheckedThumbColor = Color(0xFF9C9CA4),
             uncheckedBorderColor = Color.White.copy(alpha = 0.14f),
@@ -2873,7 +2874,7 @@ private fun ServerExtensionPickerDialog(
                                     colors = CheckboxDefaults.colors(
                                         checkedColor = CrimsonAccent,
                                         uncheckedColor = InkSecondary,
-                                        checkmarkColor = Color.White
+                                        checkmarkColor = OnCrimson
                                     )
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
@@ -2901,7 +2902,7 @@ private fun ServerExtensionPickerDialog(
                                         Icon(
                                             imageVector = Icons.Outlined.Check,
                                             contentDescription = "Selected",
-                                            tint = Color.White,
+                                            tint = OnCrimson,
                                             modifier = Modifier.size(15.dp)
                                         )
                                     }
@@ -2985,7 +2986,7 @@ private fun NuvioSettingsDialog(
             Button(
                 enabled = !isSaving,
                 shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = CrimsonAccent, contentColor = Color.White),
+                colors = ButtonDefaults.buttonColors(containerColor = CrimsonAccent, contentColor = OnCrimson),
                 onClick = {
                     val headerMap = headerRows
                         .mapNotNull { (k, v) ->
@@ -3114,7 +3115,7 @@ private fun StremioSettingsDialog(
             Button(
                 enabled = !isSaving && manifestUrl.isNotBlank(),
                 shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = CrimsonAccent, contentColor = Color.White),
+                colors = ButtonDefaults.buttonColors(containerColor = CrimsonAccent, contentColor = OnCrimson),
                 onClick = {
                     val headerMap = headerRows
                         .mapNotNull { (k, v) ->
@@ -4011,7 +4012,7 @@ private fun MangaActionButton(
         shape = RoundedCornerShape(12.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = if (filled) CrimsonAccent else PillSurface,
-            contentColor = if (filled) Color.White else InkPrimary,
+            contentColor = if (filled) OnCrimson else InkPrimary,
             disabledContainerColor = if (filled) CrimsonMutedButton else PillSurface,
             disabledContentColor = Color.White.copy(alpha = 0.55f)
         )

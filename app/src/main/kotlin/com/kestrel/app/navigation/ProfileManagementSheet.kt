@@ -4,6 +4,14 @@ package com.kestrel.app.navigation
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import android.graphics.drawable.ColorDrawable
+import android.os.Build
+import android.view.ViewGroup
+import android.view.WindowManager
+import androidx.core.view.WindowCompat
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -112,12 +120,18 @@ fun ProfileManagementDialog(
 ) {
     var editingProfile by remember { mutableStateOf<UserProfile?>(null) }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        val currentEditing = editingProfile
-        if (currentEditing != null) {
+    val currentEditing = editingProfile
+    if (currentEditing != null) {
+        // Edit screen is a true full-screen, edge-to-edge window so nothing from the
+        // app behind it (status bar / navigation bar areas) shows through.
+        Dialog(
+            onDismissRequest = onDismiss,
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false
+            )
+        ) {
+            FullScreenDialogWindowEffect()
             EditProfileScreenContent(
                 profile = currentEditing,
                 okHttpClient = okHttpClient,
@@ -127,7 +141,12 @@ fun ProfileManagementDialog(
                     editingProfile = null
                 }
             )
-        } else {
+        }
+    } else {
+        Dialog(
+            onDismissRequest = onDismiss,
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
             SwitchProfileContent(
                 profiles = profiles,
                 activeProfileId = activeProfileId,
@@ -141,6 +160,34 @@ fun ProfileManagementDialog(
                 onDismiss = onDismiss
             )
         }
+    }
+}
+
+/**
+ * Makes the hosting dialog window cover the whole screen (including behind the system bars
+ * and display cutout) with no dim layer, so the page looks like a real full-screen route.
+ */
+@Suppress("DEPRECATION")
+@Composable
+private fun FullScreenDialogWindowEffect() {
+    val view = LocalView.current
+    SideEffect {
+        val window = (view.parent as? DialogWindowProvider)?.window ?: return@SideEffect
+        window.setLayout(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        )
+        window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+        window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.also {
+                it.layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        window.statusBarColor = android.graphics.Color.TRANSPARENT
+        window.navigationBarColor = android.graphics.Color.TRANSPARENT
     }
 }
 

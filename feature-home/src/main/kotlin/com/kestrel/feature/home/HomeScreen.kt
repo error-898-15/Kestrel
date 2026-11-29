@@ -62,6 +62,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -230,7 +231,8 @@ fun HomeScreen(
                         }
                     }
 
-                    Box(modifier = Modifier.fillMaxWidth().height(heroHeight)) {
+                    // clipToBounds: the zoomed hero image (imageScale) must not bleed below the hero area
+                    Box(modifier = Modifier.fillMaxWidth().height(heroHeight).clipToBounds()) {
                         HorizontalPager(
                             state = pagerState,
                             modifier = Modifier.fillMaxSize()

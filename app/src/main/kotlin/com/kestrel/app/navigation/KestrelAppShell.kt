@@ -235,8 +235,10 @@ fun KestrelAppShell(
         KestrelRoute.Manga.route
     )
 
+    // The floating hub top bar (provider search pill + profile avatar) belongs to Home only.
+    // Global search and single-provider search draw their own header, so keep the top area clear there.
     val showModernTopBar = customize.uiLayoutMode == UiLayoutMode.MODERN_HUB &&
-        (currentRoute == KestrelRoute.Home.route || isSearchRoute)
+        currentRoute == KestrelRoute.Home.route
 
     val classicSelectedIndex = ClassicTopLevelRoutes.indexOfFirst { route ->
         currentDestination?.hierarchy?.any {
