@@ -1,15 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.core.designsystem
 
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -46,6 +40,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -255,19 +250,27 @@ fun HubTopBar(
                         onDismissRequest = { menuExpanded = false },
                         properties = PopupProperties(focusable = true)
                     ) {
-                        AnimatedVisibility(
-                            visible = true,
-                            enter = fadeIn() + scaleIn(
-                                initialScale = 0.92f,
-                                transformOrigin = TransformOrigin(1f, 0f)
-                            ) + slideInVertically { -12 },
-                            exit = fadeOut() + scaleOut(targetScale = 0.92f) + slideOutVertically { -12 }
-                        ) {
+                        val popupProgress = remember { Animatable(0f) }
+                        LaunchedEffect(Unit) {
+                            popupProgress.animateTo(
+                                targetValue = 1f,
+                                animationSpec = spring(dampingRatio = 0.78f, stiffness = 520f)
+                            )
+                        }
+                        Box {
                             Surface(
                                 shape = RoundedCornerShape(20.dp),
                                 color = colors.surfaceLow.copy(alpha = 0.97f),
                                 shadowElevation = 18.dp,
                                 modifier = Modifier
+                                    .graphicsLayer {
+                                        val p = popupProgress.value
+                                        alpha = p.coerceIn(0f, 1f)
+                                        scaleX = 0.92f + 0.08f * p
+                                        scaleY = 0.92f + 0.08f * p
+                                        translationY = -12f * (1f - p)
+                                        transformOrigin = TransformOrigin(1f, 0f)
+                                    }
                                     .width(268.dp)
                                     .border(1.dp, colors.borderSubtle, RoundedCornerShape(20.dp))
                             ) {
