@@ -866,6 +866,7 @@ fun PlayerScreen(
                             .build()
                     },
                     formatTimeFn = ::formatTime,
+                    uiScale = appCustomize.tvCinemaPlayerUiScale,
                     onUserInteraction = { interactionNonce++ }
                 )
             } else {
@@ -952,7 +953,8 @@ fun PlayerScreen(
                         .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                         .build()
                 },
-                formatTimeFn = ::formatTime
+                formatTimeFn = ::formatTime,
+                buttonScale = appCustomize.tvClassicPlayerButtonScale
                 )
             }
         }

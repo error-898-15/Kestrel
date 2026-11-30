@@ -123,8 +123,10 @@ fun TvPlayerHudOverlay(
     onSelectSubtitle: (TrackOption) -> Unit,
     onDisableSubtitles: () -> Unit,
     formatTimeFn: (Long) -> String,
+    buttonScale: Float = 1.0f,
     modifier: Modifier = Modifier
 ) {
+    val scale = buttonScale.coerceIn(0.75f, 1.60f)
     val greenActive = Color(0xFF16A34A)
     var langTab by remember { mutableStateOf(TvLanguageTab.AUDIO) }
     var centerFocused by remember { mutableStateOf(false) }
@@ -187,7 +189,7 @@ fun TvPlayerHudOverlay(
             Box(
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .size(76.dp)
+                    .size(76.dp * scale)
                     .onFocusChanged { centerFocused = it.isFocused }
                     .tvFocusable(
                         shape = CircleShape,
@@ -204,8 +206,8 @@ fun TvPlayerHudOverlay(
                     isBuffering -> {
                         CircularProgressIndicator(
                             color = Color.White,
-                            strokeWidth = 3.dp,
-                            modifier = Modifier.size(38.dp)
+                            strokeWidth = 3.dp * scale.coerceAtMost(1.3f),
+                            modifier = Modifier.size(38.dp * scale)
                         )
                     }
                     !isPlaying || centerFocused -> {
@@ -213,7 +215,7 @@ fun TvPlayerHudOverlay(
                             imageVector = if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
                             contentDescription = if (isPlaying) "Pause" else "Play",
                             tint = Color.White,
-                            modifier = Modifier.size(44.dp)
+                            modifier = Modifier.size(44.dp * scale)
                         )
                     }
                 }
@@ -223,7 +225,7 @@ fun TvPlayerHudOverlay(
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 36.dp, bottom = 114.dp)
+                    .padding(end = 36.dp, bottom = 100.dp + (18.dp * scale))
             ) {
                 when (activePopup) {
                     TvPlayerPopup.QUALITY -> {
@@ -552,13 +554,14 @@ fun TvPlayerHudOverlay(
 
                     // Right-aligned Pill Controls: |<  >|  1080P  1.0x  Fit  Language
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp * scale),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (hasPrevEpisode) {
                             TvHudIconPill(
                                 icon = Icons.Outlined.SkipPrevious,
                                 contentDescription = "Previous Episode",
+                                scale = scale,
                                 onClick = onPreviousEpisode
                             )
                         }
@@ -566,6 +569,7 @@ fun TvPlayerHudOverlay(
                             TvHudIconPill(
                                 icon = Icons.Outlined.SkipNext,
                                 contentDescription = "Next Episode",
+                                scale = scale,
                                 onClick = onNextEpisode
                             )
                         }
@@ -573,6 +577,7 @@ fun TvPlayerHudOverlay(
                         TvHudPill(
                             text = currentSource.qualityLabel,
                             active = activePopup == TvPlayerPopup.QUALITY,
+                            scale = scale,
                             focusRequester = qualityPillFocus,
                             onClick = {
                                 onChangePopup(if (activePopup == TvPlayerPopup.QUALITY) TvPlayerPopup.NONE else TvPlayerPopup.QUALITY)
@@ -582,6 +587,7 @@ fun TvPlayerHudOverlay(
                         TvHudPill(
                             text = String.format(Locale.US, "%.1fx", playbackSpeed),
                             active = activePopup == TvPlayerPopup.SPEED,
+                            scale = scale,
                             focusRequester = speedPillFocus,
                             onClick = {
                                 onChangePopup(if (activePopup == TvPlayerPopup.SPEED) TvPlayerPopup.NONE else TvPlayerPopup.SPEED)
@@ -596,6 +602,7 @@ fun TvPlayerHudOverlay(
                         TvHudPill(
                             text = resizeLabel,
                             active = activePopup == TvPlayerPopup.RESIZE,
+                            scale = scale,
                             focusRequester = resizePillFocus,
                             onClick = {
                                 onChangePopup(if (activePopup == TvPlayerPopup.RESIZE) TvPlayerPopup.NONE else TvPlayerPopup.RESIZE)
@@ -605,6 +612,7 @@ fun TvPlayerHudOverlay(
                         TvHudPill(
                             text = "Language",
                             active = activePopup == TvPlayerPopup.LANGUAGE,
+                            scale = scale,
                             focusRequester = languagePillFocus,
                             onClick = {
                                 onChangePopup(if (activePopup == TvPlayerPopup.LANGUAGE) TvPlayerPopup.NONE else TvPlayerPopup.LANGUAGE)
@@ -750,6 +758,7 @@ private fun TvLanguageTrackRow(
 private fun TvHudIconPill(
     icon: ImageVector,
     contentDescription: String,
+    scale: Float = 1.0f,
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -757,7 +766,7 @@ private fun TvHudIconPill(
         modifier = Modifier
             .onFocusChanged { focused = it.isFocused }
             .tvFocusable(
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(10.dp * scale),
                 focusedScale = 1.06f,
                 focusedBorderColor = Color.White,
                 unfocusedBorderColor = Color.Transparent,
@@ -765,14 +774,14 @@ private fun TvHudIconPill(
                 unfocusedBackground = Color.White.copy(alpha = 0.16f),
                 onClick = onClick
             )
-            .padding(horizontal = 11.dp, vertical = 7.dp),
+            .padding(horizontal = 11.dp * scale, vertical = 7.dp * scale),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = if (focused) Color.Black else Color.White,
-            modifier = Modifier.size(18.dp)
+            modifier = Modifier.size(18.dp * scale)
         )
     }
 }
@@ -781,6 +790,7 @@ private fun TvHudIconPill(
 private fun TvHudPill(
     text: String,
     active: Boolean,
+    scale: Float = 1.0f,
     focusRequester: FocusRequester? = null,
     onClick: () -> Unit
 ) {
@@ -790,7 +800,7 @@ private fun TvHudPill(
         modifier = Modifier
             .onFocusChanged { focused = it.isFocused }
             .tvFocusable(
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(10.dp * scale),
                 focusedScale = 1.06f,
                 focusedBorderColor = Color.White,
                 unfocusedBorderColor = Color.Transparent,
@@ -799,12 +809,13 @@ private fun TvHudPill(
                 focusRequester = focusRequester,
                 onClick = onClick
             )
-            .padding(horizontal = 14.dp, vertical = 7.dp)
+            .padding(horizontal = 14.dp * scale, vertical = 7.dp * scale)
     ) {
         Text(
             text = text,
-            fontSize = 12.sp,
+            fontSize = (12f * scale).sp,
             fontWeight = FontWeight.Bold,
+            maxLines = 1,
             color = if (lightBg) Color.Black else Color.White
         )
     }

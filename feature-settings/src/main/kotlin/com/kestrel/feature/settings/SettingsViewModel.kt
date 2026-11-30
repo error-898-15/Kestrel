@@ -438,6 +438,27 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun setTvHeaderScale(scale: Float) {
+        val clamped = (Math.round(scale * 20f) / 20f).coerceIn(0.70f, 1.50f)
+        viewModelScope.launch {
+            settingsRepository.updateAppCustomizeSettings { it.copy(tvHeaderScale = clamped) }
+        }
+    }
+
+    fun setTvClassicPlayerButtonScale(scale: Float) {
+        val clamped = (Math.round(scale * 20f) / 20f).coerceIn(0.75f, 1.60f)
+        viewModelScope.launch {
+            settingsRepository.updateAppCustomizeSettings { it.copy(tvClassicPlayerButtonScale = clamped) }
+        }
+    }
+
+    fun setTvCinemaPlayerUiScale(scale: Float) {
+        val clamped = (Math.round(scale * 20f) / 20f).coerceIn(0.75f, 1.60f)
+        viewModelScope.launch {
+            settingsRepository.updateAppCustomizeSettings { it.copy(tvCinemaPlayerUiScale = clamped) }
+        }
+    }
+
     // ==================== APP APPEARANCE ====================
 
     fun setThemePreset(preset: AppThemePreset) {

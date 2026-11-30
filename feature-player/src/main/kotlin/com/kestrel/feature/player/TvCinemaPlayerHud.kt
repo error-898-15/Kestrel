@@ -23,7 +23,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -125,9 +127,11 @@ fun TvCinemaPlayerHudOverlay(
     onSelectSubtitle: (TrackOption) -> Unit,
     onDisableSubtitles: () -> Unit,
     formatTimeFn: (Long) -> String,
+    uiScale: Float = 1.0f,
     onUserInteraction: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val scale = uiScale.coerceIn(0.75f, 1.60f)
     val playPauseFocus = remember { FocusRequester() }
     val overlayInitialFocus = remember { FocusRequester() }
 
@@ -193,15 +197,15 @@ fun TvCinemaPlayerHudOverlay(
                     Box(
                         modifier = Modifier
                             .align(Alignment.Center)
-                            .size(64.dp)
+                            .size(64.dp * scale)
                             .clip(CircleShape)
                             .background(Color.Black.copy(alpha = 0.55f)),
                         contentAlignment = Alignment.Center
                     ) {
                         CircularProgressIndicator(
                             color = Color.White,
-                            strokeWidth = 3.dp,
-                            modifier = Modifier.size(30.dp)
+                            strokeWidth = 3.dp * scale.coerceAtMost(1.3f),
+                            modifier = Modifier.size(30.dp * scale)
                         )
                     }
                 }
@@ -209,21 +213,21 @@ fun TvCinemaPlayerHudOverlay(
                 // Top-right Live Clock & "Ends at HH:mm"
                 Column(
                     horizontalAlignment = Alignment.End,
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp * scale),
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(top = 24.dp, end = 34.dp)
                 ) {
                     Text(
                         text = clockText,
-                        fontSize = 18.sp,
+                        fontSize = (18f * scale).sp,
                         fontWeight = FontWeight.SemiBold,
                         color = Color.White
                     )
                     if (durationMs > 0L) {
                         Text(
                             text = "Ends at $endsAtText",
-                            fontSize = 12.sp,
+                            fontSize = (12f * scale).sp,
                             fontWeight = FontWeight.Medium,
                             color = Color.White.copy(alpha = 0.72f)
                         )
@@ -236,12 +240,12 @@ fun TvCinemaPlayerHudOverlay(
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .padding(horizontal = 36.dp, vertical = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp * scale.coerceAtMost(1.3f))
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp * scale.coerceAtMost(1.3f))) {
                         Text(
                             text = title,
-                            fontSize = 23.sp,
+                            fontSize = (23f * scale).sp,
                             fontWeight = FontWeight.Bold,
                             color = Color.White,
                             maxLines = 1,
@@ -250,7 +254,7 @@ fun TvCinemaPlayerHudOverlay(
                         if (!subtitleLabel.isNullOrBlank()) {
                             Text(
                                 text = subtitleLabel,
-                                fontSize = 13.sp,
+                                fontSize = (13f * scale).sp,
                                 fontWeight = FontWeight.Medium,
                                 color = Color.White.copy(alpha = 0.78f),
                                 maxLines = 1,
@@ -268,7 +272,7 @@ fun TvCinemaPlayerHudOverlay(
                     BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(18.dp)
+                            .height(18.dp * scale.coerceAtMost(1.3f))
                             .onFocusChanged {
                                 seekFocused = it.isFocused || it.hasFocus
                                 if (seekFocused) onUserInteraction()
@@ -299,7 +303,7 @@ fun TvCinemaPlayerHudOverlay(
                             },
                         contentAlignment = Alignment.CenterStart
                     ) {
-                        val trackHeight = if (seekFocused) 5.dp else 3.dp
+                        val trackHeight = (if (seekFocused) 5.dp else 3.dp) * scale.coerceAtMost(1.3f)
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -315,7 +319,7 @@ fun TvCinemaPlayerHudOverlay(
                                     .background(Color.White)
                             )
                         }
-                        val thumbSize = if (seekFocused) 13.dp else 9.dp
+                        val thumbSize = (if (seekFocused) 13.dp else 9.dp) * scale.coerceAtMost(1.35f)
                         val maxOffsetPx = (
                             constraints.maxWidth - with(LocalDensity.current) { thumbSize.toPx() }
                         ).coerceAtLeast(0f)
@@ -335,12 +339,13 @@ fun TvCinemaPlayerHudOverlay(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp * scale),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             TvCinemaDockIconButton(
                                 icon = if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
                                 contentDescription = if (isPlaying) "Pause" else "Play",
+                                scale = scale,
                                 focusRequester = playPauseFocus,
                                 onFocused = onUserInteraction,
                                 onClick = onTogglePlayPause
@@ -348,30 +353,35 @@ fun TvCinemaPlayerHudOverlay(
                             TvCinemaDockIconButton(
                                 icon = Icons.Outlined.ClosedCaption,
                                 contentDescription = "Subtitles",
+                                scale = scale,
                                 onFocused = onUserInteraction,
                                 onClick = { onChangePopup(TvPlayerPopup.SUBTITLES) }
                             )
                             TvCinemaDockIconButton(
                                 icon = Icons.Outlined.VolumeUp,
                                 contentDescription = "Audio",
+                                scale = scale,
                                 onFocused = onUserInteraction,
                                 onClick = { onChangePopup(TvPlayerPopup.AUDIO) }
                             )
                             TvCinemaDockIconButton(
                                 icon = Icons.Outlined.Cloud,
                                 contentDescription = "Sources",
+                                scale = scale,
                                 onFocused = onUserInteraction,
                                 onClick = { onChangePopup(TvPlayerPopup.QUALITY) }
                             )
                             TvCinemaDockIconButton(
                                 icon = Icons.Outlined.Tune,
                                 contentDescription = "Display & Speed",
+                                scale = scale,
                                 onFocused = onUserInteraction,
                                 onClick = { onChangePopup(TvPlayerPopup.RESIZE) }
                             )
                             TvCinemaDockIconButton(
                                 icon = if (nextEpisode != null) Icons.Outlined.SkipNext else Icons.AutoMirrored.Outlined.KeyboardArrowRight,
                                 contentDescription = if (nextEpisode != null) "Next Episode" else "Skip Forward 30s",
+                                scale = scale,
                                 onFocused = onUserInteraction,
                                 onClick = {
                                     if (nextEpisode != null) {
@@ -385,7 +395,7 @@ fun TvCinemaPlayerHudOverlay(
 
                         Text(
                             text = "${formatTimeFn(positionMs)} / ${formatTimeFn(durationMs)}",
-                            fontSize = 13.sp,
+                            fontSize = (13f * scale).sp,
                             fontWeight = FontWeight.Medium,
                             color = Color.White.copy(alpha = 0.88f)
                         )
@@ -393,11 +403,12 @@ fun TvCinemaPlayerHudOverlay(
                 }
             } else {
                 // Full-screen frosted modal panel with isolated focus (matches Screenshot 2)
+                val padFactor = if (scale > 1f) (2f - scale).coerceIn(0.65f, 1f) else 1f
                 TvModalFocusScope(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(Color(0xEB090B10))
-                        .padding(horizontal = 48.dp, vertical = 34.dp),
+                        .padding(horizontal = 48.dp * padFactor, vertical = 34.dp * padFactor),
                     initialFocus = overlayInitialFocus,
                     useDialogWindow = false
                 ) {
@@ -408,6 +419,7 @@ fun TvCinemaPlayerHudOverlay(
                                 hasCustomAudioOverride = hasCustomAudioOverride,
                                 audioGainDb = audioGainDb,
                                 playbackSpeed = playbackSpeed,
+                                scale = scale,
                                 initialFocus = overlayInitialFocus,
                                 onChangeAudioGainDb = {
                                     onChangeAudioGainDb(it)
@@ -434,6 +446,7 @@ fun TvCinemaPlayerHudOverlay(
                             TvCinemaSubtitlesOverlay(
                                 subtitleTracks = subtitleTracks,
                                 disableSubtitles = disableSubtitles,
+                                scale = scale,
                                 initialFocus = overlayInitialFocus,
                                 onDisableSubtitles = {
                                     onDisableSubtitles()
@@ -451,6 +464,7 @@ fun TvCinemaPlayerHudOverlay(
                             TvCinemaSourcesOverlay(
                                 currentSource = currentSource,
                                 allSources = allSources,
+                                scale = scale,
                                 initialFocus = overlayInitialFocus,
                                 onSelectSource = {
                                     onSelectSource(it)
@@ -466,6 +480,7 @@ fun TvCinemaPlayerHudOverlay(
                                 playbackSpeed = playbackSpeed,
                                 hasPrevEpisode = hasPrevEpisode,
                                 nextEpisode = nextEpisode,
+                                scale = scale,
                                 initialFocus = overlayInitialFocus,
                                 onSelectResizeMode = {
                                     onSelectResizeMode(it)
@@ -499,6 +514,7 @@ fun TvCinemaPlayerHudOverlay(
 private fun TvCinemaDockIconButton(
     icon: ImageVector,
     contentDescription: String,
+    scale: Float = 1.0f,
     focusRequester: FocusRequester? = null,
     onFocused: () -> Unit,
     onClick: () -> Unit
@@ -506,7 +522,7 @@ private fun TvCinemaDockIconButton(
     var focused by remember { mutableStateOf(false) }
     Box(
         modifier = Modifier
-            .size(38.dp)
+            .size(38.dp * scale)
             .onFocusChanged {
                 focused = it.isFocused || it.hasFocus
                 if (focused) onFocused()
@@ -527,7 +543,7 @@ private fun TvCinemaDockIconButton(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = if (focused) Color.Black else Color.White,
-            modifier = Modifier.size(20.dp)
+            modifier = Modifier.size(20.dp * scale)
         )
     }
 }
@@ -538,6 +554,7 @@ private fun TvCinemaAudioOverlay(
     hasCustomAudioOverride: Boolean,
     audioGainDb: Int,
     playbackSpeed: Float,
+    scale: Float = 1.0f,
     initialFocus: FocusRequester,
     onChangeAudioGainDb: (Int) -> Unit,
     onSelectSpeed: (Float) -> Unit,
@@ -548,7 +565,7 @@ private fun TvCinemaAudioOverlay(
     val speedSteps = remember { listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f) }
     Column(
         modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(22.dp)
+        verticalArrangement = Arrangement.spacedBy(20.dp * scale.coerceAtMost(1.25f))
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -557,32 +574,33 @@ private fun TvCinemaAudioOverlay(
         ) {
             Text(
                 text = "Audio",
-                fontSize = 24.sp,
+                fontSize = (24f * scale).sp,
                 fontWeight = FontWeight.Bold,
                 color = Color.White
             )
-            TvCinemaBackPill(onClick = onClose)
+            TvCinemaBackPill(scale = scale, onClick = onClose)
         }
 
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(36.dp)
+            horizontalArrangement = Arrangement.spacedBy(36.dp * scale.coerceAtMost(1.25f))
         ) {
-            // Left Column: Audio Tracks list matching Screenshot 2
+            // Left Column: Audio Tracks list
             LazyColumn(
                 modifier = Modifier
                     .weight(0.54f)
                     .fillMaxHeight(),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(bottom = 16.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp * scale),
+                contentPadding = PaddingValues(bottom = 16.dp * scale)
             ) {
                 item(key = "cinema_audio_default") {
                     TvCinemaTrackCard(
                         title = "Auto (Original Audio)",
                         subtitle = "Default stream audio track",
                         selected = !hasCustomAudioOverride,
+                        scale = scale,
                         focusRequester = initialFocus,
                         onClick = onResetAudioDefault
                     )
@@ -596,6 +614,7 @@ private fun TvCinemaAudioOverlay(
                         title = track.label,
                         subtitle = meta.ifBlank { "Audio Stream" },
                         selected = hasCustomAudioOverride && track.isSelected,
+                        scale = scale,
                         onClick = { onSelectAudio(track) }
                     )
                 }
@@ -605,13 +624,15 @@ private fun TvCinemaAudioOverlay(
             Column(
                 modifier = Modifier
                     .weight(0.46f)
-                    .fillMaxHeight(),
-                verticalArrangement = Arrangement.spacedBy(22.dp)
+                    .fillMaxHeight()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(20.dp * scale)
             ) {
                 TvCinemaStepperBlock(
                     label = "Amplification (PCM)",
                     valueText = "$audioGainDb dB",
                     helperText = "Range: 0 dB to 10 dB",
+                    scale = scale,
                     onDecrement = { onChangeAudioGainDb((audioGainDb - 1).coerceIn(0, 10)) },
                     onIncrement = { onChangeAudioGainDb((audioGainDb + 1).coerceIn(0, 10)) }
                 )
@@ -622,6 +643,7 @@ private fun TvCinemaAudioOverlay(
                     label = "Playback Speed",
                     valueText = String.format(Locale.US, "%.2fx", playbackSpeed),
                     helperText = "Range: 0.50x to 2.00x",
+                    scale = scale,
                     onDecrement = {
                         val prev = speedSteps[(currentIdx - 1).coerceAtLeast(0)]
                         onSelectSpeed(prev)
@@ -637,7 +659,7 @@ private fun TvCinemaAudioOverlay(
                     modifier = Modifier
                         .onFocusChanged { resetFocused = it.isFocused || it.hasFocus }
                         .tvFocusable(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(12.dp * scale),
                             focusedScale = 1.03f,
                             focusedBorderColor = Color.White,
                             unfocusedBorderColor = Color.White.copy(alpha = 0.16f),
@@ -645,13 +667,13 @@ private fun TvCinemaAudioOverlay(
                             unfocusedBackground = Color.White.copy(alpha = 0.08f),
                             onClick = onResetAudioDefault
                         )
-                        .padding(horizontal = 18.dp, vertical = 12.dp),
+                        .padding(horizontal = 18.dp * scale, vertical = 12.dp * scale),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp * scale)
                 ) {
                     Text(
                         text = "Reset Audio Defaults",
-                        fontSize = 13.sp,
+                        fontSize = (13f * scale).sp,
                         fontWeight = FontWeight.SemiBold,
                         color = if (resetFocused) Color.Black else Color.White
                     )
@@ -666,32 +688,43 @@ private fun TvCinemaStepperBlock(
     label: String,
     valueText: String,
     helperText: String,
+    scale: Float = 1.0f,
     onDecrement: () -> Unit,
     onIncrement: () -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp * scale)) {
         Text(
             text = label,
-            fontSize = 14.sp,
+            fontSize = (14f * scale).sp,
             fontWeight = FontWeight.SemiBold,
             color = Color.White.copy(alpha = 0.90f)
         )
         Text(
             text = valueText,
-            fontSize = 16.sp,
+            fontSize = (16f * scale).sp,
             fontWeight = FontWeight.Bold,
             color = Color.White
         )
         Row(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp * scale),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            TvCinemaCircleStepButton(icon = Icons.Outlined.Remove, contentDescription = "Decrease", onClick = onDecrement)
-            TvCinemaCircleStepButton(icon = Icons.Outlined.Add, contentDescription = "Increase", onClick = onIncrement)
+            TvCinemaCircleStepButton(
+                icon = Icons.Outlined.Remove,
+                contentDescription = "Decrease",
+                scale = scale,
+                onClick = onDecrement
+            )
+            TvCinemaCircleStepButton(
+                icon = Icons.Outlined.Add,
+                contentDescription = "Increase",
+                scale = scale,
+                onClick = onIncrement
+            )
         }
         Text(
             text = helperText,
-            fontSize = 11.sp,
+            fontSize = (11f * scale).sp,
             color = Color.White.copy(alpha = 0.56f)
         )
     }
@@ -701,13 +734,14 @@ private fun TvCinemaStepperBlock(
 private fun TvCinemaCircleStepButton(
     icon: ImageVector,
     contentDescription: String,
+    scale: Float = 1.0f,
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
     Box(
         modifier = Modifier
-            .width(46.dp)
-            .height(32.dp)
+            .width(46.dp * scale)
+            .height(32.dp * scale)
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
             .tvFocusable(
                 shape = CircleShape,
@@ -724,7 +758,7 @@ private fun TvCinemaCircleStepButton(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = if (focused) Color.Black else Color.White,
-            modifier = Modifier.size(16.dp)
+            modifier = Modifier.size(16.dp * scale)
         )
     }
 }
@@ -734,6 +768,7 @@ private fun TvCinemaTrackCard(
     title: String,
     subtitle: String?,
     selected: Boolean,
+    scale: Float = 1.0f,
     focusRequester: FocusRequester? = null,
     onClick: () -> Unit
 ) {
@@ -743,7 +778,7 @@ private fun TvCinemaTrackCard(
             .fillMaxWidth()
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
             .tvFocusable(
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(14.dp * scale),
                 focusedScale = 1.015f,
                 focusedBorderColor = Color.White,
                 unfocusedBorderColor = if (selected) Color.White.copy(alpha = 0.35f) else Color.Transparent,
@@ -752,17 +787,17 @@ private fun TvCinemaTrackCard(
                 focusRequester = focusRequester,
                 onClick = onClick
             )
-            .padding(horizontal = 18.dp, vertical = 14.dp),
+            .padding(horizontal = 18.dp * scale, vertical = 14.dp * scale),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
+            verticalArrangement = Arrangement.spacedBy(3.dp * scale)
         ) {
             Text(
                 text = title,
-                fontSize = 15.sp,
+                fontSize = (15f * scale).sp,
                 fontWeight = FontWeight.Bold,
                 color = if (focused) Color.Black else Color.White,
                 maxLines = 1,
@@ -771,7 +806,7 @@ private fun TvCinemaTrackCard(
             if (!subtitle.isNullOrBlank()) {
                 Text(
                     text = subtitle,
-                    fontSize = 12.sp,
+                    fontSize = (12f * scale).sp,
                     color = if (focused) Color.Black.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.68f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -783,7 +818,7 @@ private fun TvCinemaTrackCard(
                 imageVector = Icons.Outlined.Check,
                 contentDescription = "Selected",
                 tint = if (focused) Color.Black else Color.White,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(18.dp * scale)
             )
         }
     }
@@ -793,6 +828,7 @@ private fun TvCinemaTrackCard(
 private fun TvCinemaSubtitlesOverlay(
     subtitleTracks: List<TrackOption>,
     disableSubtitles: Boolean,
+    scale: Float = 1.0f,
     initialFocus: FocusRequester,
     onDisableSubtitles: () -> Unit,
     onSelectSubtitle: (TrackOption) -> Unit,
@@ -800,29 +836,30 @@ private fun TvCinemaSubtitlesOverlay(
 ) {
     Column(
         modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
+        verticalArrangement = Arrangement.spacedBy(18.dp * scale.coerceAtMost(1.25f))
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Subtitles", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Color.White)
-            TvCinemaBackPill(onClick = onClose)
+            Text("Subtitles", fontSize = (24f * scale).sp, fontWeight = FontWeight.Bold, color = Color.White)
+            TvCinemaBackPill(scale = scale, onClick = onClose)
         }
 
         LazyColumn(
             modifier = Modifier
-                .fillMaxWidth(0.62f)
+                .fillMaxWidth(if (scale > 1.2f) 0.78f else 0.62f)
                 .weight(1f),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            contentPadding = PaddingValues(bottom = 16.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp * scale),
+            contentPadding = PaddingValues(bottom = 16.dp * scale)
         ) {
             item(key = "cinema_sub_off") {
                 TvCinemaTrackCard(
                     title = "Off",
                     subtitle = "Hide subtitles",
                     selected = disableSubtitles,
+                    scale = scale,
                     focusRequester = initialFocus,
                     onClick = onDisableSubtitles
                 )
@@ -832,6 +869,7 @@ private fun TvCinemaSubtitlesOverlay(
                     title = track.label,
                     subtitle = track.subLabel ?: "Subtitle Track",
                     selected = !disableSubtitles && track.isSelected,
+                    scale = scale,
                     onClick = { onSelectSubtitle(track) }
                 )
             }
@@ -843,6 +881,7 @@ private fun TvCinemaSubtitlesOverlay(
 private fun TvCinemaSourcesOverlay(
     currentSource: StreamSource,
     allSources: List<StreamSource>,
+    scale: Float = 1.0f,
     initialFocus: FocusRequester,
     onSelectSource: (StreamSource) -> Unit,
     onClose: () -> Unit
@@ -850,7 +889,7 @@ private fun TvCinemaSourcesOverlay(
     val sourcesList = allSources.ifEmpty { listOf(currentSource) }
     Column(
         modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
+        verticalArrangement = Arrangement.spacedBy(18.dp * scale.coerceAtMost(1.25f))
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -859,19 +898,19 @@ private fun TvCinemaSourcesOverlay(
         ) {
             Text(
                 text = "Sources (${sourcesList.size})",
-                fontSize = 24.sp,
+                fontSize = (24f * scale).sp,
                 fontWeight = FontWeight.Bold,
                 color = Color.White
             )
-            TvCinemaBackPill(onClick = onClose)
+            TvCinemaBackPill(scale = scale, onClick = onClose)
         }
 
         LazyColumn(
             modifier = Modifier
-                .fillMaxWidth(0.72f)
+                .fillMaxWidth(if (scale > 1.2f) 0.86f else 0.72f)
                 .weight(1f),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            contentPadding = PaddingValues(bottom = 16.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp * scale),
+            contentPadding = PaddingValues(bottom = 16.dp * scale)
         ) {
             itemsIndexed(sourcesList, key = { idx, src -> "${src.id}_$idx" }) { idx, src ->
                 val selected = src.id == currentSource.id
@@ -880,6 +919,7 @@ private fun TvCinemaSourcesOverlay(
                     title = "${src.qualityLabel} • ${src.extractorName}",
                     subtitle = "${src.providerName} • ${src.format.name}",
                     selected = selected,
+                    scale = scale,
                     focusRequester = if (targetFirst) initialFocus else null,
                     onClick = { onSelectSource(src) }
                 )
@@ -895,6 +935,7 @@ private fun TvCinemaDisplayAndSpeedOverlay(
     playbackSpeed: Float,
     hasPrevEpisode: Boolean,
     nextEpisode: Episode?,
+    scale: Float = 1.0f,
     initialFocus: FocusRequester,
     onSelectResizeMode: (Int) -> Unit,
     onSelectSpeed: (Float) -> Unit,
@@ -911,7 +952,7 @@ private fun TvCinemaDisplayAndSpeedOverlay(
 
     Column(
         modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(22.dp)
+        verticalArrangement = Arrangement.spacedBy(20.dp * scale.coerceAtMost(1.25f))
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -920,26 +961,29 @@ private fun TvCinemaDisplayAndSpeedOverlay(
         ) {
             Text(
                 text = "Display & Playback",
-                fontSize = 24.sp,
+                fontSize = (24f * scale).sp,
                 fontWeight = FontWeight.Bold,
                 color = Color.White
             )
-            TvCinemaBackPill(onClick = onClose)
+            TvCinemaBackPill(scale = scale, onClick = onClose)
         }
 
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(32.dp)
+            horizontalArrangement = Arrangement.spacedBy(32.dp * scale.coerceAtMost(1.25f))
         ) {
             Column(
-                modifier = Modifier.weight(0.5f),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier
+                    .weight(0.5f)
+                    .fillMaxHeight()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp * scale)
             ) {
                 Text(
                     text = "Aspect Ratio",
-                    fontSize = 14.sp,
+                    fontSize = (14f * scale).sp,
                     fontWeight = FontWeight.SemiBold,
                     color = Color.White.copy(alpha = 0.76f)
                 )
@@ -949,24 +993,26 @@ private fun TvCinemaDisplayAndSpeedOverlay(
                         title = label,
                         subtitle = null,
                         selected = selected,
+                        scale = scale,
                         focusRequester = if (idx == 0) initialFocus else null,
                         onClick = { onSelectResizeMode(mode) }
                     )
                 }
 
                 if (hasPrevEpisode || nextEpisode != null) {
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(10.dp * scale))
                     Text(
                         text = "Episodes",
-                        fontSize = 14.sp,
+                        fontSize = (14f * scale).sp,
                         fontWeight = FontWeight.SemiBold,
                         color = Color.White.copy(alpha = 0.76f)
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp * scale)) {
                         if (hasPrevEpisode) {
                             TvCinemaActionChip(
                                 icon = Icons.Outlined.SkipPrevious,
                                 label = "Previous",
+                                scale = scale,
                                 onClick = onPreviousEpisode
                             )
                         }
@@ -974,6 +1020,7 @@ private fun TvCinemaDisplayAndSpeedOverlay(
                             TvCinemaActionChip(
                                 icon = Icons.Outlined.SkipNext,
                                 label = "Next Episode",
+                                scale = scale,
                                 onClick = onNextEpisode
                             )
                         }
@@ -982,12 +1029,15 @@ private fun TvCinemaDisplayAndSpeedOverlay(
             }
 
             Column(
-                modifier = Modifier.weight(0.5f),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier
+                    .weight(0.5f)
+                    .fillMaxHeight()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp * scale)
             ) {
                 Text(
                     text = "Playback Speed",
-                    fontSize = 14.sp,
+                    fontSize = (14f * scale).sp,
                     fontWeight = FontWeight.SemiBold,
                     color = Color.White.copy(alpha = 0.76f)
                 )
@@ -997,6 +1047,7 @@ private fun TvCinemaDisplayAndSpeedOverlay(
                         title = "${spd}x",
                         subtitle = null,
                         selected = selected,
+                        scale = scale,
                         onClick = { onSelectSpeed(spd) }
                     )
                 }
@@ -1009,6 +1060,7 @@ private fun TvCinemaDisplayAndSpeedOverlay(
 private fun TvCinemaActionChip(
     icon: ImageVector,
     label: String,
+    scale: Float = 1.0f,
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -1016,7 +1068,7 @@ private fun TvCinemaActionChip(
         modifier = Modifier
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
             .tvFocusable(
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(12.dp * scale),
                 focusedScale = 1.04f,
                 focusedBorderColor = Color.White,
                 unfocusedBorderColor = Color.White.copy(alpha = 0.18f),
@@ -1024,19 +1076,19 @@ private fun TvCinemaActionChip(
                 unfocusedBackground = Color.White.copy(alpha = 0.10f),
                 onClick = onClick
             )
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp * scale, vertical = 10.dp * scale),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(8.dp * scale)
     ) {
         Icon(
             imageVector = icon,
             contentDescription = label,
             tint = if (focused) Color.Black else Color.White,
-            modifier = Modifier.size(18.dp)
+            modifier = Modifier.size(18.dp * scale)
         )
         Text(
             text = label,
-            fontSize = 13.sp,
+            fontSize = (13f * scale).sp,
             fontWeight = FontWeight.SemiBold,
             color = if (focused) Color.Black else Color.White
         )
@@ -1044,7 +1096,10 @@ private fun TvCinemaActionChip(
 }
 
 @Composable
-private fun TvCinemaBackPill(onClick: () -> Unit) {
+private fun TvCinemaBackPill(
+    scale: Float = 1.0f,
+    onClick: () -> Unit
+) {
     var focused by remember { mutableStateOf(false) }
     Row(
         modifier = Modifier
@@ -1058,19 +1113,19 @@ private fun TvCinemaBackPill(onClick: () -> Unit) {
                 unfocusedBackground = Color.White.copy(alpha = 0.10f),
                 onClick = onClick
             )
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp * scale, vertical = 8.dp * scale),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp * scale)
     ) {
         Icon(
             imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
             contentDescription = "Back",
             tint = if (focused) Color.Black else Color.White,
-            modifier = Modifier.size(16.dp)
+            modifier = Modifier.size(16.dp * scale)
         )
         Text(
             text = "Close",
-            fontSize = 13.sp,
+            fontSize = (13f * scale).sp,
             fontWeight = FontWeight.SemiBold,
             color = if (focused) Color.Black else Color.White
         )

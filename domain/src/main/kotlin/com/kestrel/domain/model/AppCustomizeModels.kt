@@ -125,7 +125,13 @@ data class AppCustomizeSettings(
     // TV Details: size of episode thumbnails / episode text (1.0 = old size, default 130%, max 200%)
     val tvEpisodeScale: Float = 1.3f,
     val tvEpisodeTextScale: Float = 1.3f,
-    val tvPlayerUiStyle: TvPlayerUiStyle = TvPlayerUiStyle.CLASSIC_HUD
+    val tvPlayerUiStyle: TvPlayerUiStyle = TvPlayerUiStyle.CLASSIC_HUD,
+    // TV Home & Streaming Service header size (1.0 = default aesthetic header size)
+    val tvHeaderScale: Float = 1.0f,
+    // TV Classic Pill Bar player: initial HUD buttons scale only (popups stay default size)
+    val tvClassicPlayerButtonScale: Float = 1.0f,
+    // TV Cinema Minimal Dock player: dock buttons + inner overlay UI scale
+    val tvCinemaPlayerUiScale: Float = 1.0f
 )
 
 @Serializable

@@ -4,6 +4,7 @@ package com.kestrel.feature.home
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kestrel.domain.model.CatalogRow
+import com.kestrel.domain.model.MediaDetails
 import com.kestrel.domain.model.MediaSummary
 import com.kestrel.domain.model.MediaType
 import com.kestrel.domain.model.RepoType
@@ -11,9 +12,11 @@ import com.kestrel.domain.model.StreamingServiceFilter
 import com.kestrel.domain.repository.CatalogRepository
 import com.kestrel.domain.repository.ExtensionRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -50,7 +53,9 @@ data class HomeUiState(
     /** Endless, genre-less feed of each streaming service (Netflix, Prime Video, ...). */
     val serviceFeeds: Map<StreamingServiceFilter, ServiceFeed> = emptyMap(),
     /** Trailer url (YouTube) of hero banner titles, by [heroKey]; absent = not looked up yet or none. */
-    val heroTrailers: Map<String, String> = emptyMap()
+    val heroTrailers: Map<String, String> = emptyMap(),
+    /** Enriched metadata (logo, backdrop, plot, genres, runtime, rating, status) for TV hero headers. */
+    val heroDetails: Map<String, MediaDetails> = emptyMap()
 )
 
 /** The titles of one streaming service loaded so far; more pages are appended while scrolling. */
@@ -81,6 +86,7 @@ class HomeViewModel @Inject constructor(
     private var lastLoadedProviderIds: Set<String> = emptySet()
     private val serviceJobs = HashMap<StreamingServiceFilter, Job>()
     private val heroTrailerRequested = HashSet<String>()
+    private val heroDetailsRequested = HashSet<String>()
 
     init {
         viewModelScope.launch {
@@ -201,6 +207,53 @@ class HomeViewModel @Inject constructor(
             val trailer = catalogRepository.heroTrailer(item)
             if (trailer != null) {
                 _uiState.update { it.copy(heroTrailers = it.heroTrailers + (key to trailer.url)) }
+            }
+        }
+    }
+
+    /** Enriches a focused TV hero title once with logo, backdrop, plot, genres, runtime, rating & status. */
+    fun requestHeroDetails(item: MediaSummary) {
+        val key = heroKey(item)
+        if (_uiState.value.heroDetails.containsKey(key)) return
+        if (!heroDetailsRequested.add(key)) return
+        viewModelScope.launch {
+            var gotAnything = false
+            try {
+                val skeleton = MediaDetails(
+                    id = item.id,
+                    providerId = item.providerId,
+                    providerName = item.providerName,
+                    title = item.title,
+                    url = item.url,
+                    type = item.type,
+                    posterUrl = item.posterUrl,
+                    posterHeaders = item.posterHeaders,
+                    year = item.year,
+                    rating = item.rating
+                )
+                withTimeoutOrNull(6_000L) {
+                    catalogRepository.enrichDetailsProgressive(skeleton)
+                        .catch { }
+                        .collect { enriched ->
+                            gotAnything = true
+                            _uiState.update { current ->
+                                val map = if (current.heroDetails.size >= 60) {
+                                    current.heroDetails.entries.drop(15).associate { it.toPair() }
+                                } else {
+                                    current.heroDetails
+                                }
+                                current.copy(heroDetails = map + (key to enriched))
+                            }
+                        }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Ignore transient errors so the title can retry on next focus
+            } finally {
+                if (!gotAnything) {
+                    heroDetailsRequested.remove(key)
+                }
             }
         }
     }

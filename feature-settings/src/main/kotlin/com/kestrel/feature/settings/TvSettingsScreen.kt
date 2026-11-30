@@ -663,6 +663,60 @@ fun TvSettingsScreen(
                                     }
                                 }
                             }
+                            item(key = "tv_cust_classic_player_btn_size") {
+                                TvScaleSettingCard(
+                                    title = "Classic Player Button Size",
+                                    subtitle = "Resize only the main HUD buttons of the Classic Pill Bar player",
+                                    value = state.appCustomize.tvClassicPlayerButtonScale,
+                                    rowBg = rowBg,
+                                    minScale = 0.75f,
+                                    maxScale = 1.60f,
+                                    presets = listOf(
+                                        "80%" to 0.80f,
+                                        "100%" to 1.0f,
+                                        "120%" to 1.20f,
+                                        "140%" to 1.40f,
+                                        "160%" to 1.60f
+                                    ),
+                                    onChange = viewModel::setTvClassicPlayerButtonScale
+                                )
+                            }
+                            item(key = "tv_cust_cinema_player_ui_size") {
+                                TvScaleSettingCard(
+                                    title = "Cinema Dock UI & Button Size",
+                                    subtitle = "Resize dock buttons and all inner overlay menus of the Cinema Dock player",
+                                    value = state.appCustomize.tvCinemaPlayerUiScale,
+                                    rowBg = rowBg,
+                                    minScale = 0.75f,
+                                    maxScale = 1.60f,
+                                    presets = listOf(
+                                        "80%" to 0.80f,
+                                        "100%" to 1.0f,
+                                        "120%" to 1.20f,
+                                        "140%" to 1.40f,
+                                        "160%" to 1.60f
+                                    ),
+                                    onChange = viewModel::setTvCinemaPlayerUiScale
+                                )
+                            }
+                            item(key = "tv_cust_header_size") {
+                                TvScaleSettingCard(
+                                    title = "TV Header Size",
+                                    subtitle = "Resize the hero header on TV Home & Streaming Service pages",
+                                    value = state.appCustomize.tvHeaderScale,
+                                    rowBg = rowBg,
+                                    minScale = 0.70f,
+                                    maxScale = 1.50f,
+                                    presets = listOf(
+                                        "75%" to 0.75f,
+                                        "100%" to 1.0f,
+                                        "115%" to 1.15f,
+                                        "130%" to 1.30f,
+                                        "150%" to 1.50f
+                                    ),
+                                    onChange = viewModel::setTvHeaderScale
+                                )
+                            }
                             item(key = "tv_cust_poster_size") {
                                 val currentScale = state.appCustomize.tvPosterScale.coerceIn(0.75f, 1.45f)
                                 val scalePct = (currentScale * 100f).toInt()
@@ -1113,14 +1167,20 @@ private fun TvScaleSettingCard(
     subtitle: String,
     value: Float,
     rowBg: Color,
+    minScale: Float = 0.8f,
+    maxScale: Float = 2.0f,
+    presets: List<Pair<String, Float>> = listOf(
+        "100%" to 1.0f,
+        "130%" to 1.3f,
+        "150%" to 1.5f,
+        "175%" to 1.75f,
+        "200%" to 2.0f
+    ),
     onChange: (Float) -> Unit
 ) {
     val colors = KestrelTheme.colors
-    val minScale = 0.8f
-    val maxScale = 2.0f
     val current = value.coerceIn(minScale, maxScale)
     val pct = Math.round(current * 100f)
-    val presets = listOf("100%" to 1.0f, "130%" to 1.3f, "150%" to 1.5f, "175%" to 1.75f, "200%" to 2.0f)
 
     Column(
         modifier = Modifier
