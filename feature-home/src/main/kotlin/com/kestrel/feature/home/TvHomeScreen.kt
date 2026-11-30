@@ -1677,6 +1677,10 @@ private fun TvHeroHeader(
                 MediaType.TV_SERIES -> "Series"
                 MediaType.ANIME -> "Anime"
                 MediaType.OVA -> "OVA"
+                MediaType.LIVE -> "Live"
+                MediaType.CARTOON -> "Cartoon"
+                MediaType.DOCUMENTARY -> "Documentary"
+                MediaType.OTHER -> "Other"
             }
             val genresText = enrichedDetails?.tags
                 ?.take(2)
