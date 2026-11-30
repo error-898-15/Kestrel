@@ -79,6 +79,12 @@ interface CatalogRepository {
      */
     suspend fun fetchServicePage(service: StreamingServiceFilter, page: Int): ServicePage
 
+    /** Discovery / trending items shown in TV Modern Search before a query is typed. */
+    suspend fun fetchSearchDiscovery(service: StreamingServiceFilter): List<MediaSummary>
+
+    /** Live search suggestions from TMDB / Kitsu / meta addons, optionally scoped to [service]. */
+    suspend fun searchSuggestions(query: String, service: StreamingServiceFilter): List<MediaSummary>
+
     suspend fun resolveLinks(providerId: String, dataUrl: String): Result<ResolvedLinks>
 
     fun resolveLinksMultiServer(

@@ -60,6 +60,21 @@ enum class TvPlayerUiStyle(
 }
 
 @Serializable
+enum class TvSearchStyle(
+    val displayName: String,
+    val subtitle: String
+) {
+    MODERN(
+        "Modern",
+        "On-screen D-Pad keyboard, live suggestions & streaming network filters"
+    ),
+    CLASSIC(
+        "Classic",
+        "Traditional search bar with recent searches & provider rows"
+    )
+}
+
+@Serializable
 enum class TvSettingsStyle(
     val displayName: String,
     val subtitle: String
@@ -131,7 +146,9 @@ data class AppCustomizeSettings(
     // TV Classic Pill Bar player: initial HUD buttons scale only (popups stay default size)
     val tvClassicPlayerButtonScale: Float = 1.0f,
     // TV Cinema Minimal Dock player: dock buttons + inner overlay UI scale
-    val tvCinemaPlayerUiScale: Float = 1.0f
+    val tvCinemaPlayerUiScale: Float = 1.0f,
+    // TV Search screen style: Modern (default) or Classic
+    val tvSearchStyle: TvSearchStyle = TvSearchStyle.MODERN
 )
 
 @Serializable

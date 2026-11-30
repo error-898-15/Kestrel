@@ -49,6 +49,7 @@ import com.kestrel.core.designsystem.kestrelNavClearance
 import com.kestrel.core.designsystem.rememberGlassState
 import com.kestrel.core.designsystem.rememberIsTvLayout
 import com.kestrel.domain.model.AppDeviceMode
+import com.kestrel.domain.model.TvSearchStyle
 import com.kestrel.domain.model.MediaSummary
 
 @Composable
@@ -57,6 +58,7 @@ fun SearchScreen(
     initialProviderId: String? = null,
     appDeviceMode: AppDeviceMode = AppDeviceMode.AUTO,
     tvPosterScale: Float = 1.0f,
+    tvSearchStyle: TvSearchStyle = TvSearchStyle.MODERN,
     onOpenExtensions: () -> Unit,
     onOpenMedia: (MediaSummary) -> Unit,
     modifier: Modifier = Modifier,
@@ -75,8 +77,13 @@ fun SearchScreen(
         TvSearchScreen(
             state = state,
             tvPosterScale = tvPosterScale,
+            tvSearchStyle = tvSearchStyle,
             onQueryChanged = viewModel::onQueryChanged,
+            onLiveQueryChanged = viewModel::onTvLiveQueryChanged,
             onSubmitSearch = viewModel::submitSearch,
+            onSubmitLiveSearch = { viewModel.submitLiveSearch(immediate = true) },
+            onSelectNetwork = viewModel::selectNetwork,
+            onResetFilters = viewModel::resetTvFilters,
             onSelectSingleProvider = viewModel::selectSingleProvider,
             onOpenExtensions = onOpenExtensions,
             onOpenMedia = onOpenMedia,

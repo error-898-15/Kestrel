@@ -220,6 +220,65 @@ class MetaAddonHub @Inject constructor(
             ServicePage(emptyList(), hasMore = false)
         }
 
+    /** Discovery / trending catalog items for TV Search before a query is entered. */
+    suspend fun searchDiscovery(service: StreamingServiceFilter): List<MediaSummary> =
+        withContext(Dispatchers.IO) {
+            when (service) {
+                StreamingServiceFilter.ALL -> tmdbCatalog.trendingAll(1)
+                StreamingServiceFilter.ANIME -> serviceRows(StreamingServiceFilter.ANIME)
+                    .flatMap { it.items }
+                    .distinctBy { it.id }
+                else -> tmdbCatalog.page(service, 1).items
+            }
+        }
+
+    /** Live search suggestions from TMDB / Kitsu, optionally filtered by [service]. */
+    suspend fun searchSuggestions(
+        query: String,
+        service: StreamingServiceFilter
+    ): List<MediaSummary> = withContext(Dispatchers.IO) {
+        val clean = query.trim()
+        if (clean.length < 1) return@withContext emptyList()
+        if (service == StreamingServiceFilter.ANIME) {
+            return@withContext searchKitsuCatalog(clean)
+        }
+        tmdbCatalog.searchMulti(clean, service)
+    }
+
+    private suspend fun searchKitsuCatalog(query: String): List<MediaSummary> {
+        val addon = manifestOf(MetaAddonConfig.KITSU_URL) ?: return emptyList()
+        val root = fetchJson(
+            "${addon.baseUrl}/catalog/anime/${enc("kitsu-anime-list")}/search=${enc(query)}.json",
+            SERVICE_BUDGET_MS
+        ) ?: return emptyList()
+        val metas = root["metas"] as? JsonArray ?: return emptyList()
+        val out = ArrayList<MediaSummary>(metas.size)
+        val seen = HashSet<String>()
+        for (el in metas) {
+            val o = el as? JsonObject ?: continue
+            val id = jStr(o, "id") ?: continue
+            val name = jStr(o, "name") ?: continue
+            if (!seen.add(id)) continue
+            out.add(
+                MediaSummary(
+                    id = stableId("${MetaAddons.PROVIDER_ID}:$id"),
+                    providerId = MetaAddons.PROVIDER_ID,
+                    providerName = "Crunchyroll",
+                    title = name,
+                    url = "anime::$id",
+                    type = MediaType.ANIME,
+                    posterUrl = jStr(o, "poster"),
+                    backdropUrl = jStr(o, "background"),
+                    year = (jStr(o, "releaseInfo") ?: jStr(o, "year") ?: jStr(o, "released"))
+                        ?.take(4)?.toIntOrNull(),
+                    rating = jStr(o, "imdbRating")?.toDoubleOrNull()?.takeIf { it > 0.0 },
+                    genres = jStrings(o, "genres").ifEmpty { jStrings(o, "genre") }.take(3)
+                )
+            )
+        }
+        return out
+    }
+
     /** Fills metadata of [details] from the addons. Returns [details] itself when nothing changed. */
     suspend fun enrich(details: MediaDetails): MediaDetails = withContext(Dispatchers.IO) {
         var last = details
@@ -1286,9 +1345,11 @@ class MetaAddonHub @Inject constructor(
                             else -> MediaType.TV_SERIES
                         },
                         posterUrl = jStr(o, "poster"),
+                        backdropUrl = jStr(o, "background"),
                         year = (jStr(o, "releaseInfo") ?: jStr(o, "year") ?: jStr(o, "released"))
                             ?.take(4)?.toIntOrNull(),
-                        rating = jStr(o, "imdbRating")?.toDoubleOrNull()?.takeIf { it > 0.0 }
+                        rating = jStr(o, "imdbRating")?.toDoubleOrNull()?.takeIf { it > 0.0 },
+                        genres = jStrings(o, "genres").ifEmpty { jStrings(o, "genre") }.take(3)
                     )
                 )
             }

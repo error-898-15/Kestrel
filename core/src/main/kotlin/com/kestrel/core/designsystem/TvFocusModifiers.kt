@@ -23,6 +23,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -201,3 +202,9 @@ fun TvFocusableSurface(
         content(isFocused)
     }
 }
+
+/**
+ * Provided by the TV full-screen overlay sidebar shell so top-level TV screens can open
+ * the navigation sidebar from a top-left breadcrumb pill (e.g. `< Home`, `< Search`).
+ */
+val LocalTvOpenSidebar = staticCompositionLocalOf<(() -> Unit)?> { null }

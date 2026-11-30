@@ -217,7 +217,9 @@ class StremioAdapter(
         type = mapStremioType(meta.type),
         posterUrl = meta.poster,
         year = meta.releaseInfo?.take(4)?.toIntOrNull(),
-        rating = meta.imdbRating?.toDoubleOrNull()
+        rating = meta.imdbRating?.toDoubleOrNull(),
+        genres = meta.genres.take(3),
+        backdropUrl = meta.background
     )
 
     private fun parseMetaToken(token: String): Pair<String, String> {

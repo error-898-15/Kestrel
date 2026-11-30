@@ -11,6 +11,7 @@ import com.kestrel.domain.model.RepoType
 import com.kestrel.domain.model.StreamingServiceFilter
 import com.kestrel.domain.repository.CatalogRepository
 import com.kestrel.domain.repository.ExtensionRepository
+import com.kestrel.domain.repository.LibraryRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
@@ -74,7 +75,8 @@ fun heroKey(item: MediaSummary): String = "${item.providerId}:${item.id}"
 @HiltViewModel
 class HomeViewModel @Inject constructor(
     private val catalogRepository: CatalogRepository,
-    private val extensionRepository: ExtensionRepository
+    private val extensionRepository: ExtensionRepository,
+    private val libraryRepository: LibraryRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(HomeUiState())
@@ -208,6 +210,27 @@ class HomeViewModel @Inject constructor(
             if (trailer != null) {
                 _uiState.update { it.copy(heroTrailers = it.heroTrailers + (key to trailer.url)) }
             }
+        }
+    }
+
+    /** Toggles a title in the user's Library watchlist directly from the TV Home hero. */
+    fun toggleWatchlist(item: MediaSummary, details: MediaDetails? = null) {
+        viewModelScope.launch {
+            val target = details ?: MediaDetails(
+                id = item.id,
+                providerId = item.providerId,
+                providerName = item.providerName,
+                title = item.title,
+                url = item.url,
+                type = item.type,
+                posterUrl = item.posterUrl,
+                backdropUrl = item.backdropUrl,
+                posterHeaders = item.posterHeaders,
+                year = item.year,
+                rating = item.rating,
+                tags = item.genres
+            )
+            libraryRepository.toggleFavorite(target)
         }
     }
 

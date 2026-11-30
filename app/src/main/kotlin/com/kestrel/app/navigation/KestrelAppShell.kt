@@ -349,6 +349,7 @@ fun KestrelAppShell(
                     initialProviderId = argProviderId,
                     appDeviceMode = customize.appDeviceMode,
                     tvPosterScale = customize.tvPosterScale,
+                    tvSearchStyle = customize.tvSearchStyle,
                     onOpenExtensions = { openSettingsAt(SettingsDestination.PLUGINS) },
                     onOpenMedia = { media -> navController.navigate(detailsRoute(media.providerId, media.url)) }
                 )

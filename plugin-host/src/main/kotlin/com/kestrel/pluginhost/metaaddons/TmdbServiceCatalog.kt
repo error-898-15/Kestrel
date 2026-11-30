@@ -9,7 +9,9 @@ import com.kestrel.domain.model.StreamingServiceFilter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -56,6 +58,7 @@ class TmdbServiceCatalog @Inject constructor(
 
     private val pageCache = ConcurrentHashMap<String, Pair<Long, ServicePage>>()
     private val imdbCache = ConcurrentHashMap<String, String>()
+    private val watchProviderCache = ConcurrentHashMap<String, Set<String>>()
 
     /** True for the services served by this feed (everything except All and Anime). */
     fun supports(service: StreamingServiceFilter): Boolean = SERVICES.containsKey(service)
@@ -100,6 +103,152 @@ class TmdbServiceCatalog @Inject constructor(
      *
      * @param type "movie" or anything else for a series.
      */
+    /** Trending movies & series for TV Search discovery before a query is typed. */
+    suspend fun trendingAll(page: Int = 1): List<MediaSummary> = withContext(Dispatchers.IO) {
+        val safePage = page.coerceIn(1, 20)
+        val cacheKey = "TRENDING|$safePage"
+        val now = System.currentTimeMillis()
+        pageCache[cacheKey]?.let { (at, cached) ->
+            if (now - at < PAGE_TTL_MS && cached.items.isNotEmpty()) return@withContext cached.items
+        }
+        val root = apiGet("/trending/all/week", "language=en-US&page=$safePage")
+            ?: return@withContext emptyList()
+        val results = root["results"] as? JsonArray ?: return@withContext emptyList()
+        val items = parseTmdbResults(results, labelOverride = "TMDB", filterMediaTypes = true)
+        if (items.isNotEmpty()) {
+            if (pageCache.size > 120) pageCache.clear()
+            pageCache[cacheKey] = now to ServicePage(items = items, hasMore = true)
+        }
+        items
+    }
+
+    /** Multi-search across TMDB movies & series, optionally filtered to a streaming service. */
+    suspend fun searchMulti(
+        query: String,
+        service: StreamingServiceFilter,
+        page: Int = 1
+    ): List<MediaSummary> = withContext(Dispatchers.IO) {
+        val clean = query.trim()
+        if (clean.isEmpty()) return@withContext emptyList()
+        val root = apiGet(
+            "/search/multi",
+            "language=en-US&include_adult=false&page=$page&query=${enc(clean)}"
+        ) ?: return@withContext emptyList()
+        val results = root["results"] as? JsonArray ?: return@withContext emptyList()
+        val label = if (service == StreamingServiceFilter.ALL) "TMDB" else service.label
+        val rawParsed = parseTmdbResults(results, labelOverride = label, filterMediaTypes = true)
+        if (service == StreamingServiceFilter.ALL || service == StreamingServiceFilter.ANIME) {
+            return@withContext rawParsed
+        }
+        val providerIds = SERVICES[service]?.split('|')?.toSet().orEmpty()
+        if (providerIds.isEmpty()) return@withContext rawParsed
+        val candidates = rawParsed.take(15)
+        val filtered = coroutineScope {
+            candidates.map { item ->
+                async {
+                    val isMovie = item.type == MediaType.MOVIE
+                    val kind = if (isMovie) "movie" else "tv"
+                    val tmdbId = item.url.substringAfterLast(':')
+                    val available = withTimeoutOrNull(2_500L) {
+                        hasWatchProvider(kind, tmdbId, providerIds)
+                    } == true
+                    if (available) item else null
+                }
+            }.awaitAll().filterNotNull()
+        }
+        filtered
+    }
+
+    private suspend fun hasWatchProvider(
+        kind: String,
+        tmdbId: String,
+        providerIds: Set<String>
+    ): Boolean {
+        if (tmdbId.isBlank() || !tmdbId.all { it.isDigit() }) return false
+        val cacheKey = "$kind:$tmdbId"
+        val regionProviders = watchProviderCache[cacheKey] ?: run {
+            val root = apiGet("/$kind/$tmdbId/watch/providers", "") ?: return false
+            val results = root["results"] as? JsonObject ?: return false
+            val us = results[REGION] as? JsonObject ?: return false
+            val found = HashSet<String>()
+            for (bucket in listOf("flatrate", "free", "ads")) {
+                val arr = us[bucket] as? JsonArray ?: continue
+                for (el in arr) {
+                    val o = el as? JsonObject ?: continue
+                    jStr(o, "provider_id")?.let { found.add(it) }
+                }
+            }
+            if (watchProviderCache.size > 400) watchProviderCache.clear()
+            watchProviderCache[cacheKey] = found
+            found
+        }
+        return regionProviders.any { it in providerIds }
+    }
+
+    private fun parseTmdbResults(
+        results: JsonArray,
+        labelOverride: String,
+        filterMediaTypes: Boolean,
+        forcedIsMovie: Boolean? = null
+    ): List<MediaSummary> {
+        val items = ArrayList<MediaSummary>(results.size)
+        val seen = HashSet<String>()
+        for (el in results) {
+            val o = el as? JsonObject ?: continue
+            val mediaType = jStr(o, "media_type")
+            if (filterMediaTypes && forcedIsMovie == null &&
+                mediaType != null && mediaType != "movie" && mediaType != "tv"
+            ) {
+                continue
+            }
+            val isMovie = forcedIsMovie ?: when (mediaType) {
+                "movie" -> true
+                "tv" -> false
+                else -> o.containsKey("title") && !o.containsKey("name")
+            }
+            val kind = if (isMovie) "movie" else "tv"
+            val id = jStr(o, "id") ?: continue
+            val title = jStr(o, "title") ?: jStr(o, "name") ?: continue
+            val poster = jStr(o, "poster_path") ?: continue
+            if (!seen.add("$kind:$id")) continue
+            val backdrop = jStr(o, "backdrop_path")
+            val date = jStr(o, "release_date") ?: jStr(o, "first_air_date")
+            val genres = parseGenreNames(o["genre_ids"] as? JsonArray, isMovie)
+            val isAnimation = genres.any { it.equals("Animation", ignoreCase = true) }
+            val origLang = jStr(o, "original_language")
+            val resolvedType = when {
+                isMovie -> MediaType.MOVIE
+                isAnimation && origLang.equals("ja", ignoreCase = true) -> MediaType.ANIME
+                else -> MediaType.TV_SERIES
+            }
+            items.add(
+                MediaSummary(
+                    id = stableId("${MetaAddons.PROVIDER_ID}:tmdb:$kind:$id"),
+                    providerId = MetaAddons.PROVIDER_ID,
+                    providerName = labelOverride,
+                    title = title,
+                    url = "${if (isMovie) "movie" else "series"}::tmdb:$kind:$id",
+                    type = resolvedType,
+                    posterUrl = IMAGE_BASE + poster,
+                    backdropUrl = backdrop?.let { BACKDROP_BASE + it },
+                    year = date?.take(4)?.toIntOrNull(),
+                    rating = jStr(o, "vote_average")?.toDoubleOrNull()?.takeIf { it > 0.0 },
+                    genres = genres
+                )
+            )
+        }
+        return items
+    }
+
+    private fun parseGenreNames(arr: JsonArray?, isMovie: Boolean): List<String> {
+        if (arr == null || arr.isEmpty()) return emptyList()
+        val map = if (isMovie) MOVIE_GENRES else TV_GENRES
+        return arr.mapNotNull { el ->
+            val id = (el as? JsonPrimitive)?.content?.toIntOrNull() ?: return@mapNotNull null
+            map[id]
+        }.distinct().take(3)
+    }
+
     suspend fun imdbIdOf(type: String, tmdbId: String): String? = withContext(Dispatchers.IO) {
         if (tmdbId.isBlank() || !tmdbId.all { it.isDigit() }) return@withContext null
         val kind = if (type.equals("movie", ignoreCase = true)) "movie" else "tv"
@@ -132,30 +281,12 @@ class TmdbServiceCatalog @Inject constructor(
         val totalPages = jStr(root, "total_pages")?.toIntOrNull() ?: 0
         val isMovie = kind == "movie"
 
-        val items = ArrayList<MediaSummary>(results.size)
-        val seen = HashSet<String>()
-        for (el in results) {
-            val o = el as? JsonObject ?: continue
-            val id = jStr(o, "id") ?: continue
-            val title = jStr(o, "title") ?: jStr(o, "name") ?: continue
-            // An artless cell reads as a hole in the grid, so titles without a poster are skipped.
-            val poster = jStr(o, "poster_path") ?: continue
-            if (!seen.add(id)) continue
-            val date = jStr(o, "release_date") ?: jStr(o, "first_air_date")
-            items.add(
-                MediaSummary(
-                    id = stableId("${MetaAddons.PROVIDER_ID}:tmdb:$kind:$id"),
-                    providerId = MetaAddons.PROVIDER_ID,
-                    providerName = service.label,
-                    title = title,
-                    url = "${if (isMovie) "movie" else "series"}::tmdb:$kind:$id",
-                    type = if (isMovie) MediaType.MOVIE else MediaType.TV_SERIES,
-                    posterUrl = IMAGE_BASE + poster,
-                    year = date?.take(4)?.toIntOrNull(),
-                    rating = jStr(o, "vote_average")?.toDoubleOrNull()?.takeIf { it > 0.0 }
-                )
-            )
-        }
+        val items = parseTmdbResults(
+            results = results,
+            labelOverride = service.label,
+            filterMediaTypes = false,
+            forcedIsMovie = isMovie
+        )
         return Fetched(items, totalPages)
     }
 
@@ -243,6 +374,7 @@ class TmdbServiceCatalog @Inject constructor(
     private companion object {
         const val REGION = "US"
         const val IMAGE_BASE = "https://image.tmdb.org/t/p/w500"
+        const val BACKDROP_BASE = "https://image.tmdb.org/t/p/w1280"
         const val MAX_PAGE = 500
         const val PAGE_TTL_MS = 10L * 60 * 1000
         const val REQUEST_MS = 9_000L
@@ -257,6 +389,22 @@ class TmdbServiceCatalog @Inject constructor(
             StreamingServiceFilter.PRIME_VIDEO to "9|119",
             StreamingServiceFilter.DISNEY_PLUS to "337",
             StreamingServiceFilter.MAX to "1899|384"
+        )
+
+        val MOVIE_GENRES: Map<Int, String> = mapOf(
+            28 to "Action", 12 to "Adventure", 16 to "Animation", 35 to "Comedy",
+            80 to "Crime", 99 to "Documentary", 18 to "Drama", 10751 to "Family",
+            14 to "Fantasy", 36 to "History", 27 to "Horror", 10402 to "Music",
+            9648 to "Mystery", 10749 to "Romance", 878 to "Sci-Fi",
+            10770 to "TV Movie", 53 to "Thriller", 10752 to "War", 37 to "Western"
+        )
+
+        val TV_GENRES: Map<Int, String> = mapOf(
+            10759 to "Action & Adventure", 16 to "Animation", 35 to "Comedy",
+            80 to "Crime", 99 to "Documentary", 18 to "Drama", 10751 to "Family",
+            10762 to "Kids", 9648 to "Mystery", 10763 to "News", 10764 to "Reality",
+            10765 to "Sci-Fi & Fantasy", 10766 to "Soap", 10767 to "Talk",
+            10768 to "War & Politics", 37 to "Western"
         )
     }
 }

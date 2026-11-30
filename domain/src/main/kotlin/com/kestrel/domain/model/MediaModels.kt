@@ -15,7 +15,9 @@ data class MediaSummary(
     val posterHeaders: Map<String, String> = emptyMap(),
     val year: Int? = null,
     val rating: Double? = null,
-    val qualityLabel: String? = null
+    val qualityLabel: String? = null,
+    val genres: List<String> = emptyList(),
+    val backdropUrl: String? = null
 )
 
 @Serializable

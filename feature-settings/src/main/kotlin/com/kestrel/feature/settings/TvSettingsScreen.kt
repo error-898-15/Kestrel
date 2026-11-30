@@ -62,6 +62,7 @@ import com.kestrel.domain.model.PlaybackStartMode
 import com.kestrel.domain.model.PlayerOrientationMode
 import com.kestrel.domain.model.TvCardStyle
 import com.kestrel.domain.model.TvPlayerUiStyle
+import com.kestrel.domain.model.TvSearchStyle
 import com.kestrel.domain.model.TvSettingsStyle
 import com.kestrel.domain.model.TvUiLayout
 import com.kestrel.domain.model.UserProfile
@@ -75,7 +76,7 @@ enum class TvSettingsCategory(
     PROFILE("Profile", "Manage active Kestrel profile", Icons.Outlined.PersonOutline),
     APP_LAYOUT("App Layout", "Phone/TV mode & 3 TV layout styles", Icons.Outlined.DashboardCustomize),
     APPEARANCE("Appearance", "Color theme, OLED & settings style", Icons.Outlined.Palette),
-    CUSTOMIZE("Customize", "Hero size, streaming bars & episode list", Icons.Outlined.Tune),
+    CUSTOMIZE("Customize", "Hero size, search bar style, player HUD & episode list", Icons.Outlined.Tune),
     ADDONS("Addons", "Stremio addons & catalogs", Icons.Outlined.Extension),
     PLUGINS("Plugins", "Nuvio & CloudStream repositories", Icons.Outlined.Extension),
     MANGA("Manga Source", "Aniyomi & Keiyoushi manga repos", Icons.Outlined.AutoStories),
@@ -610,6 +611,59 @@ fun TvSettingsScreen(
                         }
 
                         TvSettingsCategory.CUSTOMIZE -> {
+                            item(key = "tv_cust_search_style") {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(rowBg)
+                                        .padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(
+                                        text = "TV Search Bar Style",
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = colors.textPrimary
+                                    )
+                                    Text(
+                                        text = "Choose Modern (on-screen D-Pad keyboard & live network suggestions) or Classic search",
+                                        fontSize = 12.sp,
+                                        color = colors.textSecondary
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        TvSearchStyle.entries.forEach { style ->
+                                            val selected = state.appCustomize.tvSearchStyle == style
+                                            Column(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .tvFocusable(
+                                                        shape = RoundedCornerShape(12.dp),
+                                                        focusedScale = 1.03f,
+                                                        focusedBorderColor = Color.White,
+                                                        unfocusedBorderColor = if (selected) colors.accent else colors.borderSubtle,
+                                                        focusedBackground = if (selected) colors.accentDim else colors.surfaceHigh,
+                                                        unfocusedBackground = if (selected) colors.accentDim else colors.surfaceLow,
+                                                        onClick = { viewModel.setTvSearchStyle(style) }
+                                                    )
+                                                    .padding(12.dp),
+                                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                                            ) {
+                                                Text(
+                                                    text = style.displayName,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = colors.textPrimary
+                                                )
+                                                Text(
+                                                    text = style.subtitle,
+                                                    fontSize = 11.sp,
+                                                    color = colors.textSecondary
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             item(key = "tv_cust_player_ui") {
                                 Column(
                                     modifier = Modifier

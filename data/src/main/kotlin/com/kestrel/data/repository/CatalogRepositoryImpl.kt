@@ -269,6 +269,30 @@ class CatalogRepositoryImpl @Inject constructor(
             }
         }
 
+    override suspend fun fetchSearchDiscovery(service: StreamingServiceFilter): List<MediaSummary> =
+        withContext(ioDispatcher) {
+            try {
+                metaAddonHub.searchDiscovery(service)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                emptyList()
+            }
+        }
+
+    override suspend fun searchSuggestions(
+        query: String,
+        service: StreamingServiceFilter
+    ): List<MediaSummary> = withContext(ioDispatcher) {
+        try {
+            metaAddonHub.searchSuggestions(query, service)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
     override suspend fun resolveLinks(providerId: String, dataUrl: String): Result<ResolvedLinks> =
         withContext(ioDispatcher) {
             if (runtimeLoader.getProvider(providerId) == null) {

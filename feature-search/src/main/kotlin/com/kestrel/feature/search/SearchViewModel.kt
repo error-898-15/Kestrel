@@ -3,10 +3,15 @@ package com.kestrel.feature.search
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.kestrel.domain.model.MediaSummary
+import com.kestrel.domain.model.StreamingServiceFilter
 import com.kestrel.domain.repository.CatalogRepository
 import com.kestrel.domain.repository.ProviderSearchResult
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -28,7 +33,11 @@ data class SearchUiState(
     val singleProviderMode: Boolean = false,
     val selectedProviderId: String? = null,
     val groups: List<ProviderSearchResult> = emptyList(),
-    val hasSearched: Boolean = false
+    val hasSearched: Boolean = false,
+    val selectedNetwork: StreamingServiceFilter = StreamingServiceFilter.ALL,
+    val discoveryItems: List<MediaSummary> = emptyList(),
+    val suggestionItems: List<MediaSummary> = emptyList(),
+    val isLoadingDiscovery: Boolean = false
 ) {
     val selectedProviderName: String?
         get() = providers.firstOrNull { it.providerId == selectedProviderId }?.name
@@ -43,8 +52,11 @@ class SearchViewModel @Inject constructor(
     val uiState: StateFlow<SearchUiState> = _uiState.asStateFlow()
 
     private var searchJob: Job? = null
+    private var liveDebounceJob: Job? = null
+    private var discoveryJob: Job? = null
 
     init {
+        loadDiscovery(StreamingServiceFilter.ALL)
         viewModelScope.launch {
             catalogRepository.syncEnabledPlugins()
             catalogRepository.activeProviders.collectLatest { providers ->
@@ -109,8 +121,112 @@ class SearchViewModel @Inject constructor(
         }
     }
 
+    fun selectNetwork(network: StreamingServiceFilter) {
+        _uiState.update { it.copy(selectedNetwork = network) }
+        val q = _uiState.value.query.trim()
+        if (q.isBlank()) {
+            loadDiscovery(network)
+        } else {
+            submitLiveSearch(immediate = true)
+        }
+    }
+
+    fun resetTvFilters() {
+        liveDebounceJob?.cancel()
+        searchJob?.cancel()
+        _uiState.update {
+            it.copy(
+                query = "",
+                selectedNetwork = StreamingServiceFilter.ALL,
+                groups = emptyList(),
+                suggestionItems = emptyList(),
+                hasSearched = false,
+                isSearching = false
+            )
+        }
+        loadDiscovery(StreamingServiceFilter.ALL)
+    }
+
+    private fun loadDiscovery(network: StreamingServiceFilter) {
+        discoveryJob?.cancel()
+        discoveryJob = viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingDiscovery = true) }
+            val items = catalogRepository.fetchSearchDiscovery(network)
+            _uiState.update { current ->
+                if (current.selectedNetwork == network) {
+                    current.copy(discoveryItems = items, isLoadingDiscovery = false)
+                } else {
+                    current.copy(isLoadingDiscovery = false)
+                }
+            }
+        }
+    }
+
     fun onQueryChanged(query: String) {
         _uiState.update { it.copy(query = query) }
+    }
+
+    fun onTvLiveQueryChanged(query: String) {
+        _uiState.update { it.copy(query = query) }
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            liveDebounceJob?.cancel()
+            searchJob?.cancel()
+            _uiState.update {
+                it.copy(
+                    isSearching = false,
+                    hasSearched = false,
+                    groups = emptyList(),
+                    suggestionItems = emptyList()
+                )
+            }
+            if (_uiState.value.discoveryItems.isEmpty()) {
+                loadDiscovery(_uiState.value.selectedNetwork)
+            }
+            return
+        }
+        submitLiveSearch(immediate = false)
+    }
+
+    fun submitLiveSearch(immediate: Boolean = true) {
+        val current = _uiState.value
+        val q = current.query.trim()
+        if (q.isBlank()) return
+        val network = current.selectedNetwork
+        val filterId = if (current.singleProviderMode) current.selectedProviderId else null
+
+        liveDebounceJob?.cancel()
+        liveDebounceJob = viewModelScope.launch {
+            if (!immediate) delay(300L)
+            searchJob?.cancel()
+            searchJob = launch {
+                _uiState.update { it.copy(isSearching = true, hasSearched = true) }
+                coroutineScope {
+                    val suggestionsDeferred = async {
+                        catalogRepository.searchSuggestions(q, network)
+                    }
+                    val providersDeferred = async {
+                        catalogRepository.searchAll(q, page = 1, providerFilterId = filterId)
+                    }
+                    val suggestions = suggestionsDeferred.await()
+                    _uiState.update { state ->
+                        if (state.query.trim() == q) {
+                            state.copy(suggestionItems = suggestions)
+                        } else {
+                            state
+                        }
+                    }
+                    val providerResults = providersDeferred.await()
+                    _uiState.update { state ->
+                        if (state.query.trim() == q) {
+                            state.copy(isSearching = false, groups = providerResults)
+                        } else {
+                            state.copy(isSearching = false)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     fun submitSearch() {
