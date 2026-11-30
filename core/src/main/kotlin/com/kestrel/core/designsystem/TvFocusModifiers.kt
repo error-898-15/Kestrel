@@ -12,7 +12,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
@@ -163,7 +162,6 @@ fun Modifier.tvFocusable(
             indication = null,
             onClick = onClick
         )
-        .focusable(interactionSource = interactionSource)
 }
 
 @Composable
@@ -183,6 +181,7 @@ fun TvFocusableSurface(
     var isFocused by remember { mutableStateOf(false) }
     Box(
         modifier = modifier
+            .onFocusChanged { isFocused = it.isFocused || it.hasFocus }
             .tvFocusable(
                 shape = shape,
                 focusedScale = focusedScale,
@@ -197,7 +196,6 @@ fun TvFocusableSurface(
                 },
                 onClick = onClick
             )
-            .onFocusChanged { isFocused = it.isFocused || it.hasFocus }
             .padding(0.dp)
     ) {
         content(isFocused)

@@ -45,6 +45,21 @@ enum class TvCardStyle(val displayName: String) {
 }
 
 @Serializable
+enum class TvPlayerUiStyle(
+    val displayName: String,
+    val subtitle: String
+) {
+    CLASSIC_HUD(
+        "Classic Pill Bar",
+        "Bottom quality/speed/resize/language pills with center play button"
+    ),
+    CINEMA_DOCK(
+        "Cinema Minimal Dock",
+        "Nuvio-inspired minimal HUD with ends-at clock, circular icons & frosted audio dock"
+    )
+}
+
+@Serializable
 enum class TvSettingsStyle(
     val displayName: String,
     val subtitle: String
@@ -109,7 +124,8 @@ data class AppCustomizeSettings(
     val tvPosterScale: Float = 1.0f,
     // TV Details: size of episode thumbnails / episode text (1.0 = old size, default 130%, max 200%)
     val tvEpisodeScale: Float = 1.3f,
-    val tvEpisodeTextScale: Float = 1.3f
+    val tvEpisodeTextScale: Float = 1.3f,
+    val tvPlayerUiStyle: TvPlayerUiStyle = TvPlayerUiStyle.CLASSIC_HUD
 )
 
 @Serializable

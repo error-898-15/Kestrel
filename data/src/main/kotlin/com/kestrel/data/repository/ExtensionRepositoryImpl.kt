@@ -122,13 +122,73 @@ class ExtensionRepositoryImpl @Inject constructor(
         }
 
     private suspend fun addRepositoryInternal(rawInput: String): RepoConfig {
+        if (urlResolver.isMegaRepoInput(rawInput)) {
+            return syncCloudStreamMegaDatabase()
+        }
         val (resolvedUrl, manifestBody) = urlResolver.fetchText(rawInput)
+        if (urlResolver.isMegaRepoInput(rawInput, resolvedUrl)) {
+            return syncCloudStreamMegaDatabase()
+        }
         val parsed = jsonParser.parseRepositoryManifest(
             rawInputUrl = rawInput.trim(),
             resolvedUrl = resolvedUrl,
             rawJson = manifestBody
         )
+        if (parsed is ParsedRepoPayload.CloudStreamMega) {
+            return syncCloudStreamMegaRepos(parsed.childRepoUrls)
+        }
         return syncParsedRepo(parsed)
+    }
+
+    private suspend fun syncCloudStreamMegaDatabase(): RepoConfig {
+        val (_, dbBody) = urlResolver.fetchText(RepoUrlResolver.MEGAREPO_DB_URL)
+        val repoUrls = jsonParser.parseCloudStreamMegaUrls(dbBody)
+        return syncCloudStreamMegaRepos(repoUrls)
+    }
+
+    private suspend fun syncCloudStreamMegaRepos(childRepoUrls: List<String>): RepoConfig {
+        val existingByUrl = repoDao.observeAll().first()
+            .map { it.toDomain(json) }
+            .associateBy { it.resolvedUrl }
+        val semaphore = Semaphore(5)
+        val loadedCount = coroutineScope {
+            childRepoUrls.map { childUrl ->
+                async {
+                    semaphore.withPermit {
+                        runCatching {
+                            val (resolvedChildUrl, childBody) = urlResolver.fetchText(childUrl)
+                            val childParsed = jsonParser.parseRepositoryManifest(
+                                rawInputUrl = childUrl,
+                                resolvedUrl = resolvedChildUrl,
+                                rawJson = childBody
+                            )
+                            if (childParsed !is ParsedRepoPayload.CloudStreamMega) {
+                                val existingChild = existingByUrl[resolvedChildUrl] ?: existingByUrl[childUrl]
+                                syncParsedRepo(childParsed, existingRepo = existingChild)
+                                true
+                            } else {
+                                false
+                            }
+                        }.getOrDefault(false)
+                    }
+                }
+            }.awaitAll().count { it }
+        }
+        require(loadedCount > 0) { "Failed to load repositories from CloudStream MegaRepo" }
+        val now = System.currentTimeMillis()
+        return RepoConfig(
+            id = "cloudstream_megarepo",
+            url = RepoUrlResolver.MEGAREPO_DB_URL,
+            resolvedUrl = RepoUrlResolver.MEGAREPO_DB_URL,
+            name = "MegaRepo ($loadedCount repositories)",
+            description = "Synced $loadedCount repositories from CloudStream MegaRepo",
+            type = RepoType.CLOUDSTREAM,
+            manifestVersion = 1,
+            pluginListUrls = childRepoUrls,
+            addedAtEpochMs = now,
+            lastCheckedEpochMs = now,
+            isHealthy = true
+        )
     }
 
     override suspend fun refreshRepository(repoId: String): Result<RepoConfig> =
@@ -466,6 +526,8 @@ class ExtensionRepositoryImpl @Inject constructor(
             is ParsedRepoPayload.Zangetsu -> parsed.plugins.map { it.copy(repoId = targetRepoId) }
             is ParsedRepoPayload.Hikari -> parsed.plugins.map { it.copy(repoId = targetRepoId) }
             is ParsedRepoPayload.Nuvio -> parsed.plugins.map { it.copy(repoId = targetRepoId) }
+
+            is ParsedRepoPayload.CloudStreamMega -> emptyList()
 
             is ParsedRepoPayload.Stremio -> {
                 val existingAddon = existingPlugins.firstOrNull { it.repoType == RepoType.STREMIO }

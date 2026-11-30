@@ -42,7 +42,11 @@ class RepoUrlResolver @Inject constructor(
             trimmed.startsWith("hikarirepo://", ignoreCase = true) ->
                 stripSchemeWithHttps(trimmed, "hikarirepo://")
             !trimmed.contains("://") && !trimmed.contains('/') && !trimmed.contains('.') ->
-                "$SHORTCODE_BASE_URL/$trimmed"
+                if (trimmed.startsWith("!") && trimmed.length > 1) {
+                    "$PYMD_SHORTCODE_BASE_URL/${trimmed.removePrefix("!")}"
+                } else {
+                    "$SHORTCODE_BASE_URL/$trimmed"
+                }
             !trimmed.contains("://") -> "https://$trimmed"
             else -> trimmed
         }
@@ -138,8 +142,22 @@ class RepoUrlResolver @Inject constructor(
         for (candidate in candidates) {
             try {
                 val (finalUrl, bytes) = executeGetBytes(candidate)
-                if (candidates.size > 1 && looksLikeHtml(bytes)) {
-                    continue
+                if (looksLikeHtml(bytes)) {
+                    val isShortcodeCandidate = candidate.startsWith("$SHORTCODE_BASE_URL/") ||
+                        candidate.startsWith("$PYMD_SHORTCODE_BASE_URL/")
+                    if (isShortcodeCandidate && finalUrl != candidate && !finalUrl.startsWith("$SHORTCODE_BASE_URL/") && !finalUrl.startsWith("$PYMD_SHORTCODE_BASE_URL/")) {
+                        val expandedFromRedirect = expandManifestCandidates(finalUrl)
+                        for (redirectedCandidate in expandedFromRedirect) {
+                            try {
+                                val (rFinal, rBytes) = executeGetBytes(redirectedCandidate)
+                                if (!looksLikeHtml(rBytes)) {
+                                    return rFinal to rBytes
+                                }
+                            } catch (_: Throwable) {
+                            }
+                        }
+                    }
+                    if (candidates.size > 1) continue
                 }
                 return finalUrl to bytes
             } catch (t: Throwable) {
@@ -173,8 +191,32 @@ class RepoUrlResolver @Inject constructor(
             path.endsWith(".gz")
     }
 
+    fun isMegaRepoInput(rawInput: String, resolvedUrl: String = ""): Boolean {
+        val cleanRaw = rawInput.trim().lowercase()
+        val cleanResolved = resolvedUrl.trim().lowercase()
+        return cleanRaw in setOf("megarepo", "!megarepo", "3737") ||
+            cleanRaw.contains("self-similarity/megarepo") ||
+            cleanRaw.contains("recloudstream/cs-repos") ||
+            cleanResolved.contains("self-similarity/megarepo") ||
+            cleanResolved.contains("recloudstream/cs-repos") ||
+            cleanResolved.endsWith("/repos-db.json")
+    }
+
     private fun expandManifestCandidates(normalized: String): List<String> {
         val clean = normalized.removeSuffix("/")
+
+        if (clean.startsWith("$SHORTCODE_BASE_URL/")) {
+            val code = clean.removePrefix("$SHORTCODE_BASE_URL/").trim('/')
+            if (code.isNotEmpty() && '/' !in code) {
+                return listOf(clean, "$PYMD_SHORTCODE_BASE_URL/$code")
+            }
+        }
+        if (clean.startsWith("$PYMD_SHORTCODE_BASE_URL/")) {
+            val code = clean.removePrefix("$PYMD_SHORTCODE_BASE_URL/").trim('/')
+            if (code.isNotEmpty() && '/' !in code) {
+                return listOf(clean, "$SHORTCODE_BASE_URL/$code")
+            }
+        }
 
         val ghRootRegex = Regex("^https?://github\\.com/([^/]+)/([^/]+)$")
         ghRootRegex.matchEntire(clean)?.let { match ->
@@ -251,7 +293,9 @@ class RepoUrlResolver @Inject constructor(
     }
 
     companion object {
-        const val SHORTCODE_BASE_URL = "https://cs3.to"
+        const val SHORTCODE_BASE_URL = "https://cutt.ly"
+        const val PYMD_SHORTCODE_BASE_URL = "https://py.md"
+        const val MEGAREPO_DB_URL = "https://raw.githubusercontent.com/recloudstream/cs-repos/master/repos-db.json"
         const val BROWSER_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
     }

@@ -67,6 +67,11 @@ sealed interface ParsedRepoPayload {
         val inlinePlugins: List<PluginMetadata> = emptyList()
     ) : ParsedRepoPayload
 
+    data class CloudStreamMega(
+        override val repo: RepoConfig,
+        val childRepoUrls: List<String>
+    ) : ParsedRepoPayload
+
     data class Nuvio(
         override val repo: RepoConfig,
         val plugins: List<PluginMetadata>
@@ -166,6 +171,26 @@ class RepoJsonParser @Inject constructor(
 
         return when (type) {
             RepoType.CLOUDSTREAM -> {
+                if (root is JsonArray && isCloudStreamMegaArray(root)) {
+                    val childRepoUrls = parseCloudStreamMegaUrls(rawJson)
+                    val repo = RepoConfig(
+                        id = repoId,
+                        url = rawInputUrl,
+                        resolvedUrl = resolvedUrl,
+                        name = "CloudStream MegaRepo",
+                        description = "CloudStream Mega repository index (${childRepoUrls.size} repos)",
+                        type = RepoType.CLOUDSTREAM,
+                        manifestVersion = 1,
+                        pluginListUrls = childRepoUrls,
+                        addedAtEpochMs = nowEpochMs,
+                        lastCheckedEpochMs = nowEpochMs,
+                        isHealthy = true
+                    )
+                    return ParsedRepoPayload.CloudStreamMega(
+                        repo = repo,
+                        childRepoUrls = childRepoUrls
+                    )
+                }
                 if (root is JsonArray) {
                     val repoName = deriveRepoLabel(resolvedUrl, "CloudStream Plugins")
                     val repo = RepoConfig(
@@ -762,6 +787,57 @@ class RepoJsonParser @Inject constructor(
                 lastError = if (supported) null else "Requires API v$apiVersion (supported: v$supportedApiVersion)"
             )
         }
+    }
+
+    fun parseCloudStreamMegaUrls(rawJson: String): List<String> {
+        val root = runCatching { json.parseToJsonElement(rawJson) }.getOrNull() as? JsonArray
+            ?: return emptyList()
+        return root.mapNotNull { el ->
+            val rawUrl = when (el) {
+                is JsonPrimitive -> el.takeIf { it.isString }?.contentOrNull?.trim()
+                is JsonObject -> el.stringField("url")?.trim()
+                else -> null
+            }
+            rawUrl?.takeIf {
+                it.startsWith("http://", ignoreCase = true) ||
+                    it.startsWith("https://", ignoreCase = true)
+            }?.let { rewriteGitUrl(it) }
+        }
+            .filterNot { it.contains("self-similarity/MegaRepo", ignoreCase = true) }
+            .distinct()
+    }
+
+    private fun isCloudStreamMegaArray(array: JsonArray): Boolean {
+        if (array.isEmpty()) return false
+        var hasUrl = false
+        for (el in array) {
+            when (el) {
+                is JsonPrimitive -> {
+                    val v = el.takeIf { it.isString }?.contentOrNull?.trim().orEmpty()
+                    if (v.startsWith("http://", ignoreCase = true) || v.startsWith("https://", ignoreCase = true)) {
+                        hasUrl = true
+                    } else {
+                        return false
+                    }
+                }
+                is JsonObject -> {
+                    if ("internalName" in el || "apiVersion" in el || "packageName" in el ||
+                        "display_name" in el || "filename" in el || "file" in el ||
+                        "script" in el || "supportedTypes" in el || "pluginUrl" in el
+                    ) {
+                        return false
+                    }
+                    val u = el.stringField("url")?.trim().orEmpty()
+                    if (u.startsWith("http://", ignoreCase = true) || u.startsWith("https://", ignoreCase = true)) {
+                        hasUrl = true
+                    } else {
+                        return false
+                    }
+                }
+                else -> return false
+            }
+        }
+        return hasUrl
     }
 
     fun expandIconSize(url: String, sizePx: Int = 128): String =

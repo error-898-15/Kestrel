@@ -8,6 +8,7 @@ import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.media.AudioManager
+import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
 import android.os.Build
 import android.util.Log
@@ -139,6 +140,7 @@ import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.glassPanel
 import com.kestrel.core.designsystem.rememberIsTvLayout
 import com.kestrel.domain.model.AppCustomizeSettings
+import com.kestrel.domain.model.TvPlayerUiStyle
 import com.kestrel.domain.model.PlayerOrientationMode
 import com.kestrel.domain.model.StreamFormat
 import com.kestrel.domain.model.StreamSource
@@ -262,6 +264,7 @@ fun PlayerScreen(
     var hasCustomAudioOverride by remember(session.selectedSource.id, session.selectedEpisode?.id) {
         mutableStateOf(false)
     }
+    var audioGainDb by remember { mutableIntStateOf(0) }
 
     var resizeModeIndex by remember { mutableIntStateOf(0) }
     val resizeModes = remember {
@@ -386,6 +389,22 @@ fun PlayerScreen(
 
     LaunchedEffect(state.playbackSpeed) {
         exoPlayer.setPlaybackSpeed(state.playbackSpeed)
+    }
+
+    DisposableEffect(exoPlayer, audioGainDb, hasReachedReadyForSource) {
+        val enhancer = if (audioGainDb > 0 && exoPlayer.audioSessionId != C.AUDIO_SESSION_ID_UNSET && exoPlayer.audioSessionId != 0) {
+            runCatching {
+                LoudnessEnhancer(exoPlayer.audioSessionId).apply {
+                    setTargetGain(audioGainDb * 100)
+                    enabled = true
+                }
+            }.getOrNull()
+        } else {
+            null
+        }
+        onDispose {
+            runCatching { enhancer?.release() }
+        }
     }
 
     DisposableEffect(exoPlayer) {
@@ -748,10 +767,109 @@ fun PlayerScreen(
                     ep.name
                 }
             }
+            val cinemaSubtitleLabel = remember(tvEpLabel, session.details.year, session.selectedEpisode) {
+                when {
+                    !tvEpLabel.isNullOrBlank() && session.selectedEpisode?.name?.isNotBlank() == true && tvEpLabel != session.selectedEpisode?.name ->
+                        "$tvEpLabel • ${session.selectedEpisode?.name}"
+                    !tvEpLabel.isNullOrBlank() -> tvEpLabel
+                    else -> session.details.year?.toString()
+                }
+            }
             val audioOpts = remember(currentTracks) { extractTracks(currentTracks, C.TRACK_TYPE_AUDIO) }
             val subOpts = remember(currentTracks) { extractTracks(currentTracks, C.TRACK_TYPE_TEXT) }
             val anySubSelected = subOpts.any { it.isSelected }
-            TvPlayerHudOverlay(
+
+            if (appCustomize.tvPlayerUiStyle == TvPlayerUiStyle.CINEMA_DOCK) {
+                TvCinemaPlayerHudOverlay(
+                    visible = controlsVisible,
+                    title = session.details.title,
+                    subtitleLabel = cinemaSubtitleLabel,
+                    isPlaying = isPlaying,
+                    isBuffering = isBuffering,
+                    positionMs = positionMs,
+                    durationMs = durationMs,
+                    currentSource = session.selectedSource,
+                    allSources = session.links.streams,
+                    playbackSpeed = state.playbackSpeed,
+                    resizeMode = resizeModes[resizeModeIndex],
+                    audioGainDb = audioGainDb,
+                    hasPrevEpisode = prevEp != null,
+                    nextEpisode = nextEp,
+                    audioTracks = audioOpts,
+                    subtitleTracks = subOpts,
+                    disableSubtitles = !anySubSelected,
+                    hasCustomAudioOverride = hasCustomAudioOverride,
+                    activePopup = tvPopup,
+                    onChangePopup = { popup ->
+                        tvPopup = popup
+                        interactionNonce++
+                    },
+                    onTogglePlayPause = {
+                        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                        interactionNonce++
+                    },
+                    onSeekTo = { targetMs ->
+                        exoPlayer.seekTo(targetMs)
+                        interactionNonce++
+                    },
+                    onPreviousEpisode = {
+                        prevEp?.let { viewModel.playEpisode(it) }
+                    },
+                    onNextEpisode = {
+                        nextEp?.let { viewModel.playEpisode(it) }
+                    },
+                    onSelectSource = { src ->
+                        viewModel.selectStreamSource(src, exoPlayer.currentPosition)
+                        tvPopup = TvPlayerPopup.NONE
+                    },
+                    onSelectSpeed = { spd ->
+                        viewModel.setPlaybackSpeed(spd)
+                    },
+                    onSelectResizeMode = { mode ->
+                        val idx = resizeModes.indexOf(mode)
+                        if (idx >= 0) resizeModeIndex = idx
+                    },
+                    onChangeAudioGainDb = { db ->
+                        audioGainDb = db.coerceIn(0, 10)
+                    },
+                    onSelectAudio = { opt ->
+                        val group = currentTracks.groups.getOrNull(opt.groupIndex)
+                        if (group != null) {
+                            hasCustomAudioOverride = true
+                            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                                .buildUpon()
+                                .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, opt.trackIndex))
+                                .build()
+                        }
+                    },
+                    onResetAudioDefault = {
+                        hasCustomAudioOverride = false
+                        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                            .buildUpon()
+                            .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                            .build()
+                    },
+                    onSelectSubtitle = { opt ->
+                        val group = currentTracks.groups.getOrNull(opt.groupIndex)
+                        if (group != null) {
+                            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                                .buildUpon()
+                                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                                .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, opt.trackIndex))
+                                .build()
+                        }
+                    },
+                    onDisableSubtitles = {
+                        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                            .buildUpon()
+                            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                            .build()
+                    },
+                    formatTimeFn = ::formatTime,
+                    onUserInteraction = { interactionNonce++ }
+                )
+            } else {
+                TvPlayerHudOverlay(
                 visible = controlsVisible,
                 title = session.details.title,
                 episodeLabel = tvEpLabel,
@@ -835,7 +953,8 @@ fun PlayerScreen(
                         .build()
                 },
                 formatTimeFn = ::formatTime
-            )
+                )
+            }
         }
 
         // Main Phone Player HUD (when unlocked, non-TV layout, and drawer closed)

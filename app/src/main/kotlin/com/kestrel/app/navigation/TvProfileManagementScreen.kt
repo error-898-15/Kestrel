@@ -20,8 +20,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -38,6 +40,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -48,6 +51,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
@@ -275,12 +279,33 @@ fun TvProfileManagementScreen(
     )
     val avatarReq = rememberKestrelImageRequest(draftAvatarUrl, emptyMap(), 360, 360)
 
-    // Full-screen overlay: pull D-Pad focus into this screen and keep it here
-    // (before this, the screen behind kept focus so nothing here could be selected).
+    val profileNameFocus = remember { FocusRequester() }
+    val changeBgFocus = remember { FocusRequester() }
+    val deleteProfileFocus = remember { FocusRequester() }
+    val cancelFocus = remember { FocusRequester() }
+    val doneFocus = remember { FocusRequester() }
+    val avatarBackFocus = remember { FocusRequester() }
+
+    LaunchedEffect(rightMode) {
+        if (rightMode == TvProfileRightMode.AVATAR_PICKER) {
+            runCatching { avatarBackFocus.requestFocus() }
+        } else {
+            runCatching { profileNameFocus.requestFocus() }
+        }
+    }
+
     TvModalFocusScope(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF0A0B0E))
+            .background(Color(0xFF0A0B0E)),
+        initialFocus = profileNameFocus,
+        onDismissRequest = {
+            when {
+                showNameDialog -> showNameDialog = false
+                rightMode == TvProfileRightMode.AVATAR_PICKER -> rightMode = TvProfileRightMode.PREFERENCES
+                else -> onDismiss()
+            }
+        }
     ) {
         Row(modifier = Modifier.fillMaxSize().tvBlockFocus(showNameDialog)) {
             // LEFT 40% PANEL: Textured/Gradient Backdrop + White-Ringed Circular Avatar + Name
@@ -384,11 +409,18 @@ fun TvProfileManagementScreen(
             ) {
                 when (rightMode) {
                     TvProfileRightMode.PREFERENCES -> {
+                        val hasDeleteRow = !isCreatingNew && profiles.size > 1
                         Column(
                             modifier = Modifier.fillMaxSize(),
                             verticalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(bottom = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(18.dp)
+                            ) {
                                 // Profile switcher strip so user can switch which profile they're editing or add new
                                 LazyRow(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -473,6 +505,7 @@ fun TvProfileManagementScreen(
                                     TvPreferenceMenuRow(
                                         title = "Profile Name",
                                         trailingValue = draftName,
+                                        focusRequester = profileNameFocus,
                                         onClick = { showNameDialog = true }
                                     )
 
@@ -486,6 +519,10 @@ fun TvProfileManagementScreen(
                                         title = "Change Background",
                                         trailingValue = TvProfileBgColors.firstOrNull { it.first == draftColorHex }?.second ?: "Custom",
                                         trailingColorSwatch = Color(draftColorHex),
+                                        focusRequester = changeBgFocus,
+                                        modifier = if (!hasDeleteRow && !showBgPicker) {
+                                            Modifier.focusProperties { down = doneFocus }
+                                        } else Modifier,
                                         onClick = { showBgPicker = !showBgPicker }
                                     )
 
@@ -523,11 +560,13 @@ fun TvProfileManagementScreen(
                                         }
                                     }
 
-                                    if (!isCreatingNew && profiles.size > 1) {
+                                    if (hasDeleteRow) {
                                         TvPreferenceMenuRow(
                                             title = "Delete Profile",
                                             trailingValue = "Remove",
                                             isDestructive = true,
+                                            focusRequester = deleteProfileFocus,
+                                            modifier = Modifier.focusProperties { down = doneFocus },
                                             onClick = {
                                                 onDeleteProfile(editingProfileId)
                                                 onDismiss()
@@ -546,7 +585,10 @@ fun TvProfileManagementScreen(
                                 Text(
                                     text = "Avatars selected online are downloaded & saved offline.",
                                     fontSize = 12.sp,
-                                    color = Color.White.copy(alpha = 0.5f)
+                                    color = Color.White.copy(alpha = 0.5f),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 16.dp)
                                 )
 
                                 Row(
@@ -555,6 +597,12 @@ fun TvProfileManagementScreen(
                                 ) {
                                     Box(
                                         modifier = Modifier
+                                            .focusProperties {
+                                                right = doneFocus
+                                                if (!showBgPicker) {
+                                                    up = if (hasDeleteRow) deleteProfileFocus else changeBgFocus
+                                                }
+                                            }
                                             .tvFocusable(
                                                 shape = RoundedCornerShape(4.dp),
                                                 focusedScale = 1.04f,
@@ -562,6 +610,7 @@ fun TvProfileManagementScreen(
                                                 unfocusedBorderColor = Color.White.copy(alpha = 0.28f),
                                                 focusedBackground = Color.White.copy(alpha = 0.14f),
                                                 unfocusedBackground = Color.Transparent,
+                                                focusRequester = cancelFocus,
                                                 onClick = onDismiss
                                             )
                                             .padding(horizontal = 24.dp, vertical = 12.dp),
@@ -579,6 +628,12 @@ fun TvProfileManagementScreen(
                                     Box(
                                         modifier = Modifier
                                             .width(172.dp)
+                                            .focusProperties {
+                                                left = cancelFocus
+                                                if (!showBgPicker) {
+                                                    up = if (hasDeleteRow) deleteProfileFocus else changeBgFocus
+                                                }
+                                            }
                                             .tvFocusable(
                                                 shape = RoundedCornerShape(4.dp),
                                                 focusedScale = 1.04f,
@@ -586,6 +641,7 @@ fun TvProfileManagementScreen(
                                                 unfocusedBorderColor = Color.White.copy(alpha = 0.72f),
                                                 focusedBackground = TvHighlightOrange,
                                                 unfocusedBackground = Color(0xFF14161B),
+                                                focusRequester = doneFocus,
                                                 onClick = { commitAndExit() }
                                             )
                                             .padding(vertical = 12.dp),
@@ -632,6 +688,7 @@ fun TvProfileManagementScreen(
                                                 focusedBorderColor = TvHighlightOrange,
                                                 focusedBackground = Color.White.copy(alpha = 0.16f),
                                                 unfocusedBackground = Color.White.copy(alpha = 0.08f),
+                                                focusRequester = avatarBackFocus,
                                                 onClick = { rightMode = TvProfileRightMode.PREFERENCES }
                                             ),
                                         contentAlignment = Alignment.Center
@@ -930,34 +987,32 @@ private fun TvPreferenceMenuRow(
     trailingValue: String,
     trailingColorSwatch: Color? = null,
     isDestructive: Boolean = false,
+    focusRequester: FocusRequester? = null,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
-    val bgColor = when {
-        focused && isDestructive -> Color(0xFFEF4444)
-        focused -> TvHighlightOrange
-        else -> Color(0xFF1A1B1E)
-    }
     val textColor = when {
         focused -> Color(0xFF111111)
         isDestructive -> Color(0xFFFB7185)
         else -> Color.White
     }
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .height(54.dp)
+            .onFocusChanged { focused = it.isFocused || it.hasFocus }
             .tvFocusable(
                 shape = RoundedCornerShape(4.dp),
                 focusedScale = 1.01f,
-                focusedBorderColor = if (isDestructive) Color(0xFFFB7185) else TvHighlightOrange,
+                focusedBorderColor = if (isDestructive) Color(0xFFFB7185) else Color.White,
                 unfocusedBorderColor = Color.Transparent,
-                focusedBackground = bgColor,
-                unfocusedBackground = bgColor,
+                focusedBackground = if (isDestructive) Color(0xFFEF4444) else TvHighlightOrange,
+                unfocusedBackground = Color(0xFF1A1B1E),
+                focusRequester = focusRequester,
                 onFocused = { focused = true },
                 onClick = onClick
             )
-            .onFocusChanged { focused = it.isFocused }
             .padding(horizontal = 20.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
@@ -1023,6 +1078,7 @@ private fun TvAvatarCategorySection(
                     Box(
                         modifier = Modifier
                             .size(86.dp)
+                            .onFocusChanged { focused = it.isFocused || it.hasFocus }
                             .tvFocusable(
                                 shape = CircleShape,
                                 focusedScale = 1.09f,
@@ -1032,8 +1088,7 @@ private fun TvAvatarCategorySection(
                                 unfocusedBackground = Color(0xFF1A1C22),
                                 onFocused = { focused = true },
                                 onClick = { onSelectAvatar(item) }
-                            )
-                            .onFocusChanged { focused = it.isFocused },
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         if (req != null) {
@@ -1068,11 +1123,14 @@ private fun TvProfileNameDialog(
     onDismiss: () -> Unit
 ) {
     var nameInput by remember(initialName) { mutableStateOf(initialName) }
+    val nameInputFocus = remember { FocusRequester() }
     TvModalFocusScope(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black.copy(alpha = 0.78f)),
-        contentAlignment = Alignment.Center
+        initialFocus = nameInputFocus,
+        contentAlignment = Alignment.Center,
+        onDismissRequest = onDismiss
     ) {
         Column(
             modifier = Modifier
@@ -1101,8 +1159,12 @@ private fun TvProfileNameDialog(
                     unfocusedTextColor = Color.White,
                     cursorColor = TvHighlightOrange
                 ),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { onSave(nameInput) }),
                 shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(nameInputFocus)
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),

@@ -1,11 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.feature.details
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -1000,11 +995,15 @@ fun TvDetailsScreen(
 
         // Full Synopsis Modal Dialog
         if (showFullPlotDialog && !details.plot.isNullOrBlank()) {
+            val closePlotFocus = remember { FocusRequester() }
+            var closeFocused by remember { mutableStateOf(false) }
             TvModalFocusScope(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = 0.78f)),
-                contentAlignment = Alignment.Center
+                initialFocus = closePlotFocus,
+                contentAlignment = Alignment.Center,
+                onDismissRequest = { showFullPlotDialog = false }
             ) {
                 Column(
                     modifier = Modifier
@@ -1036,16 +1035,23 @@ fun TvDetailsScreen(
                     Box(
                         modifier = Modifier
                             .align(Alignment.End)
+                            .onFocusChanged { closeFocused = it.isFocused || it.hasFocus }
                             .tvFocusable(
                                 shape = CircleShape,
                                 focusedBorderColor = FocusGold,
                                 focusedBackground = Color.White,
                                 unfocusedBackground = Color.White.copy(alpha = 0.16f),
+                                focusRequester = closePlotFocus,
                                 onClick = { showFullPlotDialog = false }
                             )
                             .padding(horizontal = 22.dp, vertical = 10.dp)
                     ) {
-                        Text("Close", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text(
+                            text = "Close",
+                            color = if (closeFocused) Color.Black else Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
+                        )
                     }
                 }
             }
@@ -1053,11 +1059,15 @@ fun TvDetailsScreen(
 
         // TV "Ask Where To Play" Dialog (when AskWhereToPlay is enabled in Settings)
         if (state.isAskWhereToPlayOpen) {
+            val allServersFocus = remember { FocusRequester() }
+            var originFocused by remember { mutableStateOf(false) }
             TvModalFocusScope(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = 0.78f)),
-                contentAlignment = Alignment.Center
+                initialFocus = allServersFocus,
+                contentAlignment = Alignment.Center,
+                onDismissRequest = viewModel::dismissAskWhereToPlay
             ) {
                 Column(
                     modifier = Modifier
@@ -1089,9 +1099,10 @@ fun TvDetailsScreen(
                                 .tvFocusable(
                                     shape = RoundedCornerShape(14.dp),
                                     focusedScale = 1.04f,
-                                    focusedBorderColor = Color.White,
+                                    focusedBorderColor = FocusGold,
                                     focusedBackground = Color.White,
                                     unfocusedBackground = colors.accent,
+                                    focusRequester = allServersFocus,
                                     onClick = { viewModel.confirmAskWhereToPlay(onlyOriginProvider = false) }
                                 )
                                 .padding(vertical = 13.dp),
@@ -1102,10 +1113,11 @@ fun TvDetailsScreen(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
+                                .onFocusChanged { originFocused = it.isFocused || it.hasFocus }
                                 .tvFocusable(
                                     shape = RoundedCornerShape(14.dp),
                                     focusedScale = 1.04f,
-                                    focusedBorderColor = Color.White,
+                                    focusedBorderColor = FocusGold,
                                     focusedBackground = Color.White,
                                     unfocusedBackground = Color.White.copy(alpha = 0.14f),
                                     onClick = { viewModel.confirmAskWhereToPlay(onlyOriginProvider = true) }
@@ -1113,7 +1125,12 @@ fun TvDetailsScreen(
                                 .padding(vertical = 13.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("Origin Only", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            Text(
+                                text = "Origin Only",
+                                color = if (originFocused) Color.Black else Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp
+                            )
                         }
                     }
                     Box(
@@ -1135,12 +1152,7 @@ fun TvDetailsScreen(
         }
 
         // Right-Side Glass Stream Source Drawer (Calls onPlayStarted after startPlayback!)
-        AnimatedVisibility(
-            visible = state.isSourceSheetOpen,
-            enter = fadeIn() + slideInHorizontally(initialOffsetX = { it / 2 }),
-            exit = fadeOut() + slideOutHorizontally(targetOffsetX = { it / 2 }),
-            modifier = Modifier.align(Alignment.CenterEnd)
-        ) {
+        if (state.isSourceSheetOpen) {
             TvStreamSourceDrawer(
                 state = state,
                 onSelectFilter = viewModel::selectServerFilter,
@@ -1570,27 +1582,33 @@ private fun TvStreamSourceDrawer(
         allStreams.distinctBy { it.providerId }.map { it.providerId to it.providerName }
     }
 
-    // D-Pad focus goes straight to the first stream (server) when the drawer opens and is
-    // trapped inside the drawer, so every server can now be selected with the remote.
+    val closeFocus = remember { FocusRequester() }
     val firstStreamFocus = remember { FocusRequester() }
-    LaunchedEffect(allStreams.isNotEmpty()) {
-        if (allStreams.isNotEmpty()) {
-            delay(120)
+    var didAutoFocusFirstStream by remember { mutableStateOf(false) }
+
+    LaunchedEffect(filteredStreams.isNotEmpty()) {
+        if (filteredStreams.isNotEmpty() && !didAutoFocusFirstStream) {
+            didAutoFocusFirstStream = true
+            delay(100)
             runCatching { firstStreamFocus.requestFocus() }
         }
     }
 
     TvModalFocusScope(
         modifier = Modifier
-            .fillMaxHeight()
-            .fillMaxWidth(0.54f)
-            .background(Color.Black.copy(alpha = 0.88f))
-            .border(1.dp, Color.White.copy(alpha = 0.16f))
-            .padding(horizontal = 24.dp, vertical = 26.dp),
-        initialFocus = if (allStreams.isNotEmpty()) firstStreamFocus else null
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.42f)),
+        contentAlignment = Alignment.CenterEnd,
+        initialFocus = if (filteredStreams.isNotEmpty()) firstStreamFocus else closeFocus,
+        onDismissRequest = onDismiss
     ) {
         Column(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxHeight()
+                .fillMaxWidth(0.54f)
+                .background(Color(0xF00B0D12))
+                .border(1.dp, Color.White.copy(alpha = 0.16f))
+                .padding(horizontal = 24.dp, vertical = 26.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Row(
@@ -1647,6 +1665,7 @@ private fun TvStreamSourceDrawer(
                                 focusedBorderColor = Color.White,
                                 focusedBackground = Color.White.copy(alpha = 0.22f),
                                 unfocusedBackground = Color.White.copy(alpha = 0.10f),
+                                focusRequester = closeFocus,
                                 onClick = onDismiss
                             )
                             .padding(horizontal = 14.dp, vertical = 8.dp),

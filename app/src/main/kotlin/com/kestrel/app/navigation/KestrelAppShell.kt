@@ -575,7 +575,7 @@ fun KestrelAppShell(
             )
         }
 
-        if (isTvLayout && showTvProfilePicker) {
+        if (isTvLayout && showTvProfilePicker && !showProfileDialog) {
             TvProfileSelectorScreen(
                 profiles = profilesState.profiles,
                 activeProfileId = activeProfile.id,

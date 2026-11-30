@@ -45,8 +45,10 @@ class RepoUrlResolverTest {
     }
 
     @Test
-    fun `expands shortcode to cs3 redirect url`() {
-        val result = resolver.normalizeInput("testcode")
-        assertEquals("${RepoUrlResolver.SHORTCODE_BASE_URL}/testcode", result)
+    fun `expands shortcode to cuttly and pymd redirect urls`() {
+        assertEquals("${RepoUrlResolver.SHORTCODE_BASE_URL}/testcode", resolver.normalizeInput("testcode"))
+        assertEquals("${RepoUrlResolver.PYMD_SHORTCODE_BASE_URL}/testcode", resolver.normalizeInput("!testcode"))
+        assertEquals(true, resolver.isMegaRepoInput("megarepo"))
+        assertEquals(true, resolver.isMegaRepoInput("3737"))
     }
 }

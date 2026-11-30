@@ -16,6 +16,7 @@ import com.kestrel.domain.model.RepoConfig
 import com.kestrel.domain.model.RepoType
 import com.kestrel.domain.model.ServerSearchSettings
 import com.kestrel.domain.model.TvCardStyle
+import com.kestrel.domain.model.TvPlayerUiStyle
 import com.kestrel.domain.model.TvSettingsStyle
 import com.kestrel.domain.model.TvUiLayout
 import com.kestrel.domain.model.UiLayoutMode
@@ -428,6 +429,12 @@ class SettingsViewModel @Inject constructor(
     fun setTvPureBlackSurfaces(enabled: Boolean) {
         viewModelScope.launch {
             settingsRepository.updateAppCustomizeSettings { it.copy(tvPureBlackSurfaces = enabled) }
+        }
+    }
+
+    fun setTvPlayerUiStyle(style: TvPlayerUiStyle) {
+        viewModelScope.launch {
+            settingsRepository.updateAppCustomizeSettings { it.copy(tvPlayerUiStyle = style) }
         }
     }
 

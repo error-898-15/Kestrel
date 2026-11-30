@@ -73,7 +73,9 @@ enum class TvPlayerPopup {
     QUALITY,
     SPEED,
     RESIZE,
-    LANGUAGE
+    LANGUAGE,
+    AUDIO,
+    SUBTITLES
 }
 
 private enum class TvLanguageTab { AUDIO, SUBTITLE }
@@ -483,7 +485,7 @@ fun TvPlayerHudOverlay(
                         }
                     }
 
-                    TvPlayerPopup.NONE -> Unit
+                    else -> Unit
                 }
             }
 

@@ -61,6 +61,7 @@ import com.kestrel.domain.model.AppThemePreset
 import com.kestrel.domain.model.PlaybackStartMode
 import com.kestrel.domain.model.PlayerOrientationMode
 import com.kestrel.domain.model.TvCardStyle
+import com.kestrel.domain.model.TvPlayerUiStyle
 import com.kestrel.domain.model.TvSettingsStyle
 import com.kestrel.domain.model.TvUiLayout
 import com.kestrel.domain.model.UserProfile
@@ -609,6 +610,59 @@ fun TvSettingsScreen(
                         }
 
                         TvSettingsCategory.CUSTOMIZE -> {
+                            item(key = "tv_cust_player_ui") {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(rowBg)
+                                        .padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(
+                                        text = "TV Player UI",
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = colors.textPrimary
+                                    )
+                                    Text(
+                                        text = "Choose between the default Kestrel TV player HUD or the second Cinema Minimal Dock UI",
+                                        fontSize = 12.sp,
+                                        color = colors.textSecondary
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        TvPlayerUiStyle.entries.forEach { style ->
+                                            val selected = state.appCustomize.tvPlayerUiStyle == style
+                                            Column(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .tvFocusable(
+                                                        shape = RoundedCornerShape(12.dp),
+                                                        focusedScale = 1.03f,
+                                                        focusedBorderColor = Color.White,
+                                                        unfocusedBorderColor = if (selected) colors.accent else colors.borderSubtle,
+                                                        focusedBackground = if (selected) colors.accentDim else colors.surfaceHigh,
+                                                        unfocusedBackground = if (selected) colors.accentDim else colors.surfaceLow,
+                                                        onClick = { viewModel.setTvPlayerUiStyle(style) }
+                                                    )
+                                                    .padding(12.dp),
+                                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                                            ) {
+                                                Text(
+                                                    text = style.displayName,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = colors.textPrimary
+                                                )
+                                                Text(
+                                                    text = style.subtitle,
+                                                    fontSize = 11.sp,
+                                                    color = colors.textSecondary
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             item(key = "tv_cust_poster_size") {
                                 val currentScale = state.appCustomize.tvPosterScale.coerceIn(0.75f, 1.45f)
                                 val scalePct = (currentScale * 100f).toInt()

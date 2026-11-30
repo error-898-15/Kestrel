@@ -414,12 +414,16 @@ fun TvProfileSelectorScreen(
     // Remote Back closes the picker; focus starts on the currently active profile.
     BackHandler(onBack = onDismiss)
     val activeProfileFocus = remember { FocusRequester() }
+    val focusTargetProfileId = remember(profiles, activeProfileId) {
+        profiles.firstOrNull { it.id == activeProfileId }?.id ?: profiles.firstOrNull()?.id
+    }
     TvModalFocusScope(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black),
-        initialFocus = activeProfileFocus,
-        contentAlignment = Alignment.Center
+        initialFocus = if (focusTargetProfileId != null) activeProfileFocus else null,
+        contentAlignment = Alignment.Center,
+        onDismissRequest = onDismiss
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -465,7 +469,7 @@ fun TvProfileSelectorScreen(
                                     unfocusedBorderColor = if (selected) Color.White.copy(alpha = 0.5f) else Color.Transparent,
                                     focusedBackground = Color(profile.avatarColorHex),
                                     unfocusedBackground = Color(profile.avatarColorHex),
-                                    focusRequester = if (selected) activeProfileFocus else null,
+                                    focusRequester = if (profile.id == focusTargetProfileId) activeProfileFocus else null,
                                     onClick = {
                                         onSelectProfile(profile.id)
                                         onDismiss()

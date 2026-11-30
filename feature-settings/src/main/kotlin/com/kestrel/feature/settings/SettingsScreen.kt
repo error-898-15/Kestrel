@@ -326,32 +326,15 @@ fun SettingsScreen(
                 }
 
                 SettingsDestination.MANGA_SOURCE -> {
-                    MangaSourcePage(
-                        state = mangaState,
-                        onBack = navigateBack,
-                        onRepoInputChanged = mangaViewModel::onMangaRepoInputChanged,
-                        onAddRepo = mangaViewModel::addMangaRepository,
-                        onOpenRepo = { repoId ->
-                            mangaViewModel.selectMangaRepo(repoId)
-                            navigateTo(SettingsDestination.MANGA_REPO_DETAIL)
-                        },
-                        onRefreshRepo = mangaViewModel::refreshMangaRepository,
-                        onDeleteRepo = mangaViewModel::removeMangaRepository,
-                        onRestoreDefaults = mangaViewModel::restoreDefaultMangaRepositories,
-                        onDismissBanner = mangaViewModel::dismissBanner
-                    )
-                }
-
-                SettingsDestination.MANGA_REPO_DETAIL -> {
-                    val selectedRepo = mangaState.repos.firstOrNull { it.id == mangaState.selectedRepoId }
-                    if (selectedRepo == null) {
-                        LaunchedEffect(Unit) { navigateBack() }
-                        Box(modifier = Modifier.fillMaxSize())
-                    } else {
-                        MangaRepoDetailPage(
+                    if (isTvLayout) {
+                        TvMangaSourcesScreen(
                             state = mangaState,
-                            repo = selectedRepo,
                             onBack = navigateBack,
+                            onRepoInputChanged = mangaViewModel::onMangaRepoInputChanged,
+                            onAddRepo = mangaViewModel::addMangaRepository,
+                            onRefreshRepo = mangaViewModel::refreshMangaRepository,
+                            onDeleteRepo = mangaViewModel::removeMangaRepository,
+                            onRestoreDefaults = mangaViewModel::restoreDefaultMangaRepositories,
                             onSearchChanged = mangaViewModel::onMangaExtensionSearchChanged,
                             onTestAll = mangaViewModel::testAllMangaExtensions,
                             onInstallAll = mangaViewModel::installAllMangaExtensions,
@@ -360,6 +343,61 @@ fun SettingsScreen(
                             onUninstall = mangaViewModel::uninstallMangaExtension,
                             onDismissBanner = mangaViewModel::dismissBanner
                         )
+                    } else {
+                        MangaSourcePage(
+                            state = mangaState,
+                            onBack = navigateBack,
+                            onRepoInputChanged = mangaViewModel::onMangaRepoInputChanged,
+                            onAddRepo = mangaViewModel::addMangaRepository,
+                            onOpenRepo = { repoId ->
+                                mangaViewModel.selectMangaRepo(repoId)
+                                navigateTo(SettingsDestination.MANGA_REPO_DETAIL)
+                            },
+                            onRefreshRepo = mangaViewModel::refreshMangaRepository,
+                            onDeleteRepo = mangaViewModel::removeMangaRepository,
+                            onRestoreDefaults = mangaViewModel::restoreDefaultMangaRepositories,
+                            onDismissBanner = mangaViewModel::dismissBanner
+                        )
+                    }
+                }
+
+                SettingsDestination.MANGA_REPO_DETAIL -> {
+                    if (isTvLayout) {
+                        TvMangaSourcesScreen(
+                            state = mangaState,
+                            onBack = navigateBack,
+                            onRepoInputChanged = mangaViewModel::onMangaRepoInputChanged,
+                            onAddRepo = mangaViewModel::addMangaRepository,
+                            onRefreshRepo = mangaViewModel::refreshMangaRepository,
+                            onDeleteRepo = mangaViewModel::removeMangaRepository,
+                            onRestoreDefaults = mangaViewModel::restoreDefaultMangaRepositories,
+                            onSearchChanged = mangaViewModel::onMangaExtensionSearchChanged,
+                            onTestAll = mangaViewModel::testAllMangaExtensions,
+                            onInstallAll = mangaViewModel::installAllMangaExtensions,
+                            onTest = mangaViewModel::testMangaExtension,
+                            onInstall = mangaViewModel::installMangaExtension,
+                            onUninstall = mangaViewModel::uninstallMangaExtension,
+                            onDismissBanner = mangaViewModel::dismissBanner
+                        )
+                    } else {
+                        val selectedRepo = mangaState.repos.firstOrNull { it.id == mangaState.selectedRepoId }
+                        if (selectedRepo == null) {
+                            LaunchedEffect(Unit) { navigateBack() }
+                            Box(modifier = Modifier.fillMaxSize())
+                        } else {
+                            MangaRepoDetailPage(
+                                state = mangaState,
+                                repo = selectedRepo,
+                                onBack = navigateBack,
+                                onSearchChanged = mangaViewModel::onMangaExtensionSearchChanged,
+                                onTestAll = mangaViewModel::testAllMangaExtensions,
+                                onInstallAll = mangaViewModel::installAllMangaExtensions,
+                                onTest = mangaViewModel::testMangaExtension,
+                                onInstall = mangaViewModel::installMangaExtension,
+                                onUninstall = mangaViewModel::uninstallMangaExtension,
+                                onDismissBanner = mangaViewModel::dismissBanner
+                            )
+                        }
                     }
                 }
 
@@ -373,17 +411,31 @@ fun SettingsScreen(
                 }
 
                 SettingsDestination.ADDONS -> {
-                    AddonsPage(
-                        state = state,
-                        onBack = navigateBack,
-                        onInputChanged = viewModel::onAddonInputChanged,
-                        onInstallAddon = viewModel::installAddonUrl,
-                        onRefreshAddon = { repoId -> viewModel.refreshRepository(repoId) },
-                        onOpenSettings = viewModel::openPluginSettings,
-                        onToggleEnabled = viewModel::togglePluginEnabled,
-                        onDeleteAddon = { repoId -> viewModel.removeRepository(repoId) },
-                        onDismissBanner = viewModel::dismissBanner
-                    )
+                    if (isTvLayout) {
+                        TvAddonsScreen(
+                            state = state,
+                            onBack = navigateBack,
+                            onInputChanged = viewModel::onAddonInputChanged,
+                            onInstallAddon = viewModel::installAddonUrl,
+                            onRefreshAddon = { repoId -> viewModel.refreshRepository(repoId) },
+                            onOpenSettings = viewModel::openPluginSettings,
+                            onToggleEnabled = viewModel::togglePluginEnabled,
+                            onDeleteAddon = { repoId -> viewModel.removeRepository(repoId) },
+                            onDismissBanner = viewModel::dismissBanner
+                        )
+                    } else {
+                        AddonsPage(
+                            state = state,
+                            onBack = navigateBack,
+                            onInputChanged = viewModel::onAddonInputChanged,
+                            onInstallAddon = viewModel::installAddonUrl,
+                            onRefreshAddon = { repoId -> viewModel.refreshRepository(repoId) },
+                            onOpenSettings = viewModel::openPluginSettings,
+                            onToggleEnabled = viewModel::togglePluginEnabled,
+                            onDeleteAddon = { repoId -> viewModel.removeRepository(repoId) },
+                            onDismissBanner = viewModel::dismissBanner
+                        )
+                    }
                 }
 
                 SettingsDestination.PLUGINS -> {
@@ -427,20 +479,37 @@ fun SettingsScreen(
                 }
 
                 SettingsDestination.SERVERS -> {
-                    PlaybackAndServersPage(
-                        state = state,
-                        onBack = navigateBack,
-                        onToggleSearchAll = viewModel::setSearchAllInstalled,
-                        onToggleSearchEvery = viewModel::setSearchEvery,
-                        onOpenFamilyPicker = { family -> activePickerFamily = family },
-                        onToggleSameTime = viewModel::setSameSearchTimeForAll,
-                        onChangeGlobalTime = viewModel::setGlobalSearchTimeoutSec,
-                        onChangeExtensionTime = viewModel::setExtensionTimeoutSec,
-                        onSelectStartMode = viewModel::setPlaybackStartMode,
-                        onToggleAlwaysShowList = viewModel::setAlwaysShowServerList,
-                        onToggleAskWhereToPlay = viewModel::setAskWhereToPlay,
-                        onSelectPlaybackSpeed = viewModel::setDefaultPlaybackSpeed
-                    )
+                    if (isTvLayout) {
+                        TvPlaybackAndServersPage(
+                            state = state,
+                            onBack = navigateBack,
+                            onToggleSearchAll = viewModel::setSearchAllInstalled,
+                            onToggleSearchEvery = viewModel::setSearchEvery,
+                            onOpenFamilyPicker = { family -> activePickerFamily = family },
+                            onToggleSameTime = viewModel::setSameSearchTimeForAll,
+                            onChangeGlobalTime = viewModel::setGlobalSearchTimeoutSec,
+                            onChangeExtensionTime = viewModel::setExtensionTimeoutSec,
+                            onSelectStartMode = viewModel::setPlaybackStartMode,
+                            onToggleAlwaysShowList = viewModel::setAlwaysShowServerList,
+                            onToggleAskWhereToPlay = viewModel::setAskWhereToPlay,
+                            onSelectPlaybackSpeed = viewModel::setDefaultPlaybackSpeed
+                        )
+                    } else {
+                        PlaybackAndServersPage(
+                            state = state,
+                            onBack = navigateBack,
+                            onToggleSearchAll = viewModel::setSearchAllInstalled,
+                            onToggleSearchEvery = viewModel::setSearchEvery,
+                            onOpenFamilyPicker = { family -> activePickerFamily = family },
+                            onToggleSameTime = viewModel::setSameSearchTimeForAll,
+                            onChangeGlobalTime = viewModel::setGlobalSearchTimeoutSec,
+                            onChangeExtensionTime = viewModel::setExtensionTimeoutSec,
+                            onSelectStartMode = viewModel::setPlaybackStartMode,
+                            onToggleAlwaysShowList = viewModel::setAlwaysShowServerList,
+                            onToggleAskWhereToPlay = viewModel::setAskWhereToPlay,
+                            onSelectPlaybackSpeed = viewModel::setDefaultPlaybackSpeed
+                        )
+                    }
                 }
             }
         }
@@ -457,15 +526,27 @@ fun SettingsScreen(
             RepoType.SKYSTREAM -> state.skyStreamExtensions to state.settings.selectedSkyStreamIds
             RepoType.HIKARI -> state.hikariExtensions to state.settings.selectedHikariIds
         }
-        ServerExtensionPickerDialog(
-            family = pickerFamily,
-            extensions = extensions,
-            selectedIds = selectedIds,
-            onToggle = { id -> viewModel.toggleExtensionSelected(pickerFamily, id) },
-            onSelectAll = { viewModel.selectAllForFamily(pickerFamily) },
-            onClearAll = { viewModel.clearAllForFamily(pickerFamily) },
-            onDismiss = { activePickerFamily = null }
-        )
+        if (isTvLayout) {
+            TvServerExtensionPickerDialog(
+                family = pickerFamily,
+                extensions = extensions,
+                selectedIds = selectedIds,
+                onToggle = { id -> viewModel.toggleExtensionSelected(pickerFamily, id) },
+                onSelectAll = { viewModel.selectAllForFamily(pickerFamily) },
+                onClearAll = { viewModel.clearAllForFamily(pickerFamily) },
+                onDismiss = { activePickerFamily = null }
+            )
+        } else {
+            ServerExtensionPickerDialog(
+                family = pickerFamily,
+                extensions = extensions,
+                selectedIds = selectedIds,
+                onToggle = { id -> viewModel.toggleExtensionSelected(pickerFamily, id) },
+                onSelectAll = { viewModel.selectAllForFamily(pickerFamily) },
+                onClearAll = { viewModel.clearAllForFamily(pickerFamily) },
+                onDismiss = { activePickerFamily = null }
+            )
+        }
     }
 
     when (val target = state.actions.activeSettingsTarget) {

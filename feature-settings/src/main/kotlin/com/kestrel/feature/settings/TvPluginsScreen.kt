@@ -69,6 +69,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.kestrel.core.designsystem.TvModalFocusScope
 import com.kestrel.core.designsystem.rememberKestrelImageRequest
 import com.kestrel.core.designsystem.tvFocusable
 import com.kestrel.domain.model.PluginInstallState
@@ -1025,11 +1026,14 @@ private fun TvAddRepoDialog(
     onSubmit: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    Box(
+    val inputFocus = remember { FocusRequester() }
+    TvModalFocusScope(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black.copy(alpha = 0.78f)),
-        contentAlignment = Alignment.Center
+        initialFocus = inputFocus,
+        contentAlignment = Alignment.Center,
+        onDismissRequest = onDismiss
     ) {
         Column(
             modifier = Modifier
@@ -1047,7 +1051,7 @@ private fun TvAddRepoDialog(
                 color = Color.White
             )
             Text(
-                text = "Enter a CloudStream, Vega, Zangetsu, SkyStream, Hikari, or Nuvio repository URL.",
+                text = "Enter a CloudStream, Vega, Zangetsu, SkyStream, Hikari, Nuvio URL, or shortcode (e.g. megarepo).",
                 fontSize = 13.sp,
                 color = Color.White.copy(alpha = 0.72f)
             )
@@ -1055,7 +1059,7 @@ private fun TvAddRepoDialog(
                 value = repoInput,
                 onValueChange = onInputChanged,
                 singleLine = true,
-                placeholder = { Text("https://...", color = Color.White.copy(alpha = 0.45f)) },
+                placeholder = { Text("https://... or shortcode (megarepo)", color = Color.White.copy(alpha = 0.45f)) },
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = TvPluginGold,
                     unfocusedBorderColor = Color.White.copy(alpha = 0.25f),
@@ -1064,7 +1068,9 @@ private fun TvAddRepoDialog(
                     cursorColor = TvPluginGold
                 ),
                 shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(inputFocus)
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
