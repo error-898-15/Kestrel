@@ -44,18 +44,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Star
-import androidx.compose.material.icons.outlined.Tv
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -257,7 +254,6 @@ fun TvHomeScreen(
 
     var focusedMedia by remember { mutableStateOf<MediaSummary?>(null) }
     var focusedRemainingMs by remember { mutableStateOf<Long?>(null) }
-    var focusedEyebrow by remember { mutableStateOf<String?>(null) }
     var focusedServiceBrand by remember { mutableStateOf<TvServiceBrand?>(null) }
     var userLockedHero by remember { mutableStateOf(false) }
     var spotlightIndex by remember { mutableIntStateOf(0) }
@@ -266,14 +262,13 @@ fun TvHomeScreen(
         providerPickerOpen = false
         focusedMedia = null
         focusedRemainingMs = null
-        focusedEyebrow = null
         focusedServiceBrand = null
         userLockedHero = false
         spotlightIndex = 0
         onSelectProvider(providerId)
     }
 
-    LaunchedEffect(spotlightItems.size) {
+    LaunchedEffect(spotlightItems) {
         if (spotlightItems.isNotEmpty() && spotlightIndex >= spotlightItems.size) {
             spotlightIndex = 0
         }
@@ -299,7 +294,7 @@ fun TvHomeScreen(
             spotlightItems.size > 1 &&
             homeListState.firstVisibleItemIndex == 0
         ) {
-            delay(6500L)
+            delay(9000L)
             spotlightIndex = (spotlightIndex + 1) % spotlightItems.size
         }
     }
@@ -317,29 +312,11 @@ fun TvHomeScreen(
         else -> null
     }
 
-    val resolvedEyebrow = when {
-        effectiveRemainingMs != null && effectiveRemainingMs > 60_000L -> "CONTINUE WATCHING"
-        focusedEyebrow != null -> focusedEyebrow!!
-        activeHeroMedia != null &&
-            filteredRows.firstOrNull()?.items?.any {
-                it.id == activeHeroMedia.id && it.providerId == activeHeroMedia.providerId
-            } == true -> "LATEST RELEASE"
-        else -> "NOW STREAMING"
-    }
-
-    val isHeroInWatchlist = remember(activeHeroMedia, watchlist) {
-        val m = activeHeroMedia ?: return@remember false
-        watchlist.any { entry ->
-            (entry.mediaId == m.id && entry.providerId == m.providerId) ||
-                (entry.url.isNotBlank() && entry.url == m.url)
-        }
-    }
-
-    // Pre-fetch enriched metadata (title logo, backdrop, synopsis, IMDb rating, content rating, genres)
+    // Resolve real metadata via provider loadDetails + TMDB/Stremio progressive enrichment (same as Details)
     LaunchedEffect(activeHeroMedia?.providerId, activeHeroMedia?.id, selectedService, focusedServiceBrand) {
         if (selectedService == StreamingServiceFilter.ALL && focusedServiceBrand == null && activeHeroMedia != null) {
-            if (!state.heroDetails.containsKey(heroKey(activeHeroMedia))) {
-                delay(70L)
+            if (userLockedHero && !state.heroDetails.containsKey(heroKey(activeHeroMedia))) {
+                delay(110L)
             }
             homeViewModel.requestHeroDetails(activeHeroMedia)
         }
@@ -470,14 +447,11 @@ fun TvHomeScreen(
         TvServicePage(
             service = selectedService,
             state = state,
-            watchlist = watchlist,
             cardStyle = customizeSettings.tvCardStyle,
             posterScale = customizeSettings.tvPosterScale,
             tvHeaderScale = customizeSettings.tvHeaderScale,
-            dynamicBackground = customizeSettings.dynamicBackground,
             rootBg = rootBg,
             onRequestHeroDetails = homeViewModel::requestHeroDetails,
-            onToggleWatchlist = { media, details -> homeViewModel.toggleWatchlist(media, details) },
             onLoadMore = { onLoadMoreService(selectedService) },
             onRetry = { onSelectService(selectedService) },
             onBackToHome = { selectedService = StreamingServiceFilter.ALL },
@@ -527,7 +501,6 @@ fun TvHomeScreen(
                         focusedMedia = activeHeroMedia,
                         focusedDetails = activeHeroDetails,
                         focusedRemainingMs = effectiveRemainingMs,
-                        dynamicAccent = dynamicAccent,
                         rootBg = rootBg,
                         providerButtonFocusRequester = providerButtonFocusRequester,
                         onOpenProviderPicker = { providerPickerOpen = true },
@@ -541,13 +514,6 @@ fun TvHomeScreen(
                 }
 
                 TvUiLayout.MODERN_SIDEBAR -> {
-                    val activeSpotlightIndex = if (userLockedHero && activeHeroMedia != null) {
-                        spotlightItems.indexOfFirst {
-                            it.id == activeHeroMedia.id && it.providerId == activeHeroMedia.providerId
-                        }
-                    } else {
-                        spotlightIndex
-                    }
                     TvHomeModernSidebarLayout(
                         state = state,
                         activeProvider = activeProvider,
@@ -558,42 +524,25 @@ fun TvHomeScreen(
                         focusedMedia = activeHeroMedia,
                         focusedDetails = activeHeroDetails,
                         focusedRemainingMs = effectiveRemainingMs,
-                        heroEyebrow = resolvedEyebrow,
-                        isHeroInWatchlist = isHeroInWatchlist,
-                        spotlightCount = spotlightItems.size,
-                        spotlightActiveIndex = activeSpotlightIndex,
                         focusedServiceBrand = focusedServiceBrand,
                         selectedService = selectedService,
                         serviceLoading = serviceLoading,
-                        dynamicAccent = dynamicAccent,
                         rootBg = rootBg,
                         listState = homeListState,
                         brandFocusRequesters = brandFocusRequesters,
                         heroPlayFocusRequester = heroPlayFocusRequester,
                         providerButtonFocusRequester = providerButtonFocusRequester,
                         onOpenProviderPicker = { providerPickerOpen = true },
-                        onSelectSpotlightDot = { idx ->
-                            userLockedHero = false
-                            focusedServiceBrand = null
-                            focusedMedia = null
-                            focusedRemainingMs = null
-                            focusedEyebrow = null
-                            spotlightIndex = idx.coerceIn(0, (spotlightItems.size - 1).coerceAtLeast(0))
-                        },
                         onLoadMoreService = { if (selectedService.usesFeed()) onLoadMoreService(selectedService) },
                         onRetryService = { onSelectService(selectedService) },
-                        onFocusMedia = { item, remMs, eyebrow ->
+                        onFocusMedia = { item, remMs ->
                             userLockedHero = true
                             focusedServiceBrand = null
                             focusedMedia = item
                             focusedRemainingMs = remMs
-                            focusedEyebrow = eyebrow
                         },
                         onFocusServiceBrand = { brand -> focusedServiceBrand = brand },
                         onClickServiceBrand = { brand -> openService(brand.filter) },
-                        onToggleWatchlist = { media, details ->
-                            homeViewModel.toggleWatchlist(media, details)
-                        },
                         onOpenMedia = onOpenMedia
                     )
                 }
@@ -1097,214 +1046,171 @@ private fun TvHomeModernSidebarLayout(
     focusedMedia: MediaSummary?,
     focusedDetails: MediaDetails?,
     focusedRemainingMs: Long?,
-    heroEyebrow: String,
-    isHeroInWatchlist: Boolean,
-    spotlightCount: Int,
-    spotlightActiveIndex: Int,
     focusedServiceBrand: TvServiceBrand?,
     selectedService: StreamingServiceFilter,
     serviceLoading: Boolean,
-    dynamicAccent: Color,
     rootBg: Color,
     listState: LazyListState,
     brandFocusRequesters: Map<StreamingServiceFilter, FocusRequester>,
     heroPlayFocusRequester: FocusRequester,
     providerButtonFocusRequester: FocusRequester,
     onOpenProviderPicker: () -> Unit,
-    onSelectSpotlightDot: (Int) -> Unit,
     onLoadMoreService: () -> Unit,
     onRetryService: () -> Unit,
-    onFocusMedia: (MediaSummary, Long?, String?) -> Unit,
+    onFocusMedia: (MediaSummary, Long?) -> Unit,
     onFocusServiceBrand: (TvServiceBrand) -> Unit,
     onClickServiceBrand: (TvServiceBrand) -> Unit,
-    onToggleWatchlist: (MediaSummary, MediaDetails?) -> Unit,
     onOpenMedia: (MediaSummary) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colors = KestrelTheme.colors
     val openSidebar = LocalTvOpenSidebar.current
     val headerScale = customizeSettings.tvHeaderScale.coerceIn(0.70f, 1.50f)
-    val baseHeroHeight = if (customizeSettings.tvFullscreenHero) 356.dp else 310.dp
-    val heroHeight = baseHeroHeight * headerScale.coerceIn(0.75f, 1.32f)
+    val baseHeroHeight = if (customizeSettings.tvFullscreenHero) 326.dp else 290.dp
+    val heroHeight = baseHeroHeight * headerScale.coerceIn(0.75f, 1.30f)
+    val showTopProvider = customizeSettings.showProviderButton && state.providers.isNotEmpty()
 
-    // Scrollable full-screen LazyColumn: hero sits as item 0 so scrolling down moves hero off-screen naturally
+    // Scrollable full-screen LazyColumn: top bar + framed rounded hero card sit at item 0
     LazyColumn(
         state = listState,
         modifier = modifier
             .fillMaxSize()
             .background(rootBg),
         contentPadding = PaddingValues(bottom = 44.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp)
+        verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
         item(key = "tv_modern_hero") {
-            if (focusedServiceBrand != null) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(heroHeight)
-                ) {
-                    Image(
-                        painter = painterResource(focusedServiceBrand.logoRes),
-                        contentDescription = focusedServiceBrand.title,
-                        contentScale = ContentScale.Crop,
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (openSidebar != null || showTopProvider) {
+                    Row(
                         modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .fillMaxWidth(0.76f)
-                            .fillMaxHeight()
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.horizontalGradient(
-                                    colorStops = arrayOf(
-                                        0.0f to rootBg,
-                                        0.26f to rootBg.copy(alpha = 0.94f),
-                                        0.44f to focusedServiceBrand.bgEnd.copy(alpha = 0.18f),
-                                        0.62f to Color.Transparent,
-                                        1.0f to Color.Transparent
-                                    )
-                                )
-                            )
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    colorStops = arrayOf(
-                                        0.0f to rootBg.copy(alpha = 0.40f),
-                                        0.22f to Color.Transparent,
-                                        0.72f to Color.Transparent,
-                                        1.0f to rootBg
-                                    )
-                                )
-                            )
-                    )
-                    if (openSidebar != null) {
-                        TvTopBreadcrumbPill(
-                            label = "Home",
-                            icon = Icons.Outlined.Home,
-                            onClick = openSidebar,
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .padding(start = 28.dp, top = 16.dp)
-                        )
-                    }
-                    if (customizeSettings.showProviderButton && state.providers.isNotEmpty()) {
-                        TvTopProviderSelectorPill(
-                            activeProvider = activeProvider,
-                            providerCount = state.providers.size,
-                            isLoading = state.isLoading,
-                            onClick = onOpenProviderPicker,
-                            focusRequester = providerButtonFocusRequester,
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(end = 28.dp, top = 16.dp)
-                        )
-                    }
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .fillMaxWidth(0.44f)
-                            .padding(start = 28.dp, end = 16.dp, bottom = 38.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                            .fillMaxWidth()
+                            .padding(start = 24.dp, end = 24.dp, top = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = "STREAMING NETWORK",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 1.5.sp,
-                            color = Color.White.copy(alpha = 0.80f)
-                        )
-                        Text(
-                            text = focusedServiceBrand.title,
-                            fontSize = (32f * headerScale.coerceIn(0.82f, 1.25f)).sp,
-                            lineHeight = (36f * headerScale.coerceIn(0.82f, 1.25f)).sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color.White,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "Press OK to browse ${focusedServiceBrand.title} ${focusedServiceBrand.hint}",
-                            fontSize = (13f * headerScale.coerceIn(0.85f, 1.15f)).sp,
-                            color = Color.White.copy(alpha = 0.82f)
-                        )
-                    }
-                }
-            } else if (focusedMedia != null) {
-                TvModernCinemaHero(
-                    media = focusedMedia,
-                    enrichedDetails = focusedDetails,
-                    eyebrow = heroEyebrow,
-                    isInWatchlist = isHeroInWatchlist,
-                    spotlightCount = spotlightCount,
-                    spotlightActiveIndex = spotlightActiveIndex,
-                    dynamicAccent = dynamicAccent,
-                    rootBg = rootBg,
-                    headerHeight = heroHeight,
-                    headerScale = headerScale,
-                    remainingMs = focusedRemainingMs,
-                    activeProvider = activeProvider,
-                    providerCount = state.providers.size,
-                    isLoadingCatalogs = state.isLoading,
-                    showProviderButton = customizeSettings.showProviderButton && state.providers.isNotEmpty(),
-                    playFocusRequester = heroPlayFocusRequester,
-                    providerFocusRequester = providerButtonFocusRequester,
-                    onOpenSidebar = openSidebar,
-                    onOpenProviderPicker = onOpenProviderPicker,
-                    onPlayClick = { onOpenMedia(focusedMedia) },
-                    onToggleWatchlist = { onToggleWatchlist(focusedMedia, focusedDetails) },
-                    onInfoClick = { onOpenMedia(focusedMedia) },
-                    onSelectSpotlightDot = onSelectSpotlightDot
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(104.dp)
-                ) {
-                    if (openSidebar != null) {
-                        TvTopBreadcrumbPill(
-                            label = "Home",
-                            icon = Icons.Outlined.Home,
-                            onClick = openSidebar,
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .padding(start = 28.dp, top = 16.dp)
-                        )
-                    }
-                    if (customizeSettings.showProviderButton && state.providers.isNotEmpty()) {
-                        TvTopProviderSelectorPill(
-                            activeProvider = activeProvider,
-                            providerCount = state.providers.size,
-                            isLoading = state.isLoading,
-                            onClick = onOpenProviderPicker,
-                            focusRequester = providerButtonFocusRequester,
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(end = 28.dp, top = 16.dp)
-                        )
-                    }
-                    if (state.isLoading) {
-                        Row(
-                            modifier = Modifier.align(Alignment.BottomStart).padding(start = 28.dp, bottom = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            CircularProgressIndicator(
-                                color = colors.accent,
-                                strokeWidth = 2.5.dp,
-                                modifier = Modifier.size(18.dp)
+                        if (openSidebar != null) {
+                            TvTopBreadcrumbPill(
+                                label = "Home",
+                                icon = Icons.Outlined.Home,
+                                onClick = openSidebar
                             )
-                            Text(
-                                text = "Loading ${activeProvider?.name ?: "catalogs"}…",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colors.textSecondary
+                        } else {
+                            Spacer(modifier = Modifier.width(1.dp))
+                        }
+                        if (showTopProvider) {
+                            TvTopProviderSelectorPill(
+                                activeProvider = activeProvider,
+                                providerCount = state.providers.size,
+                                isLoading = state.isLoading,
+                                onClick = onOpenProviderPicker,
+                                focusRequester = providerButtonFocusRequester
                             )
                         }
+                    }
+                }
+
+                if (focusedServiceBrand != null) {
+                    val cardShape = RoundedCornerShape(22.dp)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp)
+                            .height(heroHeight)
+                            .clip(cardShape)
+                            .background(Color(0xFF0A0C10))
+                            .border(1.5.dp, Color.White.copy(alpha = 0.72f), cardShape)
+                    ) {
+                        Image(
+                            painter = painterResource(focusedServiceBrand.logoRes),
+                            contentDescription = focusedServiceBrand.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.horizontalGradient(
+                                        colorStops = arrayOf(
+                                            0.0f to Color(0xD905070A),
+                                            0.32f to Color(0xAD05070A),
+                                            0.58f to Color(0x4505070A),
+                                            0.82f to Color.Transparent,
+                                            1.0f to Color.Transparent
+                                        )
+                                    )
+                                )
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        colorStops = arrayOf(
+                                            0.0f to Color(0x24000000),
+                                            0.50f to Color.Transparent,
+                                            1.0f to Color(0xB805070A)
+                                        )
+                                    )
+                                )
+                        )
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .fillMaxWidth(0.56f)
+                                .padding(start = 28.dp, end = 16.dp, bottom = 26.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = focusedServiceBrand.title.uppercase(Locale.US),
+                                fontSize = (34f * headerScale.coerceIn(0.82f, 1.22f)).sp,
+                                lineHeight = (38f * headerScale.coerceIn(0.82f, 1.22f)).sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 3.sp,
+                                color = Color.White,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Press OK to browse ${focusedServiceBrand.title} ${focusedServiceBrand.hint}",
+                                fontSize = (13.5f * headerScale.coerceIn(0.85f, 1.12f)).sp,
+                                color = Color.White.copy(alpha = 0.88f)
+                            )
+                        }
+                    }
+                } else if (focusedMedia != null) {
+                    TvModernCinemaHero(
+                        media = focusedMedia,
+                        enrichedDetails = focusedDetails,
+                        headerHeight = heroHeight,
+                        headerScale = headerScale,
+                        remainingMs = focusedRemainingMs,
+                        activeProvider = activeProvider,
+                        playFocusRequester = heroPlayFocusRequester,
+                        onPlayClick = { onOpenMedia(focusedMedia) },
+                        onInfoClick = { onOpenMedia(focusedMedia) }
+                    )
+                } else if (state.isLoading) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 28.dp, vertical = 18.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            color = colors.accent,
+                            strokeWidth = 2.5.dp,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Loading ${activeProvider?.name ?: "catalogs"}…",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.textSecondary
+                        )
                     }
                 }
             }
@@ -1326,7 +1232,7 @@ private fun TvHomeModernSidebarLayout(
                     posterScale = customizeSettings.tvPosterScale,
                     forcedVariant = firstVariant,
                     showProviderBadge = false,
-                    onFocusItem = { item -> onFocusMedia(item, null, firstRow.title.uppercase(Locale.US)) },
+                    onFocusItem = { item -> onFocusMedia(item, null) },
                     onOpenMedia = onOpenMedia,
                     onNearEnd = onLoadMoreService
                 )
@@ -1343,7 +1249,7 @@ private fun TvHomeModernSidebarLayout(
                     posterScale = customizeSettings.tvPosterScale,
                     entries = continueWatching,
                     onFocusEntry = { entry ->
-                        onFocusMedia(entry.toMediaSummary(), entry.remainingPlaybackMs(), "CONTINUE WATCHING")
+                        onFocusMedia(entry.toMediaSummary(), entry.remainingPlaybackMs())
                     },
                     onClickEntry = { entry ->
                         onOpenMedia(entry.toMediaSummary())
@@ -1374,7 +1280,7 @@ private fun TvHomeModernSidebarLayout(
                     posterScale = customizeSettings.tvPosterScale,
                     forcedVariant = secondVariant,
                     showProviderBadge = activeProvider == null,
-                    onFocusItem = { item -> onFocusMedia(item, null, top10Row.title.uppercase(Locale.US)) },
+                    onFocusItem = { item -> onFocusMedia(item, null) },
                     onOpenMedia = onOpenMedia,
                     onNearEnd = onLoadMoreService
                 )
@@ -1452,7 +1358,7 @@ private fun TvHomeModernSidebarLayout(
                     posterScale = customizeSettings.tvPosterScale,
                     entries = watchlist,
                     onFocusEntry = { entry ->
-                        onFocusMedia(entry.toMediaSummary(), entry.remainingPlaybackMs(), "FROM YOUR LIST")
+                        onFocusMedia(entry.toMediaSummary(), entry.remainingPlaybackMs())
                     },
                     onClickEntry = { entry ->
                         onOpenMedia(entry.toMediaSummary())
@@ -1480,7 +1386,7 @@ private fun TvHomeModernSidebarLayout(
                 posterScale = customizeSettings.tvPosterScale,
                 forcedVariant = variant,
                 showProviderBadge = activeProvider == null,
-                onFocusItem = { item -> onFocusMedia(item, null, row.title.uppercase(Locale.US)) },
+                onFocusItem = { item -> onFocusMedia(item, null) },
                 onOpenMedia = onOpenMedia,
                 onNearEnd = onLoadMoreService
             )
@@ -1489,59 +1395,63 @@ private fun TvHomeModernSidebarLayout(
 }
 
 /**
- * Full-bleed Cinema Hero matching the TV Home reference layout:
- * - Top-left `< 🏠 Home` pill (triggers overlay sidebar)
- * - Top-right Provider Selector pill (opens TV Provider Picker modal)
- * - Full-bleed smoothly crossfaded backdrop image with rich left + bottom cinema scrims
- * - Eyebrow label (`LATEST RELEASE`, `NOW STREAMING`, `CONTINUE WATCHING`)
- * - Title Logo artwork (`logoUrl`) with bold uppercase cinematic fallback
- * - Unified Metadata line (Type icon + Type • Genres + [ContentRating] + 4K HDR/Quality + ★ IMDb Rating + Runtime • Year)
- * - 2-line plot synopsis
- * - Focusable Action CTA Row: `▶ Play Movie/Series`, `+ Add / ✓ In List`, `ⓘ` Info
- * - Centered animated hero carousel pager dots at bottom
+ * Framed Rounded TV Cinema Hero Card:
+ * - Crisp rounded-rectangle container with thin light border sitting neatly below the top controls
+ * - Full-bleed smoothly crossfaded backdrop with cinematic left-to-right & bottom scrims
+ * - Subtle top-right source/provider watermark inside the card
+ * - Bottom-left Title Logo (or clean crisp white title fallback when no logo is available)
+ * - Single-line metadata row: Type • Genres • Year • Runtime • Cert/Status • [IMDb] Score
+ * - Up to 3-line synopsis (enriched real metadata first, falling back to provider synopsis)
+ * - Exact two pill CTAs: `[ ▶ Play ]` (solid white pill) and `[ ⓘ More Info ]` (frosted grey pill)
+ *   with crisp theme-accent (red) D-Pad focus rings
  */
 @Composable
 private fun TvModernCinemaHero(
     media: MediaSummary,
     enrichedDetails: MediaDetails?,
-    eyebrow: String,
-    isInWatchlist: Boolean,
-    spotlightCount: Int,
-    spotlightActiveIndex: Int,
-    dynamicAccent: Color,
-    rootBg: Color,
     headerHeight: Dp,
     headerScale: Float,
     remainingMs: Long? = null,
     activeProvider: ProviderOption? = null,
-    providerCount: Int = 0,
-    isLoadingCatalogs: Boolean = false,
-    showProviderButton: Boolean = false,
+    sourceBadgeText: String? = null,
     playFocusRequester: FocusRequester? = null,
-    providerFocusRequester: FocusRequester? = null,
-    onOpenSidebar: (() -> Unit)? = null,
-    onOpenProviderPicker: (() -> Unit)? = null,
     onPlayClick: () -> Unit,
-    onToggleWatchlist: () -> Unit,
     onInfoClick: () -> Unit,
-    onSelectSpotlightDot: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val uiScale = headerScale.coerceIn(0.80f, 1.28f)
+    val colors = KestrelTheme.colors
+    val uiScale = headerScale.coerceIn(0.80f, 1.24f)
+    val textMetaScale = uiScale.coerceAtMost(1.12f)
+    val cardShape = RoundedCornerShape(22.dp)
     val headers = enrichedDetails?.posterHeaders?.takeIf { it.isNotEmpty() } ?: media.posterHeaders
     val backdropUrl = enrichedDetails?.backdropUrl?.takeIf { it.isNotBlank() }
         ?: media.backdropUrl?.takeIf { it.isNotBlank() }
         ?: media.posterUrl
+    val resolvedTitle = enrichedDetails?.title?.takeIf { it.isNotBlank() } ?: media.title
+    val badgeName = sourceBadgeText?.takeIf { it.isNotBlank() }
+        ?: media.providerName.takeIf { it.isNotBlank() }
+        ?: activeProvider?.name?.takeIf { it.isNotBlank() }
+    val badgeIconUrl = activeProvider?.takeIf { it.providerId == media.providerId }?.iconUrl
+
+    val textShadow = Shadow(
+        color = Color.Black.copy(alpha = 0.72f),
+        offset = Offset(0f, 2f),
+        blurRadius = 8f
+    )
 
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .padding(horizontal = 24.dp)
             .height(headerHeight)
+            .clip(cardShape)
+            .background(Color(0xFF0A0C10))
+            .border(1.5.dp, Color.White.copy(alpha = 0.72f), cardShape)
     ) {
-        // Full-bleed smoothly crossfaded backdrop
+        // Full-bleed smoothly crossfaded backdrop inside the rounded card
         Crossfade(
             targetState = backdropUrl,
-            animationSpec = tween(durationMillis = 380),
+            animationSpec = tween(durationMillis = 360),
             label = "tvModernHeroBackdrop",
             modifier = Modifier.fillMaxSize()
         ) { targetUrl ->
@@ -1549,7 +1459,7 @@ private fun TvModernCinemaHero(
             if (req != null) {
                 AsyncImage(
                     model = req,
-                    contentDescription = media.title,
+                    contentDescription = resolvedTitle,
                     contentScale = ContentScale.Crop,
                     alignment = Alignment.TopCenter,
                     modifier = Modifier.fillMaxSize()
@@ -1557,418 +1467,305 @@ private fun TvModernCinemaHero(
             }
         }
 
-        // Left-to-right cinema scrim so title logo, metadata & synopsis stay razor-sharp
+        // Left-to-right scrim keeping the right artwork open while ensuring razor-sharp left text
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.horizontalGradient(
                         colorStops = arrayOf(
-                            0.0f to rootBg.copy(alpha = 0.96f),
-                            0.25f to rootBg.copy(alpha = 0.88f),
-                            0.46f to rootBg.copy(alpha = 0.54f),
-                            0.66f to dynamicAccent.copy(alpha = 0.14f),
-                            0.86f to Color.Transparent,
+                            0.0f to Color(0xD905070A),
+                            0.30f to Color(0xAD05070A),
+                            0.56f to Color(0x4D05070A),
+                            0.80f to Color(0x1405070A),
                             1.0f to Color.Transparent
                         )
                     )
                 )
         )
 
-        // Top + bottom vertical scrims blending seamlessly into the rows below
+        // Subtle vertical gradient anchoring the bottom metadata & pill buttons
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
                         colorStops = arrayOf(
-                            0.0f to rootBg.copy(alpha = 0.44f),
-                            0.18f to Color.Transparent,
-                            0.56f to Color.Transparent,
-                            0.84f to rootBg.copy(alpha = 0.80f),
-                            1.0f to rootBg
+                            0.0f to Color(0x24000000),
+                            0.46f to Color.Transparent,
+                            0.78f to Color(0x5C05070A),
+                            1.0f to Color(0xB805070A)
                         )
                     )
                 )
         )
 
-        // Top-left `< 🏠 Home` floating pill
-        if (onOpenSidebar != null) {
-            TvTopBreadcrumbPill(
-                label = "Home",
-                icon = Icons.Outlined.Home,
-                onClick = onOpenSidebar,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(start = 28.dp, top = 16.dp)
-            )
-        }
-
-        // Top-right Provider Selector Pill (exact upper-right header slot)
-        if (showProviderButton && onOpenProviderPicker != null) {
-            TvTopProviderSelectorPill(
-                activeProvider = activeProvider,
-                providerCount = providerCount,
-                isLoading = isLoadingCatalogs,
-                onClick = onOpenProviderPicker,
-                focusRequester = providerFocusRequester,
+        // Subtle top-right source / provider watermark inside the hero frame
+        if (badgeName != null) {
+            Row(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(end = 28.dp, top = 16.dp)
-            )
+                    .padding(top = 18.dp, end = 22.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                val iconReq = rememberKestrelImageRequest(badgeIconUrl, emptyMap(), 64, 64)
+                if (iconReq != null) {
+                    AsyncImage(
+                        model = iconReq,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(18.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                    )
+                }
+                Text(
+                    text = badgeName,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White.copy(alpha = 0.90f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(shadow = textShadow)
+                )
+            }
         }
 
-        // Left-aligned Hero Details + Action Buttons
+        // Bottom-left Title Logo / White Name + Metadata Line + Synopsis + Action Pills
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .fillMaxWidth(0.58f)
-                .padding(start = 28.dp, end = 16.dp, bottom = 36.dp),
-            verticalArrangement = Arrangement.spacedBy((7.5f * uiScale.coerceAtMost(1.12f)).dp)
+                .fillMaxWidth(0.62f)
+                .padding(start = 28.dp, end = 16.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy((9f * textMetaScale).dp)
         ) {
-            // Smoothly crossfade Title Logo + Metadata + Synopsis when hero title changes
             Crossfade(
-                targetState = Triple(media, enrichedDetails, eyebrow),
-                animationSpec = tween(durationMillis = 240),
+                targetState = media to enrichedDetails,
+                animationSpec = tween(durationMillis = 220),
                 label = "tvHeroContentFade"
-            ) { (heroItem, heroDet, heroTag) ->
+            ) { (heroItem, heroDet) ->
                 val itemHeaders = heroDet?.posterHeaders?.takeIf { it.isNotEmpty() } ?: heroItem.posterHeaders
+                val displayTitle = heroDet?.title?.takeIf { it.isNotBlank() } ?: heroItem.title
                 val logoUrl = heroDet?.logoUrl?.takeIf { it.isNotBlank() }
                 var logoFailed by remember(logoUrl) { mutableStateOf(false) }
                 val rawLogoReq = rememberKestrelImageRequest(logoUrl, itemHeaders, 760, 280)
                 val logoReq = if (!logoFailed) rawLogoReq else null
 
-                Column(
-                    verticalArrangement = Arrangement.spacedBy((7f * uiScale.coerceAtMost(1.12f)).dp)
-                ) {
-                    // 1. Eyebrow tag (`LATEST RELEASE`, `NOW STREAMING`, `CONTINUE WATCHING`)
-                    Text(
-                        text = heroTag,
-                        fontSize = (10f * uiScale.coerceAtMost(1.15f)).sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 1.6.sp,
-                        color = Color.White.copy(alpha = 0.86f),
-                        maxLines = 1
-                    )
+                val typeLabel = heroItem.tvTypeLabel()
+                val genreNames = (heroDet?.tags?.takeIf { it.isNotEmpty() } ?: heroItem.genres)
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .distinct()
+                    .take(2)
+                val yearText = (heroDet?.year ?: heroItem.year)?.toString()
+                val durationOrRemaining = when {
+                    remainingMs != null && remainingMs > 60_000L -> formatTvRemainingTime(remainingMs)
+                    else -> heroDet?.durationMinutes
+                        ?.takeIf { it > 0 }
+                        ?.let { mins -> if (mins >= 60) "${mins / 60}h ${mins % 60}m" else "${mins}m" }
+                }
+                val certOrStatus = heroDet?.contentRating?.trim()?.takeIf { it.isNotEmpty() }?.uppercase(Locale.US)
+                    ?: heroDet?.showStatus?.trim()?.takeIf { it.isNotEmpty() }?.let { status ->
+                        if (status.equals("Returning Series", ignoreCase = true)) {
+                            "CONTINUING"
+                        } else {
+                            status.uppercase(Locale.US)
+                        }
+                    }
+                    ?: heroItem.qualityLabel?.trim()?.takeIf { it.isNotEmpty() }?.uppercase(Locale.US)
+                val displayRating = heroDet?.rating?.takeIf { it > 0.0 } ?: heroItem.rating?.takeIf { it > 0.0 }
 
-                    // 2. Title Logo artwork or crisp cinematic display title fallback
+                val metaParts = buildList {
+                    add(typeLabel)
+                    addAll(genreNames)
+                    yearText?.let { add(it) }
+                    durationOrRemaining?.let { add(it) }
+                    certOrStatus?.let { add(it) }
+                }
+
+                Column(
+                    verticalArrangement = Arrangement.spacedBy((8f * textMetaScale).dp)
+                ) {
+                    // 1. Title Logo artwork or crisp white display title fallback
                     if (logoReq != null) {
                         AsyncImage(
                             model = logoReq,
-                            contentDescription = heroItem.title,
+                            contentDescription = displayTitle,
                             contentScale = ContentScale.Fit,
                             alignment = Alignment.CenterStart,
                             onError = { logoFailed = true },
                             modifier = Modifier
-                                .widthIn(max = 330.dp * uiScale)
-                                .heightIn(min = 42.dp * uiScale, max = 82.dp * uiScale)
+                                .widthIn(max = 350.dp * uiScale)
+                                .heightIn(min = 40.dp * uiScale, max = 76.dp * uiScale)
                         )
                     } else {
                         Text(
-                            text = heroItem.title.uppercase(Locale.US),
-                            fontSize = (32f * uiScale).sp,
-                            lineHeight = (36f * uiScale).sp,
-                            fontWeight = FontWeight.Black,
-                            letterSpacing = 0.8.sp,
+                            text = displayTitle.uppercase(Locale.US),
+                            fontSize = (36f * uiScale).sp,
+                            lineHeight = (40f * uiScale).sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 3.2.sp,
                             color = Color.White,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
-                            style = TextStyle(
-                                shadow = Shadow(
-                                    color = Color.Black.copy(alpha = 0.72f),
-                                    offset = Offset(0f, 3f),
-                                    blurRadius = 10f
-                                )
-                            )
+                            style = TextStyle(shadow = textShadow)
                         )
                     }
 
-                    // 3. Unified Cinema Metadata Line:
-                    // [Movie/Tv icon] Movie • Sci-Fi • Action  [A]  [4K HDR]  ★ 8.0  •  2h 14m • 2026
-                    val typeLabel = heroItem.tvTypeLabel()
-                    val genreNames = (heroDet?.tags?.takeIf { it.isNotEmpty() } ?: heroItem.genres).take(2)
-                    val typeAndGenres = (listOf(typeLabel) + genreNames).joinToString(" • ")
-                    val certText = heroDet?.contentRating?.trim()?.takeIf { it.isNotEmpty() }?.uppercase(Locale.US)
-                    val qualityText = heroItem.qualityLabel?.trim()?.takeIf { it.isNotEmpty() }?.uppercase(Locale.US)
-                    val displayRating = heroDet?.rating?.takeIf { it > 0.0 } ?: heroItem.rating?.takeIf { it > 0.0 }
-                    val runtimeText = heroDet?.durationMinutes
-                        ?.takeIf { it > 0 }
-                        ?.let { mins -> if (mins >= 60) "${mins / 60}h ${mins % 60}m" else "${mins}m" }
-                    val yearText = (heroDet?.year ?: heroItem.year)?.toString()
-                    val textMetaScale = uiScale.coerceAtMost(1.12f)
-
+                    // 2. Single-line Metadata Row: Movie • Drama • 2026 • 2h 6m • PG • [IMDb] 7.5
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(18.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.16f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = if (heroItem.type == MediaType.MOVIE) Icons.Outlined.Movie else Icons.Outlined.Tv,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(11.dp)
-                            )
-                        }
                         Text(
-                            text = typeAndGenres,
-                            fontSize = (12.5f * textMetaScale).sp,
+                            text = metaParts.joinToString("  •  "),
+                            fontSize = (13.5f * textMetaScale).sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = Color.White.copy(alpha = 0.92f),
+                            color = Color.White.copy(alpha = 0.94f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
+                            modifier = Modifier.weight(1f, fill = false),
+                            style = TextStyle(shadow = textShadow)
                         )
 
-                        if (certText != null) {
-                            Text(
-                                text = certText,
-                                fontSize = (9.5f * textMetaScale).sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color.White,
-                                maxLines = 1,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(Color.White.copy(alpha = 0.18f))
-                                    .border(0.8.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(4.dp))
-                                    .padding(horizontal = 6.dp, vertical = 1.dp)
-                            )
-                        }
-
-                        if (qualityText != null) {
-                            val is4k = qualityText.contains("4K") || qualityText.contains("HDR") || qualityText.contains("UHD")
-                            Text(
-                                text = qualityText,
-                                fontSize = (9.5f * textMetaScale).sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = if (is4k) Color(0xFFFCA5A5) else Color(0xFF93C5FD),
-                                maxLines = 1,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(Color.White.copy(alpha = 0.10f))
-                                    .border(
-                                        0.8.dp,
-                                        (if (is4k) Color(0xFFFCA5A5) else Color(0xFF93C5FD)).copy(alpha = 0.55f),
-                                        RoundedCornerShape(4.dp)
-                                    )
-                                    .padding(horizontal = 5.dp, vertical = 1.dp)
-                            )
-                        }
-
                         if (displayRating != null) {
+                            Text(
+                                text = "•",
+                                fontSize = (13.5f * textMetaScale).sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White.copy(alpha = 0.80f),
+                                maxLines = 1
+                            )
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(3.dp))
                                         .background(Color(0xFFF5C518))
-                                        .padding(horizontal = 4.dp, vertical = 1.dp)
+                                        .padding(horizontal = 5.dp, vertical = 1.dp)
                                 ) {
                                     Text(
                                         text = "IMDb",
-                                        fontSize = (9f * textMetaScale).sp,
+                                        fontSize = (10f * textMetaScale).sp,
                                         fontWeight = FontWeight.ExtraBold,
-                                        color = Color.Black
+                                        color = Color.Black,
+                                        maxLines = 1
                                     )
                                 }
-                                Icon(
-                                    imageVector = Icons.Filled.Star,
-                                    contentDescription = null,
-                                    tint = Color(0xFFFBBF24),
-                                    modifier = Modifier.size(12.dp)
-                                )
                                 Text(
                                     text = String.format(Locale.US, "%.1f", displayRating),
-                                    fontSize = (11.5f * textMetaScale).sp,
+                                    fontSize = (13.5f * textMetaScale).sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Color.White,
-                                    maxLines = 1
+                                    maxLines = 1,
+                                    style = TextStyle(shadow = textShadow)
                                 )
                             }
                         }
-
-                        val extraMeta = listOfNotNull(
-                            remainingMs?.takeIf { it > 60_000L }?.let { formatTvRemainingTime(it) },
-                            runtimeText,
-                            yearText
-                        ).joinToString(" • ")
-                        if (extraMeta.isNotEmpty()) {
-                            Text(
-                                text = "• $extraMeta",
-                                fontSize = (11.5f * textMetaScale).sp,
-                                color = Color.White.copy(alpha = 0.80f),
-                                maxLines = 1
-                            )
-                        }
                     }
 
-                    // 4. Concise 2-line Plot Synopsis
+                    // 3. Concise 3-line Synopsis (enriched real synopsis or provider synopsis fallback)
                     val plotText = heroDet?.plot?.trim()?.takeIf { it.isNotEmpty() }
                     if (plotText != null) {
                         Text(
                             text = plotText,
-                            fontSize = (12.5f * uiScale.coerceAtMost(1.12f)).sp,
-                            lineHeight = (17.5f * uiScale.coerceAtMost(1.12f)).sp,
-                            color = Color.White.copy(alpha = 0.84f),
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    } else if (heroItem.providerName.isNotBlank()) {
-                        Text(
-                            text = "Available on ${heroItem.providerName}",
-                            fontSize = (12f * uiScale.coerceAtMost(1.12f)).sp,
-                            color = Color.White.copy(alpha = 0.56f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            fontSize = (13.5f * textMetaScale).sp,
+                            lineHeight = (19f * textMetaScale).sp,
+                            fontWeight = FontWeight.Normal,
+                            color = Color.White.copy(alpha = 0.92f),
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                            style = TextStyle(
+                                shadow = Shadow(
+                                    color = Color.Black.copy(alpha = 0.65f),
+                                    offset = Offset(0f, 1.5f),
+                                    blurRadius = 6f
+                                )
+                            )
                         )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.height(4.dp))
 
-            // 5. Hero Action Buttons Row: [▶ Play Movie]  [+ Add]  [(i)]
+            // 4. Exact Action Pills Row: [ ▶ Play ]  [ ⓘ More Info ]
             Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val playLabel = when {
-                    remainingMs != null && remainingMs > 60_000L -> "Resume"
-                    media.type == MediaType.MOVIE -> "Play Movie"
-                    media.type == MediaType.ANIME -> "Play Anime"
-                    else -> "Play Series"
-                }
+                val playLabel = if (remainingMs != null && remainingMs > 60_000L) "Resume" else "Play"
 
-                // Primary Play Pill
+                // Primary Solid White Play Pill with crimson/theme accent focus ring
                 Row(
                     modifier = Modifier
                         .tvFocusable(
                             shape = CircleShape,
                             focusedScale = 1.07f,
-                            focusedBorderColor = Color(0xFF93C5FD),
+                            focusedBorderColor = colors.accent,
                             unfocusedBorderColor = Color.White,
                             focusedBorderWidth = 3.dp,
+                            unfocusedBorderWidth = 1.dp,
                             focusedBackground = Color.White,
                             unfocusedBackground = Color.White,
                             focusRequester = playFocusRequester,
                             onClick = onPlayClick
                         )
-                        .padding(horizontal = 22.dp, vertical = 9.dp),
+                        .padding(horizontal = 26.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Filled.PlayArrow,
                         contentDescription = null,
-                        tint = Color.Black,
-                        modifier = Modifier.size(18.dp)
+                        tint = Color(0xFF141519),
+                        modifier = Modifier.size(20.dp)
                     )
                     Text(
                         text = playLabel,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.Black,
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFF141519),
                         maxLines = 1
                     )
                 }
 
-                // + Add / ✓ In List Watchlist Toggle Pill
-                var watchFocused by remember { mutableStateOf(false) }
+                // Secondary Frosted Grey More Info Pill with crimson/theme accent focus ring
+                var infoFocused by remember { mutableStateOf(false) }
                 Row(
                     modifier = Modifier
-                        .onFocusChanged { watchFocused = it.isFocused || it.hasFocus }
-                        .tvFocusable(
-                            shape = CircleShape,
-                            focusedScale = 1.06f,
-                            focusedBorderColor = Color.White,
-                            unfocusedBorderColor = Color.White.copy(alpha = 0.24f),
-                            focusedBackground = Color.White,
-                            unfocusedBackground = Color.White.copy(alpha = 0.14f),
-                            onClick = onToggleWatchlist
-                        )
-                        .padding(horizontal = 16.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    val wTint = if (watchFocused) Color.Black else Color.White
-                    Icon(
-                        imageVector = if (isInWatchlist) Icons.Outlined.Check else Icons.Outlined.Add,
-                        contentDescription = null,
-                        tint = wTint,
-                        modifier = Modifier.size(17.dp)
-                    )
-                    Text(
-                        text = if (isInWatchlist) "In List" else "Add",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = wTint,
-                        maxLines = 1
-                    )
-                }
-
-                // Info Circle Button
-                var infoFocused by remember { mutableStateOf(false) }
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
                         .onFocusChanged { infoFocused = it.isFocused || it.hasFocus }
                         .tvFocusable(
                             shape = CircleShape,
-                            focusedScale = 1.08f,
-                            focusedBorderColor = Color.White,
-                            unfocusedBorderColor = Color.White.copy(alpha = 0.24f),
+                            focusedScale = 1.06f,
+                            focusedBorderColor = colors.accent,
+                            unfocusedBorderColor = Color.White.copy(alpha = 0.22f),
+                            focusedBorderWidth = 3.dp,
+                            unfocusedBorderWidth = 1.dp,
                             focusedBackground = Color.White,
-                            unfocusedBackground = Color.White.copy(alpha = 0.14f),
+                            unfocusedBackground = Color.White.copy(alpha = 0.28f),
                             onClick = onInfoClick
-                        ),
-                    contentAlignment = Alignment.Center
+                        )
+                        .padding(horizontal = 22.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    val infoTint = if (infoFocused) Color(0xFF141519) else Color.White
                     Icon(
                         imageVector = Icons.Outlined.Info,
-                        contentDescription = "Details",
-                        tint = if (infoFocused) Color.Black else Color.White,
-                        modifier = Modifier.size(18.dp)
+                        contentDescription = null,
+                        tint = infoTint,
+                        modifier = Modifier.size(19.dp)
                     )
-                }
-            }
-        }
-
-        // Bottom-center Carousel Pager Dots (━━ • • • • •)
-        if (spotlightCount > 1) {
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                repeat(spotlightCount) { idx ->
-                    val active = idx == spotlightActiveIndex
-                    val dotWidth by animateDpAsState(
-                        targetValue = if (active) 24.dp else 5.dp,
-                        animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f),
-                        label = "heroDotWidth"
-                    )
-                    Box(
-                        modifier = Modifier
-                            .width(dotWidth)
-                            .height(4.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (active) Color.White else Color.White.copy(alpha = 0.42f)
-                            )
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = { onSelectSpotlightDot(idx) }
-                            )
+                    Text(
+                        text = "More Info",
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = infoTint,
+                        maxLines = 1
                     )
                 }
             }
@@ -1990,7 +1787,6 @@ private fun TvHomeClassicBillboardLayout(
     focusedMedia: MediaSummary?,
     focusedDetails: MediaDetails?,
     focusedRemainingMs: Long?,
-    dynamicAccent: Color,
     rootBg: Color,
     providerButtonFocusRequester: FocusRequester,
     onOpenProviderPicker: () -> Unit,
@@ -2011,34 +1807,36 @@ private fun TvHomeClassicBillboardLayout(
     ) {
         if (customizeSettings.tvNetflixStyleHome && focusedMedia != null) {
             item(key = "tv_classic_billboard") {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 28.dp)
-                        .clip(RoundedCornerShape(22.dp))
-                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(22.dp))
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    TvHeroHeader(
+                    if (customizeSettings.showProviderButton && state.providers.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            TvTopProviderSelectorPill(
+                                activeProvider = activeProvider,
+                                providerCount = state.providers.size,
+                                isLoading = state.isLoading,
+                                onClick = onOpenProviderPicker,
+                                focusRequester = providerButtonFocusRequester
+                            )
+                        }
+                    }
+                    TvModernCinemaHero(
                         media = focusedMedia,
                         enrichedDetails = focusedDetails,
-                        dynamicAccent = dynamicAccent,
-                        rootBg = colors.surfaceLow,
-                        headerHeight = 272.dp * headerScale,
+                        headerHeight = 310.dp * headerScale.coerceIn(0.75f, 1.30f),
                         headerScale = headerScale,
-                        remainingMs = focusedRemainingMs
+                        remainingMs = focusedRemainingMs,
+                        activeProvider = activeProvider,
+                        onPlayClick = { onOpenMedia(focusedMedia) },
+                        onInfoClick = { onOpenMedia(focusedMedia) }
                     )
-                    if (customizeSettings.showProviderButton && state.providers.isNotEmpty()) {
-                        TvTopProviderSelectorPill(
-                            activeProvider = activeProvider,
-                            providerCount = state.providers.size,
-                            isLoading = state.isLoading,
-                            onClick = onOpenProviderPicker,
-                            focusRequester = providerButtonFocusRequester,
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(end = 18.dp, top = 14.dp)
-                        )
-                    }
                 }
             }
         } else if (customizeSettings.showProviderButton && state.providers.isNotEmpty()) {
@@ -2306,14 +2104,11 @@ private fun TvHomeGridDiscoveryLayout(
 private fun TvServicePage(
     service: StreamingServiceFilter,
     state: HomeUiState,
-    watchlist: List<LibraryEntry>,
     cardStyle: TvCardStyle,
     posterScale: Float,
     tvHeaderScale: Float,
-    dynamicBackground: Boolean,
     rootBg: Color,
     onRequestHeroDetails: (MediaSummary) -> Unit,
-    onToggleWatchlist: (MediaSummary, MediaDetails?) -> Unit,
     onLoadMore: () -> Unit,
     onRetry: () -> Unit,
     onBackToHome: () -> Unit,
@@ -2345,13 +2140,6 @@ private fun TvServicePage(
     val effectiveFocused = focusedItem
         ?: if (isFeed) feedItems.firstOrNull() else animeRows.firstOrNull()?.items?.firstOrNull()
     val effectiveDetails = effectiveFocused?.let { state.heroDetails[heroKey(it)] }
-    val isFocusedInWatchlist = remember(effectiveFocused, watchlist) {
-        val m = effectiveFocused ?: return@remember false
-        watchlist.any { entry ->
-            (entry.mediaId == m.id && entry.providerId == m.providerId) ||
-                (entry.url.isNotBlank() && entry.url == m.url)
-        }
-    }
 
     LaunchedEffect(effectiveFocused?.providerId, effectiveFocused?.id) {
         val target = effectiveFocused ?: return@LaunchedEffect
@@ -2360,15 +2148,6 @@ private fun TvServicePage(
         }
         onRequestHeroDetails(target)
     }
-
-    val serviceBackdrop = effectiveDetails?.backdropUrl?.takeIf { it.isNotBlank() }
-        ?: effectiveFocused?.backdropUrl?.takeIf { it.isNotBlank() }
-        ?: effectiveFocused?.posterUrl
-    val serviceDynamicAccent by rememberDynamicBackdropColor(
-        imageUrl = serviceBackdrop,
-        headers = effectiveDetails?.posterHeaders ?: effectiveFocused?.posterHeaders.orEmpty(),
-        enabled = dynamicBackground
-    )
 
     val firstItemFocus = remember { FocusRequester() }
 
@@ -2396,110 +2175,108 @@ private fun TvServicePage(
     }
 
     val headerScale = tvHeaderScale.coerceIn(0.70f, 1.50f)
-    val heroHeight = 290.dp * headerScale
+    val heroHeight = 278.dp * headerScale.coerceIn(0.75f, 1.28f)
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(rootBg)
+            .background(rootBg),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Box(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(heroHeight)
+                .padding(start = 24.dp, end = 24.dp, top = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            if (effectiveFocused != null) {
-                TvModernCinemaHero(
-                    media = effectiveFocused,
-                    enrichedDetails = effectiveDetails,
-                    eyebrow = service.tvTitle().uppercase(Locale.US),
-                    isInWatchlist = isFocusedInWatchlist,
-                    spotlightCount = 0,
-                    spotlightActiveIndex = 0,
-                    dynamicAccent = serviceDynamicAccent,
-                    rootBg = rootBg,
-                    headerHeight = heroHeight,
-                    headerScale = headerScale,
-                    onOpenSidebar = null,
-                    onPlayClick = { onOpenMedia(effectiveFocused) },
-                    onToggleWatchlist = { onToggleWatchlist(effectiveFocused, effectiveDetails) },
-                    onInfoClick = { onOpenMedia(effectiveFocused) },
-                    onSelectSpotlightDot = {}
-                )
-            } else {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    if (brand != null) {
-                        Image(
-                            painter = painterResource(brand.logoRes),
-                            contentDescription = brand.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .align(Alignment.CenterEnd)
-                                .fillMaxWidth(0.74f)
-                                .fillMaxHeight()
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.horizontalGradient(
-                                    colorStops = arrayOf(
-                                        0.0f to rootBg,
-                                        0.30f to rootBg.copy(alpha = 0.94f),
-                                        0.46f to (brand?.bgEnd ?: colors.accent).copy(alpha = 0.18f),
-                                        0.60f to Color.Transparent,
-                                        1.0f to Color.Transparent
-                                    )
-                                )
-                            )
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    colorStops = arrayOf(
-                                        0.0f to Color.Transparent,
-                                        0.72f to Color.Transparent,
-                                        1.0f to rootBg
-                                    )
-                                )
-                            )
-                    )
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .fillMaxWidth(0.52f)
-                            .padding(horizontal = 28.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = service.tvTitle(),
-                            fontSize = (32f * headerScale.coerceIn(0.82f, 1.25f)).sp,
-                            lineHeight = (36f * headerScale.coerceIn(0.82f, 1.25f)).sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color.White,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "Browse ${service.tvTitle()} ${brand?.hint ?: "titles"}",
-                            fontSize = (13f * headerScale.coerceIn(0.85f, 1.15f)).sp,
-                            color = Color.White.copy(alpha = 0.80f)
-                        )
-                    }
-                }
-            }
-
             TvTopBreadcrumbPill(
                 label = service.tvTitle(),
                 icon = Icons.Outlined.Home,
-                onClick = onBackToHome,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(start = 28.dp, top = 16.dp)
+                onClick = onBackToHome
             )
+        }
+
+        if (effectiveFocused != null) {
+            TvModernCinemaHero(
+                media = effectiveFocused,
+                enrichedDetails = effectiveDetails,
+                headerHeight = heroHeight,
+                headerScale = headerScale,
+                sourceBadgeText = service.tvTitle(),
+                onPlayClick = { onOpenMedia(effectiveFocused) },
+                onInfoClick = { onOpenMedia(effectiveFocused) }
+            )
+        } else {
+            val cardShape = RoundedCornerShape(22.dp)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp)
+                    .height(heroHeight)
+                    .clip(cardShape)
+                    .background(Color(0xFF0A0C10))
+                    .border(1.5.dp, Color.White.copy(alpha = 0.72f), cardShape)
+            ) {
+                if (brand != null) {
+                    Image(
+                        painter = painterResource(brand.logoRes),
+                        contentDescription = brand.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.horizontalGradient(
+                                colorStops = arrayOf(
+                                    0.0f to Color(0xD905070A),
+                                    0.32f to Color(0xAD05070A),
+                                    0.58f to Color(0x4505070A),
+                                    0.82f to Color.Transparent,
+                                    1.0f to Color.Transparent
+                                )
+                            )
+                        )
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colorStops = arrayOf(
+                                    0.0f to Color(0x24000000),
+                                    0.50f to Color.Transparent,
+                                    1.0f to Color(0xB805070A)
+                                )
+                            )
+                        )
+                )
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth(0.56f)
+                        .padding(start = 28.dp, end = 16.dp, bottom = 26.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = service.tvTitle().uppercase(Locale.US),
+                        fontSize = (32f * headerScale.coerceIn(0.82f, 1.25f)).sp,
+                        lineHeight = (36f * headerScale.coerceIn(0.82f, 1.25f)).sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 3.sp,
+                        color = Color.White,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Browse ${service.tvTitle()} ${brand?.hint ?: "titles"}",
+                        fontSize = (13.5f * headerScale.coerceIn(0.85f, 1.15f)).sp,
+                        color = Color.White.copy(alpha = 0.86f)
+                    )
+                }
+            }
         }
 
         when {
@@ -3397,266 +3174,3 @@ private fun formatTvRemainingTime(remainingMs: Long): String {
 /**
  * Compact TV Hero Header used by [TvHomeClassicBillboardLayout].
  */
-@Composable
-private fun TvHeroHeader(
-    media: MediaSummary,
-    enrichedDetails: MediaDetails? = null,
-    dynamicAccent: Color,
-    rootBg: Color,
-    headerHeight: Dp = 272.dp,
-    headerScale: Float = 1.0f,
-    remainingMs: Long? = null,
-    modifier: Modifier = Modifier
-) {
-    val uiScale = headerScale.coerceIn(0.80f, 1.32f)
-    val headers = enrichedDetails?.posterHeaders?.takeIf { it.isNotEmpty() } ?: media.posterHeaders
-    val backdropUrl = enrichedDetails?.backdropUrl?.takeIf { it.isNotBlank() }
-        ?: media.backdropUrl?.takeIf { it.isNotBlank() }
-        ?: media.posterUrl
-    val logoUrl = enrichedDetails?.logoUrl?.takeIf { it.isNotBlank() }
-    var logoFailed by remember(logoUrl) { mutableStateOf(false) }
-    val rawLogoReq = rememberKestrelImageRequest(logoUrl, headers, 720, 260)
-    val logoReq = if (!logoFailed) rawLogoReq else null
-
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(headerHeight)
-    ) {
-        Crossfade(
-            targetState = backdropUrl,
-            animationSpec = tween(durationMillis = 340),
-            label = "tvClassicHeroBg",
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .fillMaxWidth(0.76f)
-                .fillMaxHeight()
-        ) { targetUrl ->
-            val req = rememberKestrelImageRequest(targetUrl, headers, 1280, 720)
-            if (req != null) {
-                AsyncImage(
-                    model = req,
-                    contentDescription = media.title,
-                    contentScale = ContentScale.Crop,
-                    alignment = Alignment.TopCenter,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-        }
-
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.horizontalGradient(
-                        colorStops = arrayOf(
-                            0.0f to rootBg,
-                            0.28f to rootBg.copy(alpha = 0.95f),
-                            0.46f to dynamicAccent.copy(alpha = 0.24f),
-                            0.64f to Color.Transparent,
-                            1.0f to Color.Transparent
-                        )
-                    )
-                )
-        )
-
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colorStops = arrayOf(
-                            0.0f to Color.Transparent,
-                            0.68f to Color.Transparent,
-                            1.0f to rootBg
-                        )
-                    )
-                )
-        )
-
-        Column(
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .fillMaxWidth(0.56f)
-                .padding(horizontal = 28.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy((7f * uiScale.coerceAtMost(1.15f)).dp)
-        ) {
-            if (logoReq != null) {
-                AsyncImage(
-                    model = logoReq,
-                    contentDescription = media.title,
-                    contentScale = ContentScale.Fit,
-                    alignment = Alignment.CenterStart,
-                    onError = { logoFailed = true },
-                    modifier = Modifier
-                        .widthIn(max = 330.dp * uiScale)
-                        .heightIn(min = 40.dp * uiScale, max = 86.dp * uiScale)
-                )
-            } else {
-                Text(
-                    text = media.title.uppercase(Locale.US),
-                    fontSize = (32f * uiScale).sp,
-                    lineHeight = (36f * uiScale).sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = 1.2.sp,
-                    color = Color.White,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            val typeLabel = media.tvTypeLabel()
-            val genresText = (enrichedDetails?.tags?.takeIf { it.isNotEmpty() } ?: media.genres)
-                .take(2)
-                .takeIf { it.isNotEmpty() }
-                ?.joinToString(", ")
-            val runtimeText = enrichedDetails?.durationMinutes
-                ?.takeIf { it > 0 }
-                ?.let { mins -> if (mins >= 60) "${mins / 60}h ${mins % 60}m" else "${mins}m" }
-            val yearValue = enrichedDetails?.year ?: media.year
-            val isOngoing = enrichedDetails?.showStatus?.let { s ->
-                s.contains("ongoing", ignoreCase = true) || s.contains("returning", ignoreCase = true)
-            } == true
-            val yearText = yearValue?.let { y ->
-                if (media.type != MediaType.MOVIE && isOngoing) "$y–" else "$y"
-            }
-            val metaLine = listOfNotNull(typeLabel, genresText, runtimeText, yearText).joinToString("  •  ")
-
-            Text(
-                text = metaLine,
-                fontSize = (13f * uiScale.coerceAtMost(1.16f)).sp,
-                fontWeight = FontWeight.Medium,
-                color = Color.White.copy(alpha = 0.86f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            TvHeroMetaBlock(
-                media = media,
-                enrichedDetails = enrichedDetails,
-                remainingMs = remainingMs,
-                uiScale = uiScale
-            )
-
-            val plotText = enrichedDetails?.plot?.trim()?.takeIf { it.isNotEmpty() }
-            if (plotText != null) {
-                Text(
-                    text = plotText,
-                    fontSize = (12.5f * uiScale.coerceAtMost(1.14f)).sp,
-                    lineHeight = (17.5f * uiScale.coerceAtMost(1.14f)).sp,
-                    color = Color.White.copy(alpha = 0.78f),
-                    maxLines = when {
-                        headerScale < 0.85f -> 2
-                        headerScale > 1.25f -> 4
-                        else -> 3
-                    },
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun TvHeroMetaBlock(
-    media: MediaSummary,
-    enrichedDetails: MediaDetails? = null,
-    remainingMs: Long? = null,
-    uiScale: Float = 1.0f
-) {
-    val badgeTextScale = uiScale.coerceAtMost(1.15f)
-    val certText = enrichedDetails?.contentRating?.trim()?.takeIf { it.isNotEmpty() }?.uppercase(Locale.US)
-    val statusText = enrichedDetails?.showStatus?.trim()?.takeIf { it.isNotEmpty() }?.let { s ->
-        if (s.equals("Returning Series", ignoreCase = true)) "ONGOING" else s.uppercase(Locale.US)
-    }
-    val combinedCertStatus = listOfNotNull(certText, statusText).joinToString(" | ")
-    val displayRating = enrichedDetails?.rating ?: media.rating
-
-    val hasAnyItem = (remainingMs != null && remainingMs > 60_000L) ||
-        combinedCertStatus.isNotEmpty() ||
-        (displayRating != null && displayRating > 0.0) ||
-        !media.qualityLabel.isNullOrBlank()
-
-    if (!hasAnyItem) return
-
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        if (remainingMs != null && remainingMs > 60_000L) {
-            Text(
-                text = formatTvRemainingTime(remainingMs),
-                fontSize = (11f * badgeTextScale).sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.5.sp,
-                color = Color.White.copy(alpha = 0.92f),
-                maxLines = 1
-            )
-            if (combinedCertStatus.isNotEmpty() || (displayRating != null && displayRating > 0.0)) {
-                Text(
-                    text = "•",
-                    fontSize = (11f * badgeTextScale).sp,
-                    color = Color.White.copy(alpha = 0.65f)
-                )
-            }
-        }
-
-        if (combinedCertStatus.isNotEmpty()) {
-            Text(
-                text = combinedCertStatus,
-                fontSize = (10f * badgeTextScale).sp,
-                fontWeight = FontWeight.Bold,
-                color = Color.White.copy(alpha = 0.94f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .border(1.dp, Color.White.copy(alpha = 0.52f), RoundedCornerShape(4.dp))
-                    .padding(horizontal = 7.dp, vertical = 2.dp)
-            )
-        }
-
-        if (displayRating != null && displayRating > 0.0) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(3.dp))
-                        .background(Color(0xFFF5C518))
-                        .padding(horizontal = 5.dp, vertical = 1.dp)
-                ) {
-                    Text(
-                        text = "IMDb",
-                        fontSize = (10f * badgeTextScale).sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = Color.Black
-                    )
-                }
-                Text(
-                    text = String.format(Locale.US, "%.1f", displayRating),
-                    fontSize = (12f * badgeTextScale).sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
-                )
-            }
-        }
-
-        media.qualityLabel?.takeIf { it.isNotBlank() }?.let { TvHeroOutlinedBadge(it) }
-    }
-}
-
-@Composable
-private fun TvHeroOutlinedBadge(text: String) {
-    Text(
-        text = text.uppercase(Locale.US),
-        fontSize = 10.sp,
-        fontWeight = FontWeight.SemiBold,
-        color = Color.White.copy(alpha = 0.9f),
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier
-            .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(4.dp))
-            .padding(horizontal = 7.dp, vertical = 2.dp)
-    )
-}

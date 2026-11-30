@@ -7,7 +7,6 @@ import com.kestrel.domain.model.CatalogRow
 import com.kestrel.domain.model.MediaDetails
 import com.kestrel.domain.model.MediaSummary
 import com.kestrel.domain.model.MediaType
-import com.kestrel.domain.model.MetaAddons
 import com.kestrel.domain.model.RepoType
 import com.kestrel.domain.model.StreamingServiceFilter
 import com.kestrel.domain.repository.CatalogRepository
@@ -88,7 +87,8 @@ class HomeViewModel @Inject constructor(
     private var lastLoadedProviderIds: Set<String> = emptySet()
     private val serviceJobs = HashMap<StreamingServiceFilter, Job>()
     private val heroTrailerRequested = HashSet<String>()
-    private val heroDetailsRequested = HashSet<String>()
+    private val heroDetailsJobs = HashMap<String, Job>()
+    private val heroDetailsCompleted = HashSet<String>()
 
     init {
         viewModelScope.launch {
@@ -230,23 +230,31 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    /** Pre-fetches enriched hero metadata for the first few spotlight titles so transitions are instant. */
+    /** Pre-fetches enriched hero metadata for the first couple of spotlight titles so transitions are instant. */
     fun prefetchHeroDetails(items: List<MediaSummary>) {
-        items.take(3).forEach { requestHeroDetails(it) }
+        items.take(2).forEach { requestHeroDetails(it) }
     }
 
     /**
-     * Enriches a focused TV hero title with Title Logo, high-res Backdrop, Synopsis, IMDb rating,
-     * Content Rating, Genres, Runtime & Status via Stremio Meta Addons + TMDB, and falls back to
-     * the origin provider's `loadDetails` when needed so provider catalogs also display complete metadata.
+     * Resolves real metadata for a focused TV Hero title using the exact same two-step pipeline as
+     * `DetailsViewModel.load()`:
+     * 1. Calls `catalogRepository.loadDetails(item.providerId, item.url)` first to obtain the
+     *    provider's authentic details (synopsis, rating, release year, genres, backdrop, episodes,
+     *    playDataUrl, and canonical title). This immediately populates the hero and serves as the
+     *    full fallback whenever API keys or Stremio metadata addons are unavailable.
+     * 2. Streams `catalogRepository.enrichDetailsProgressive(base)` over that loaded object so
+     *    TMDB API keys & Stremio metadata addons progressively upgrade Title Logo, Backdrop,
+     *    IMDb Rating, Content Rating, Runtime, Year, Genres, Status & Synopsis, while preserving
+     *    any provider field that metadata addons do not supply.
      */
     fun requestHeroDetails(item: MediaSummary) {
         val key = heroKey(item)
-        if (_uiState.value.heroDetails.containsKey(key)) return
-        if (!heroDetailsRequested.add(key)) return
-        viewModelScope.launch {
-            var gotAnything = false
-            var latest: MediaDetails = MediaDetails(
+        if (heroDetailsCompleted.contains(key) && _uiState.value.heroDetails.containsKey(key)) return
+        if (heroDetailsJobs[key]?.isActive == true) return
+
+        heroDetailsJobs[key] = viewModelScope.launch {
+            var gotRealData = false
+            val summaryBase = MediaDetails(
                 id = item.id,
                 providerId = item.providerId,
                 providerName = item.providerName,
@@ -260,67 +268,54 @@ class HomeViewModel @Inject constructor(
                 rating = item.rating,
                 tags = item.genres
             )
+            var latest: MediaDetails = summaryBase
+
             try {
-                // Pass 1: Progressive Stremio meta-addons + TMDB / Cinemeta / Kitsu / RPDB enrichment
-                withTimeoutOrNull(8_000L) {
-                    catalogRepository.enrichDetailsProgressive(latest)
+                // Step 1: Load real provider details first (matches DetailsViewModel.load())
+                var enrichBase: MediaDetails = summaryBase
+                if (item.url.isNotBlank()) {
+                    val providerLoaded = withTimeoutOrNull(8_000L) {
+                        catalogRepository.loadDetails(item.providerId, item.url).getOrNull()
+                    }
+                    if (providerLoaded != null) {
+                        enrichBase = mergeHeroDetails(primary = providerLoaded, fallback = summaryBase)
+                        latest = enrichBase
+                        gotRealData = true
+                        putHeroDetails(key, latest)
+                    }
+                }
+
+                // Step 2: Enrich progressively via TMDB API keys & Stremio metadata addons
+                // (matches DetailsViewModel.enrichInBackground()), keeping provider metadata as fallback
+                withTimeoutOrNull(10_000L) {
+                    catalogRepository.enrichDetailsProgressive(enrichBase)
                         .catch { }
                         .collect { enriched ->
                             latest = mergeHeroDetails(primary = enriched, fallback = latest)
-                            gotAnything = true
+                            gotRealData = true
                             putHeroDetails(key, latest)
                         }
                 }
 
-                // Pass 2: Provider-level fallback when plot, logo, or backdrop is still missing
-                val needsProviderFallback = (latest.plot.isNullOrBlank() ||
-                    latest.logoUrl.isNullOrBlank() ||
-                    latest.backdropUrl.isNullOrBlank()) &&
-                    item.providerId != MetaAddons.PROVIDER_ID &&
-                    item.url.isNotBlank()
-
-                if (needsProviderFallback) {
-                    val providerLoaded = withTimeoutOrNull(4_500L) {
-                        catalogRepository.loadDetails(item.providerId, item.url).getOrNull()
-                    }
-                    if (providerLoaded != null) {
-                        val merged = mergeHeroDetails(primary = latest, fallback = providerLoaded)
-                        val providerGaveNewIdentity = (merged.year != null && item.year == null) ||
-                            (!providerLoaded.playDataUrl.isNullOrBlank() && latest.playDataUrl.isNullOrBlank()) ||
-                            (!providerLoaded.title.equals(item.title, ignoreCase = true) && providerLoaded.title.isNotBlank())
-                        latest = merged
-                        gotAnything = true
-                        putHeroDetails(key, latest)
-
-                        // Pass 3: Re-enrich with provider's cleaner year / title / IMDb hint if logo or plot still missing
-                        if ((latest.logoUrl.isNullOrBlank() || latest.plot.isNullOrBlank()) && providerGaveNewIdentity) {
-                            withTimeoutOrNull(5_000L) {
-                                catalogRepository.enrichDetailsProgressive(latest)
-                                    .catch { }
-                                    .collect { secondPass ->
-                                        latest = mergeHeroDetails(primary = secondPass, fallback = latest)
-                                        putHeroDetails(key, latest)
-                                    }
-                            }
-                        }
-                    }
+                if (gotRealData) {
+                    heroDetailsCompleted.add(key)
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
                 // Ignore transient errors so the title can retry on next focus
             } finally {
-                if (!gotAnything) {
-                    heroDetailsRequested.remove(key)
-                }
+                heroDetailsJobs.remove(key)
             }
         }
     }
 
     private fun putHeroDetails(key: String, details: MediaDetails) {
         _uiState.update { current ->
-            val map = if (current.heroDetails.size >= 60) {
-                current.heroDetails.entries.drop(15).associate { it.toPair() }
+            val map = if (current.heroDetails.size >= 80 && !current.heroDetails.containsKey(key)) {
+                val evicted = current.heroDetails.keys.take(20)
+                heroDetailsCompleted.removeAll(evicted.toSet())
+                current.heroDetails.entries.drop(20).associate { it.toPair() }
             } else {
                 current.heroDetails
             }
@@ -343,6 +338,7 @@ class HomeViewModel @Inject constructor(
             showStatus = primary.showStatus?.takeIf { it.isNotBlank() } ?: fallback.showStatus,
             director = primary.director?.takeIf { it.isNotBlank() } ?: fallback.director,
             tags = primary.tags.ifEmpty { fallback.tags },
+            episodes = primary.episodes.ifEmpty { fallback.episodes },
             playDataUrl = primary.playDataUrl?.takeIf { it.isNotBlank() } ?: fallback.playDataUrl
         )
 

@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -51,11 +50,9 @@ import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Mic
-import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Tv
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -96,7 +93,6 @@ import com.kestrel.core.designsystem.TvModalFocusScope
 import com.kestrel.core.designsystem.rememberKestrelImageRequest
 import com.kestrel.core.designsystem.tvBlockFocus
 import com.kestrel.core.designsystem.tvFocusable
-import com.kestrel.domain.model.MediaDetails
 import com.kestrel.domain.model.MediaSummary
 import com.kestrel.domain.model.MediaType
 import com.kestrel.domain.model.StreamingServiceFilter
@@ -179,7 +175,6 @@ fun TvSearchScreen(
             onSubmitLiveSearch = onSubmitLiveSearch,
             onSelectNetwork = onSelectNetwork,
             onSelectProviderFilter = searchViewModel::selectProviderFilter,
-            onRequestFocusedDetails = searchViewModel::requestFocusedDetails,
             onResetFilters = onResetFilters,
             onOpenExtensions = onOpenExtensions,
             onOpenMedia = onOpenMedia,
@@ -196,7 +191,6 @@ private fun TvModernSearchScreen(
     onSubmitLiveSearch: () -> Unit,
     onSelectNetwork: (StreamingServiceFilter) -> Unit,
     onSelectProviderFilter: (String?) -> Unit,
-    onRequestFocusedDetails: (MediaSummary) -> Unit,
     onResetFilters: () -> Unit,
     onOpenExtensions: () -> Unit,
     onOpenMedia: (MediaSummary) -> Unit,
@@ -288,19 +282,7 @@ private fun TvModernSearchScreen(
 
     val ambientItem = focusedMedia?.takeIf { f -> visibleItems.any { it.id == f.id && it.providerId == f.providerId } }
         ?: visibleItems.firstOrNull()
-    val ambientDetails = ambientItem?.let { state.focusedDetails[searchHeroKey(it)] }
-
-    // Enrich focused search title progressively for Title Logo, Backdrop, IMDb Rating & Synopsis
-    LaunchedEffect(ambientItem?.providerId, ambientItem?.id) {
-        val target = ambientItem ?: return@LaunchedEffect
-        if (!state.focusedDetails.containsKey(searchHeroKey(target))) {
-            delay(100L)
-        }
-        onRequestFocusedDetails(target)
-    }
-
-    val ambientImageUrl = ambientDetails?.backdropUrl?.takeIf { it.isNotBlank() }
-        ?: ambientItem?.backdropUrl?.takeIf { it.isNotBlank() }
+    val ambientImageUrl = ambientItem?.backdropUrl?.takeIf { it.isNotBlank() }
         ?: ambientItem?.posterUrl
 
     Box(
@@ -322,8 +304,7 @@ private fun TvModernSearchScreen(
                 if (!bgUrl.isNullOrBlank()) {
                     val bgReq = rememberKestrelImageRequest(
                         bgUrl,
-                        ambientDetails?.posterHeaders?.takeIf { it.isNotEmpty() }
-                            ?: ambientItem?.posterHeaders.orEmpty(),
+                        ambientItem?.posterHeaders.orEmpty(),
                         1280,
                         720
                     )
@@ -756,21 +737,13 @@ private fun TvModernSearchScreen(
                         }
                     }
 
-                    // RIGHT: Live Focused Cinema Preview + Network & Type Filters + 2:3 Rated Poster Grid
+                    // RIGHT: Network & Type Filters + 2:3 Rated Poster Grid
                     Column(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight(),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        // Live Focused Title Cinema Preview (Title Logo, Metadata, Rating, Synopsis)
-                        if (ambientItem != null) {
-                            TvSearchFocusedHeroPreview(
-                                item = ambientItem,
-                                details = ambientDetails
-                            )
-                        }
-
                         // Row 1: Streaming Network Chips + Reset
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -999,173 +972,6 @@ private fun TvModernSearchScreen(
                 },
                 onDismiss = { providerPickerOpen = false }
             )
-        }
-    }
-}
-
-/**
- * Compact Cinema Spotlight Preview at the top of TV Search's right column:
- * live-updates Title Logo, Type/Genres/Cert/Quality/IMDb Rating/Runtime/Year & Synopsis as D-Pad moves.
- */
-@Composable
-private fun TvSearchFocusedHeroPreview(
-    item: MediaSummary,
-    details: MediaDetails?
-) {
-    Crossfade(
-        targetState = item to details,
-        animationSpec = tween(220),
-        label = "tvSearchHeroPreview"
-    ) { (media, enriched) ->
-        val headers = enriched?.posterHeaders?.takeIf { it.isNotEmpty() } ?: media.posterHeaders
-        val logoUrl = enriched?.logoUrl?.takeIf { it.isNotBlank() }
-        var logoFailed by remember(logoUrl) { mutableStateOf(false) }
-        val rawLogoReq = rememberKestrelImageRequest(logoUrl, headers, 520, 180)
-        val logoReq = if (!logoFailed) rawLogoReq else null
-
-        val typeLabel = media.searchTypeLabel()
-        val genreNames = (enriched?.tags?.takeIf { it.isNotEmpty() } ?: media.genres).take(2)
-        val typeAndGenres = (listOf(typeLabel) + genreNames).joinToString(" • ")
-        val certText = enriched?.contentRating?.trim()?.takeIf { it.isNotEmpty() }?.uppercase(Locale.US)
-        val qualityText = media.qualityLabel?.trim()?.takeIf { it.isNotEmpty() }?.uppercase(Locale.US)
-        val rating = enriched?.rating?.takeIf { it > 0.0 } ?: media.rating?.takeIf { it > 0.0 }
-        val runtimeText = enriched?.durationMinutes?.takeIf { it > 0 }?.let { m ->
-            if (m >= 60) "${m / 60}h ${m % 60}m" else "${m}m"
-        }
-        val yearText = (enriched?.year ?: media.year)?.toString()
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(Color.Black.copy(alpha = 0.42f))
-                .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(16.dp))
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            if (logoReq != null) {
-                AsyncImage(
-                    model = logoReq,
-                    contentDescription = media.title,
-                    contentScale = ContentScale.Fit,
-                    alignment = Alignment.CenterStart,
-                    onError = { logoFailed = true },
-                    modifier = Modifier
-                        .widthIn(max = 220.dp)
-                        .heightIn(min = 26.dp, max = 44.dp)
-                )
-            } else {
-                Text(
-                    text = media.title,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Icon(
-                    imageVector = if (media.type == MediaType.MOVIE) Icons.Outlined.Movie else Icons.Outlined.Tv,
-                    contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.85f),
-                    modifier = Modifier.size(13.dp)
-                )
-                Text(
-                    text = typeAndGenres,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White.copy(alpha = 0.90f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
-                )
-
-                if (certText != null) {
-                    Text(
-                        text = certText,
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = Color.White,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(Color.White.copy(alpha = 0.16f))
-                            .border(0.8.dp, Color.White.copy(alpha = 0.40f), RoundedCornerShape(4.dp))
-                            .padding(horizontal = 5.dp, vertical = 1.dp)
-                    )
-                }
-
-                if (qualityText != null) {
-                    Text(
-                        text = qualityText,
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = Color(0xFF93C5FD),
-                        modifier = Modifier
-                            .border(0.8.dp, Color(0xFF93C5FD).copy(alpha = 0.50f), RoundedCornerShape(4.dp))
-                            .padding(horizontal = 5.dp, vertical = 1.dp)
-                    )
-                }
-
-                if (rating != null) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(Color(0xFFF5C518))
-                                .padding(horizontal = 4.dp, vertical = 1.dp)
-                        ) {
-                            Text(
-                                text = "IMDb",
-                                fontSize = 8.5.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color.Black
-                            )
-                        }
-                        Icon(
-                            imageVector = Icons.Filled.Star,
-                            contentDescription = null,
-                            tint = Color(0xFFFBBF24),
-                            modifier = Modifier.size(11.dp)
-                        )
-                        Text(
-                            text = String.format(Locale.US, "%.1f", rating),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White
-                        )
-                    }
-                }
-
-                val tail = listOfNotNull(runtimeText, yearText).joinToString(" • ")
-                if (tail.isNotEmpty()) {
-                    Text(
-                        text = "• $tail",
-                        fontSize = 11.sp,
-                        color = Color.White.copy(alpha = 0.72f),
-                        maxLines = 1
-                    )
-                }
-            }
-
-            val plot = enriched?.plot?.trim()?.takeIf { it.isNotEmpty() }
-            if (plot != null) {
-                Text(
-                    text = plot,
-                    fontSize = 11.5.sp,
-                    lineHeight = 15.5.sp,
-                    color = Color.White.copy(alpha = 0.78f),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
         }
     }
 }
