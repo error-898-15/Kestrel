@@ -820,7 +820,7 @@ private fun TvModernSearchScreen(
                     // Result Count & Loading Indicator
                     val headerLabel = buildString {
                         if (state.query.isNotBlank()) {
-                            append(""${state.query.trim()}"")
+                            append("\"${state.query.trim()}\"")
                             if (state.selectedNetwork != StreamingServiceFilter.ALL) {
                                 val netLabel = TvSearchNetworks.firstOrNull { it.filter == state.selectedNetwork }?.label
                                 if (netLabel != null) append(" • $netLabel")
@@ -876,7 +876,7 @@ private fun TvModernSearchScreen(
                             ) {
                                 Text(
                                     text = if (state.query.isNotBlank()) {
-                                        "No results found for "${state.query.trim()}""
+                                        "No results found for \"${state.query.trim()}\""
                                     } else {
                                         "Type on the keyboard or use Voice Search to discover titles"
                                     },
@@ -1431,7 +1431,7 @@ private fun TvClassicSearchScreen(
             filteredGroups.isEmpty() || filteredGroups.all { it.items.isEmpty() && it.errorMessage == null } -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
-                        text = "No results found for "${state.query}"",
+                        text = "No results found for \"${state.query}\"",
                         fontSize = 16.sp,
                         color = colors.textSecondary
                     )
