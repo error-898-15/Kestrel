@@ -4,6 +4,7 @@ package com.kestrel.feature.home
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +26,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -53,6 +55,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -73,22 +76,88 @@ import com.kestrel.domain.model.TvCardStyle
 import com.kestrel.domain.model.TvUiLayout
 import java.util.Locale
 
+/**
+ * One streaming service of the TV "Network & Streaming" row.
+ *
+ * [logoRes] is the service logo artwork (a 16:9 picture with the service's own colours); it is the
+ * card of the row and the big banner that appears while the card is focused.
+ * [filter] is the catalog the service opens. Crunchyroll uses the anime catalog
+ * ([StreamingServiceFilter.ANIME]); the old separate "Anime" service is gone from the TV layout.
+ */
 private data class TvServiceBrand(
     val filter: StreamingServiceFilter,
     val title: String,
-    val badge: String,
+    val hint: String,
+    val logoRes: Int,
     val bgStart: Color,
     val bgEnd: Color
 )
 
 private val TvServiceBrands = listOf(
-    TvServiceBrand(StreamingServiceFilter.NETFLIX, "Netflix", "NETFLIX", Color(0xFF450A0A), Color(0xFFB91C1C)),
-    TvServiceBrand(StreamingServiceFilter.PRIME_VIDEO, "Prime Video", "prime video", Color(0xFF0A2540), Color(0xFF0078D4)),
-    TvServiceBrand(StreamingServiceFilter.APPLE_TV, "Apple TV+", "Apple TV+", Color(0xFF14171F), Color(0xFF2D3342)),
-    TvServiceBrand(StreamingServiceFilter.DISNEY_PLUS, "Disney+", "Disney+", Color(0xFF041D3D), Color(0xFF0A4D92)),
-    TvServiceBrand(StreamingServiceFilter.MAX, "HBO Max", "max", Color(0xFF091B57), Color(0xFF1B4BFF)),
-    TvServiceBrand(StreamingServiceFilter.ANIME, "Anime & Crunchyroll", "ANIME", Color(0xFF3E1904), Color(0xFFE06D06))
+    TvServiceBrand(
+        StreamingServiceFilter.NETFLIX, "Netflix", "movies & series",
+        R.drawable.tv_service_netflix, Color(0xFF140404), Color(0xFFB91C1C)
+    ),
+    TvServiceBrand(
+        StreamingServiceFilter.PRIME_VIDEO, "Prime Video", "movies & series",
+        R.drawable.tv_service_prime_video, Color(0xFF2B6FD6), Color(0xFF4995F5)
+    ),
+    TvServiceBrand(
+        StreamingServiceFilter.APPLE_TV, "Apple TV+", "movies & series",
+        R.drawable.tv_service_apple_tv, Color(0xFF000000), Color(0xFF2D3342)
+    ),
+    TvServiceBrand(
+        StreamingServiceFilter.DISNEY_PLUS, "Disney+", "movies & series",
+        R.drawable.tv_service_disney_plus, Color(0xFF061340), Color(0xFF113267)
+    ),
+    TvServiceBrand(
+        StreamingServiceFilter.MAX, "HBO Max", "movies & series",
+        R.drawable.tv_service_hbo_max, Color(0xFF41127A), Color(0xFF4E167B)
+    ),
+    TvServiceBrand(
+        StreamingServiceFilter.ANIME, "Crunchyroll", "anime",
+        R.drawable.tv_service_crunchyroll, Color(0xFFB84C00), Color(0xFFFF6D00)
+    )
 )
+
+/** Name shown on the TV layout: Crunchyroll for the anime catalog, the service name otherwise. */
+private fun StreamingServiceFilter.tvTitle(): String =
+    TvServiceBrands.firstOrNull { it.filter == this }?.title ?: label
+
+/** True for the services that are served by the endless TMDB feed (everything but All / Crunchyroll). */
+private fun StreamingServiceFilter.usesFeed(): Boolean =
+    this != StreamingServiceFilter.ALL && this != StreamingServiceFilter.ANIME
+
+/**
+ * The poster rows of a service page: the titles loaded so far, split into a movie row and a
+ * series row (same data as the phone's endless service feed, just laid out as TV rows).
+ */
+private fun buildServiceFeedRows(service: StreamingServiceFilter, items: List<MediaSummary>): List<CatalogRow> {
+    if (items.isEmpty()) return emptyList()
+    val providerId = "tv_service_${service.name}"
+    val movies = items.filter { it.type == MediaType.MOVIE }
+    val shows = items.filter { it.type != MediaType.MOVIE }
+    return listOfNotNull(
+        movies.takeIf { it.isNotEmpty() }?.let {
+            CatalogRow(
+                id = "movies",
+                providerId = providerId,
+                providerName = service.label,
+                title = "Popular Movies",
+                items = it
+            )
+        },
+        shows.takeIf { it.isNotEmpty() }?.let {
+            CatalogRow(
+                id = "series",
+                providerId = providerId,
+                providerName = service.label,
+                title = "Popular Series",
+                items = it
+            )
+        }
+    )
+}
 
 @Composable
 fun TvHomeScreen(
@@ -101,17 +170,30 @@ fun TvHomeScreen(
     onSelectService: (StreamingServiceFilter) -> Unit,
     onSelectProvider: (String?) -> Unit,
     onRefresh: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onLoadMoreService: (StreamingServiceFilter) -> Unit = {}
 ) {
     val colors = KestrelTheme.colors
     var selectedService by remember { mutableStateOf(StreamingServiceFilter.ALL) }
     var activeFilter by remember { mutableStateOf(HomeFeedFilter.ALL) }
 
-    val filteredRows = remember(state.rows, state.serviceRows, selectedService, activeFilter) {
-        val base = if (selectedService != StreamingServiceFilter.ALL) {
-            state.serviceRows[selectedService].orEmpty().ifEmpty { state.rows }
-        } else {
-            state.rows
+    val serviceLoading = selectedService in state.loadingServices
+
+    val filteredRows = remember(state.rows, state.serviceRows, state.serviceFeeds, selectedService, activeFilter) {
+        val base = when {
+            selectedService == StreamingServiceFilter.ALL -> state.rows
+            // Netflix, Prime Video, Apple TV+, Disney+, HBO Max: movie / series poster rows of the
+            // service (the same endless feed the phone shows), nothing from other providers.
+            selectedService.usesFeed() ->
+                buildServiceFeedRows(selectedService, state.serviceFeeds[selectedService]?.items.orEmpty())
+            // Crunchyroll: anime catalog rows; the installed providers' anime rows fill in when the
+            // anime catalog is not available.
+            else -> state.serviceRows[selectedService].orEmpty().ifEmpty {
+                state.rows.mapNotNull { r ->
+                    val items = r.items.filter { it.type == MediaType.ANIME || it.type == MediaType.OVA }
+                    if (items.isEmpty()) null else r.copy(items = items)
+                }
+            }
         }
         when (activeFilter) {
             HomeFeedFilter.ALL -> base
@@ -205,8 +287,10 @@ fun TvHomeScreen(
                 rows = filteredRows,
                 activeFilter = activeFilter,
                 selectedService = selectedService,
+                serviceLoading = serviceLoading,
                 dynamicAccent = dynamicAccent,
                 rootBg = rootBg,
+                onLoadMore = { if (selectedService.usesFeed()) onLoadMoreService(selectedService) },
                 onSelectFilter = { activeFilter = it },
                 onSelectService = { svc ->
                     selectedService = if (selectedService == svc) StreamingServiceFilter.ALL else svc
@@ -245,8 +329,11 @@ fun TvHomeScreen(
                 focusedMedia = focusedMedia ?: defaultHeroItem,
                 focusedServiceBrand = focusedServiceBrand,
                 selectedService = selectedService,
+                serviceLoading = serviceLoading,
                 dynamicAccent = dynamicAccent,
                 rootBg = rootBg,
+                onLoadMoreService = { if (selectedService.usesFeed()) onLoadMoreService(selectedService) },
+                onRetryService = { onSelectService(selectedService) },
                 onFocusMedia = { item ->
                     focusedServiceBrand = null
                     focusedMedia = item
@@ -276,8 +363,11 @@ private fun TvHomeModernSidebarLayout(
     focusedMedia: MediaSummary?,
     focusedServiceBrand: TvServiceBrand?,
     selectedService: StreamingServiceFilter,
+    serviceLoading: Boolean,
     dynamicAccent: Color,
     rootBg: Color,
+    onLoadMoreService: () -> Unit,
+    onRetryService: () -> Unit,
     onFocusMedia: (MediaSummary) -> Unit,
     onFocusServiceBrand: (TvServiceBrand) -> Unit,
     onClickServiceBrand: (TvServiceBrand) -> Unit,
@@ -299,35 +389,64 @@ private fun TvHomeModernSidebarLayout(
                 .height(heroHeight)
         ) {
             if (focusedServiceBrand != null) {
+                // Big service logo on the service's own colours (the logo artwork), fading into the
+                // dark page on the left where the service name and hint sit.
+                Image(
+                    painter = painterResource(focusedServiceBrand.logoRes),
+                    contentDescription = focusedServiceBrand.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .fillMaxWidth(0.74f)
+                        .fillMaxHeight()
+                )
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(
                             Brush.horizontalGradient(
-                                listOf(rootBg, focusedServiceBrand.bgStart, focusedServiceBrand.bgEnd.copy(alpha = 0.72f))
+                                colorStops = arrayOf(
+                                    0.0f to rootBg,
+                                    0.26f to rootBg.copy(alpha = 0.94f),
+                                    0.40f to focusedServiceBrand.bgEnd.copy(alpha = 0.18f),
+                                    0.52f to Color.Transparent,
+                                    1.0f to Color.Transparent
+                                )
                             )
                         )
                 )
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Brush.verticalGradient(listOf(Color.Transparent, rootBg)))
+                        .background(
+                            Brush.verticalGradient(
+                                colorStops = arrayOf(
+                                    0.0f to Color.Transparent,
+                                    0.78f to Color.Transparent,
+                                    1.0f to rootBg
+                                )
+                            )
+                        )
                 )
                 Column(
                     modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(horizontal = 28.dp, vertical = 22.dp),
+                        .align(Alignment.CenterStart)
+                        .fillMaxWidth(0.34f)
+                        .padding(horizontal = 28.dp, vertical = 18.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
                         text = focusedServiceBrand.title,
-                        fontSize = 36.sp,
+                        fontSize = 30.sp,
+                        lineHeight = 34.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        color = Color.White
+                        color = Color.White,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "Press OK to browse ${focusedServiceBrand.title} catalog across installed providers",
-                        fontSize = 14.sp,
+                        text = "Press OK to browse ${focusedServiceBrand.title} ${focusedServiceBrand.hint}",
+                        fontSize = 13.sp,
                         color = Color.White.copy(alpha = 0.80f)
                     )
                 }
@@ -436,7 +555,9 @@ private fun TvHomeModernSidebarLayout(
             contentPadding = PaddingValues(bottom = 36.dp),
             verticalArrangement = Arrangement.spacedBy(22.dp)
         ) {
-            if (customizeSettings.tvShowWatchlistOnHome && continueWatching.isNotEmpty()) {
+            if (selectedService == StreamingServiceFilter.ALL &&
+                customizeSettings.tvShowWatchlistOnHome && continueWatching.isNotEmpty()
+            ) {
                 item(key = "tv_continue_watching") {
                     TvLibraryContinueRow(
                         title = "Continue Watching",
@@ -463,7 +584,7 @@ private fun TvHomeModernSidebarLayout(
                 item(key = "tv_network_hubs") {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(
-                            text = if (selectedService == StreamingServiceFilter.ALL) "Network & Streaming" else "Network • ${selectedService.label}",
+                            text = if (selectedService == StreamingServiceFilter.ALL) "Network & Streaming" else "Network • ${selectedService.tvTitle()}",
                             fontSize = 17.sp,
                             fontWeight = FontWeight.Bold,
                             color = colors.textPrimary,
@@ -477,8 +598,8 @@ private fun TvHomeModernSidebarLayout(
                                 val isActive = selectedService == brand.filter
                                 Box(
                                     modifier = Modifier
-                                        .width(178.dp)
-                                        .height(88.dp)
+                                        .width(176.dp)
+                                        .height(99.dp)
                                         .tvFocusable(
                                             shape = RoundedCornerShape(14.dp),
                                             focusedScale = 1.06f,
@@ -492,11 +613,11 @@ private fun TvHomeModernSidebarLayout(
                                         ),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Text(
-                                        text = brand.badge,
-                                        fontSize = 20.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = Color.White
+                                    Image(
+                                        painter = painterResource(brand.logoRes),
+                                        contentDescription = brand.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
                                     )
                                 }
                             }
@@ -505,7 +626,19 @@ private fun TvHomeModernSidebarLayout(
                 }
             }
 
-            if (customizeSettings.tvShowWatchlistOnHome && watchlist.isNotEmpty()) {
+            if (selectedService != StreamingServiceFilter.ALL && rows.isEmpty()) {
+                item(key = "tv_service_status") {
+                    TvServiceStatus(
+                        title = selectedService.tvTitle(),
+                        loading = serviceLoading,
+                        onRetry = onRetryService
+                    )
+                }
+            }
+
+            if (selectedService == StreamingServiceFilter.ALL &&
+                customizeSettings.tvShowWatchlistOnHome && watchlist.isNotEmpty()
+            ) {
                 item(key = "tv_watchlist_row") {
                     TvLibraryContinueRow(
                         title = "Watchlist",
@@ -535,7 +668,8 @@ private fun TvHomeModernSidebarLayout(
                     posterScale = customizeSettings.tvPosterScale,
                     expandOnFocus = false,
                     onFocusItem = onFocusMedia,
-                    onOpenMedia = onOpenMedia
+                    onOpenMedia = onOpenMedia,
+                    onNearEnd = onLoadMoreService
                 )
             }
         }
@@ -777,8 +911,10 @@ private fun TvHomeGridDiscoveryLayout(
     rows: List<CatalogRow>,
     activeFilter: HomeFeedFilter,
     selectedService: StreamingServiceFilter,
+    serviceLoading: Boolean,
     dynamicAccent: Color,
     rootBg: Color,
+    onLoadMore: () -> Unit,
     onSelectFilter: (HomeFeedFilter) -> Unit,
     onSelectService: (StreamingServiceFilter) -> Unit,
     onSelectProvider: (String?) -> Unit,
@@ -881,10 +1017,12 @@ private fun TvHomeGridDiscoveryLayout(
             }
         }
 
-        if (state.isLoading && flatItems.isEmpty()) {
+        if ((state.isLoading || serviceLoading) && flatItems.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = colors.accent)
             }
+        } else if (flatItems.isEmpty() && selectedService != StreamingServiceFilter.ALL) {
+            TvServiceStatus(title = selectedService.tvTitle(), loading = false, onRetry = null)
         } else {
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(minSize = 165.dp * posterScale.coerceIn(0.75f, 1.45f)),
@@ -893,7 +1031,10 @@ private fun TvHomeGridDiscoveryLayout(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 modifier = Modifier.weight(1f)
             ) {
-                items(flatItems, key = { "${it.providerId}:${it.id}" }) { item ->
+                gridItemsIndexed(flatItems, key = { _, entry -> "${entry.providerId}:${entry.id}" }) { idx, item ->
+                    if (idx >= flatItems.size - 8) {
+                        LaunchedEffect(flatItems.size) { onLoadMore() }
+                    }
                     TvMediaCard(
                         item = item,
                         isLandscape = false,
@@ -908,6 +1049,85 @@ private fun TvHomeGridDiscoveryLayout(
     }
 }
 
+/**
+ * Shown on a service page while its titles load, or when none could be loaded (with a Retry button
+ * when [onRetry] is given).
+ */
+@Composable
+private fun TvServiceStatus(
+    title: String,
+    loading: Boolean,
+    onRetry: (() -> Unit)?
+) {
+    val colors = KestrelTheme.colors
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 28.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        if (loading) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                CircularProgressIndicator(
+                    color = colors.accent,
+                    strokeWidth = 3.dp,
+                    modifier = Modifier.size(26.dp)
+                )
+                Text(
+                    text = "Loading $title…",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.textPrimary
+                )
+            }
+        } else {
+            Text(
+                text = "No titles found for $title",
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold,
+                color = colors.textPrimary
+            )
+            Text(
+                text = "Check your connection and try again.",
+                fontSize = 13.sp,
+                color = colors.textSecondary
+            )
+            if (onRetry != null) {
+                Row(
+                    modifier = Modifier
+                        .tvFocusable(
+                            shape = CircleShape,
+                            focusedScale = 1.06f,
+                            focusedBorderColor = Color.White,
+                            focusedBackground = colors.accent,
+                            unfocusedBackground = colors.surfaceLow,
+                            onClick = onRetry
+                        )
+                        .padding(horizontal = 18.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Refresh,
+                        contentDescription = null,
+                        tint = colors.textPrimary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "Retry",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.textPrimary
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun TvCatalogCarouselRow(
     row: CatalogRow,
@@ -915,7 +1135,8 @@ private fun TvCatalogCarouselRow(
     expandOnFocus: Boolean,
     posterScale: Float = 1.0f,
     onFocusItem: (MediaSummary) -> Unit,
-    onOpenMedia: (MediaSummary) -> Unit
+    onOpenMedia: (MediaSummary) -> Unit,
+    onNearEnd: () -> Unit = {}
 ) {
     val colors = KestrelTheme.colors
     val isLandscape = cardStyle == TvCardStyle.LANDSCAPE
@@ -941,7 +1162,11 @@ private fun TvCatalogCarouselRow(
             contentPadding = PaddingValues(horizontal = 28.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            itemsIndexed(row.items, key = { idx, item -> "${row.id}_${item.id}_$idx" }) { _, item ->
+            itemsIndexed(row.items, key = { idx, item -> "${row.id}_${item.id}_$idx" }) { idx, item ->
+                // Close to the end of the row: ask for the next page of the service feed.
+                if (idx >= row.items.size - 6) {
+                    LaunchedEffect(row.items.size) { onNearEnd() }
+                }
                 TvMediaCard(
                     item = item,
                     isLandscape = isLandscape,
