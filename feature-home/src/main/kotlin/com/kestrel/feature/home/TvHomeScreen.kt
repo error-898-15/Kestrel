@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -45,10 +46,13 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.outlined.Tv
@@ -70,11 +74,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -84,8 +91,10 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import coil3.compose.AsyncImage
 import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.LocalTvOpenSidebar
+import com.kestrel.core.designsystem.TvModalFocusScope
 import com.kestrel.core.designsystem.rememberDynamicBackdropColor
 import com.kestrel.core.designsystem.rememberKestrelImageRequest
+import com.kestrel.core.designsystem.tvBlockFocus
 import com.kestrel.core.designsystem.tvFocusable
 import com.kestrel.domain.model.AppCustomizeSettings
 import com.kestrel.domain.model.CatalogRow
@@ -148,7 +157,9 @@ private enum class TvHomeCardVariant {
     LANDSCAPE_PILL,
     /** 16:9 landscape card with title and star-rating + year + genres line below. */
     LANDSCAPE_META,
-    /** 2:3 vertical poster card with top-right star badge, title, and type+genre / year below. */
+    /** 2:3 vertical poster card with large stylized Top 10 rank numeral, star badge & title below. */
+    POSTER_RANKED,
+    /** 2:3 vertical poster card with top-right star badge, TYPE / Year row, and bold title below. */
     POSTER_RATED
 }
 
@@ -180,6 +191,7 @@ fun TvHomeScreen(
     var selectedService by remember { mutableStateOf(StreamingServiceFilter.ALL) }
     var lastOpenedService by remember { mutableStateOf<StreamingServiceFilter?>(null) }
     var activeFilter by remember { mutableStateOf(HomeFeedFilter.ALL) }
+    var providerPickerOpen by remember { mutableStateOf(false) }
 
     // Kept here (not inside the layouts) so the home page keeps its scroll position and the
     // service card that was opened gets the focus back when the service page is closed.
@@ -188,8 +200,12 @@ fun TvHomeScreen(
         TvServiceBrands.associate { brand -> brand.filter to FocusRequester() }
     }
     val heroPlayFocusRequester = remember { FocusRequester() }
+    val providerButtonFocusRequester = remember { FocusRequester() }
 
     val serviceLoading = selectedService in state.loadingServices
+    val activeProvider = remember(state.providers, state.selectedProviderId) {
+        state.providers.firstOrNull { it.providerId == state.selectedProviderId }
+    }
 
     val openService: (StreamingServiceFilter) -> Unit = { svc ->
         lastOpenedService = svc
@@ -246,9 +262,23 @@ fun TvHomeScreen(
     var userLockedHero by remember { mutableStateOf(false) }
     var spotlightIndex by remember { mutableIntStateOf(0) }
 
+    val chooseCatalogProvider: (String?) -> Unit = { providerId ->
+        providerPickerOpen = false
+        focusedMedia = null
+        focusedRemainingMs = null
+        focusedEyebrow = null
+        focusedServiceBrand = null
+        userLockedHero = false
+        spotlightIndex = 0
+        onSelectProvider(providerId)
+    }
+
     LaunchedEffect(spotlightItems.size) {
         if (spotlightItems.isNotEmpty() && spotlightIndex >= spotlightItems.size) {
             spotlightIndex = 0
+        }
+        if (spotlightItems.isNotEmpty()) {
+            homeViewModel.prefetchHeroDetails(spotlightItems)
         }
     }
 
@@ -257,11 +287,13 @@ fun TvHomeScreen(
         userLockedHero,
         selectedService,
         focusedServiceBrand,
+        providerPickerOpen,
         spotlightItems.size,
         homeListState.firstVisibleItemIndex
     ) {
         while (
             !userLockedHero &&
+            !providerPickerOpen &&
             selectedService == StreamingServiceFilter.ALL &&
             focusedServiceBrand == null &&
             spotlightItems.size > 1 &&
@@ -291,8 +323,8 @@ fun TvHomeScreen(
         activeHeroMedia != null &&
             filteredRows.firstOrNull()?.items?.any {
                 it.id == activeHeroMedia.id && it.providerId == activeHeroMedia.providerId
-            } == true -> "NOW STREAMING"
-        else -> "FEATURED"
+            } == true -> "LATEST RELEASE"
+        else -> "NOW STREAMING"
     }
 
     val isHeroInWatchlist = remember(activeHeroMedia, watchlist) {
@@ -303,11 +335,11 @@ fun TvHomeScreen(
         }
     }
 
-    // Pre-fetch enriched metadata (logo, backdrop, synopsis, IMDb rating, content rating, genres)
+    // Pre-fetch enriched metadata (title logo, backdrop, synopsis, IMDb rating, content rating, genres)
     LaunchedEffect(activeHeroMedia?.providerId, activeHeroMedia?.id, selectedService, focusedServiceBrand) {
         if (selectedService == StreamingServiceFilter.ALL && focusedServiceBrand == null && activeHeroMedia != null) {
             if (!state.heroDetails.containsKey(heroKey(activeHeroMedia))) {
-                delay(90L)
+                delay(70L)
             }
             homeViewModel.requestHeroDetails(activeHeroMedia)
         }
@@ -325,8 +357,11 @@ fun TvHomeScreen(
     val pureBlack = customizeSettings.tvPureBlackSurfaces
     val rootBg = if (pureBlack) Color.Black else colors.canvas
 
-    // Back on a service page returns to the home page.
-    BackHandler(enabled = selectedService != StreamingServiceFilter.ALL) {
+    // Back closes provider modal first, then streaming service page.
+    BackHandler(enabled = providerPickerOpen) {
+        providerPickerOpen = false
+    }
+    BackHandler(enabled = !providerPickerOpen && selectedService != StreamingServiceFilter.ALL) {
         selectedService = StreamingServiceFilter.ALL
     }
 
@@ -357,6 +392,16 @@ fun TvHomeScreen(
             }
             lastOpenedService = null
         }
+    }
+
+    // Return focus to top-right provider pill after closing modal
+    var wasPickerOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(providerPickerOpen) {
+        if (wasPickerOpen && !providerPickerOpen) {
+            delay(80L)
+            runCatching { providerButtonFocusRequester.requestFocus() }
+        }
+        wasPickerOpen = providerPickerOpen
     }
 
     if (state.providers.isEmpty() && !state.isLoading) {
@@ -425,12 +470,14 @@ fun TvHomeScreen(
         TvServicePage(
             service = selectedService,
             state = state,
+            watchlist = watchlist,
             cardStyle = customizeSettings.tvCardStyle,
             posterScale = customizeSettings.tvPosterScale,
             tvHeaderScale = customizeSettings.tvHeaderScale,
             dynamicBackground = customizeSettings.dynamicBackground,
             rootBg = rootBg,
             onRequestHeroDetails = homeViewModel::requestHeroDetails,
+            onToggleWatchlist = { media, details -> homeViewModel.toggleWatchlist(media, details) },
             onLoadMore = { onLoadMoreService(selectedService) },
             onRetry = { onSelectService(selectedService) },
             onBackToHome = { selectedService = StreamingServiceFilter.ALL },
@@ -440,102 +487,134 @@ fun TvHomeScreen(
         return
     }
 
-    when (customizeSettings.tvUiLayout) {
-        TvUiLayout.GRID_DISCOVERY -> {
-            TvHomeGridDiscoveryLayout(
-                state = state,
-                posterScale = customizeSettings.tvPosterScale,
-                rows = filteredRows,
-                activeFilter = activeFilter,
-                selectedService = selectedService,
-                serviceLoading = serviceLoading,
-                dynamicAccent = dynamicAccent,
-                rootBg = rootBg,
-                onLoadMore = { if (selectedService.usesFeed()) onLoadMoreService(selectedService) },
-                onSelectFilter = { activeFilter = it },
-                onSelectService = { svc -> openService(svc) },
-                onSelectProvider = onSelectProvider,
-                onOpenMedia = onOpenMedia,
-                onRefresh = onRefresh,
-                modifier = modifier
-            )
-        }
-
-        TvUiLayout.CLASSIC_TOP_BAR -> {
-            TvHomeClassicBillboardLayout(
-                state = state,
-                customizeSettings = customizeSettings,
-                rows = filteredRows,
-                continueWatching = continueWatching,
-                watchlist = watchlist,
-                focusedMedia = activeHeroMedia,
-                focusedDetails = activeHeroDetails,
-                focusedRemainingMs = effectiveRemainingMs,
-                dynamicAccent = dynamicAccent,
-                rootBg = rootBg,
-                onFocusMedia = { item, remMs ->
-                    userLockedHero = true
-                    focusedMedia = item
-                    focusedRemainingMs = remMs
-                },
-                onOpenMedia = onOpenMedia,
-                modifier = modifier
-            )
-        }
-
-        TvUiLayout.MODERN_SIDEBAR -> {
-            val activeSpotlightIndex = if (userLockedHero && activeHeroMedia != null) {
-                spotlightItems.indexOfFirst {
-                    it.id == activeHeroMedia.id && it.providerId == activeHeroMedia.providerId
+    Box(modifier = modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .tvBlockFocus(providerPickerOpen)
+        ) {
+            when (customizeSettings.tvUiLayout) {
+                TvUiLayout.GRID_DISCOVERY -> {
+                    TvHomeGridDiscoveryLayout(
+                        state = state,
+                        activeProvider = activeProvider,
+                        posterScale = customizeSettings.tvPosterScale,
+                        rows = filteredRows,
+                        activeFilter = activeFilter,
+                        selectedService = selectedService,
+                        serviceLoading = serviceLoading,
+                        dynamicAccent = dynamicAccent,
+                        rootBg = rootBg,
+                        providerButtonFocusRequester = providerButtonFocusRequester,
+                        onOpenProviderPicker = { providerPickerOpen = true },
+                        onLoadMore = { if (selectedService.usesFeed()) onLoadMoreService(selectedService) },
+                        onSelectFilter = { activeFilter = it },
+                        onSelectService = { svc -> openService(svc) },
+                        onSelectProvider = chooseCatalogProvider,
+                        onOpenMedia = onOpenMedia,
+                        onRefresh = onRefresh
+                    )
                 }
-            } else {
-                spotlightIndex
+
+                TvUiLayout.CLASSIC_TOP_BAR -> {
+                    TvHomeClassicBillboardLayout(
+                        state = state,
+                        activeProvider = activeProvider,
+                        customizeSettings = customizeSettings,
+                        rows = filteredRows,
+                        continueWatching = continueWatching,
+                        watchlist = watchlist,
+                        focusedMedia = activeHeroMedia,
+                        focusedDetails = activeHeroDetails,
+                        focusedRemainingMs = effectiveRemainingMs,
+                        dynamicAccent = dynamicAccent,
+                        rootBg = rootBg,
+                        providerButtonFocusRequester = providerButtonFocusRequester,
+                        onOpenProviderPicker = { providerPickerOpen = true },
+                        onFocusMedia = { item, remMs ->
+                            userLockedHero = true
+                            focusedMedia = item
+                            focusedRemainingMs = remMs
+                        },
+                        onOpenMedia = onOpenMedia
+                    )
+                }
+
+                TvUiLayout.MODERN_SIDEBAR -> {
+                    val activeSpotlightIndex = if (userLockedHero && activeHeroMedia != null) {
+                        spotlightItems.indexOfFirst {
+                            it.id == activeHeroMedia.id && it.providerId == activeHeroMedia.providerId
+                        }
+                    } else {
+                        spotlightIndex
+                    }
+                    TvHomeModernSidebarLayout(
+                        state = state,
+                        activeProvider = activeProvider,
+                        customizeSettings = customizeSettings,
+                        rows = filteredRows,
+                        continueWatching = continueWatching,
+                        watchlist = watchlist,
+                        focusedMedia = activeHeroMedia,
+                        focusedDetails = activeHeroDetails,
+                        focusedRemainingMs = effectiveRemainingMs,
+                        heroEyebrow = resolvedEyebrow,
+                        isHeroInWatchlist = isHeroInWatchlist,
+                        spotlightCount = spotlightItems.size,
+                        spotlightActiveIndex = activeSpotlightIndex,
+                        focusedServiceBrand = focusedServiceBrand,
+                        selectedService = selectedService,
+                        serviceLoading = serviceLoading,
+                        dynamicAccent = dynamicAccent,
+                        rootBg = rootBg,
+                        listState = homeListState,
+                        brandFocusRequesters = brandFocusRequesters,
+                        heroPlayFocusRequester = heroPlayFocusRequester,
+                        providerButtonFocusRequester = providerButtonFocusRequester,
+                        onOpenProviderPicker = { providerPickerOpen = true },
+                        onSelectSpotlightDot = { idx ->
+                            userLockedHero = false
+                            focusedServiceBrand = null
+                            focusedMedia = null
+                            focusedRemainingMs = null
+                            focusedEyebrow = null
+                            spotlightIndex = idx.coerceIn(0, (spotlightItems.size - 1).coerceAtLeast(0))
+                        },
+                        onLoadMoreService = { if (selectedService.usesFeed()) onLoadMoreService(selectedService) },
+                        onRetryService = { onSelectService(selectedService) },
+                        onFocusMedia = { item, remMs, eyebrow ->
+                            userLockedHero = true
+                            focusedServiceBrand = null
+                            focusedMedia = item
+                            focusedRemainingMs = remMs
+                            focusedEyebrow = eyebrow
+                        },
+                        onFocusServiceBrand = { brand -> focusedServiceBrand = brand },
+                        onClickServiceBrand = { brand -> openService(brand.filter) },
+                        onToggleWatchlist = { media, details ->
+                            homeViewModel.toggleWatchlist(media, details)
+                        },
+                        onOpenMedia = onOpenMedia
+                    )
+                }
             }
-            TvHomeModernSidebarLayout(
-                state = state,
-                customizeSettings = customizeSettings,
-                rows = filteredRows,
-                continueWatching = continueWatching,
-                watchlist = watchlist,
-                focusedMedia = activeHeroMedia,
-                focusedDetails = activeHeroDetails,
-                focusedRemainingMs = effectiveRemainingMs,
-                heroEyebrow = resolvedEyebrow,
-                isHeroInWatchlist = isHeroInWatchlist,
-                spotlightCount = spotlightItems.size,
-                spotlightActiveIndex = activeSpotlightIndex,
-                focusedServiceBrand = focusedServiceBrand,
-                selectedService = selectedService,
-                serviceLoading = serviceLoading,
-                dynamicAccent = dynamicAccent,
-                rootBg = rootBg,
-                listState = homeListState,
-                brandFocusRequesters = brandFocusRequesters,
-                heroPlayFocusRequester = heroPlayFocusRequester,
-                onSelectSpotlightDot = { idx ->
-                    userLockedHero = false
-                    focusedServiceBrand = null
-                    focusedMedia = null
-                    focusedRemainingMs = null
-                    focusedEyebrow = null
-                    spotlightIndex = idx.coerceIn(0, (spotlightItems.size - 1).coerceAtLeast(0))
+        }
+
+        if (providerPickerOpen) {
+            TvProviderPickerModal(
+                providers = state.providers,
+                selectedProviderId = state.selectedProviderId,
+                isLoading = state.isLoading,
+                onSelectProvider = chooseCatalogProvider,
+                onRefresh = {
+                    providerPickerOpen = false
+                    onRefresh()
                 },
-                onLoadMoreService = { if (selectedService.usesFeed()) onLoadMoreService(selectedService) },
-                onRetryService = { onSelectService(selectedService) },
-                onFocusMedia = { item, remMs, eyebrow ->
-                    userLockedHero = true
-                    focusedServiceBrand = null
-                    focusedMedia = item
-                    focusedRemainingMs = remMs
-                    focusedEyebrow = eyebrow
+                onOpenExtensions = {
+                    providerPickerOpen = false
+                    onOpenExtensions()
                 },
-                onFocusServiceBrand = { brand -> focusedServiceBrand = brand },
-                onClickServiceBrand = { brand -> openService(brand.filter) },
-                onToggleWatchlist = { media, details ->
-                    homeViewModel.toggleWatchlist(media, details)
-                },
-                onOpenMedia = onOpenMedia,
-                modifier = modifier
+                onDismiss = { providerPickerOpen = false }
             )
         }
     }
@@ -561,14 +640,14 @@ private fun TvTopBreadcrumbPill(
                 focusedBorderColor = Color.White,
                 unfocusedBorderColor = Color.White.copy(alpha = 0.16f),
                 focusedBackground = Color.White,
-                unfocusedBackground = Color.Black.copy(alpha = 0.42f),
+                unfocusedBackground = Color.Black.copy(alpha = 0.44f),
                 onClick = onClick
             )
             .padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        val tint = if (focused) Color.Black else Color.White.copy(alpha = 0.92f)
+        val tint = if (focused) Color.Black else Color.White.copy(alpha = 0.94f)
         Icon(
             imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
             contentDescription = null,
@@ -592,12 +671,425 @@ private fun TvTopBreadcrumbPill(
 }
 
 /**
+ * Top-right floating Provider Selector pill anchored in the upper-right header area.
+ * Displays the active provider (or "All Providers" + count) and opens [TvProviderPickerModal] on OK.
+ */
+@Composable
+private fun TvTopProviderSelectorPill(
+    activeProvider: ProviderOption?,
+    providerCount: Int,
+    isLoading: Boolean,
+    onClick: () -> Unit,
+    focusRequester: FocusRequester? = null,
+    modifier: Modifier = Modifier
+) {
+    val colors = KestrelTheme.colors
+    var focused by remember { mutableStateOf(false) }
+    val iconReq = rememberKestrelImageRequest(activeProvider?.iconUrl, emptyMap(), 64, 64)
+    val label = activeProvider?.name ?: "All Providers"
+
+    Row(
+        modifier = modifier
+            .onFocusChanged { focused = it.isFocused || it.hasFocus }
+            .tvFocusable(
+                shape = CircleShape,
+                focusedScale = 1.05f,
+                focusedBorderColor = Color.White,
+                unfocusedBorderColor = if (activeProvider != null) {
+                    colors.accent.copy(alpha = 0.65f)
+                } else {
+                    Color.White.copy(alpha = 0.22f)
+                },
+                focusedBackground = Color.White,
+                unfocusedBackground = Color.Black.copy(alpha = 0.52f),
+                focusRequester = focusRequester,
+                onClick = onClick
+            )
+            .padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp)
+    ) {
+        val tint = if (focused) Color.Black else Color.White.copy(alpha = 0.94f)
+        if (iconReq != null) {
+            AsyncImage(
+                model = iconReq,
+                contentDescription = label,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(18.dp)
+                    .clip(CircleShape)
+            )
+        } else {
+            Icon(
+                imageVector = if (activeProvider != null) Icons.Outlined.Extension else Icons.Outlined.Public,
+                contentDescription = null,
+                tint = if (focused) Color.Black else if (activeProvider != null) colors.accent else Color.White.copy(alpha = 0.90f),
+                modifier = Modifier.size(16.dp)
+            )
+        }
+
+        Text(
+            text = label,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = tint,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 175.dp)
+        )
+
+        if (isLoading) {
+            CircularProgressIndicator(
+                color = if (focused) Color.Black else colors.accent,
+                strokeWidth = 2.dp,
+                modifier = Modifier.size(12.dp)
+            )
+        } else if (activeProvider == null && providerCount > 0) {
+            Text(
+                text = providerCount.toString(),
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (focused) Color.White else Color.White.copy(alpha = 0.85f),
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(if (focused) Color.Black.copy(alpha = 0.75f) else Color.White.copy(alpha = 0.16f))
+                    .padding(horizontal = 6.dp, vertical = 1.dp)
+            )
+        }
+
+        Icon(
+            imageVector = Icons.Outlined.KeyboardArrowDown,
+            contentDescription = "Switch Provider",
+            tint = tint.copy(alpha = 0.85f),
+            modifier = Modifier.size(16.dp)
+        )
+    }
+}
+
+/**
+ * Full-height right-aligned TV Provider Picker overlay wrapped in [TvModalFocusScope] so D-Pad
+ * focus stays locked inside the drawer until a provider is selected or Back is pressed.
+ */
+@Composable
+private fun TvProviderPickerModal(
+    providers: List<ProviderOption>,
+    selectedProviderId: String?,
+    isLoading: Boolean,
+    onSelectProvider: (String?) -> Unit,
+    onRefresh: () -> Unit,
+    onOpenExtensions: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = KestrelTheme.colors
+    val initialFocusRequester = remember { FocusRequester() }
+
+    TvModalFocusScope(
+        initialFocus = initialFocusRequester,
+        contentAlignment = Alignment.CenterEnd,
+        onDismissRequest = onDismiss,
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.68f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            )
+    ) {
+        Column(
+            modifier = Modifier
+                .width(388.dp)
+                .fillMaxHeight()
+                .clip(RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp))
+                .background(Color(0xFF0E1015).copy(alpha = 0.97f))
+                .border(
+                    width = 1.dp,
+                    color = Color.White.copy(alpha = 0.12f),
+                    shape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp)
+                )
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
+                .padding(horizontal = 22.dp, vertical = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Drawer Header
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Select Provider",
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White
+                    )
+                    Text(
+                        text = if (isLoading) "Loading catalogs…" else "${providers.size} catalog sources available",
+                        fontSize = 12.sp,
+                        color = Color.White.copy(alpha = 0.65f)
+                    )
+                }
+
+                var closeFocused by remember { mutableStateOf(false) }
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .onFocusChanged { closeFocused = it.isFocused || it.hasFocus }
+                        .tvFocusable(
+                            shape = CircleShape,
+                            focusedScale = 1.08f,
+                            focusedBorderColor = Color.White,
+                            unfocusedBorderColor = Color.White.copy(alpha = 0.16f),
+                            focusedBackground = Color.White,
+                            unfocusedBackground = Color.White.copy(alpha = 0.08f),
+                            onClick = onDismiss
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = "Close",
+                        tint = if (closeFocused) Color.Black else Color.White,
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
+            }
+
+            // Scrollable Provider Choices
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(vertical = 4.dp)
+            ) {
+                item(key = "provider_all") {
+                    TvProviderOptionRow(
+                        title = "All Providers",
+                        subtitle = "Unified home catalog from all ${providers.size} enabled sources",
+                        iconUrl = null,
+                        fallbackIcon = Icons.Outlined.Public,
+                        selected = selectedProviderId == null,
+                        focusRequester = if (selectedProviderId == null) initialFocusRequester else null,
+                        onClick = { onSelectProvider(null) }
+                    )
+                }
+
+                items(providers, key = { it.providerId }) { provider ->
+                    val isSelected = selectedProviderId == provider.providerId
+                    val sourceKind = provider.repoType.name.lowercase(Locale.US)
+                        .replaceFirstChar { it.uppercase(Locale.US) }
+                    val lang = provider.language.uppercase(Locale.US)
+                    val typeSummary = provider.supportedTypes
+                        .take(2)
+                        .joinToString(", ") { it.tvTypeLabel() }
+                    val sub = listOfNotNull(
+                        "$lang • $sourceKind",
+                        typeSummary.takeIf { it.isNotEmpty() }
+                    ).joinToString(" • ")
+
+                    TvProviderOptionRow(
+                        title = provider.name,
+                        subtitle = sub,
+                        iconUrl = provider.iconUrl,
+                        fallbackIcon = Icons.Outlined.Extension,
+                        selected = isSelected,
+                        focusRequester = if (isSelected) initialFocusRequester else null,
+                        onClick = { onSelectProvider(provider.providerId) }
+                    )
+                }
+            }
+
+            // Footer Actions: Refresh + Extensions
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                var refreshFocused by remember { mutableStateOf(false) }
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .onFocusChanged { refreshFocused = it.isFocused || it.hasFocus }
+                        .tvFocusable(
+                            shape = RoundedCornerShape(12.dp),
+                            focusedScale = 1.03f,
+                            focusedBorderColor = Color.White,
+                            unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
+                            focusedBackground = Color.White,
+                            unfocusedBackground = Color.White.copy(alpha = 0.08f),
+                            onClick = onRefresh
+                        )
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    val rTint = if (refreshFocused) Color.Black else Color.White
+                    Icon(
+                        imageVector = Icons.Outlined.Refresh,
+                        contentDescription = null,
+                        tint = rTint,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Refresh",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = rTint
+                    )
+                }
+
+                var extFocused by remember { mutableStateOf(false) }
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .onFocusChanged { extFocused = it.isFocused || it.hasFocus }
+                        .tvFocusable(
+                            shape = RoundedCornerShape(12.dp),
+                            focusedScale = 1.03f,
+                            focusedBorderColor = Color.White,
+                            unfocusedBorderColor = colors.accent.copy(alpha = 0.45f),
+                            focusedBackground = Color.White,
+                            unfocusedBackground = colors.accent.copy(alpha = 0.22f),
+                            onClick = onOpenExtensions
+                        )
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    val eTint = if (extFocused) Color.Black else Color.White
+                    Icon(
+                        imageVector = Icons.Outlined.Extension,
+                        contentDescription = null,
+                        tint = eTint,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Extensions",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = eTint
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvProviderOptionRow(
+    title: String,
+    subtitle: String,
+    iconUrl: String?,
+    fallbackIcon: ImageVector,
+    selected: Boolean,
+    focusRequester: FocusRequester?,
+    onClick: () -> Unit
+) {
+    val colors = KestrelTheme.colors
+    var focused by remember { mutableStateOf(false) }
+    val iconReq = rememberKestrelImageRequest(iconUrl, emptyMap(), 96, 96)
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .onFocusChanged { focused = it.isFocused || it.hasFocus }
+            .tvFocusable(
+                shape = RoundedCornerShape(14.dp),
+                focusedScale = 1.02f,
+                focusedBorderColor = Color.White,
+                unfocusedBorderColor = if (selected) colors.accent.copy(alpha = 0.70f) else Color.White.copy(alpha = 0.08f),
+                focusedBackground = Color.White,
+                unfocusedBackground = if (selected) colors.accent.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.05f),
+                focusRequester = focusRequester,
+                onClick = onClick
+            )
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(
+                    if (focused) Color.Black.copy(alpha = 0.10f)
+                    else Color.White.copy(alpha = 0.10f)
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            if (iconReq != null) {
+                AsyncImage(
+                    model = iconReq,
+                    contentDescription = title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Icon(
+                    imageVector = fallbackIcon,
+                    contentDescription = null,
+                    tint = if (focused) Color.Black else if (selected) colors.accent else Color.White.copy(alpha = 0.88f),
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+        }
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = title,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (focused) Color.Black else Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                fontSize = 11.5.sp,
+                color = if (focused) Color.Black.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.62f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        if (selected) {
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .clip(CircleShape)
+                    .background(if (focused) Color.Black else colors.accent),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Check,
+                    contentDescription = "Selected",
+                    tint = Color.White,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+        }
+    }
+}
+
+/**
  * TV Layout 1: Full-Bleed Cinema Hero inside scrollable LazyColumn +
- * Landscape Latest Release / Continue Watching + Network & Streaming + Vertical Rated Posters.
+ * Top-Right Provider Selector + Landscape Latest Release + Top 10 Ranked Posters +
+ * Network & Streaming Hubs + Popular Landscape + Vertical Rated Posters.
  */
 @Composable
 private fun TvHomeModernSidebarLayout(
     state: HomeUiState,
+    activeProvider: ProviderOption?,
     customizeSettings: AppCustomizeSettings,
     rows: List<CatalogRow>,
     continueWatching: List<LibraryEntry>,
@@ -617,6 +1109,8 @@ private fun TvHomeModernSidebarLayout(
     listState: LazyListState,
     brandFocusRequesters: Map<StreamingServiceFilter, FocusRequester>,
     heroPlayFocusRequester: FocusRequester,
+    providerButtonFocusRequester: FocusRequester,
+    onOpenProviderPicker: () -> Unit,
     onSelectSpotlightDot: (Int) -> Unit,
     onLoadMoreService: () -> Unit,
     onRetryService: () -> Unit,
@@ -630,7 +1124,7 @@ private fun TvHomeModernSidebarLayout(
     val colors = KestrelTheme.colors
     val openSidebar = LocalTvOpenSidebar.current
     val headerScale = customizeSettings.tvHeaderScale.coerceIn(0.70f, 1.50f)
-    val baseHeroHeight = if (customizeSettings.tvFullscreenHero) 336.dp else 300.dp
+    val baseHeroHeight = if (customizeSettings.tvFullscreenHero) 356.dp else 310.dp
     val heroHeight = baseHeroHeight * headerScale.coerceIn(0.75f, 1.32f)
 
     // Scrollable full-screen LazyColumn: hero sits as item 0 so scrolling down moves hero off-screen naturally
@@ -697,10 +1191,22 @@ private fun TvHomeModernSidebarLayout(
                                 .padding(start = 28.dp, top = 16.dp)
                         )
                     }
+                    if (customizeSettings.showProviderButton && state.providers.isNotEmpty()) {
+                        TvTopProviderSelectorPill(
+                            activeProvider = activeProvider,
+                            providerCount = state.providers.size,
+                            isLoading = state.isLoading,
+                            onClick = onOpenProviderPicker,
+                            focusRequester = providerButtonFocusRequester,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(end = 28.dp, top = 16.dp)
+                        )
+                    }
                     Column(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
-                            .fillMaxWidth(0.42f)
+                            .fillMaxWidth(0.44f)
                             .padding(start = 28.dp, end = 16.dp, bottom = 38.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -708,7 +1214,7 @@ private fun TvHomeModernSidebarLayout(
                             text = "STREAMING NETWORK",
                             fontSize = 10.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 1.4.sp,
+                            letterSpacing = 1.5.sp,
                             color = Color.White.copy(alpha = 0.80f)
                         )
                         Text(
@@ -740,8 +1246,14 @@ private fun TvHomeModernSidebarLayout(
                     headerHeight = heroHeight,
                     headerScale = headerScale,
                     remainingMs = focusedRemainingMs,
+                    activeProvider = activeProvider,
+                    providerCount = state.providers.size,
+                    isLoadingCatalogs = state.isLoading,
+                    showProviderButton = customizeSettings.showProviderButton && state.providers.isNotEmpty(),
                     playFocusRequester = heroPlayFocusRequester,
+                    providerFocusRequester = providerButtonFocusRequester,
                     onOpenSidebar = openSidebar,
+                    onOpenProviderPicker = onOpenProviderPicker,
                     onPlayClick = { onOpenMedia(focusedMedia) },
                     onToggleWatchlist = { onToggleWatchlist(focusedMedia, focusedDetails) },
                     onInfoClick = { onOpenMedia(focusedMedia) },
@@ -751,7 +1263,7 @@ private fun TvHomeModernSidebarLayout(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(92.dp)
+                        .height(104.dp)
                 ) {
                     if (openSidebar != null) {
                         TvTopBreadcrumbPill(
@@ -763,7 +1275,61 @@ private fun TvHomeModernSidebarLayout(
                                 .padding(start = 28.dp, top = 16.dp)
                         )
                     }
+                    if (customizeSettings.showProviderButton && state.providers.isNotEmpty()) {
+                        TvTopProviderSelectorPill(
+                            activeProvider = activeProvider,
+                            providerCount = state.providers.size,
+                            isLoading = state.isLoading,
+                            onClick = onOpenProviderPicker,
+                            focusRequester = providerButtonFocusRequester,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(end = 28.dp, top = 16.dp)
+                        )
+                    }
+                    if (state.isLoading) {
+                        Row(
+                            modifier = Modifier.align(Alignment.BottomStart).padding(start = 28.dp, bottom = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                color = colors.accent,
+                                strokeWidth = 2.5.dp,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Loading ${activeProvider?.name ?: "catalogs"}…",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.textSecondary
+                            )
+                        }
+                    }
                 }
+            }
+        }
+
+        // Row 0 ("Latest Release" style 16:9 landscape row immediately under the hero)
+        val firstRow = rows.firstOrNull()
+        if (firstRow != null) {
+            item(key = "first_${firstRow.providerId}_${firstRow.id}") {
+                val firstVariant = if (customizeSettings.tvCardStyle == TvCardStyle.POSTER) {
+                    TvHomeCardVariant.POSTER_RATED
+                } else {
+                    TvHomeCardVariant.LANDSCAPE_PILL
+                }
+                TvCatalogCarouselRow(
+                    row = firstRow,
+                    cardStyle = customizeSettings.tvCardStyle,
+                    expandOnFocus = false,
+                    posterScale = customizeSettings.tvPosterScale,
+                    forcedVariant = firstVariant,
+                    showProviderBadge = false,
+                    onFocusItem = { item -> onFocusMedia(item, null, firstRow.title.uppercase(Locale.US)) },
+                    onOpenMedia = onOpenMedia,
+                    onNearEnd = onLoadMoreService
+                )
             }
         }
 
@@ -786,23 +1352,29 @@ private fun TvHomeModernSidebarLayout(
             }
         }
 
-        // Row 0 ("Latest Release" style landscape row immediately under the hero)
-        val firstRow = rows.firstOrNull()
-        if (firstRow != null) {
-            item(key = "first_${firstRow.providerId}_${firstRow.id}") {
-                val firstVariant = if (customizeSettings.tvCardStyle == TvCardStyle.POSTER) {
-                    TvHomeCardVariant.POSTER_RATED
-                } else {
-                    TvHomeCardVariant.LANDSCAPE_PILL
+        // Row 1 ("Top 10" ranked poster row if available) & remaining rows + Network Hubs
+        val remainingRows = rows.drop(1)
+        val top10Row = remainingRows.firstOrNull()
+        val afterTop10Rows = remainingRows.drop(1)
+
+        if (top10Row != null) {
+            item(key = "second_${top10Row.providerId}_${top10Row.id}") {
+                val isRankedTitle = top10Row.title.contains("top", ignoreCase = true) ||
+                    top10Row.title.contains("trending", ignoreCase = true) ||
+                    top10Row.title.contains("popular", ignoreCase = true)
+                val secondVariant = when {
+                    isRankedTitle && top10Row.items.size >= 4 -> TvHomeCardVariant.POSTER_RANKED
+                    customizeSettings.tvCardStyle == TvCardStyle.POSTER -> TvHomeCardVariant.POSTER_RATED
+                    else -> TvHomeCardVariant.POSTER_RANKED
                 }
                 TvCatalogCarouselRow(
-                    row = firstRow,
+                    row = top10Row,
                     cardStyle = customizeSettings.tvCardStyle,
                     expandOnFocus = false,
                     posterScale = customizeSettings.tvPosterScale,
-                    forcedVariant = firstVariant,
-                    showProviderBadge = false,
-                    onFocusItem = { item -> onFocusMedia(item, null, "NOW STREAMING") },
+                    forcedVariant = secondVariant,
+                    showProviderBadge = activeProvider == null,
+                    onFocusItem = { item -> onFocusMedia(item, null, top10Row.title.uppercase(Locale.US)) },
                     onOpenMedia = onOpenMedia,
                     onNearEnd = onLoadMoreService
                 )
@@ -889,16 +1461,16 @@ private fun TvHomeModernSidebarLayout(
             }
         }
 
-        // Remaining Catalog Rows: when LANDSCAPE, give row 1 landscape-with-meta rhythm and
-        // rows 2+ 2:3 vertical posters with golden ★ rating badges & bottom "TYPE • Genre   Year"
-        val remainingRows = rows.drop(1)
+        // Remaining Catalog Rows: Popular Movies landscape-with-meta rhythm followed by
+        // 2:3 vertical posters with golden ★ rating badges & bottom "MOVIE   2026" + bold title
         itemsIndexed(
-            items = remainingRows,
+            items = afterTop10Rows,
             key = { idx, row -> "${row.providerId}_${row.id}_$idx" }
-        ) { idxAfterFirst, row ->
+        ) { idxAfter, row ->
             val variant = when {
+                row.title.contains("top 10", ignoreCase = true) -> TvHomeCardVariant.POSTER_RANKED
                 customizeSettings.tvCardStyle == TvCardStyle.POSTER -> TvHomeCardVariant.POSTER_RATED
-                rows.size >= 3 && idxAfterFirst == 0 -> TvHomeCardVariant.LANDSCAPE_META
+                idxAfter == 0 -> TvHomeCardVariant.LANDSCAPE_META
                 else -> TvHomeCardVariant.POSTER_RATED
             }
             TvCatalogCarouselRow(
@@ -907,7 +1479,7 @@ private fun TvHomeModernSidebarLayout(
                 expandOnFocus = false,
                 posterScale = customizeSettings.tvPosterScale,
                 forcedVariant = variant,
-                showProviderBadge = false,
+                showProviderBadge = activeProvider == null,
                 onFocusItem = { item -> onFocusMedia(item, null, row.title.uppercase(Locale.US)) },
                 onOpenMedia = onOpenMedia,
                 onNearEnd = onLoadMoreService
@@ -919,13 +1491,14 @@ private fun TvHomeModernSidebarLayout(
 /**
  * Full-bleed Cinema Hero matching the TV Home reference layout:
  * - Top-left `< 🏠 Home` pill (triggers overlay sidebar)
- * - Full-bleed backdrop image with rich left + bottom gradient scrims
- * - Eyebrow label (`NOW STREAMING`, `CONTINUE WATCHING`)
- * - Title Logo artwork (`logoUrl`) with bold uppercase fallback
- * - Metadata line (Type icon + Type • Genres + [ContentRating] + Quality + [IMDb] Rating + Runtime / Year)
+ * - Top-right Provider Selector pill (opens TV Provider Picker modal)
+ * - Full-bleed smoothly crossfaded backdrop image with rich left + bottom cinema scrims
+ * - Eyebrow label (`LATEST RELEASE`, `NOW STREAMING`, `CONTINUE WATCHING`)
+ * - Title Logo artwork (`logoUrl`) with bold uppercase cinematic fallback
+ * - Unified Metadata line (Type icon + Type • Genres + [ContentRating] + 4K HDR/Quality + ★ IMDb Rating + Runtime • Year)
  * - 2-line plot synopsis
  * - Focusable Action CTA Row: `▶ Play Movie/Series`, `+ Add / ✓ In List`, `ⓘ` Info
- * - Centered hero carousel pager dots at bottom
+ * - Centered animated hero carousel pager dots at bottom
  */
 @Composable
 private fun TvModernCinemaHero(
@@ -940,8 +1513,14 @@ private fun TvModernCinemaHero(
     headerHeight: Dp,
     headerScale: Float,
     remainingMs: Long? = null,
+    activeProvider: ProviderOption? = null,
+    providerCount: Int = 0,
+    isLoadingCatalogs: Boolean = false,
+    showProviderButton: Boolean = false,
     playFocusRequester: FocusRequester? = null,
+    providerFocusRequester: FocusRequester? = null,
     onOpenSidebar: (() -> Unit)? = null,
+    onOpenProviderPicker: (() -> Unit)? = null,
     onPlayClick: () -> Unit,
     onToggleWatchlist: () -> Unit,
     onInfoClick: () -> Unit,
@@ -954,11 +1533,6 @@ private fun TvModernCinemaHero(
         ?: media.backdropUrl?.takeIf { it.isNotBlank() }
         ?: media.posterUrl
 
-    val logoUrl = enrichedDetails?.logoUrl?.takeIf { it.isNotBlank() }
-    var logoFailed by remember(logoUrl) { mutableStateOf(false) }
-    val rawLogoReq = rememberKestrelImageRequest(logoUrl, headers, 720, 260)
-    val logoReq = if (!logoFailed) rawLogoReq else null
-
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -967,7 +1541,7 @@ private fun TvModernCinemaHero(
         // Full-bleed smoothly crossfaded backdrop
         Crossfade(
             targetState = backdropUrl,
-            animationSpec = tween(durationMillis = 360),
+            animationSpec = tween(durationMillis = 380),
             label = "tvModernHeroBackdrop",
             modifier = Modifier.fillMaxSize()
         ) { targetUrl ->
@@ -983,7 +1557,7 @@ private fun TvModernCinemaHero(
             }
         }
 
-        // Left-to-right cinema scrim so title, metadata & synopsis always stay legible
+        // Left-to-right cinema scrim so title logo, metadata & synopsis stay razor-sharp
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -991,9 +1565,9 @@ private fun TvModernCinemaHero(
                     Brush.horizontalGradient(
                         colorStops = arrayOf(
                             0.0f to rootBg.copy(alpha = 0.96f),
-                            0.24f to rootBg.copy(alpha = 0.88f),
-                            0.44f to rootBg.copy(alpha = 0.56f),
-                            0.64f to dynamicAccent.copy(alpha = 0.14f),
+                            0.25f to rootBg.copy(alpha = 0.88f),
+                            0.46f to rootBg.copy(alpha = 0.54f),
+                            0.66f to dynamicAccent.copy(alpha = 0.14f),
                             0.86f to Color.Transparent,
                             1.0f to Color.Transparent
                         )
@@ -1001,17 +1575,17 @@ private fun TvModernCinemaHero(
                 )
         )
 
-        // Top + bottom vertical scrims blending seamlessly into rows below
+        // Top + bottom vertical scrims blending seamlessly into the rows below
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
                         colorStops = arrayOf(
-                            0.0f to rootBg.copy(alpha = 0.42f),
-                            0.20f to Color.Transparent,
-                            0.55f to Color.Transparent,
-                            0.84f to rootBg.copy(alpha = 0.78f),
+                            0.0f to rootBg.copy(alpha = 0.44f),
+                            0.18f to Color.Transparent,
+                            0.56f to Color.Transparent,
+                            0.84f to rootBg.copy(alpha = 0.80f),
                             1.0f to rootBg
                         )
                     )
@@ -1030,164 +1604,232 @@ private fun TvModernCinemaHero(
             )
         }
 
+        // Top-right Provider Selector Pill (exact upper-right header slot)
+        if (showProviderButton && onOpenProviderPicker != null) {
+            TvTopProviderSelectorPill(
+                activeProvider = activeProvider,
+                providerCount = providerCount,
+                isLoading = isLoadingCatalogs,
+                onClick = onOpenProviderPicker,
+                focusRequester = providerFocusRequester,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(end = 28.dp, top = 16.dp)
+            )
+        }
+
         // Left-aligned Hero Details + Action Buttons
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .fillMaxWidth(0.56f)
+                .fillMaxWidth(0.58f)
                 .padding(start = 28.dp, end = 16.dp, bottom = 36.dp),
-            verticalArrangement = Arrangement.spacedBy((7f * uiScale.coerceAtMost(1.12f)).dp)
+            verticalArrangement = Arrangement.spacedBy((7.5f * uiScale.coerceAtMost(1.12f)).dp)
         ) {
-            // 1. Eyebrow tag
-            Text(
-                text = eyebrow,
-                fontSize = (10f * uiScale.coerceAtMost(1.15f)).sp,
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = 1.4.sp,
-                color = Color.White.copy(alpha = 0.84f),
-                maxLines = 1
-            )
+            // Smoothly crossfade Title Logo + Metadata + Synopsis when hero title changes
+            Crossfade(
+                targetState = Triple(media, enrichedDetails, eyebrow),
+                animationSpec = tween(durationMillis = 240),
+                label = "tvHeroContentFade"
+            ) { (heroItem, heroDet, heroTag) ->
+                val itemHeaders = heroDet?.posterHeaders?.takeIf { it.isNotEmpty() } ?: heroItem.posterHeaders
+                val logoUrl = heroDet?.logoUrl?.takeIf { it.isNotBlank() }
+                var logoFailed by remember(logoUrl) { mutableStateOf(false) }
+                val rawLogoReq = rememberKestrelImageRequest(logoUrl, itemHeaders, 760, 280)
+                val logoReq = if (!logoFailed) rawLogoReq else null
 
-            // 2. Title Logo or crisp White display name
-            if (logoReq != null) {
-                AsyncImage(
-                    model = logoReq,
-                    contentDescription = media.title,
-                    contentScale = ContentScale.Fit,
-                    alignment = Alignment.CenterStart,
-                    onError = { logoFailed = true },
-                    modifier = Modifier
-                        .widthIn(max = 310.dp * uiScale)
-                        .heightIn(min = 38.dp * uiScale, max = 78.dp * uiScale)
-                )
-            } else {
-                Text(
-                    text = media.title.uppercase(Locale.US),
-                    fontSize = (31f * uiScale).sp,
-                    lineHeight = (35f * uiScale).sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = 1.0.sp,
-                    color = Color.White,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            // 3. Unified Metadata Line: Type icon + Type • Genres + [Cert] + Quality + [IMDb] + Runtime/Year
-            val typeLabel = media.tvTypeLabel()
-            val genreNames = (enrichedDetails?.tags?.takeIf { it.isNotEmpty() } ?: media.genres).take(2)
-            val typeAndGenres = (listOf(typeLabel) + genreNames).joinToString(" • ")
-            val certText = enrichedDetails?.contentRating?.trim()?.takeIf { it.isNotEmpty() }?.uppercase(Locale.US)
-            val qualityText = media.qualityLabel?.trim()?.takeIf { it.isNotEmpty() }?.uppercase(Locale.US)
-            val displayRating = enrichedDetails?.rating ?: media.rating
-            val runtimeText = enrichedDetails?.durationMinutes
-                ?.takeIf { it > 0 }
-                ?.let { mins -> if (mins >= 60) "${mins / 60}h ${mins % 60}m" else "${mins}m" }
-            val yearText = (enrichedDetails?.year ?: media.year)?.toString()
-            val textMetaScale = uiScale.coerceAtMost(1.12f)
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
-            ) {
-                Icon(
-                    imageVector = if (media.type == MediaType.MOVIE) Icons.Outlined.Movie else Icons.Outlined.Tv,
-                    contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.88f),
-                    modifier = Modifier.size(14.dp)
-                )
-                Text(
-                    text = typeAndGenres,
-                    fontSize = (12.5f * textMetaScale).sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White.copy(alpha = 0.90f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
-                )
-
-                if (certText != null) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy((7f * uiScale.coerceAtMost(1.12f)).dp)
+                ) {
+                    // 1. Eyebrow tag (`LATEST RELEASE`, `NOW STREAMING`, `CONTINUE WATCHING`)
                     Text(
-                        text = certText,
-                        fontSize = (9.5f * textMetaScale).sp,
+                        text = heroTag,
+                        fontSize = (10f * uiScale.coerceAtMost(1.15f)).sp,
                         fontWeight = FontWeight.ExtraBold,
-                        color = Color.White,
-                        maxLines = 1,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(Color.White.copy(alpha = 0.18f))
-                            .border(0.8.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(4.dp))
-                            .padding(horizontal = 6.dp, vertical = 1.dp)
+                        letterSpacing = 1.6.sp,
+                        color = Color.White.copy(alpha = 0.86f),
+                        maxLines = 1
                     )
-                }
 
-                if (qualityText != null) {
-                    Text(
-                        text = qualityText,
-                        fontSize = (9.5f * textMetaScale).sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = Color(0xFF93C5FD),
-                        maxLines = 1,
-                        modifier = Modifier
-                            .border(0.8.dp, Color(0xFF93C5FD).copy(alpha = 0.55f), RoundedCornerShape(4.dp))
-                            .padding(horizontal = 5.dp, vertical = 1.dp)
-                    )
-                }
+                    // 2. Title Logo artwork or crisp cinematic display title fallback
+                    if (logoReq != null) {
+                        AsyncImage(
+                            model = logoReq,
+                            contentDescription = heroItem.title,
+                            contentScale = ContentScale.Fit,
+                            alignment = Alignment.CenterStart,
+                            onError = { logoFailed = true },
+                            modifier = Modifier
+                                .widthIn(max = 330.dp * uiScale)
+                                .heightIn(min = 42.dp * uiScale, max = 82.dp * uiScale)
+                        )
+                    } else {
+                        Text(
+                            text = heroItem.title.uppercase(Locale.US),
+                            fontSize = (32f * uiScale).sp,
+                            lineHeight = (36f * uiScale).sp,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = 0.8.sp,
+                            color = Color.White,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            style = TextStyle(
+                                shadow = Shadow(
+                                    color = Color.Black.copy(alpha = 0.72f),
+                                    offset = Offset(0f, 3f),
+                                    blurRadius = 10f
+                                )
+                            )
+                        )
+                    }
 
-                if (displayRating != null && displayRating > 0.0) {
+                    // 3. Unified Cinema Metadata Line:
+                    // [Movie/Tv icon] Movie • Sci-Fi • Action  [A]  [4K HDR]  ★ 8.0  •  2h 14m • 2026
+                    val typeLabel = heroItem.tvTypeLabel()
+                    val genreNames = (heroDet?.tags?.takeIf { it.isNotEmpty() } ?: heroItem.genres).take(2)
+                    val typeAndGenres = (listOf(typeLabel) + genreNames).joinToString(" • ")
+                    val certText = heroDet?.contentRating?.trim()?.takeIf { it.isNotEmpty() }?.uppercase(Locale.US)
+                    val qualityText = heroItem.qualityLabel?.trim()?.takeIf { it.isNotEmpty() }?.uppercase(Locale.US)
+                    val displayRating = heroDet?.rating?.takeIf { it > 0.0 } ?: heroItem.rating?.takeIf { it > 0.0 }
+                    val runtimeText = heroDet?.durationMinutes
+                        ?.takeIf { it > 0 }
+                        ?.let { mins -> if (mins >= 60) "${mins / 60}h ${mins % 60}m" else "${mins}m" }
+                    val yearText = (heroDet?.year ?: heroItem.year)?.toString()
+                    val textMetaScale = uiScale.coerceAtMost(1.12f)
+
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(Color(0xFFF5C518))
-                                .padding(horizontal = 4.dp, vertical = 1.dp)
+                                .size(18.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = "IMDb",
-                                fontSize = (9.5f * textMetaScale).sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color.Black
+                            Icon(
+                                imageVector = if (heroItem.type == MediaType.MOVIE) Icons.Outlined.Movie else Icons.Outlined.Tv,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(11.dp)
                             )
                         }
                         Text(
-                            text = String.format(Locale.US, "%.1f", displayRating),
-                            fontSize = (11.5f * textMetaScale).sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            maxLines = 1
+                            text = typeAndGenres,
+                            fontSize = (12.5f * textMetaScale).sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White.copy(alpha = 0.92f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+
+                        if (certText != null) {
+                            Text(
+                                text = certText,
+                                fontSize = (9.5f * textMetaScale).sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White,
+                                maxLines = 1,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(Color.White.copy(alpha = 0.18f))
+                                    .border(0.8.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(4.dp))
+                                    .padding(horizontal = 6.dp, vertical = 1.dp)
+                            )
+                        }
+
+                        if (qualityText != null) {
+                            val is4k = qualityText.contains("4K") || qualityText.contains("HDR") || qualityText.contains("UHD")
+                            Text(
+                                text = qualityText,
+                                fontSize = (9.5f * textMetaScale).sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (is4k) Color(0xFFFCA5A5) else Color(0xFF93C5FD),
+                                maxLines = 1,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(Color.White.copy(alpha = 0.10f))
+                                    .border(
+                                        0.8.dp,
+                                        (if (is4k) Color(0xFFFCA5A5) else Color(0xFF93C5FD)).copy(alpha = 0.55f),
+                                        RoundedCornerShape(4.dp)
+                                    )
+                                    .padding(horizontal = 5.dp, vertical = 1.dp)
+                            )
+                        }
+
+                        if (displayRating != null) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(3.dp))
+                                        .background(Color(0xFFF5C518))
+                                        .padding(horizontal = 4.dp, vertical = 1.dp)
+                                ) {
+                                    Text(
+                                        text = "IMDb",
+                                        fontSize = (9f * textMetaScale).sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color.Black
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Filled.Star,
+                                    contentDescription = null,
+                                    tint = Color(0xFFFBBF24),
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = String.format(Locale.US, "%.1f", displayRating),
+                                    fontSize = (11.5f * textMetaScale).sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+
+                        val extraMeta = listOfNotNull(
+                            remainingMs?.takeIf { it > 60_000L }?.let { formatTvRemainingTime(it) },
+                            runtimeText,
+                            yearText
+                        ).joinToString(" • ")
+                        if (extraMeta.isNotEmpty()) {
+                            Text(
+                                text = "• $extraMeta",
+                                fontSize = (11.5f * textMetaScale).sp,
+                                color = Color.White.copy(alpha = 0.80f),
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    // 4. Concise 2-line Plot Synopsis
+                    val plotText = heroDet?.plot?.trim()?.takeIf { it.isNotEmpty() }
+                    if (plotText != null) {
+                        Text(
+                            text = plotText,
+                            fontSize = (12.5f * uiScale.coerceAtMost(1.12f)).sp,
+                            lineHeight = (17.5f * uiScale.coerceAtMost(1.12f)).sp,
+                            color = Color.White.copy(alpha = 0.84f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    } else if (heroItem.providerName.isNotBlank()) {
+                        Text(
+                            text = "Available on ${heroItem.providerName}",
+                            fontSize = (12f * uiScale.coerceAtMost(1.12f)).sp,
+                            color = Color.White.copy(alpha = 0.56f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
-
-                val extraMeta = listOfNotNull(
-                    remainingMs?.takeIf { it > 60_000L }?.let { formatTvRemainingTime(it) },
-                    runtimeText,
-                    yearText
-                ).joinToString(" • ")
-                if (extraMeta.isNotEmpty()) {
-                    Text(
-                        text = "• $extraMeta",
-                        fontSize = (11.5f * textMetaScale).sp,
-                        color = Color.White.copy(alpha = 0.78f),
-                        maxLines = 1
-                    )
-                }
-            }
-
-            // 4. Concise 2-line Plot Synopsis
-            val plotText = enrichedDetails?.plot?.trim()?.takeIf { it.isNotEmpty() }
-            if (plotText != null) {
-                Text(
-                    text = plotText,
-                    fontSize = (12.5f * uiScale.coerceAtMost(1.12f)).sp,
-                    lineHeight = (17f * uiScale.coerceAtMost(1.12f)).sp,
-                    color = Color.White.copy(alpha = 0.80f),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
             }
 
             Spacer(modifier = Modifier.height(2.dp))
@@ -1218,7 +1860,7 @@ private fun TvModernCinemaHero(
                             focusRequester = playFocusRequester,
                             onClick = onPlayClick
                         )
-                        .padding(horizontal = 20.dp, vertical = 9.dp),
+                        .padding(horizontal = 22.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -1298,7 +1940,7 @@ private fun TvModernCinemaHero(
             }
         }
 
-        // Bottom-center Carousel Pager Dots (- • • • • •)
+        // Bottom-center Carousel Pager Dots (━━ • • • • •)
         if (spotlightCount > 1) {
             Row(
                 modifier = Modifier
@@ -1310,7 +1952,7 @@ private fun TvModernCinemaHero(
                 repeat(spotlightCount) { idx ->
                     val active = idx == spotlightActiveIndex
                     val dotWidth by animateDpAsState(
-                        targetValue = if (active) 22.dp else 5.dp,
+                        targetValue = if (active) 24.dp else 5.dp,
                         animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f),
                         label = "heroDotWidth"
                     )
@@ -1335,11 +1977,12 @@ private fun TvModernCinemaHero(
 }
 
 /**
- * TV Layout 2: Classic Top Bar (Netflix-Style Billboard + Expand-on-Focus Cards with inline description)
+ * TV Layout 2: Classic Top Bar (Netflix-Style Billboard + Provider Selector + Expand-on-Focus Cards)
  */
 @Composable
 private fun TvHomeClassicBillboardLayout(
     state: HomeUiState,
+    activeProvider: ProviderOption?,
     customizeSettings: AppCustomizeSettings,
     rows: List<CatalogRow>,
     continueWatching: List<LibraryEntry>,
@@ -1349,6 +1992,8 @@ private fun TvHomeClassicBillboardLayout(
     focusedRemainingMs: Long?,
     dynamicAccent: Color,
     rootBg: Color,
+    providerButtonFocusRequester: FocusRequester,
+    onOpenProviderPicker: () -> Unit,
     onFocusMedia: (MediaSummary, Long?) -> Unit,
     onOpenMedia: (MediaSummary) -> Unit,
     modifier: Modifier = Modifier
@@ -1378,9 +2023,38 @@ private fun TvHomeClassicBillboardLayout(
                         enrichedDetails = focusedDetails,
                         dynamicAccent = dynamicAccent,
                         rootBg = colors.surfaceLow,
-                        headerHeight = 265.dp * headerScale,
+                        headerHeight = 272.dp * headerScale,
                         headerScale = headerScale,
                         remainingMs = focusedRemainingMs
+                    )
+                    if (customizeSettings.showProviderButton && state.providers.isNotEmpty()) {
+                        TvTopProviderSelectorPill(
+                            activeProvider = activeProvider,
+                            providerCount = state.providers.size,
+                            isLoading = state.isLoading,
+                            onClick = onOpenProviderPicker,
+                            focusRequester = providerButtonFocusRequester,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(end = 18.dp, top = 14.dp)
+                        )
+                    }
+                }
+            }
+        } else if (customizeSettings.showProviderButton && state.providers.isNotEmpty()) {
+            item(key = "tv_classic_provider_bar") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 28.dp),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TvTopProviderSelectorPill(
+                        activeProvider = activeProvider,
+                        providerCount = state.providers.size,
+                        isLoading = state.isLoading,
+                        onClick = onOpenProviderPicker,
+                        focusRequester = providerButtonFocusRequester
                     )
                 }
             }
@@ -1446,11 +2120,12 @@ private fun TvHomeClassicBillboardLayout(
 }
 
 /**
- * TV Layout 3: Grid Discovery (High-density multi-column catalog grid with quick filter pills)
+ * TV Layout 3: Grid Discovery (High-density multi-column catalog grid with quick filter pills & provider picker)
  */
 @Composable
 private fun TvHomeGridDiscoveryLayout(
     state: HomeUiState,
+    activeProvider: ProviderOption?,
     posterScale: Float,
     rows: List<CatalogRow>,
     activeFilter: HomeFeedFilter,
@@ -1458,6 +2133,8 @@ private fun TvHomeGridDiscoveryLayout(
     serviceLoading: Boolean,
     dynamicAccent: Color,
     rootBg: Color,
+    providerButtonFocusRequester: FocusRequester,
+    onOpenProviderPicker: () -> Unit,
     onLoadMore: () -> Unit,
     onSelectFilter: (HomeFeedFilter) -> Unit,
     onSelectService: (StreamingServiceFilter) -> Unit,
@@ -1501,26 +2178,40 @@ private fun TvHomeGridDiscoveryLayout(
                 )
             }
             Row(
-                modifier = Modifier
-                    .tvFocusable(
-                        shape = CircleShape,
-                        focusedScale = 1.06f,
-                        focusedBorderColor = Color.White,
-                        focusedBackground = colors.surfaceHigh,
-                        unfocusedBackground = colors.surfaceLow,
-                        onClick = onRefresh
-                    )
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Outlined.Refresh,
-                    contentDescription = "Refresh",
-                    tint = colors.textPrimary,
-                    modifier = Modifier.size(16.dp)
-                )
-                Text(text = "Refresh", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
+                if (state.providers.isNotEmpty()) {
+                    TvTopProviderSelectorPill(
+                        activeProvider = activeProvider,
+                        providerCount = state.providers.size,
+                        isLoading = state.isLoading,
+                        onClick = onOpenProviderPicker,
+                        focusRequester = providerButtonFocusRequester
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .tvFocusable(
+                            shape = CircleShape,
+                            focusedScale = 1.06f,
+                            focusedBorderColor = Color.White,
+                            focusedBackground = colors.surfaceHigh,
+                            unfocusedBackground = colors.surfaceLow,
+                            onClick = onRefresh
+                        )
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Refresh,
+                        contentDescription = "Refresh",
+                        tint = colors.textPrimary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(text = "Refresh", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
+                }
             }
         }
 
@@ -1615,12 +2306,14 @@ private fun TvHomeGridDiscoveryLayout(
 private fun TvServicePage(
     service: StreamingServiceFilter,
     state: HomeUiState,
+    watchlist: List<LibraryEntry>,
     cardStyle: TvCardStyle,
     posterScale: Float,
     tvHeaderScale: Float,
     dynamicBackground: Boolean,
     rootBg: Color,
     onRequestHeroDetails: (MediaSummary) -> Unit,
+    onToggleWatchlist: (MediaSummary, MediaDetails?) -> Unit,
     onLoadMore: () -> Unit,
     onRetry: () -> Unit,
     onBackToHome: () -> Unit,
@@ -1652,11 +2345,18 @@ private fun TvServicePage(
     val effectiveFocused = focusedItem
         ?: if (isFeed) feedItems.firstOrNull() else animeRows.firstOrNull()?.items?.firstOrNull()
     val effectiveDetails = effectiveFocused?.let { state.heroDetails[heroKey(it)] }
+    val isFocusedInWatchlist = remember(effectiveFocused, watchlist) {
+        val m = effectiveFocused ?: return@remember false
+        watchlist.any { entry ->
+            (entry.mediaId == m.id && entry.providerId == m.providerId) ||
+                (entry.url.isNotBlank() && entry.url == m.url)
+        }
+    }
 
     LaunchedEffect(effectiveFocused?.providerId, effectiveFocused?.id) {
         val target = effectiveFocused ?: return@LaunchedEffect
         if (!state.heroDetails.containsKey(heroKey(target))) {
-            delay(110L)
+            delay(90L)
         }
         onRequestHeroDetails(target)
     }
@@ -1696,7 +2396,7 @@ private fun TvServicePage(
     }
 
     val headerScale = tvHeaderScale.coerceIn(0.70f, 1.50f)
-    val heroHeight = 256.dp * headerScale
+    val heroHeight = 290.dp * headerScale
 
     Column(
         modifier = modifier
@@ -1709,13 +2409,22 @@ private fun TvServicePage(
                 .height(heroHeight)
         ) {
             if (effectiveFocused != null) {
-                TvHeroHeader(
+                TvModernCinemaHero(
                     media = effectiveFocused,
                     enrichedDetails = effectiveDetails,
+                    eyebrow = service.tvTitle().uppercase(Locale.US),
+                    isInWatchlist = isFocusedInWatchlist,
+                    spotlightCount = 0,
+                    spotlightActiveIndex = 0,
                     dynamicAccent = serviceDynamicAccent,
                     rootBg = rootBg,
                     headerHeight = heroHeight,
-                    headerScale = headerScale
+                    headerScale = headerScale,
+                    onOpenSidebar = null,
+                    onPlayClick = { onOpenMedia(effectiveFocused) },
+                    onToggleWatchlist = { onToggleWatchlist(effectiveFocused, effectiveDetails) },
+                    onInfoClick = { onOpenMedia(effectiveFocused) },
+                    onSelectSpotlightDot = {}
                 )
             } else {
                 Box(modifier = Modifier.fillMaxSize()) {
@@ -1789,49 +2498,53 @@ private fun TvServicePage(
                 onClick = onBackToHome,
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .padding(start = 28.dp, top = 14.dp)
+                    .padding(start = 28.dp, top = 16.dp)
             )
         }
 
         when {
             isFeed && feedItems.isNotEmpty() -> {
+                val safeScale = posterScale.coerceIn(0.75f, 1.45f)
+                val minCell = (if (cardStyle == TvCardStyle.LANDSCAPE) 210.dp else 145.dp) * safeScale
                 LazyVerticalGrid(
                     state = gridState,
-                    columns = GridCells.Adaptive(minSize = 152.dp * posterScale.coerceIn(0.75f, 1.45f)),
-                    contentPadding = PaddingValues(start = 28.dp, end = 28.dp, top = 10.dp, bottom = 40.dp),
+                    columns = GridCells.Adaptive(minSize = minCell),
+                    contentPadding = PaddingValues(horizontal = 28.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(18.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
                     gridItemsIndexed(
-                        feedItems,
-                        key = { idx, entry -> "${entry.providerId}:${entry.id}:$idx" }
+                        items = feedItems,
+                        key = { idx, item -> "${item.providerId}:${item.id}_$idx" }
                     ) { idx, item ->
                         TvMediaCard(
                             item = item,
-                            isLandscape = false,
+                            isLandscape = cardStyle == TvCardStyle.LANDSCAPE,
                             expandOnFocus = false,
                             posterScale = posterScale,
-                            forcedVariant = TvHomeCardVariant.POSTER_RATED,
+                            forcedVariant = if (cardStyle == TvCardStyle.LANDSCAPE) {
+                                TvHomeCardVariant.LANDSCAPE_META
+                            } else {
+                                TvHomeCardVariant.POSTER_RATED
+                            },
                             focusRequester = if (idx == 0) firstItemFocus else null,
                             onFocused = { focusedItem = item },
                             onClick = { onOpenMedia(item) }
                         )
                     }
-                    if (feed?.hasMore == true) {
-                        item(key = "tv_service_feed_more", span = { GridItemSpan(maxLineSpan) }) {
+                    if (feed?.loadingMore == true) {
+                        item(span = { GridItemSpan(maxLineSpan) }, key = "service_loading_more") {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(64.dp),
+                                    .padding(vertical = 18.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 CircularProgressIndicator(
                                     color = colors.accent,
                                     strokeWidth = 3.dp,
-                                    modifier = Modifier.size(28.dp)
+                                    modifier = Modifier.size(26.dp)
                                 )
                             }
                         }
@@ -1841,14 +2554,12 @@ private fun TvServicePage(
 
             !isFeed && animeRows.isNotEmpty() -> {
                 LazyColumn(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    contentPadding = PaddingValues(top = 8.dp, bottom = 40.dp),
-                    verticalArrangement = Arrangement.spacedBy(22.dp)
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(top = 8.dp, bottom = 36.dp),
+                    verticalArrangement = Arrangement.spacedBy(20.dp)
                 ) {
                     itemsIndexed(
-                        animeRows,
+                        items = animeRows,
                         key = { idx, row -> "${row.providerId}_${row.id}_$idx" }
                     ) { rowIdx, row ->
                         TvCatalogCarouselRow(
@@ -1859,7 +2570,7 @@ private fun TvServicePage(
                             forcedVariant = if (cardStyle == TvCardStyle.POSTER) {
                                 TvHomeCardVariant.POSTER_RATED
                             } else {
-                                null
+                                TvHomeCardVariant.LANDSCAPE_META
                             },
                             onFocusItem = { focusedItem = it },
                             onOpenMedia = onOpenMedia,
@@ -1970,6 +2681,10 @@ private fun TvCatalogCarouselRow(
 ) {
     val colors = KestrelTheme.colors
     val isLandscape = cardStyle == TvCardStyle.LANDSCAPE
+    val displayItems = remember(row.items, forcedVariant) {
+        if (forcedVariant == TvHomeCardVariant.POSTER_RANKED) row.items.take(10) else row.items
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
             modifier = Modifier.padding(horizontal = 28.dp),
@@ -1992,11 +2707,13 @@ private fun TvCatalogCarouselRow(
         }
         LazyRow(
             contentPadding = PaddingValues(horizontal = 28.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
+            horizontalArrangement = Arrangement.spacedBy(
+                if (forcedVariant == TvHomeCardVariant.POSTER_RANKED) 18.dp else 14.dp
+            )
         ) {
-            itemsIndexed(row.items, key = { idx, item -> "${row.id}_${item.id}_$idx" }) { idx, item ->
-                if (idx >= row.items.size - 6) {
-                    LaunchedEffect(row.items.size) { onNearEnd() }
+            itemsIndexed(displayItems, key = { idx, item -> "${row.id}_${item.id}_$idx" }) { idx, item ->
+                if (idx >= displayItems.size - 6) {
+                    LaunchedEffect(displayItems.size) { onNearEnd() }
                 }
                 TvMediaCard(
                     item = item,
@@ -2004,6 +2721,7 @@ private fun TvCatalogCarouselRow(
                     expandOnFocus = expandOnFocus,
                     posterScale = posterScale,
                     forcedVariant = forcedVariant,
+                    rankNumber = if (forcedVariant == TvHomeCardVariant.POSTER_RANKED) idx + 1 else null,
                     focusRequester = if (idx == 0) firstItemFocus else null,
                     onFocused = { onFocusItem(item) },
                     onClick = { onOpenMedia(item) }
@@ -2020,6 +2738,7 @@ private fun TvMediaCard(
     expandOnFocus: Boolean,
     posterScale: Float = 1.0f,
     forcedVariant: TvHomeCardVariant? = null,
+    rankNumber: Int? = null,
     focusRequester: FocusRequester? = null,
     onFocused: () -> Unit,
     onClick: () -> Unit
@@ -2030,10 +2749,120 @@ private fun TvMediaCard(
 
     // Modern Home variants vs Classic/Legacy variants
     if (forcedVariant != null) {
+        if (forcedVariant == TvHomeCardVariant.POSTER_RANKED && rankNumber != null) {
+            val posterW = 138.dp * scale
+            val posterH = 204.dp * scale
+            val numGutter = (if (rankNumber >= 10) 50.dp else 36.dp) * scale
+            val req = rememberKestrelImageRequest(item.posterUrl, item.posterHeaders, 360, 540)
+
+            Column(
+                modifier = Modifier.width(posterW + numGutter),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(posterH)
+                ) {
+                    // Stylized large Top-10 rank numeral behind/beside the left edge of the poster
+                    Text(
+                        text = rankNumber.toString(),
+                        fontSize = (if (rankNumber >= 10) 72f else 84f * scale.coerceAtMost(1.18f)).sp,
+                        fontWeight = FontWeight.Black,
+                        color = Color.White.copy(alpha = if (focused) 0.96f else 0.72f),
+                        style = TextStyle(
+                            shadow = Shadow(
+                                color = Color.Black.copy(alpha = 0.85f),
+                                offset = Offset(3f, 4f),
+                                blurRadius = 12f
+                            )
+                        ),
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .offset(x = (-2).dp, y = 10.dp)
+                    )
+
+                    // Poster Card shifted right to showcase the rank numeral
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .width(posterW)
+                            .height(posterH)
+                            .onFocusChanged { focused = it.isFocused || it.hasFocus }
+                            .tvFocusable(
+                                shape = RoundedCornerShape(12.dp),
+                                focusedScale = 1.05f,
+                                focusedBorderColor = Color.White,
+                                unfocusedBorderColor = Color.White.copy(alpha = 0.10f),
+                                focusedBackground = colors.surfaceHigh,
+                                unfocusedBackground = colors.surfaceLow,
+                                focusRequester = focusRequester,
+                                onFocused = {
+                                    focused = true
+                                    onFocused()
+                                },
+                                onClick = onClick
+                            )
+                    ) {
+                        if (req != null) {
+                            AsyncImage(
+                                model = req,
+                                contentDescription = item.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        colorStops = arrayOf(
+                                            0.58f to Color.Transparent,
+                                            1.0f to Color.Black.copy(alpha = 0.56f)
+                                        )
+                                    )
+                                )
+                        )
+                        item.rating?.takeIf { it > 0.0 }?.let { rating ->
+                            TvPosterStarBadge(
+                                rating = rating,
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(7.dp)
+                            )
+                        }
+                    }
+                }
+
+                Column(
+                    modifier = Modifier.padding(start = numGutter),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = item.title,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = item.genres.take(2).joinToString(" & ").ifEmpty { item.tvTypeLabel() },
+                        fontSize = 11.sp,
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            return
+        }
+
         val useLandscape = forcedVariant == TvHomeCardVariant.LANDSCAPE_PILL ||
             forcedVariant == TvHomeCardVariant.LANDSCAPE_META
-        val cardWidth = if (useLandscape) 240.dp * scale else 148.dp * scale
-        val cardHeight = if (useLandscape) 135.dp * scale else 214.dp * scale
+        val cardWidth = if (useLandscape) 244.dp * scale else 148.dp * scale
+        val cardHeight = if (useLandscape) 137.dp * scale else 216.dp * scale
         val imageUrl = if (useLandscape) {
             item.backdropUrl?.takeIf { it.isNotBlank() } ?: item.posterUrl
         } else {
@@ -2054,6 +2883,7 @@ private fun TvMediaCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(cardHeight)
+                    .onFocusChanged { focused = it.isFocused || it.hasFocus }
                     .tvFocusable(
                         shape = RoundedCornerShape(12.dp),
                         focusedScale = 1.05f,
@@ -2093,7 +2923,7 @@ private fun TvMediaCard(
                 )
 
                 if (forcedVariant == TvHomeCardVariant.LANDSCAPE_PILL) {
-                    // Bottom-right pill on poster (matches `Movie`, `S4 E5`, `4K` in Latest Release)
+                    // Bottom-right pill on landscape card (`Movie`, `Series`, `4K`, `HD`)
                     val cornerTag = item.qualityLabel?.takeIf { it.isNotBlank() } ?: item.tvTypeLabel()
                     Text(
                         text = cornerTag,
@@ -2105,11 +2935,11 @@ private fun TvMediaCard(
                             .align(Alignment.BottomEnd)
                             .padding(8.dp)
                             .clip(RoundedCornerShape(6.dp))
-                            .background(Color.Black.copy(alpha = 0.72f))
+                            .background(Color.Black.copy(alpha = 0.74f))
                             .padding(horizontal = 7.dp, vertical = 3.dp)
                     )
                 } else if (forcedVariant == TvHomeCardVariant.POSTER_RATED) {
-                    // Top-left quality pill (if present)
+                    // Top-left quality tag on poster (if present)
                     item.qualityLabel?.takeIf { it.isNotBlank() }?.let { quality ->
                         Text(
                             text = quality.uppercase(Locale.US),
@@ -2121,51 +2951,70 @@ private fun TvMediaCard(
                                 .align(Alignment.TopStart)
                                 .padding(7.dp)
                                 .clip(RoundedCornerShape(5.dp))
-                                .background(Color.Black.copy(alpha = 0.72f))
+                                .background(Color.Black.copy(alpha = 0.74f))
                                 .padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
-                    // Top-right golden star rating tag (`★ 8.3`)
+                    // Top-right golden star rating tag (`★ 8.2`)
                     item.rating?.takeIf { it > 0.0 }?.let { rating ->
-                        Row(
+                        TvPosterStarBadge(
+                            rating = rating,
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
                                 .padding(7.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(Color.Black.copy(alpha = 0.76f))
-                                .padding(horizontal = 6.dp, vertical = 3.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Star,
-                                contentDescription = null,
-                                tint = Color(0xFFFBBF24),
-                                modifier = Modifier.size(11.dp)
-                            )
-                            Text(
-                                text = String.format(Locale.US, "%.1f", rating),
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
-                        }
+                        )
                     }
                 }
             }
 
-            // Below poster title + metadata
-            Text(
-                text = item.title,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-
+            // Below artwork metadata + title layout matching the video reference
             when (forcedVariant) {
+                TvHomeCardVariant.POSTER_RATED -> {
+                    // Row 1: `MOVIE` (left)  +  `2026` (right)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = item.tvTypeUpperLabel(),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.6.sp,
+                            color = colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        item.year?.let { y ->
+                            Text(
+                                text = y.toString(),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = colors.textSecondary,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    // Row 2: Bold Title
+                    Text(
+                        text = item.title,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
                 TvHomeCardVariant.LANDSCAPE_PILL -> {
+                    Text(
+                        text = item.title,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                     val subtitle = listOfNotNull(
                         item.tvTypeLabel(),
                         item.genres.firstOrNull(),
@@ -2181,6 +3030,14 @@ private fun TvMediaCard(
                 }
 
                 TvHomeCardVariant.LANDSCAPE_META -> {
+                    Text(
+                        text = item.title,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -2216,36 +3073,7 @@ private fun TvMediaCard(
                     }
                 }
 
-                TvHomeCardVariant.POSTER_RATED -> {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        val leftTag = listOfNotNull(
-                            item.tvTypeUpperLabel(),
-                            item.genres.firstOrNull()
-                        ).joinToString(" • ")
-                        Text(
-                            text = leftTag,
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = colors.textSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        item.year?.let { y ->
-                            Text(
-                                text = y.toString(),
-                                fontSize = 10.5.sp,
-                                color = colors.textSecondary,
-                                maxLines = 1,
-                                modifier = Modifier.padding(start = 6.dp)
-                            )
-                        }
-                    }
-                }
+                TvHomeCardVariant.POSTER_RANKED -> Unit
             }
         }
         return
@@ -2321,30 +3149,13 @@ private fun TvMediaCard(
                         .padding(10.dp)
                 )
             }
-            item.rating?.let { rating ->
-                Row(
+            item.rating?.takeIf { it > 0.0 }?.let { rating ->
+                TvPosterStarBadge(
+                    rating = rating,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(8.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.65f))
-                        .padding(horizontal = 7.dp, vertical = 3.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Star,
-                        contentDescription = null,
-                        tint = Color(0xFFFBBF24),
-                        modifier = Modifier.size(11.dp)
-                    )
-                    Text(
-                        text = String.format(Locale.US, "%.1f", rating),
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
-                    )
-                }
+                )
             }
         }
         if (!isLandscape && !(expandOnFocus && focused)) {
@@ -2370,15 +3181,43 @@ private fun TvMediaCard(
 }
 
 @Composable
+private fun TvPosterStarBadge(
+    rating: Double,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(Color.Black.copy(alpha = 0.78f))
+            .padding(horizontal = 6.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Filled.Star,
+            contentDescription = null,
+            tint = Color(0xFFFBBF24),
+            modifier = Modifier.size(11.dp)
+        )
+        Text(
+            text = String.format(Locale.US, "%.1f", rating),
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color.White
+        )
+    }
+}
+
+@Composable
 private fun TvLibraryContinueRow(
     title: String,
     entries: List<LibraryEntry>,
     posterScale: Float = 1.0f,
-    onFocusEntry: (LibraryEntry) -> Unit = {},
+    onFocusEntry: (LibraryEntry) -> Unit,
     onClickEntry: (LibraryEntry) -> Unit
 ) {
-    val scale = posterScale.coerceIn(0.75f, 1.45f)
     val colors = KestrelTheme.colors
+    val scale = posterScale.coerceIn(0.75f, 1.45f)
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
             text = title,
@@ -2413,13 +3252,13 @@ private fun TvLibraryContinueRow(
                 val cornerPill = epShortTag ?: remLabel ?: entry.type.tvTypeLabel()
 
                 Column(
-                    modifier = Modifier.width(240.dp * scale),
+                    modifier = Modifier.width(244.dp * scale),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(135.dp * scale)
+                            .height(137.dp * scale)
                             .tvFocusable(
                                 shape = RoundedCornerShape(12.dp),
                                 focusedScale = 1.05f,
@@ -2485,7 +3324,7 @@ private fun TvLibraryContinueRow(
                     Text(
                         text = entry.title,
                         fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
                         color = colors.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -2556,16 +3395,16 @@ private fun formatTvRemainingTime(remainingMs: Long): String {
 }
 
 /**
- * Compact TV Hero Header used by [TvHomeClassicBillboardLayout] and [TvServicePage].
+ * Compact TV Hero Header used by [TvHomeClassicBillboardLayout].
  */
 @Composable
 private fun TvHeroHeader(
     media: MediaSummary,
-    enrichedDetails: MediaDetails?,
+    enrichedDetails: MediaDetails? = null,
     dynamicAccent: Color,
     rootBg: Color,
-    headerHeight: Dp,
-    headerScale: Float,
+    headerHeight: Dp = 272.dp,
+    headerScale: Float = 1.0f,
     remainingMs: Long? = null,
     modifier: Modifier = Modifier
 ) {
@@ -2574,8 +3413,6 @@ private fun TvHeroHeader(
     val backdropUrl = enrichedDetails?.backdropUrl?.takeIf { it.isNotBlank() }
         ?: media.backdropUrl?.takeIf { it.isNotBlank() }
         ?: media.posterUrl
-    val backdropReq = rememberKestrelImageRequest(backdropUrl, headers, 1280, 720)
-
     val logoUrl = enrichedDetails?.logoUrl?.takeIf { it.isNotBlank() }
     var logoFailed by remember(logoUrl) { mutableStateOf(false) }
     val rawLogoReq = rememberKestrelImageRequest(logoUrl, headers, 720, 260)
@@ -2586,17 +3423,25 @@ private fun TvHeroHeader(
             .fillMaxWidth()
             .height(headerHeight)
     ) {
-        if (backdropReq != null) {
-            AsyncImage(
-                model = backdropReq,
-                contentDescription = media.title,
-                contentScale = ContentScale.Crop,
-                alignment = Alignment.TopCenter,
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .fillMaxWidth(0.74f)
-                    .fillMaxHeight()
-            )
+        Crossfade(
+            targetState = backdropUrl,
+            animationSpec = tween(durationMillis = 340),
+            label = "tvClassicHeroBg",
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .fillMaxWidth(0.76f)
+                .fillMaxHeight()
+        ) { targetUrl ->
+            val req = rememberKestrelImageRequest(targetUrl, headers, 1280, 720)
+            if (req != null) {
+                AsyncImage(
+                    model = req,
+                    contentDescription = media.title,
+                    contentScale = ContentScale.Crop,
+                    alignment = Alignment.TopCenter,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
 
         Box(
@@ -2606,10 +3451,9 @@ private fun TvHeroHeader(
                     Brush.horizontalGradient(
                         colorStops = arrayOf(
                             0.0f to rootBg,
-                            0.24f to rootBg.copy(alpha = 0.96f),
-                            0.42f to rootBg.copy(alpha = 0.72f),
-                            0.62f to dynamicAccent.copy(alpha = 0.14f),
-                            0.84f to Color.Transparent,
+                            0.28f to rootBg.copy(alpha = 0.95f),
+                            0.46f to dynamicAccent.copy(alpha = 0.24f),
+                            0.64f to Color.Transparent,
                             1.0f to Color.Transparent
                         )
                     )
@@ -2622,10 +3466,8 @@ private fun TvHeroHeader(
                 .background(
                     Brush.verticalGradient(
                         colorStops = arrayOf(
-                            0.0f to rootBg.copy(alpha = 0.25f),
-                            0.18f to Color.Transparent,
-                            0.62f to Color.Transparent,
-                            0.86f to rootBg.copy(alpha = 0.74f),
+                            0.0f to Color.Transparent,
+                            0.68f to Color.Transparent,
                             1.0f to rootBg
                         )
                     )
@@ -2635,9 +3477,9 @@ private fun TvHeroHeader(
         Column(
             modifier = Modifier
                 .align(Alignment.CenterStart)
-                .fillMaxWidth(0.55f)
-                .padding(start = 28.dp, end = 16.dp, top = 20.dp, bottom = 14.dp),
-            verticalArrangement = Arrangement.spacedBy((8f * uiScale.coerceAtMost(1.15f)).dp)
+                .fillMaxWidth(0.56f)
+                .padding(horizontal = 28.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy((7f * uiScale.coerceAtMost(1.15f)).dp)
         ) {
             if (logoReq != null) {
                 AsyncImage(

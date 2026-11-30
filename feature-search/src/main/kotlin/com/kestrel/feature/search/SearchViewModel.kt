@@ -3,11 +3,14 @@ package com.kestrel.feature.search
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.kestrel.domain.model.MediaDetails
 import com.kestrel.domain.model.MediaSummary
+import com.kestrel.domain.model.MetaAddons
 import com.kestrel.domain.model.StreamingServiceFilter
 import com.kestrel.domain.repository.CatalogRepository
 import com.kestrel.domain.repository.ProviderSearchResult
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -15,15 +18,20 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 
 data class SearchProviderChoice(
     val providerId: String,
     val name: String
 )
+
+/** Stable key for enriched metadata cached for focused TV search results. */
+fun searchHeroKey(item: MediaSummary): String = "${item.providerId}:${item.id}"
 
 data class SearchUiState(
     val query: String = "",
@@ -37,7 +45,9 @@ data class SearchUiState(
     val selectedNetwork: StreamingServiceFilter = StreamingServiceFilter.ALL,
     val discoveryItems: List<MediaSummary> = emptyList(),
     val suggestionItems: List<MediaSummary> = emptyList(),
-    val isLoadingDiscovery: Boolean = false
+    val isLoadingDiscovery: Boolean = false,
+    /** Enriched metadata (title logo, backdrop, plot, genres, runtime, IMDb rating, cert) for TV Search preview. */
+    val focusedDetails: Map<String, MediaDetails> = emptyMap()
 ) {
     val selectedProviderName: String?
         get() = providers.firstOrNull { it.providerId == selectedProviderId }?.name
@@ -54,6 +64,7 @@ class SearchViewModel @Inject constructor(
     private var searchJob: Job? = null
     private var liveDebounceJob: Job? = null
     private var discoveryJob: Job? = null
+    private val focusedDetailsRequested = HashSet<String>()
 
     init {
         loadDiscovery(StreamingServiceFilter.ALL)
@@ -120,6 +131,111 @@ class SearchViewModel @Inject constructor(
             submitSearch()
         }
     }
+
+    /**
+     * TV Search provider selector: pass `null` to search across all installed providers, or a
+     * specific [providerId] to scope searches to that provider.
+     */
+    fun selectProviderFilter(providerId: String?) {
+        _uiState.update {
+            it.copy(
+                singleProviderMode = providerId != null,
+                selectedProviderId = providerId,
+                groups = emptyList()
+            )
+        }
+        if (_uiState.value.query.isNotBlank()) {
+            submitLiveSearch(immediate = true)
+        }
+    }
+
+    /**
+     * Enriches a focused TV Search poster once with Title Logo, Backdrop, Synopsis, Rating, Genres,
+     * Runtime & Content Rating via Stremio meta addons + TMDB, with origin provider fallback.
+     */
+    fun requestFocusedDetails(item: MediaSummary) {
+        val key = searchHeroKey(item)
+        if (_uiState.value.focusedDetails.containsKey(key)) return
+        if (!focusedDetailsRequested.add(key)) return
+        viewModelScope.launch {
+            var gotAnything = false
+            var latest = MediaDetails(
+                id = item.id,
+                providerId = item.providerId,
+                providerName = item.providerName,
+                title = item.title,
+                url = item.url,
+                type = item.type,
+                posterUrl = item.posterUrl,
+                backdropUrl = item.backdropUrl,
+                posterHeaders = item.posterHeaders,
+                year = item.year,
+                rating = item.rating,
+                tags = item.genres
+            )
+            try {
+                withTimeoutOrNull(7_000L) {
+                    catalogRepository.enrichDetailsProgressive(latest)
+                        .catch { }
+                        .collect { enriched ->
+                            latest = mergeSearchDetails(primary = enriched, fallback = latest)
+                            gotAnything = true
+                            putFocusedDetails(key, latest)
+                        }
+                }
+                val needsFallback = (latest.plot.isNullOrBlank() ||
+                    latest.logoUrl.isNullOrBlank() ||
+                    latest.backdropUrl.isNullOrBlank()) &&
+                    item.providerId != MetaAddons.PROVIDER_ID &&
+                    item.url.isNotBlank()
+                if (needsFallback) {
+                    val loaded = withTimeoutOrNull(4_000L) {
+                        catalogRepository.loadDetails(item.providerId, item.url).getOrNull()
+                    }
+                    if (loaded != null) {
+                        latest = mergeSearchDetails(primary = latest, fallback = loaded)
+                        gotAnything = true
+                        putFocusedDetails(key, latest)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Retry on next focus
+            } finally {
+                if (!gotAnything) {
+                    focusedDetailsRequested.remove(key)
+                }
+            }
+        }
+    }
+
+    private fun putFocusedDetails(key: String, details: MediaDetails) {
+        _uiState.update { current ->
+            val map = if (current.focusedDetails.size >= 40) {
+                current.focusedDetails.entries.drop(10).associate { it.toPair() }
+            } else {
+                current.focusedDetails
+            }
+            current.copy(focusedDetails = map + (key to details))
+        }
+    }
+
+    private fun mergeSearchDetails(primary: MediaDetails, fallback: MediaDetails): MediaDetails =
+        primary.copy(
+            title = primary.title.ifBlank { fallback.title },
+            plot = primary.plot?.takeIf { it.isNotBlank() } ?: fallback.plot?.takeIf { it.isNotBlank() },
+            posterUrl = primary.posterUrl?.takeIf { it.isNotBlank() } ?: fallback.posterUrl,
+            backdropUrl = primary.backdropUrl?.takeIf { it.isNotBlank() } ?: fallback.backdropUrl,
+            logoUrl = primary.logoUrl?.takeIf { it.isNotBlank() } ?: fallback.logoUrl,
+            posterHeaders = primary.posterHeaders.ifEmpty { fallback.posterHeaders },
+            year = primary.year ?: fallback.year,
+            durationMinutes = primary.durationMinutes?.takeIf { it > 0 } ?: fallback.durationMinutes,
+            rating = primary.rating?.takeIf { it > 0.0 } ?: fallback.rating,
+            contentRating = primary.contentRating?.takeIf { it.isNotBlank() } ?: fallback.contentRating,
+            showStatus = primary.showStatus?.takeIf { it.isNotBlank() } ?: fallback.showStatus,
+            tags = primary.tags.ifEmpty { fallback.tags }
+        )
 
     fun selectNetwork(network: StreamingServiceFilter) {
         _uiState.update { it.copy(selectedNetwork = network) }
