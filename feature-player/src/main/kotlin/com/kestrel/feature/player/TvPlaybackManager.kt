@@ -147,7 +147,6 @@ class TvPlaybackManager(
             .setMediaCodecSelector(hardwareFirstSelector)
             .setAllowedVideoJoiningTimeMs(5_000L)
             .forceEnableMediaCodecAsynchronousQueueing()
-            .experimentalSetSynchronizeCodecInteractionsWithQueueingEnabled(true)
 
         val loadControl = if (lowRamTv) {
             DefaultLoadControl.Builder()
@@ -328,7 +327,7 @@ class TvPlaybackManager(
             .setMaxVideoBitrate(Int.MAX_VALUE)
             .setExceedVideoConstraintsIfNecessary(true)
             .setExceedRendererCapabilitiesIfNecessary(false)
-            .setAllowVideoMixedMimeTypeSupport(true)
+            .setAllowVideoMixedMimeTypeAdaptiveness(true)
             .setAllowVideoNonSeamlessAdaptiveness(true)
             .setTunnelingEnabled(false)
     }
