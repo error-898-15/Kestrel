@@ -588,8 +588,6 @@ fun PlayerScreen(
                             exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
                                 .buildUpon()
                                 .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
-                                .setExceedAudioConstraintsIfNecessary(true)
-                                .setExceedRendererCapabilitiesIfNecessary(true)
                                 .setOverrideForType(
                                     TrackSelectionOverride(fallback.first.mediaTrackGroup, fallback.second)
                                 )
@@ -1263,8 +1261,6 @@ fun PlayerScreen(
                     exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
                         .buildUpon()
                         .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
-                        .setExceedAudioConstraintsIfNecessary(true)
-                        .setExceedRendererCapabilitiesIfNecessary(true)
                         .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, opt.trackIndex))
                         .build()
                     exoPlayer.volume = 1f

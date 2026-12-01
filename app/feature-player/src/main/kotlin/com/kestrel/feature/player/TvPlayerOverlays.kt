@@ -836,8 +836,8 @@ fun TvPlayerEpisodesOverlay(
                         val thumbReq = rememberKestrelTvImageRequest(
                             url = thumbUrl,
                             headers = posterHeaders,
-                            widthPx = 480,
-                            heightPx = 270
+                            width = 480,
+                            height = 270
                         )
                         val epCode = when {
                             ep.season != null && ep.episodeNumber != null ->

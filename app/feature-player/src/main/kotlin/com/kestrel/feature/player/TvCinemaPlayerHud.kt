@@ -533,7 +533,7 @@ fun TvCinemaPlayerHudOverlay(
                             )
                         }
 
-                        TvPlayerPopup.NONE -> Unit
+                        TvPlayerPopup.NONE, TvPlayerPopup.EPISODES -> Unit
                     }
                 }
             }
