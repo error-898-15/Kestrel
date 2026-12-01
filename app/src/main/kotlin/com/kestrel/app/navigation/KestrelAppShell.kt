@@ -466,11 +466,12 @@ fun KestrelAppShell(
             navHostContent()
         }
 
+        val homeState by homeViewModel.uiState.collectAsStateWithLifecycle()
+        val activeProvider = homeState.providers.firstOrNull {
+            it.providerId == homeState.selectedProviderId
+        }
+
         if (showModernTopBar) {
-            val homeState by homeViewModel.uiState.collectAsStateWithLifecycle()
-            val activeProvider = homeState.providers.firstOrNull {
-                it.providerId == homeState.selectedProviderId
-            }
             val targetSingleProviderId = homeState.selectedProviderId
                 ?: homeState.providers.firstOrNull()?.providerId
             HubTopBar(
