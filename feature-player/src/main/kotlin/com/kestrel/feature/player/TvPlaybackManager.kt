@@ -12,6 +12,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
@@ -26,9 +27,25 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import com.kestrel.core.designsystem.TvDisplayPerformanceController
+import com.kestrel.domain.model.AppCustomizeSettings
 import com.kestrel.domain.model.StreamSource
+import com.kestrel.domain.model.TvAutoFrameRateMode
+import com.kestrel.domain.model.TvDecoderPriority
+import com.kestrel.domain.model.TvDolbyVisionMode
 import okhttp3.OkHttpClient
 import java.util.Locale
+
+data class TvPlaybackStatsSnapshot(
+    val resolution: String,
+    val fps: Float,
+    val videoCodec: String,
+    val audioCodec: String,
+    val bitrateKbps: Int,
+    val bufferedSec: Float,
+    val droppedFrames: Int,
+    val usedRamMb: Int,
+    val decoderMode: String
+)
 
 /**
  * Dedicated Android TV Hardware Playback & 45-60+ FPS Smoothness Manager.
@@ -41,18 +58,25 @@ import java.util.Locale
  *   older Android 7-11 Smart TVs never hit vendor OMX MediaCodec crashes.
  * - Creates an immutable per-request OkHttpDataSource snapshot on every createDataSource()
  *   call so concurrent HLS/DASH chunk fetches never race on shared headers.
+ * - Applies user-configured TV Playback settings (decoder priority, tunnelled playback,
+ *   auto frame rate, Dolby Vision/HDR preference, audio/subtitle languages, skip silence,
+ *   custom/low-memory buffers, and live diagnostics telemetry).
  */
 @UnstableApi
 class TvPlaybackManager(
     context: Context,
     private val serverManager: TvServerManager,
     private val defaultUserAgent: String,
-    private val onRequestAutoFailover: (resumePositionMs: Long) -> Unit
+    private val onRequestAutoFailover: (resumePositionMs: Long) -> Unit,
+    initialCustomize: AppCustomizeSettings = AppCustomizeSettings()
 ) {
     private val appContext = context.applicationContext
     private val displayResolution = TvDisplayPerformanceController.tvDisplayResolution(appContext)
     private val lowRamTv = TvDisplayPerformanceController.isLowRamTv(appContext)
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    @Volatile
+    private var activeCustomize: AppCustomizeSettings = initialCustomize
 
     private val dataSourceFactory = DynamicHeadersDataSourceFactory(
         okHttpClient = serverManager.streamingOkHttpClient,
@@ -60,7 +84,7 @@ class TvPlaybackManager(
     )
 
     private val trackSelector: DefaultTrackSelector = DefaultTrackSelector(appContext).apply {
-        setParameters(buildDefaultTrackParams(this))
+        setParameters(buildDefaultTrackParams(this, initialCustomize))
     }
 
     val exoPlayer: ExoPlayer
@@ -79,6 +103,9 @@ class TvPlaybackManager(
 
     @Volatile
     private var smoothnessTier = 0
+
+    @Volatile
+    private var totalDroppedFrames = 0
 
     private var consecutiveLowFpsWindows = 0
     private var lastFailoverTriggerMs = 0L
@@ -112,6 +139,7 @@ class TvPlaybackManager(
             droppedFrames: Int,
             elapsedMs: Long
         ) {
+            totalDroppedFrames += droppedFrames.coerceAtLeast(0)
             val src = activeSource ?: return
             if (!hasReachedReady || elapsedMs < 400L || droppedFrames <= 0) return
 
@@ -138,29 +166,11 @@ class TvPlaybackManager(
     }
 
     init {
-        val hardwareFirstSelector = MediaCodecSelector { mimeType, requiresSecure, requiresTunneling ->
-            val codecs = MediaCodecSelector.DEFAULT.getDecoderInfos(
-                mimeType,
-                requiresSecure,
-                requiresTunneling
-            )
-            runCatching {
-                codecs.sortedWith(
-                    compareBy<MediaCodecInfo>(
-                        { it.softwareOnly },
-                        { !it.hardwareAccelerated },
-                        {
-                            val lower = it.name.lowercase(Locale.US)
-                            lower.startsWith("omx.google.") || lower.startsWith("c2.android.")
-                        }
-                    )
-                )
-            }.getOrDefault(codecs)
-        }
+        val codecSelector = buildCodecSelector(initialCustomize.tvDecoderPriority)
 
         val renderersFactory = DefaultRenderersFactory(appContext)
             .setEnableDecoderFallback(true)
-            .setMediaCodecSelector(hardwareFirstSelector)
+            .setMediaCodecSelector(codecSelector)
             .setAllowedVideoJoiningTimeMs(5_000L)
             .apply {
                 // Async MediaCodec queueing is only safe to force on Android 12+ (API 31+);
@@ -170,36 +180,18 @@ class TvPlaybackManager(
                 }
             }
 
-        val loadControl = if (lowRamTv) {
-            DefaultLoadControl.Builder()
-                .setBufferDurationsMs(
-                    /* minBufferMs = */ 10_000,
-                    /* maxBufferMs = */ 24_000,
-                    /* bufferForPlaybackMs = */ 1_500,
-                    /* bufferForPlaybackAfterRebufferMs = */ 3_000
-                )
-                .setBackBuffer(/* backBufferDurationMs = */ 4_000, /* retainBackBufferFromKeyframe = */ false)
-                .setTargetBufferBytes(18 * 1024 * 1024)
-                .setPrioritizeTimeOverSizeThresholds(false)
-                .build()
-        } else {
-            DefaultLoadControl.Builder()
-                .setBufferDurationsMs(
-                    /* minBufferMs = */ 14_000,
-                    /* maxBufferMs = */ 36_000,
-                    /* bufferForPlaybackMs = */ 1_500,
-                    /* bufferForPlaybackAfterRebufferMs = */ 3_500
-                )
-                .setBackBuffer(/* backBufferDurationMs = */ 6_000, /* retainBackBufferFromKeyframe = */ false)
-                .setTargetBufferBytes(32 * 1024 * 1024)
-                .setPrioritizeTimeOverSizeThresholds(false)
-                .build()
-        }
+        val loadControl = buildLoadControl(initialCustomize)
 
         val audioAttrs = AudioAttributes.Builder()
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .setUsage(C.USAGE_MEDIA)
             .build()
+
+        val frameRateStrategy = when (initialCustomize.tvAutoFrameRateMode) {
+            TvAutoFrameRateMode.OFF -> C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
+            TvAutoFrameRateMode.SEAMLESS_ONLY,
+            TvAutoFrameRateMode.ALWAYS -> C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS
+        }
 
         exoPlayer = ExoPlayer.Builder(appContext, renderersFactory)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
@@ -208,10 +200,149 @@ class TvPlaybackManager(
             .setAudioAttributes(audioAttrs, true)
             .setHandleAudioBecomingNoisy(true)
             .setVideoScalingMode(C.VIDEO_SCALING_MODE_SCALE_TO_FIT)
-            .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
+            .setVideoChangeFrameRateStrategy(frameRateStrategy)
             .build()
 
+        exoPlayer.skipSilenceEnabled = initialCustomize.tvSkipSilence
         exoPlayer.addAnalyticsListener(analyticsListener)
+    }
+
+    private fun buildCodecSelector(priority: TvDecoderPriority): MediaCodecSelector {
+        return when (priority) {
+            TvDecoderPriority.DEVICE_DEFAULT -> MediaCodecSelector.DEFAULT
+            TvDecoderPriority.HARDWARE_FIRST -> MediaCodecSelector { mimeType, requiresSecure, requiresTunneling ->
+                val codecs = MediaCodecSelector.DEFAULT.getDecoderInfos(
+                    mimeType,
+                    requiresSecure,
+                    requiresTunneling
+                )
+                runCatching {
+                    codecs.sortedWith(
+                        compareBy<MediaCodecInfo>(
+                            { it.softwareOnly },
+                            { !it.hardwareAccelerated },
+                            {
+                                val lower = it.name.lowercase(Locale.US)
+                                lower.startsWith("omx.google.") || lower.startsWith("c2.android.")
+                            }
+                        )
+                    )
+                }.getOrDefault(codecs)
+            }
+            TvDecoderPriority.SOFTWARE_FALLBACK -> MediaCodecSelector { mimeType, requiresSecure, requiresTunneling ->
+                val codecs = MediaCodecSelector.DEFAULT.getDecoderInfos(
+                    mimeType,
+                    requiresSecure,
+                    requiresTunneling
+                )
+                runCatching {
+                    codecs.sortedWith(
+                        compareBy<MediaCodecInfo>(
+                            { !it.softwareOnly },
+                            { it.hardwareAccelerated }
+                        )
+                    )
+                }.getOrDefault(codecs)
+            }
+        }
+    }
+
+    private fun buildLoadControl(customize: AppCustomizeSettings): DefaultLoadControl {
+        val useLowMem = lowRamTv || customize.tvLowMemoryBufferMode
+        return when {
+            customize.tvCustomPlaybackBuffers -> {
+                val playMs = customize.tvBufferForPlaybackMs.coerceIn(500, 15_000)
+                val rebufferMs = (playMs * 2).coerceIn(1_000, 20_000)
+                val minMs = customize.tvMinBufferMs.coerceAtLeast(rebufferMs).coerceIn(2_000, 90_000)
+                val maxMs = customize.tvMaxBufferMs.coerceAtLeast(minMs).coerceIn(minMs, 180_000)
+                val targetBytes = if (useLowMem) 16 * 1024 * 1024 else 40 * 1024 * 1024
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(minMs, maxMs, playMs, rebufferMs)
+                    .setBackBuffer(if (useLowMem) 3_000 else 6_000, false)
+                    .setTargetBufferBytes(targetBytes)
+                    .setPrioritizeTimeOverSizeThresholds(false)
+                    .build()
+            }
+            useLowMem -> {
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(
+                        /* minBufferMs = */ 10_000,
+                        /* maxBufferMs = */ 24_000,
+                        /* bufferForPlaybackMs = */ 1_500,
+                        /* bufferForPlaybackAfterRebufferMs = */ 3_000
+                    )
+                    .setBackBuffer(/* backBufferDurationMs = */ 4_000, /* retainBackBufferFromKeyframe = */ false)
+                    .setTargetBufferBytes(18 * 1024 * 1024)
+                    .setPrioritizeTimeOverSizeThresholds(false)
+                    .build()
+            }
+            else -> {
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(
+                        /* minBufferMs = */ 14_000,
+                        /* maxBufferMs = */ 36_000,
+                        /* bufferForPlaybackMs = */ 1_500,
+                        /* bufferForPlaybackAfterRebufferMs = */ 3_500
+                    )
+                    .setBackBuffer(/* backBufferDurationMs = */ 6_000, /* retainBackBufferFromKeyframe = */ false)
+                    .setTargetBufferBytes(32 * 1024 * 1024)
+                    .setPrioritizeTimeOverSizeThresholds(false)
+                    .build()
+            }
+        }
+    }
+
+    /**
+     * Dynamically applies live-updatable TV Playback settings without recreating ExoPlayer.
+     */
+    fun applyRuntimeTvSettings(customize: AppCustomizeSettings) {
+        if (released) return
+        activeCustomize = customize
+        runCatching {
+            exoPlayer.skipSilenceEnabled = customize.tvSkipSilence
+            exoPlayer.videoChangeFrameRateStrategy = when (customize.tvAutoFrameRateMode) {
+                TvAutoFrameRateMode.OFF -> C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
+                TvAutoFrameRateMode.SEAMLESS_ONLY,
+                TvAutoFrameRateMode.ALWAYS -> C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS
+            }
+            val builder = buildDefaultTrackParams(trackSelector, customize)
+            if (smoothnessTier > 0) {
+                val (maxW, maxH, maxBitrate) = when (smoothnessTier) {
+                    1 -> Triple(1280, 720, 4_000_000)
+                    else -> Triple(854, 480, 2_000_000)
+                }
+                builder.setMaxVideoSize(maxW, maxH).setMaxVideoBitrate(maxBitrate)
+            }
+            trackSelector.setParameters(builder)
+        }
+    }
+
+    fun getPlaybackStatsSnapshot(): TvPlaybackStatsSnapshot {
+        val vf = exoPlayer.videoFormat
+        val af = exoPlayer.audioFormat
+        val resolution = if (vf != null && vf.width > 0 && vf.height > 0) {
+            "${vf.width}x${vf.height}"
+        } else {
+            "—"
+        }
+        val fps = vf?.frameRate?.takeIf { it > 0f } ?: targetVideoFps
+        val videoCodec = vf?.sampleMimeType?.substringAfter("/")?.uppercase(Locale.US) ?: "—"
+        val audioCodec = af?.sampleMimeType?.substringAfter("/")?.uppercase(Locale.US) ?: "—"
+        val bitrateKbps = ((vf?.bitrate?.takeIf { it > 0 } ?: 0) + (af?.bitrate?.takeIf { it > 0 } ?: 0)) / 1000
+        val bufferedSec = ((exoPlayer.bufferedPosition - exoPlayer.currentPosition).coerceAtLeast(0L)) / 1000f
+        val rt = Runtime.getRuntime()
+        val usedRamMb = ((rt.totalMemory() - rt.freeMemory()) / (1024L * 1024L)).toInt()
+        return TvPlaybackStatsSnapshot(
+            resolution = resolution,
+            fps = fps,
+            videoCodec = videoCodec,
+            audioCodec = audioCodec,
+            bitrateKbps = bitrateKbps,
+            bufferedSec = bufferedSec,
+            droppedFrames = totalDroppedFrames,
+            usedRamMb = usedRamMb,
+            decoderMode = activeCustomize.tvDecoderPriority.displayName
+        )
     }
 
     /**
@@ -229,6 +360,7 @@ class TvPlaybackManager(
         hasReachedReady = false
         bufferingStartedAtMs = SystemClock.elapsedRealtime()
         targetVideoFps = 60f
+        totalDroppedFrames = 0
         consecutiveLowFpsWindows = 0
         resetSmoothnessGuard()
 
@@ -328,7 +460,7 @@ class TvPlaybackManager(
     fun resetSmoothnessGuard() {
         if (released) return
         smoothnessTier = 0
-        trackSelector.setParameters(buildDefaultTrackParams())
+        trackSelector.setParameters(buildDefaultTrackParams(trackSelector, activeCustomize))
     }
 
     private fun handleServerAction(action: TvServerAction) {
@@ -355,10 +487,11 @@ class TvPlaybackManager(
     }
 
     private fun buildDefaultTrackParams(
-        selector: DefaultTrackSelector = trackSelector
+        selector: DefaultTrackSelector = trackSelector,
+        customize: AppCustomizeSettings = activeCustomize
     ): DefaultTrackSelector.Parameters.Builder {
         val (maxW, maxH) = displayResolution
-        return selector.buildUponParameters()
+        val builder = selector.buildUponParameters()
             .clearVideoSizeConstraints()
             .setMaxVideoSize(maxW, maxH)
             .setMaxVideoBitrate(Int.MAX_VALUE)
@@ -366,7 +499,67 @@ class TvPlaybackManager(
             .setExceedRendererCapabilitiesIfNecessary(false)
             .setAllowVideoMixedMimeTypeAdaptiveness(true)
             .setAllowVideoNonSeamlessAdaptiveness(true)
-            .setTunnelingEnabled(false)
+            .setTunnelingEnabled(customize.tvTunnelledPlayback)
+
+        // Preferred audio languages
+        val audioLangs = buildList {
+            val primary = customize.tvPreferredAudioLang.trim().lowercase(Locale.US)
+            val secondary = customize.tvSecondaryAudioLang.trim().lowercase(Locale.US)
+            if (primary.isNotBlank() && primary != "system" && primary != "original" && primary != "off") {
+                add(primary)
+            }
+            if (secondary.isNotBlank() && secondary != "system" && secondary != "original" && secondary != "off" && secondary != primary) {
+                add(secondary)
+            }
+        }
+        if (audioLangs.isNotEmpty()) {
+            builder.setPreferredAudioLanguages(*audioLangs.toTypedArray())
+        } else {
+            builder.setPreferredAudioLanguages()
+        }
+
+        // Preferred subtitle languages & forced subtitle preference
+        val subPrimary = customize.tvPreferredSubtitleLang.trim().lowercase(Locale.US)
+        val subSecondary = customize.tvSecondarySubtitleLang.trim().lowercase(Locale.US)
+        if (subPrimary == "off" || subPrimary.isBlank()) {
+            builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !customize.tvUseForcedSubtitles)
+            if (customize.tvUseForcedSubtitles) {
+                builder.setPreferredTextRoleFlags(C.ROLE_FLAG_FORCED_SUBTITLE)
+            } else {
+                builder.setPreferredTextRoleFlags(0)
+            }
+        } else {
+            builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            val subLangs = buildList {
+                if (subPrimary != "system") add(subPrimary)
+                if (subSecondary.isNotBlank() && subSecondary != "off" && subSecondary != "system" && subSecondary != subPrimary) {
+                    add(subSecondary)
+                }
+            }
+            if (subLangs.isNotEmpty()) {
+                builder.setPreferredTextLanguages(*subLangs.toTypedArray())
+            }
+            builder.setPreferredTextRoleFlags(
+                if (customize.tvUseForcedSubtitles) C.ROLE_FLAG_FORCED_SUBTITLE else 0
+            )
+        }
+
+        // Dolby Vision / HDR preference
+        when (customize.tvDolbyVisionMode) {
+            TvDolbyVisionMode.AUTO -> builder.setPreferredVideoMimeTypes()
+            TvDolbyVisionMode.SDR_FALLBACK -> builder.setPreferredVideoMimeTypes(
+                MimeTypes.VIDEO_H264,
+                MimeTypes.VIDEO_VP9,
+                MimeTypes.VIDEO_H265
+            )
+            TvDolbyVisionMode.FORCE_HDR -> builder.setPreferredVideoMimeTypes(
+                MimeTypes.VIDEO_DOLBY_VISION,
+                MimeTypes.VIDEO_H265,
+                MimeTypes.VIDEO_AV1
+            )
+        }
+
+        return builder
     }
 
     fun release() {

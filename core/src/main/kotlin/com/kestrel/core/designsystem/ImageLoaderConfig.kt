@@ -24,6 +24,13 @@ import java.io.File
 
 object KestrelImageLoading {
 
+    /**
+     * Controlled live by TV Advanced Settings -> "RGB565 Image Decoding".
+     * When true, opaque TV posters & backdrops decode in 16-bit RGB_565 (~50% less RAM).
+     */
+    @Volatile
+    var rgb565DecodingEnabled: Boolean = true
+
     fun install(context: Context, okHttpClient: OkHttpClient) {
         val appCtx = context.applicationContext
         val tvLowRam = TvDisplayPerformanceController.isLowRamTv(appCtx)
@@ -41,7 +48,8 @@ object KestrelImageLoading {
                 .diskCache {
                     DiskCache.Builder()
                         .directory(File(appCtx.cacheDir, "image_cache"))
-                        .maxSizeBytes(100L * 1024L * 1024L)
+                        // PERF: bigger disk cache (Hikari uses 250 MB) = far fewer re-downloads/re-decodes of posters.
+                        .maxSizeBytes(250L * 1024L * 1024L)
                         .build()
                 }
                 .crossfade(120)
@@ -54,6 +62,31 @@ object KestrelImageLoading {
         runCatching {
             SingletonImageLoader.get(context.applicationContext).memoryCache?.clear()
         }
+    }
+
+    fun diskCacheSizeBytes(context: Context): Long {
+        return runCatching {
+            val dir = File(context.applicationContext.cacheDir, "image_cache")
+            if (!dir.exists()) 0L
+            else dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        }.getOrDefault(0L)
+    }
+
+    fun clearAllCaches(context: Context): Long {
+        val appCtx = context.applicationContext
+        val freedBytes = diskCacheSizeBytes(appCtx)
+        runCatching {
+            val loader = SingletonImageLoader.get(appCtx)
+            loader.memoryCache?.clear()
+            loader.diskCache?.clear()
+        }
+        runCatching {
+            val dir = File(appCtx.cacheDir, "image_cache")
+            if (dir.exists()) {
+                dir.listFiles()?.forEach { it.deleteRecursively() }
+            }
+        }
+        return freedBytes
     }
 
     fun prefetchTvImage(
@@ -71,7 +104,7 @@ object KestrelImageLoading {
                 .size(width, height)
                 .precision(Precision.INEXACT)
                 .allowHardware(true)
-                .allowRgb565(true)
+                .allowRgb565(rgb565DecodingEnabled)
                 .crossfade(false)
                 .apply {
                     if (headers.isNotEmpty()) {
@@ -101,6 +134,8 @@ fun rememberKestrelImageRequest(
             ImageRequest.Builder(context)
                 .data(url)
                 .size(width, height)
+                // PERF: INEXACT lets Coil reuse an already cached bigger bitmap instead of re-decoding.
+                .precision(Precision.INEXACT)
                 .apply {
                     if (headers.isNotEmpty()) {
                         val hb = NetworkHeaders.Builder()
@@ -122,7 +157,8 @@ fun rememberKestrelTvImageRequest(
     fastScroll: Boolean = false
 ): ImageRequest? {
     val context = LocalContext.current
-    return remember(url, headers, width, height, fastScroll) {
+    val useRgb565 = KestrelImageLoading.rgb565DecodingEnabled
+    return remember(url, headers, width, height, fastScroll, useRgb565) {
         if (url.isNullOrBlank()) {
             null
         } else {
@@ -131,7 +167,7 @@ fun rememberKestrelTvImageRequest(
                 .size(width, height)
                 .precision(Precision.INEXACT)
                 .allowHardware(true)
-                .allowRgb565(true)
+                .allowRgb565(useRgb565)
                 .crossfade(if (fastScroll) 0 else 80)
                 .apply {
                     if (headers.isNotEmpty()) {

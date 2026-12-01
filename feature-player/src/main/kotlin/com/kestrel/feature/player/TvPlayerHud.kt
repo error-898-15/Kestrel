@@ -39,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -65,6 +66,9 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import com.kestrel.core.designsystem.tvFocusable
 import com.kestrel.domain.model.Episode
 import com.kestrel.domain.model.StreamSource
+import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -124,6 +128,9 @@ fun TvPlayerHudOverlay(
     onDisableSubtitles: () -> Unit,
     formatTimeFn: (Long) -> String,
     buttonScale: Float = 1.0f,
+    showOsdClock: Boolean = true,
+    showSizeBadges: Boolean = true,
+    showAddonLogos: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val scale = buttonScale.coerceIn(0.75f, 1.60f)
@@ -182,8 +189,47 @@ fun TvPlayerHudOverlay(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .padding(horizontal = 36.dp, vertical = 26.dp)
+                    .padding(start = 36.dp, end = 180.dp, top = 26.dp, bottom = 26.dp)
             )
+
+            // Top-Right OSD Clock & Ends-At time (controlled by TV Playback -> Show Clock in OSD)
+            if (showOsdClock) {
+                var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+                LaunchedEffect(visible) {
+                    while (visible) {
+                        nowMs = System.currentTimeMillis()
+                        delay(1000L)
+                    }
+                }
+                val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+                val nowText = remember(nowMs) { timeFmt.format(Date(nowMs)) }
+                val remMs = if (durationMs > positionMs && playbackSpeed > 0f) {
+                    ((durationMs - positionMs) / playbackSpeed).toLong()
+                } else {
+                    0L
+                }
+                val endsText = remember(nowMs, remMs) { timeFmt.format(Date(nowMs + remMs)) }
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 22.dp, end = 36.dp)
+                ) {
+                    Text(
+                        text = nowText,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White
+                    )
+                    if (durationMs > 0L) {
+                        Text(
+                            text = "Ends at $endsText",
+                            fontSize = 11.sp,
+                            color = Color.White.copy(alpha = 0.72f)
+                        )
+                    }
+                }
+            }
 
             // Center Play/Pause Badge (always interactive; visibly translucent when paused, buffering, or focused)
             Box(
@@ -261,8 +307,13 @@ fun TvPlayerHudOverlay(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
+                                    val labelParts = buildList {
+                                        if (showSizeBadges && src.qualityLabel.isNotBlank()) add(src.qualityLabel)
+                                        if (showAddonLogos && src.extractorName.isNotBlank()) add(src.extractorName)
+                                        if (isEmpty()) add(src.qualityLabel.ifBlank { src.providerName })
+                                    }
                                     Text(
-                                        text = src.qualityLabel,
+                                        text = labelParts.joinToString(" • "),
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = if (focused) Color.Black else Color.White

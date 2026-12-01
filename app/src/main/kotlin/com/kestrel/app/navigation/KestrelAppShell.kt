@@ -93,6 +93,8 @@ import com.kestrel.feature.search.SearchScreen
 import com.kestrel.feature.settings.SettingsDestination
 import com.kestrel.feature.settings.SettingsScreen
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.net.URLEncoder
@@ -466,14 +468,24 @@ fun KestrelAppShell(
             navHostContent()
         }
 
-        val homeState by homeViewModel.uiState.collectAsStateWithLifecycle()
-        val activeProvider = homeState.providers.firstOrNull {
-            it.providerId == homeState.selectedProviderId
+        // PERF: the shell only needs the provider list + selection. Collecting the whole HomeUiState
+        // here recomposed the NavHost, top bar and bottom dock on every catalog / trailer update.
+        val providerSelection by remember(homeViewModel) {
+            homeViewModel.uiState
+                .map { it.providers to it.selectedProviderId }
+                .distinctUntilChanged()
+        }.collectAsStateWithLifecycle(
+            initialValue = homeViewModel.uiState.value.let { it.providers to it.selectedProviderId }
+        )
+        val shellProviders = providerSelection.first
+        val shellSelectedProviderId = providerSelection.second
+        val activeProvider = shellProviders.firstOrNull {
+            it.providerId == shellSelectedProviderId
         }
 
         if (showModernTopBar) {
-            val targetSingleProviderId = homeState.selectedProviderId
-                ?: homeState.providers.firstOrNull()?.providerId
+            val targetSingleProviderId = shellSelectedProviderId
+                ?: shellProviders.firstOrNull()?.providerId
             HubTopBar(
                 activeProfile = activeProfile,
                 activeProviderName = activeProvider?.name,

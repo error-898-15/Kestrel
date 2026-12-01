@@ -32,6 +32,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -108,6 +109,21 @@ import java.util.Locale
 import kotlin.math.absoluteValue
 
 enum class HomeFeedFilter { ALL, MOVIES, SERIES, ANIME }
+
+/** 0 = this page is the current one, 1 = a full page away. Call it inside graphicsLayer {} / draw lambdas. */
+private fun heroPageOffset(state: PagerState, page: Int): Float =
+    ((state.currentPage - page) + state.currentPageOffsetFraction).absoluteValue.coerceIn(0f, 1f)
+
+/** Stable, unique LazyList keys without the list index (duplicates get a #n suffix). */
+private fun <T> uniqueKeys(items: List<T>, base: (T) -> String): List<String> {
+    val seen = HashMap<String, Int>(items.size * 2)
+    return items.map { item ->
+        val b = base(item)
+        val n = seen[b] ?: 0
+        seen[b] = n + 1
+        if (n == 0) b else "$b#$n"
+    }
+}
 
 @Composable
 fun HomeScreen(
@@ -230,6 +246,9 @@ fun HomeScreen(
         }
     }
 
+    val feedRows = remember(feedItems, feedColumns) { feedItems.chunked(feedColumns) }
+    val rowKeys = remember(filteredRows) { uniqueKeys(filteredRows) { "${it.providerId}:${it.id}" } }
+
     val heroItems = remember(filteredRows, feedItems, isFeedService) {
         (if (isFeedService) feedItems else filteredRows.flatMap { it.items })
             .filter { !it.posterUrl.isNullOrBlank() }
@@ -337,12 +356,8 @@ fun HomeScreen(
                             modifier = Modifier.fillMaxSize()
                         ) { page ->
                             val item = heroItems[page]
-                            val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
-                                .absoluteValue.coerceIn(0f, 1f)
-                            val imageScale = 1f + (1f - pageOffset) * 0.04f
-                            val contentAlpha = (1f - pageOffset * 0.7f).coerceIn(0f, 1f)
-                            val contentSlideY = pageOffset * 28f
-
+                            // PERF: the swipe offset is read inside graphicsLayer {} only. Reading it here
+                            // recomposed the whole hero page (texts, buttons, trailer) on every frame.
                             val req = rememberKestrelImageRequest(item.posterUrl, item.posterHeaders, 1080, 1440)
                             Box(modifier = Modifier.fillMaxSize()) {
                                 if (req != null) {
@@ -354,6 +369,7 @@ fun HomeScreen(
                                         modifier = Modifier
                                             .fillMaxSize()
                                             .graphicsLayer {
+                                                val imageScale = 1f + (1f - heroPageOffset(pagerState, page)) * 0.04f
                                                 scaleX = imageScale
                                                 scaleY = imageScale
                                             }
@@ -399,8 +415,9 @@ fun HomeScreen(
                                         .padding(horizontal = 24.dp)
                                         .padding(bottom = 36.dp)
                                         .graphicsLayer {
-                                            alpha = contentAlpha
-                                            translationY = contentSlideY
+                                            val offset = heroPageOffset(pagerState, page)
+                                            alpha = (1f - offset * 0.7f).coerceIn(0f, 1f)
+                                            translationY = offset * 28f
                                         },
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -602,8 +619,11 @@ fun HomeScreen(
                         }
                     }
                 } else {
-                    val feedRows = feedItems.chunked(feedColumns)
-                    itemsIndexed(feedRows, key = { idx, _ -> "feed_${selectedService.name}_$idx" }) { idx, rowItems ->
+                    itemsIndexed(
+                        items = feedRows,
+                        key = { idx, _ -> "feed_${selectedService.name}_$idx" },
+                        contentType = { _, _ -> "feed_grid_row" }
+                    ) { idx, rowItems ->
                         // Close to the end of the list: load the next page.
                         if (idx >= feedRows.size - 3) {
                             LaunchedEffect(selectedService, serviceFeed?.nextPage) {
@@ -613,8 +633,7 @@ fun HomeScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp)
-                                .animateItem(fadeInSpec = tween(240)),
+                                .padding(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(feedGapDp.dp)
                         ) {
                             rowItems.forEach { item ->
@@ -678,13 +697,16 @@ fun HomeScreen(
                     }
                 }
             } else {
-                itemsIndexed(filteredRows, key = { idx, row -> "${row.id}_$idx" }) { idx, row ->
+                // PERF: keys do not contain the list index any more. Rows arrive one provider at a time,
+                // so index-based keys changed for every row below an insertion and re-created them all.
+                itemsIndexed(
+                    items = filteredRows,
+                    key = { idx, _ -> rowKeys.getOrElse(idx) { "row_$idx" } },
+                    contentType = { idx, _ -> if (isModern && idx % 2 == 0) "landscape_row" else "poster_row" }
+                ) { idx, row ->
                     val useLandscapeCards = isModern && idx % 2 == 0
+                    val itemKeys = remember(row.items) { uniqueKeys(row.items) { it.id } }
                     Column(
-                        modifier = Modifier.animateItem(
-                            fadeInSpec = tween(260),
-                            placementSpec = spring(dampingRatio = 0.82f, stiffness = 340f)
-                        ),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         SectionHeader(
@@ -703,16 +725,15 @@ fun HomeScreen(
                             contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            itemsIndexed(row.items, key = { i, item -> "${item.id}_$i" }) { _, item ->
-                                val itemMod = Modifier.animateItem(
-                                    fadeInSpec = tween(240),
-                                    placementSpec = spring(dampingRatio = 0.80f, stiffness = 360f)
-                                )
+                            itemsIndexed(
+                                items = row.items,
+                                key = { i, _ -> itemKeys.getOrElse(i) { "item_$i" } },
+                                contentType = { _, _ -> if (useLandscapeCards) "landscape_card" else "poster_card" }
+                            ) { _, item ->
                                 if (useLandscapeCards) {
                                     LandscapeCatalogCard(
                                         item = item,
-                                        onClick = { onOpenMedia(item) },
-                                        modifier = itemMod
+                                        onClick = { onOpenMedia(item) }
                                     )
                                 } else {
                                     MediaPosterCard(
@@ -722,8 +743,7 @@ fun HomeScreen(
                                         rating = item.rating,
                                         subtitle = item.year?.toString(),
                                         posterHeaders = item.posterHeaders,
-                                        onClick = { onOpenMedia(item) },
-                                        modifier = itemMod
+                                        onClick = { onOpenMedia(item) }
                                     )
                                 }
                             }

@@ -84,6 +84,8 @@ import com.kestrel.domain.model.MediaSummary
 import com.kestrel.domain.model.MediaType
 import com.kestrel.domain.model.SeasonInfo
 import com.kestrel.domain.model.StreamSource
+import com.kestrel.domain.model.TvEpisodeClickAction
+import com.kestrel.domain.model.TvStreamBadgePosition
 import com.kestrel.domain.model.TrailerInfo
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -124,13 +126,28 @@ fun TvDetailsScreen(
     val episodeThumbScale = state.appCustomize.tvEpisodeScale.coerceIn(0.8f, 2.0f)
     val episodeTextScale = state.appCustomize.tvEpisodeTextScale.coerceIn(0.8f, 2.0f)
 
-    var antiSpoiler by remember { mutableStateOf(false) }
+    val customize = state.appCustomize
+    var antiSpoiler by remember(customize.tvBlurUnwatchedEpisodes) {
+        mutableStateOf(customize.tvBlurUnwatchedEpisodes)
+    }
     var sortDescending by remember { mutableStateOf(false) }
-    var compactEpisodeList by remember { mutableStateOf(false) }
+    var compactEpisodeList by remember(customize.verticalEpisodeList) {
+        mutableStateOf(customize.verticalEpisodeList)
+    }
     var showFullPlotDialog by remember { mutableStateOf(false) }
+    var episodeMenuTarget by remember { mutableStateOf<Episode?>(null) }
+    var autoTrailerDismissed by remember(details?.id) { mutableStateOf(false) }
     var activeLowerTab by remember(details?.id) { mutableStateOf(TvLowerTab.CAST) }
-    // True while ANY overlay (synopsis / where-to-play / server drawer) is on screen.
-    val overlayOpen = showFullPlotDialog || state.isSourceSheetOpen || state.isAskWhereToPlayOpen
+    // True while ANY overlay (synopsis / where-to-play / server drawer / episode menu) is on screen.
+    val overlayOpen = showFullPlotDialog || episodeMenuTarget != null || state.isSourceSheetOpen || state.isAskWhereToPlayOpen
+
+    val handleEpisodeClick: (Episode) -> Unit = { ep ->
+        when (customize.tvEpisodeClickAction) {
+            TvEpisodeClickAction.DIRECT_PLAY -> viewModel.resolveForPlay(ep)
+            TvEpisodeClickAction.SERVER_LIST -> viewModel.resolveForPlay(ep, forceShowSheet = true)
+            TvEpisodeClickAction.MENU -> episodeMenuTarget = ep
+        }
+    }
 
     Box(
         modifier = modifier
@@ -139,6 +156,10 @@ fun TvDetailsScreen(
             .onPreviewKeyEvent { ev ->
                 if (ev.type == KeyEventType.KeyUp && ev.key == Key.Back) {
                     when {
+                        episodeMenuTarget != null -> {
+                            episodeMenuTarget = null
+                            true
+                        }
                         showFullPlotDialog -> {
                             showFullPlotDialog = false
                             true
@@ -379,8 +400,8 @@ fun TvDetailsScreen(
                             }
                         }
 
-                        // IMDb & TMDB Rating Badges Row (Image 10)
-                        details.rating?.let { rating ->
+                        // IMDb & TMDB Rating Badges Row (controlled by TV Layout -> Show Overall Ratings)
+                        if (customize.tvShowOverallRatings) details.rating?.let { rating ->
                             val tmdbPercent = (rating * 10.0).toInt().coerceIn(0, 100)
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -573,8 +594,8 @@ fun TvDetailsScreen(
                                 )
                             }
 
-                            // Quick Trailer Button if available
-                            details.trailers.firstOrNull()?.let { trailer ->
+                            // Quick Trailer Button if available (controlled by TV Layout -> Show Trailer Button)
+                            if (customize.tvShowTrailerButton) details.trailers.firstOrNull()?.let { trailer ->
                                 Box(
                                     modifier = Modifier
                                         .size(46.dp)
@@ -720,9 +741,11 @@ fun TvDetailsScreen(
                                     fallbackPoster = details.backdropUrl ?: details.posterUrl,
                                     headers = details.posterHeaders,
                                     antiSpoiler = antiSpoiler,
+                                    showEpisodeRatings = customize.tvShowEpisodeRatings,
+                                    showFullReleaseDate = customize.tvShowFullReleaseDate,
                                     thumbScale = episodeThumbScale,
                                     textScale = episodeTextScale,
-                                    onClick = { viewModel.resolveForPlay(ep) }
+                                    onClick = { handleEpisodeClick(ep) }
                                 )
                             }
                         }
@@ -735,9 +758,10 @@ fun TvDetailsScreen(
                             fallbackPoster = details.backdropUrl ?: details.posterUrl,
                             headers = details.posterHeaders,
                             antiSpoiler = antiSpoiler,
+                            showEpisodeRatings = customize.tvShowEpisodeRatings,
                             thumbScale = episodeThumbScale,
                             textScale = episodeTextScale,
-                            onClick = { viewModel.resolveForPlay(ep) },
+                            onClick = { handleEpisodeClick(ep) },
                             modifier = Modifier.padding(horizontal = 42.dp)
                         )
                     }
@@ -1151,6 +1175,139 @@ fun TvDetailsScreen(
             }
         }
 
+        // Auto-Play Trailer countdown chip (controlled by TV Layout -> Detail Page -> Auto-Play Trailers)
+        val autoTrailer = details?.trailers?.firstOrNull()
+        if (customize.tvAutoPlayTrailers && autoTrailer != null && !autoTrailerDismissed && !overlayOpen) {
+            var remainingSec by remember(details.id, customize.tvTrailerDelaySec) {
+                mutableStateOf(customize.tvTrailerDelaySec.coerceIn(3, 20))
+            }
+            LaunchedEffect(details.id, customize.tvTrailerDelaySec, autoTrailerDismissed) {
+                while (remainingSec > 0 && !autoTrailerDismissed) {
+                    delay(1000L)
+                    remainingSec -= 1
+                }
+                if (!autoTrailerDismissed && remainingSec <= 0) {
+                    autoTrailerDismissed = true
+                    runCatching { uriHandler.openUri(autoTrailer.url) }
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 24.dp, end = 32.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xE611141E))
+                    .border(1.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Playing trailer in ${remainingSec}s",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White
+                )
+                Box(
+                    modifier = Modifier
+                        .tvFocusable(
+                            shape = RoundedCornerShape(8.dp),
+                            focusedBorderColor = Color.White,
+                            focusedBackground = Color.White.copy(alpha = 0.24f),
+                            unfocusedBackground = Color.White.copy(alpha = 0.10f),
+                            onClick = { autoTrailerDismissed = true }
+                        )
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text("Cancel", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                }
+            }
+        }
+
+        // Episode Action Menu Modal (when TV Layout -> Detail Page -> Episode Click Action == MENU)
+        episodeMenuTarget?.let { targetEp ->
+            val playNowFocus = remember { FocusRequester() }
+            TvModalFocusScope(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.65f)),
+                contentAlignment = Alignment.Center,
+                initialFocus = playNowFocus,
+                onDismissRequest = { episodeMenuTarget = null }
+            ) {
+                Column(
+                    modifier = Modifier
+                        .widthIn(min = 380.dp, max = 460.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color(0xF511141D))
+                        .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(20.dp))
+                        .padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "S${targetEp.season ?: 1} • E${targetEp.episodeNumber ?: 1} — ${targetEp.name}",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    listOf(
+                        Triple("Play Directly", "Auto-pick fastest available stream", true) to {
+                            episodeMenuTarget = null
+                            viewModel.resolveForPlay(targetEp, forceShowSheet = false)
+                        },
+                        Triple("Choose Server / Stream", "Open full stream source drawer", false) to {
+                            episodeMenuTarget = null
+                            viewModel.resolveForPlay(targetEp, forceShowSheet = true)
+                        },
+                        Triple(
+                            if (antiSpoiler) "Disable Anti-Spoiler" else "Enable Anti-Spoiler",
+                            "Toggle episode thumbnail & synopsis hiding",
+                            false
+                        ) to {
+                            antiSpoiler = !antiSpoiler
+                            episodeMenuTarget = null
+                        },
+                        Triple("Close", "Return to episode list", false) to {
+                            episodeMenuTarget = null
+                        }
+                    ).forEach { (meta, action) ->
+                        var rowFocused by remember { mutableStateOf(false) }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onFocusChanged { rowFocused = it.isFocused }
+                                .tvFocusable(
+                                    shape = RoundedCornerShape(12.dp),
+                                    focusedScale = 1.02f,
+                                    focusedBorderColor = Color.White,
+                                    unfocusedBorderColor = Color.White.copy(alpha = 0.12f),
+                                    focusedBackground = Color.White,
+                                    unfocusedBackground = Color.White.copy(alpha = 0.06f),
+                                    focusRequester = if (meta.third) playNowFocus else null,
+                                    onClick = action
+                                )
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = meta.first,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (rowFocused) Color.Black else Color.White
+                            )
+                            Text(
+                                text = meta.second,
+                                fontSize = 11.sp,
+                                color = if (rowFocused) Color.Black.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.65f)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Right-Side Glass Stream Source Drawer (Calls onPlayStarted after startPlayback!)
         if (state.isSourceSheetOpen) {
             TvStreamSourceDrawer(
@@ -1265,6 +1422,8 @@ private fun TvBigEpisodeCard(
     fallbackPoster: String?,
     headers: Map<String, String>,
     antiSpoiler: Boolean,
+    showEpisodeRatings: Boolean = true,
+    showFullReleaseDate: Boolean = false,
     thumbScale: Float = 1.3f,
     textScale: Float = 1.3f,
     onClick: () -> Unit
@@ -1272,9 +1431,10 @@ private fun TvBigEpisodeCard(
     val req = rememberKestrelImageRequest(episode.posterUrl ?: fallbackPoster, headers, (680 * thumbScale).toInt().coerceAtMost(1400), (390 * thumbScale).toInt().coerceAtMost(800))
     val seasonNum = episode.season ?: 1
     val epNum = episode.episodeNumber ?: fallbackIndex
-    val formattedDate = remember(episode.airDateEpochMs) {
+    val formattedDate = remember(episode.airDateEpochMs, showFullReleaseDate) {
         episode.airDateEpochMs?.let { ms ->
-            runCatching { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(ms)) }.getOrNull()
+            val pattern = if (showFullReleaseDate) "MMM dd, yyyy" else "yyyy-MM-dd"
+            runCatching { SimpleDateFormat(pattern, Locale.US).format(Date(ms)) }.getOrNull()
         }
     }
 
@@ -1321,8 +1481,8 @@ private fun TvBigEpisodeCard(
                 )
         )
 
-        // Top-Left Rating Badge (e.g. TMDB 6.0)
-        episode.rating?.let { r ->
+        // Top-Left Rating Badge (controlled by TV Layout -> Detail Page -> Show Episode Ratings)
+        if (showEpisodeRatings) episode.rating?.let { r ->
             Box(
                 modifier = Modifier
                     .align(Alignment.TopStart)
@@ -1413,6 +1573,7 @@ private fun TvCompactEpisodeRow(
     antiSpoiler: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    showEpisodeRatings: Boolean = true,
     thumbScale: Float = 1.3f,
     textScale: Float = 1.3f
 ) {
@@ -1453,8 +1614,13 @@ private fun TvCompactEpisodeRow(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
+            val ratingSuffix = if (showEpisodeRatings && episode.rating != null && episode.rating!! > 0.0) {
+                "  ★ ${String.format(Locale.US, "%.1f", episode.rating)}"
+            } else {
+                ""
+            }
             Text(
-                text = "S${episode.season ?: 1} • E${episode.episodeNumber ?: fallbackIndex} — ${episode.name}",
+                text = "S${episode.season ?: 1} • E${episode.episodeNumber ?: fallbackIndex} — ${episode.name}$ratingSuffix",
                 fontSize = (15f * textScale).sp,
                 fontWeight = FontWeight.Bold,
                 color = Color.White,
@@ -1777,39 +1943,90 @@ private fun TvStreamSourceDrawer(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
+                            val showBadges = state.appCustomize.tvStreamSizeBadges
+                            val badgePos = state.appCustomize.tvStreamBadgePosition
+                            val showAddonTag = state.appCustomize.tvShowAddonLogos
+                            if (showAddonTag) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .background(colors.accent.copy(alpha = 0.18f))
+                                        .border(1.dp, colors.accent.copy(alpha = 0.40f), RoundedCornerShape(9.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = stream.providerName.take(2).uppercase(Locale.US),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = colors.accent
+                                    )
+                                }
+                            }
                             Column(
                                 modifier = Modifier.weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
+                                if (showBadges && badgePos == TvStreamBadgePosition.TOP) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = stream.qualityLabel,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = colors.accent
+                                        )
+                                        Text(
+                                            text = "• ${stream.format.name}",
+                                            fontSize = 12.sp,
+                                            color = Color.White.copy(alpha = 0.78f)
+                                        )
+                                    }
+                                }
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Text(
-                                        text = stream.qualityLabel,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = colors.accent
+                                        text = stream.extractorName,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
                                     )
-                                    Text(
-                                        text = "• ${stream.format.name}",
-                                        fontSize = 12.sp,
-                                        color = Color.White.copy(alpha = 0.78f)
-                                    )
+                                    if (showBadges && badgePos == TvStreamBadgePosition.INLINE) {
+                                        Text(
+                                            text = "${stream.qualityLabel} • ${stream.format.name}",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = colors.accent
+                                        )
+                                    }
                                 }
-                                Text(
-                                    text = stream.extractorName,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color.White,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = stream.providerName,
-                                    fontSize = 11.sp,
-                                    color = Color.White.copy(alpha = 0.65f)
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (showBadges && badgePos == TvStreamBadgePosition.BOTTOM) {
+                                        Text(
+                                            text = "${stream.qualityLabel} • ${stream.format.name}",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = colors.accent
+                                        )
+                                    }
+                                    if (showAddonTag) {
+                                        Text(
+                                            text = stream.providerName,
+                                            fontSize = 11.sp,
+                                            color = Color.White.copy(alpha = 0.65f)
+                                        )
+                                    }
+                                }
                             }
                             Box(
                                 modifier = Modifier

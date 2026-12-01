@@ -44,6 +44,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.kestrel.domain.model.AppDeviceMode
 
+/**
+ * When true (Advanced -> Fast Horizontal Navigation), TV focus scale and border transitions
+ * drop from 110ms to 35ms for instant D-Pad key-repeat responsiveness across rows.
+ */
+val LocalTvFastNavigation = staticCompositionLocalOf { false }
+
 @Composable
 fun rememberIsTvLayout(deviceMode: AppDeviceMode): Boolean {
     val context = LocalContext.current
@@ -86,18 +92,22 @@ fun Modifier.tvFocusable(
     onClick: () -> Unit
 ): Modifier = composed {
     var isFocused by remember { mutableStateOf(false) }
+    val fastNav = LocalTvFastNavigation.current
     val interactionSource = remember { MutableInteractionSource() }
     val latestOnFocused = rememberUpdatedState(onFocused)
     val latestOnClick = rememberUpdatedState(onClick)
 
+    val scaleAnimMs = if (fastNav) 35 else 110
+    val borderAnimMs = if (fastNav) 30 else 100
+
     val scaleState = animateFloatAsState(
         targetValue = if (isFocused) focusedScale else 1f,
-        animationSpec = tween(durationMillis = 110),
+        animationSpec = tween(durationMillis = scaleAnimMs),
         label = "tvFocusScale"
     )
     val borderColorState = animateColorAsState(
         targetValue = if (isFocused) focusedBorderColor else unfocusedBorderColor,
-        animationSpec = tween(durationMillis = 100),
+        animationSpec = tween(durationMillis = borderAnimMs),
         label = "tvFocusBorder"
     )
 

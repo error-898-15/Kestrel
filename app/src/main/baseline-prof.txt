@@ -1,0 +1,36 @@
+# Kestrel baseline profile (hand-authored, wildcard based).
+# Sideloaded APKs get no Play cloud profiles, so without this file Compose runs in the
+# interpreter/JIT until the system finishes background dexopt, which feels like lag on the
+# first launch, first scroll and first Settings open. Rules that match nothing are ignored.
+# App code
+HSPLcom/kestrel/**;->**(**)**
+HSPLcom/hikari/app/**;->**(**)**
+# Compose
+HSPLandroidx/compose/runtime/**;->**(**)**
+HSPLandroidx/compose/ui/**;->**(**)**
+HSPLandroidx/compose/foundation/**;->**(**)**
+HSPLandroidx/compose/animation/**;->**(**)**
+HSPLandroidx/compose/material3/**;->**(**)**
+HSPLandroidx/compose/material/icons/**;->**(**)**
+HSPLandroidx/compose/material/ripple/**;->**(**)**
+# Architecture components
+HSPLandroidx/activity/**;->**(**)**
+HSPLandroidx/lifecycle/**;->**(**)**
+HSPLandroidx/navigation/**;->**(**)**
+HSPLandroidx/savedstate/**;->**(**)**
+HSPLandroidx/datastore/**;->**(**)**
+HSPLandroidx/room/**;->**(**)**
+HSPLandroidx/startup/**;->**(**)**
+HSPLandroidx/profileinstaller/**;->**(**)**
+# DI, images, networking, coroutines
+HSPLdagger/hilt/**;->**(**)**
+HSPLcoil3/**;->**(**)**
+HSPLokhttp3/**;->**(**)**
+HSPLokio/**;->**(**)**
+HSPLkotlinx/coroutines/**;->**(**)**
+HSPLkotlinx/serialization/**;->**(**)**
+# Classes themselves (so class loading/verification is also skipped at startup)
+Landroidx/compose/runtime/**;
+Landroidx/compose/ui/**;
+Landroidx/compose/foundation/**;
+Lcom/kestrel/**;

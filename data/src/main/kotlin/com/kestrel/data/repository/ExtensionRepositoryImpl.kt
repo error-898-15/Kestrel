@@ -32,6 +32,8 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.flowOn
+import com.kestrel.data.util.throttleLatest
 import kotlinx.serialization.json.Json
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
@@ -54,11 +56,18 @@ class ExtensionRepositoryImpl @Inject constructor(
 
     private val seedMutex = Mutex()
 
+    // PERF: throttle + decode off the main thread (see throttleLatest).
     override val repositories: Flow<List<RepoConfig>> =
-        repoDao.observeAll().map { rows -> rows.map { it.toDomain(json) } }
+        repoDao.observeAll()
+            .throttleLatest(250L)
+            .map { rows -> rows.map { it.toDomain(json) } }
+            .flowOn(ioDispatcher)
 
     override val plugins: Flow<List<PluginMetadata>> =
-        pluginDao.observeAll().map { rows -> rows.map { it.toDomain(json) } }
+        pluginDao.observeAll()
+            .throttleLatest(350L)
+            .map { rows -> rows.map { it.toDomain(json) } }
+            .flowOn(ioDispatcher)
 
     override val configurablePluginIds: Flow<Set<String>> =
         runtimeLoader.configurablePluginIds

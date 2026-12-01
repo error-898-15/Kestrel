@@ -6,19 +6,25 @@ import android.os.Bundle
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.appcompat.app.AppCompatDelegate
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.core.os.LocaleListCompat
 import com.hikari.app.HikariApp
 import com.kestrel.app.navigation.KestrelAppShell
 import com.kestrel.app.ui.FirstLaunchDisclaimerDialog
+import com.kestrel.core.designsystem.KestrelImageLoading
 import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.TvDisplayPerformanceController
 import com.kestrel.core.designsystem.detectAndroidTv
 import com.kestrel.core.designsystem.kestrelColorTokensFor
+import com.kestrel.core.designsystem.kestrelTypographyFor
 import com.kestrel.data.preferences.AppPreferences
 import com.kestrel.domain.model.AppAppearanceSettings
+import com.kestrel.domain.model.AppCustomizeSettings
 import com.lagradost.cloudstream3.CommonActivity
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
@@ -46,8 +52,35 @@ class MainActivity : com.hikari.app.MainActivity() {
             val appearance by appPreferences.appAppearanceSettings.collectAsState(
                 initial = AppAppearanceSettings()
             )
+            val customize by appPreferences.appCustomizeSettings.collectAsState(
+                initial = AppCustomizeSettings()
+            )
             val themeColors = remember(appearance) { kestrelColorTokensFor(appearance) }
-            KestrelTheme(colors = themeColors) {
+            val themeTypography = remember(appearance.tvAppFont) {
+                kestrelTypographyFor(appearance.tvAppFont)
+            }
+
+            LaunchedEffect(customize.tvRgb565ImageDecoding) {
+                KestrelImageLoading.rgb565DecodingEnabled = customize.tvRgb565ImageDecoding
+            }
+
+            LaunchedEffect(appearance.tvAppLanguage) {
+                val targetTag = appearance.tvAppLanguage.languageTag
+                val currentTags = AppCompatDelegate.getApplicationLocales().toLanguageTags()
+                if (targetTag != currentTags) {
+                    val locales = if (targetTag.isBlank()) {
+                        LocaleListCompat.getEmptyLocaleList()
+                    } else {
+                        LocaleListCompat.forLanguageTags(targetTag)
+                    }
+                    runCatching { AppCompatDelegate.setApplicationLocales(locales) }
+                }
+            }
+
+            KestrelTheme(
+                colors = themeColors,
+                typography = themeTypography
+            ) {
                 val disclaimerAccepted by appPreferences.disclaimerAccepted.collectAsState(initial = true)
                 val scope = rememberCoroutineScope()
                 KestrelAppShell()

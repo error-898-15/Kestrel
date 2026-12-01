@@ -49,9 +49,34 @@ jobs:
         with:
           gradle-version: 8.13
 
-      - name: Build Debug APK
+      # Signing key from GitHub Secrets (Settings -> Secrets and variables -> Actions).
+      # Missing secrets = build still works (falls back to app/debug.keystore).
+      - name: Prepare signing key
         shell: bash
-        run: gradle assembleDebug --no-daemon --stacktrace 2>&1 | tee build.log
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/kestrel-release.keystore"
+            {
+              echo "KESTREL_KEYSTORE_PATH=$RUNNER_TEMP/kestrel-release.keystore"
+              echo "KESTREL_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
+              echo "KESTREL_KEY_ALIAS=$KEY_ALIAS"
+              echo "KESTREL_KEY_PASSWORD=$KEY_PASSWORD"
+            } >> "$GITHUB_ENV"
+            echo "Signing with the private release key from Secrets."
+          else
+            echo "No signing secrets found - using the fallback debug.keystore."
+          fi
+
+      # PERF: the release build (R8 + baseline profile) is the one to install for real use.
+      # The debug build runs Compose un-optimised and feels laggy.
+      - name: Build Release + Debug APK
+        shell: bash
+        run: gradle assembleRelease assembleDebug --no-daemon --stacktrace 2>&1 | tee build.log
 
       - name: Build error summary
         if: failure()
@@ -72,19 +97,33 @@ jobs:
           path: build.log
           if-no-files-found: ignore
 
-      - name: Upload APK (armeabi-v7a / 32-bit)
+      - name: Upload RELEASE APK (armeabi-v7a / 32-bit) - recommended
         uses: actions/upload-artifact@v4
         with:
-          name: kestrel-armeabi-v7a
-          path: app/build/outputs/apk/debug/*armeabi-v7a*.apk
+          name: kestrel-release-armeabi-v7a
+          path: app/build/outputs/apk/release/*armeabi-v7a*.apk
           if-no-files-found: error
 
-      - name: Upload APK (arm64-v8a / 64-bit)
+      - name: Upload RELEASE APK (arm64-v8a / 64-bit) - recommended
         uses: actions/upload-artifact@v4
         with:
-          name: kestrel-arm64-v8a
-          path: app/build/outputs/apk/debug/*arm64-v8a*.apk
+          name: kestrel-release-arm64-v8a
+          path: app/build/outputs/apk/release/*arm64-v8a*.apk
           if-no-files-found: error
+
+      - name: Upload debug APK (armeabi-v7a / 32-bit)
+        uses: actions/upload-artifact@v4
+        with:
+          name: kestrel-debug-armeabi-v7a
+          path: app/build/outputs/apk/debug/*armeabi-v7a*.apk
+          if-no-files-found: ignore
+
+      - name: Upload debug APK (arm64-v8a / 64-bit)
+        uses: actions/upload-artifact@v4
+        with:
+          name: kestrel-debug-arm64-v8a
+          path: app/build/outputs/apk/debug/*arm64-v8a*.apk
+          if-no-files-found: ignore
 
       - name: Run Unit Tests
         shell: bash

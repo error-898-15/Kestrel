@@ -6,6 +6,14 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+// ───────────────────────── VERSION (bump this for every release) ─────────────────────────
+// versionName  = what users see (e.g. 0.2.0). Change it by hand for every update.
+// versionCode  = what Android compares to allow "update over the old app". It is automatic on
+//                GitHub (build number + 100), so every new build is higher than the previous one.
+val appVersionName = "0.2.0"
+val appVersionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0) + 100
+// ─────────────────────────────────────────────────────────────────────────────────────────
+
 android {
     namespace = "com.kestrel.app"
     compileSdk = libs.versions.compileSdk.get().toInt()
@@ -14,20 +22,35 @@ android {
         applicationId = "com.kestrel.app"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
-    // Fixed signing key: CI runners generate a new random debug key on every run, which makes
-    // each new APK "conflict" with the previous install (TV shows "App not installed").
+    // Signing: GitHub Secrets give one private key that never changes, so every new APK installs
+    // OVER the old one (no uninstall). If the secrets are not set, it falls back to the old fixed
+    // debug.keystore so the build never fails.
     signingConfigs {
         getByName("debug") {
             storeFile = file("debug.keystore")
             storePassword = "android"
             keyAlias = "androiddebugkey"
             keyPassword = "android"
+        }
+        create("release") {
+            val ksPath = System.getenv("KESTREL_KEYSTORE_PATH")
+            if (!ksPath.isNullOrBlank() && file(ksPath).exists()) {
+                storeFile = file(ksPath)
+                storePassword = System.getenv("KESTREL_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KESTREL_KEY_ALIAS")
+                keyPassword = System.getenv("KESTREL_KEY_PASSWORD")
+            } else {
+                storeFile = file("debug.keystore")
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
         }
     }
 
@@ -43,16 +66,21 @@ android {
 
     buildTypes {
         release {
+            // PERF: release = R8 + resource shrinking + baseline profile. The debug APK runs Compose
+            // un-optimised (no R8, JIT only), which is the main cause of UI lag.
             isMinifyEnabled = true
             isShrinkResources = true
+            isDebuggable = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            // Same key for release AND debug, so any APK installs over any older one.
+            signingConfig = signingConfigs.getByName("release")
         }
         debug {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 
@@ -104,6 +132,8 @@ dependencies {
     implementation(libs.androidx.navigation.compose)
     implementation(libs.androidx.hilt.navigation.compose)
     implementation(libs.coil.compose)
+    // PERF: installs the baseline profile (AOT-compiles hot code) on first launch of a sideloaded APK.
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
 
     implementation(libs.okhttp)
     implementation(libs.hilt.android)

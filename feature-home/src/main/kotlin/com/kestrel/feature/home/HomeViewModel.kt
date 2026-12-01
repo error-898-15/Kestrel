@@ -509,6 +509,8 @@ class HomeViewModel @Inject constructor(
         fetchJob?.cancel()
         val selectedAtStart = _uiState.value.selectedProviderId
         fetchJob = viewModelScope.launch {
+            lastPublishAt = 0L
+            publishJob?.cancel()
             if (selectedAtStart == null) {
                 allCachedRows = emptyList()
                 allCachedErrors = emptyMap()
@@ -542,14 +544,21 @@ class HomeViewModel @Inject constructor(
                     } else {
                         allCachedErrors - result.providerId
                     }
-                    val currentFilter = _uiState.value.selectedProviderId
-                    _uiState.update {
-                        it.copy(
-                            rows = filterRows(allCachedRows, currentFilter),
-                            providerErrors = filterErrors(allCachedErrors, currentFilter)
-                        )
+                    // PERF: providers answer one by one. Publishing every answer made the whole Home
+                    // screen recompose (filter + hero + every row) once per provider while the app
+                    // was still opening. Publish at most every PUBLISH_INTERVAL_MS instead.
+                    val now = System.currentTimeMillis()
+                    if (now - lastPublishAt >= PUBLISH_INTERVAL_MS) {
+                        publishJob?.cancel()
+                        publishRows()
+                    } else if (publishJob?.isActive != true) {
+                        publishJob = launch {
+                            delay(PUBLISH_INTERVAL_MS)
+                            publishRows()
+                        }
                     }
                 }
+            publishJob?.cancel()
 
             val finalFilter = _uiState.value.selectedProviderId
             _uiState.update {
@@ -560,6 +569,21 @@ class HomeViewModel @Inject constructor(
                 )
             }
         }
+    }
+
+    private var publishJob: Job? = null
+    private var lastPublishAt = 0L
+
+    private fun publishRows() {
+        lastPublishAt = System.currentTimeMillis()
+        val currentFilter = _uiState.value.selectedProviderId
+        val rows = filterRows(allCachedRows, currentFilter)
+        val errors = filterErrors(allCachedErrors, currentFilter)
+        _uiState.update { it.copy(rows = rows, providerErrors = errors) }
+    }
+
+    private companion object {
+        const val PUBLISH_INTERVAL_MS = 350L
     }
 
     private fun filterRows(rows: List<CatalogRow>, providerId: String?): List<CatalogRow> =

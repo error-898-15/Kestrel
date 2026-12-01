@@ -58,6 +58,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -66,6 +67,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -101,9 +103,14 @@ import com.kestrel.domain.model.MediaSummary
 import com.kestrel.domain.model.MediaType
 import com.kestrel.domain.model.StreamingServiceFilter
 import com.kestrel.domain.model.TvCardStyle
+import com.kestrel.domain.model.TvContinueWatchingSort
+import com.kestrel.domain.model.TvContinueWatchingStyle
 import com.kestrel.domain.model.TvUiLayout
+import java.util.Calendar
 import kotlinx.coroutines.delay
 import java.util.Locale
+
+private val LocalTvHomeCustomize = staticCompositionLocalOf { AppCustomizeSettings() }
 
 /**
  * One streaming service of the TV "Network & Streaming" row.
@@ -210,9 +217,25 @@ fun TvHomeScreen(
         onSelectService(svc)
     }
 
-    val filteredRows = remember(state.rows, activeFilter) {
-        val base = state.rows
-        when (activeFilter) {
+    val currentCalendarYear = remember { Calendar.getInstance().get(Calendar.YEAR) }
+
+    val filteredRows = remember(
+        state.rows,
+        activeFilter,
+        customizeSettings.tvHideUnreleasedContent,
+        customizeSettings.tvShowDiscoverSection
+    ) {
+        val base = if (customizeSettings.tvHideUnreleasedContent) {
+            state.rows.mapNotNull { r ->
+                val released = r.items.filter { item ->
+                    item.year == null || item.year!! <= currentCalendarYear
+                }
+                if (released.isEmpty()) null else r.copy(items = released)
+            }
+        } else {
+            state.rows
+        }
+        val byFilter = when (activeFilter) {
             HomeFeedFilter.ALL -> base
             HomeFeedFilter.MOVIES -> base.mapNotNull { r ->
                 val items = r.items.filter { it.type == MediaType.MOVIE }
@@ -227,10 +250,31 @@ fun TvHomeScreen(
                 if (items.isEmpty()) null else r.copy(items = items)
             }
         }
+        if (customizeSettings.tvShowDiscoverSection) byFilter else byFilter.take(1)
     }
 
-    val defaultContinueEntry = remember(continueWatching, customizeSettings.tvShowWatchlistOnHome) {
-        if (customizeSettings.tvShowWatchlistOnHome) continueWatching.firstOrNull() else null
+    val sortedContinueWatching = remember(continueWatching, customizeSettings.tvContinueWatchingSort) {
+        when (customizeSettings.tvContinueWatchingSort) {
+            TvContinueWatchingSort.DEFAULT -> continueWatching
+            TvContinueWatchingSort.STREAMING_STYLE -> continueWatching.sortedWith(
+                compareBy<LibraryEntry>(
+                    { it.type == MediaType.MOVIE }
+                ).thenByDescending { it.updatedAtEpochMs }
+            )
+            TvContinueWatchingSort.SEPARATE_UPCOMING -> continueWatching.sortedWith(
+                compareBy<LibraryEntry>(
+                    {
+                        val inProgress = it.durationMs > 0L && it.lastPositionMs > 0L &&
+                            it.lastPositionMs < (it.durationMs * 0.92).toLong()
+                        !inProgress
+                    }
+                ).thenByDescending { it.updatedAtEpochMs }
+            )
+        }
+    }
+
+    val defaultContinueEntry = remember(sortedContinueWatching, customizeSettings.tvShowWatchlistOnHome) {
+        if (customizeSettings.tvShowWatchlistOnHome) sortedContinueWatching.firstOrNull() else null
     }
 
     // Build spotlight carousel items for hero pager dots & idle auto-rotation
@@ -417,23 +461,26 @@ fun TvHomeScreen(
     }
 
     if (selectedService != StreamingServiceFilter.ALL) {
-        TvServicePage(
-            service = selectedService,
-            state = state,
-            cardStyle = customizeSettings.tvCardStyle,
-            posterScale = customizeSettings.tvPosterScale,
-            tvHeaderScale = customizeSettings.tvHeaderScale,
-            rootBg = rootBg,
-            onRequestHeroDetails = homeViewModel::requestHeroDetailsForTv,
-            onLoadMore = { onLoadMoreService(selectedService) },
-            onRetry = { onSelectService(selectedService) },
-            onBackToHome = { selectedService = StreamingServiceFilter.ALL },
-            onOpenMedia = onOpenMedia,
-            modifier = modifier
-        )
+        CompositionLocalProvider(LocalTvHomeCustomize provides customizeSettings) {
+            TvServicePage(
+                service = selectedService,
+                state = state,
+                cardStyle = customizeSettings.tvCardStyle,
+                posterScale = customizeSettings.tvPosterScale,
+                tvHeaderScale = customizeSettings.tvHeaderScale,
+                rootBg = rootBg,
+                onRequestHeroDetails = homeViewModel::requestHeroDetailsForTv,
+                onLoadMore = { onLoadMoreService(selectedService) },
+                onRetry = { onSelectService(selectedService) },
+                onBackToHome = { selectedService = StreamingServiceFilter.ALL },
+                onOpenMedia = onOpenMedia,
+                modifier = modifier
+            )
+        }
         return
     }
 
+    CompositionLocalProvider(LocalTvHomeCustomize provides customizeSettings) {
     Box(modifier = modifier.fillMaxSize()) {
         Box(
             modifier = Modifier
@@ -468,7 +515,7 @@ fun TvHomeScreen(
                         activeProvider = activeProvider,
                         customizeSettings = customizeSettings,
                         rows = filteredRows,
-                        continueWatching = continueWatching,
+                        continueWatching = sortedContinueWatching,
                         watchlist = watchlist,
                         spotlightItems = spotlightItems,
                         defaultContinueEntry = defaultContinueEntry,
@@ -486,7 +533,7 @@ fun TvHomeScreen(
                         activeProvider = activeProvider,
                         customizeSettings = customizeSettings,
                         rows = filteredRows,
-                        continueWatching = continueWatching,
+                        continueWatching = sortedContinueWatching,
                         watchlist = watchlist,
                         spotlightItems = spotlightItems,
                         defaultContinueEntry = defaultContinueEntry,
@@ -525,6 +572,7 @@ fun TvHomeScreen(
                 onDismiss = { providerPickerOpen = false }
             )
         }
+    }
     }
 }
 
@@ -1612,7 +1660,7 @@ private fun TvModernCinemaHero(
                             style = TextStyle(shadow = textShadow)
                         )
 
-                        if (displayRating != null) {
+                        if (LocalTvHomeCustomize.current.tvShowOverallRatings && displayRating != null) {
                             Text(
                                 text = "•",
                                 fontSize = (13.5f * textMetaScale).sp,
@@ -2468,7 +2516,8 @@ private fun TvCatalogCarouselRow(
                 fontWeight = FontWeight.Bold,
                 color = colors.textPrimary
             )
-            if (showProviderBadge && row.providerName.isNotBlank()) {
+            val showCatType = LocalTvHomeCustomize.current.tvShowCatalogType
+            if (showCatType && showProviderBadge && row.providerName.isNotBlank()) {
                 Text(
                     text = "• ${row.providerName}",
                     fontSize = 12.sp,
@@ -2535,6 +2584,10 @@ private fun TvMediaCard(
     onClick: () -> Unit
 ) {
     val colors = KestrelTheme.colors
+    val homeCustomize = LocalTvHomeCustomize.current
+    val cornerRadius = homeCustomize.tvPosterCornerRadius.radiusDp.dp
+    val showRatings = homeCustomize.tvShowOverallRatings
+    val depthEffect = homeCustomize.tvCardDepthEffect
     val scale = posterScale.coerceIn(0.75f, 1.45f)
     var focused by remember { mutableStateOf(false) }
 
@@ -2587,10 +2640,10 @@ private fun TvMediaCard(
                             .height(posterH)
                             .onFocusChanged { focused = it.isFocused || it.hasFocus }
                             .tvFocusable(
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(cornerRadius),
                                 focusedScale = 1.05f,
                                 focusedBorderColor = Color.White,
-                                unfocusedBorderColor = Color.White.copy(alpha = 0.10f),
+                                unfocusedBorderColor = Color.White.copy(alpha = if (depthEffect) 0.22f else 0.10f),
                                 focusedBackground = colors.surfaceHigh,
                                 unfocusedBackground = colors.surfaceLow,
                                 focusRequester = focusRequester,
@@ -2658,9 +2711,27 @@ private fun TvMediaCard(
 
         val useLandscape = forcedVariant == TvHomeCardVariant.LANDSCAPE_PILL ||
             forcedVariant == TvHomeCardVariant.LANDSCAPE_META
-        val cardWidth = if (useLandscape) 244.dp * scale else 148.dp * scale
+        var expandedToBackdrop by remember(item.id) { mutableStateOf(false) }
+        LaunchedEffect(focused, homeCustomize.tvExpandFocusedPosterToBackdrop, homeCustomize.tvBackdropExpandDelaySec) {
+            if (!useLandscape && focused && homeCustomize.tvExpandFocusedPosterToBackdrop) {
+                delay(homeCustomize.tvBackdropExpandDelaySec.coerceIn(1, 10) * 1000L)
+                expandedToBackdrop = true
+            } else {
+                expandedToBackdrop = false
+            }
+        }
+        val targetCardWidth = when {
+            useLandscape -> 244.dp * scale
+            expandedToBackdrop -> 276.dp * scale
+            else -> 148.dp * scale
+        }
+        val cardWidth by animateDpAsState(
+            targetValue = targetCardWidth,
+            animationSpec = spring(dampingRatio = 0.85f, stiffness = 360f),
+            label = "tvPosterExpandBackdrop"
+        )
         val cardHeight = if (useLandscape) 137.dp * scale else 216.dp * scale
-        val imageUrl = if (useLandscape) {
+        val imageUrl = if (useLandscape || expandedToBackdrop) {
             item.backdropUrl?.takeIf { it.isNotBlank() } ?: item.posterUrl
         } else {
             item.posterUrl
@@ -2668,8 +2739,8 @@ private fun TvMediaCard(
         val req = rememberKestrelTvImageRequest(
             url = imageUrl,
             headers = item.posterHeaders,
-            width = if (useLandscape) TvHomeScreenManager.TV_LANDSCAPE_W else TvHomeScreenManager.TV_POSTER_W,
-            height = if (useLandscape) TvHomeScreenManager.TV_LANDSCAPE_H else TvHomeScreenManager.TV_POSTER_H,
+            width = if (useLandscape || expandedToBackdrop) TvHomeScreenManager.TV_LANDSCAPE_W else TvHomeScreenManager.TV_POSTER_W,
+            height = if (useLandscape || expandedToBackdrop) TvHomeScreenManager.TV_LANDSCAPE_H else TvHomeScreenManager.TV_POSTER_H,
             fastScroll = fastScroll
         )
 
@@ -2681,15 +2752,19 @@ private fun TvMediaCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(cardHeight)
+                    .onFocusChanged { focused = it.isFocused || it.hasFocus }
                     .tvFocusable(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(cornerRadius),
                         focusedScale = 1.05f,
                         focusedBorderColor = Color.White,
-                        unfocusedBorderColor = Color.White.copy(alpha = 0.08f),
+                        unfocusedBorderColor = Color.White.copy(alpha = if (depthEffect) 0.22f else 0.08f),
                         focusedBackground = colors.surfaceHigh,
                         unfocusedBackground = colors.surfaceLow,
                         focusRequester = focusRequester,
-                        onFocused = onFocused,
+                        onFocused = {
+                            focused = true
+                            onFocused()
+                        },
                         onClick = onClick
                     )
             ) {
@@ -2749,8 +2824,22 @@ private fun TvMediaCard(
                                 .padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
+                    if (depthEffect) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        colorStops = arrayOf(
+                                            0.0f to Color.White.copy(alpha = 0.14f),
+                                            0.28f to Color.Transparent
+                                        )
+                                    )
+                                )
+                        )
+                    }
                     // Top-right golden star rating tag (`★ 8.2`)
-                    item.rating?.takeIf { it > 0.0 }?.let { rating ->
+                    if (showRatings) item.rating?.takeIf { it > 0.0 }?.let { rating ->
                         TvPosterStarBadge(
                             rating = rating,
                             modifier = Modifier
@@ -2836,7 +2925,7 @@ private fun TvMediaCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        item.rating?.takeIf { it > 0.0 }?.let { r ->
+                        if (showRatings) item.rating?.takeIf { it > 0.0 }?.let { r ->
                             Icon(
                                 imageVector = Icons.Filled.Star,
                                 contentDescription = null,
@@ -2857,7 +2946,7 @@ private fun TvMediaCard(
                         ).joinToString(" • ")
                         if (rest.isNotEmpty()) {
                             Text(
-                                text = if (item.rating != null && item.rating!! > 0.0) "• $rest" else rest,
+                                text = if (showRatings && item.rating != null && item.rating!! > 0.0) "• $rest" else rest,
                                 fontSize = 11.sp,
                                 color = colors.textSecondary,
                                 maxLines = 1,
@@ -2905,10 +2994,10 @@ private fun TvMediaCard(
                 .height(cardHeight)
                 .onFocusChanged { focused = it.isFocused || it.hasFocus }
                 .tvFocusable(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(cornerRadius),
                     focusedScale = 1.04f,
                     focusedBorderColor = Color.White,
-                    unfocusedBorderColor = Color.White.copy(alpha = 0.08f),
+                    unfocusedBorderColor = Color.White.copy(alpha = if (depthEffect) 0.22f else 0.08f),
                     focusedBackground = colors.surfaceHigh,
                     unfocusedBackground = colors.surfaceLow,
                     focusRequester = focusRequester,
@@ -2949,7 +3038,7 @@ private fun TvMediaCard(
                         .padding(10.dp)
                 )
             }
-            item.rating?.takeIf { it > 0.0 }?.let { rating ->
+            if (showRatings) item.rating?.takeIf { it > 0.0 }?.let { rating ->
                 TvPosterStarBadge(
                     rating = rating,
                     modifier = Modifier
@@ -3017,7 +3106,21 @@ private fun TvLibraryContinueRow(
     onClickEntry: (LibraryEntry) -> Unit
 ) {
     val colors = KestrelTheme.colors
+    val homeCustomize = LocalTvHomeCustomize.current
+    val cwStyle = homeCustomize.tvContinueWatchingStyle
+    val cwCorner = homeCustomize.tvPosterCornerRadius.radiusDp.dp
+    val cwBlur = homeCustomize.tvBlurUnwatchedInCw
     val scale = posterScale.coerceIn(0.75f, 1.45f)
+    val cwWidth = when (cwStyle) {
+        TvContinueWatchingStyle.CARD -> 244.dp * scale
+        TvContinueWatchingStyle.WIDE -> 308.dp * scale
+        TvContinueWatchingStyle.POSTER -> 148.dp * scale
+    }
+    val cwHeight = when (cwStyle) {
+        TvContinueWatchingStyle.CARD -> 137.dp * scale
+        TvContinueWatchingStyle.WIDE -> 142.dp * scale
+        TvContinueWatchingStyle.POSTER -> 218.dp * scale
+    }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
             text = title,
@@ -3057,15 +3160,15 @@ private fun TvLibraryContinueRow(
                 val cornerPill = epShortTag ?: remLabel ?: entry.type.tvTypeLabel()
 
                 Column(
-                    modifier = Modifier.width(244.dp * scale),
+                    modifier = Modifier.width(cwWidth),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(137.dp * scale)
+                            .height(cwHeight)
                             .tvFocusable(
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(cwCorner),
                                 focusedScale = 1.05f,
                                 focusedBorderColor = Color.White,
                                 unfocusedBorderColor = Color.White.copy(alpha = 0.12f),
@@ -3080,8 +3183,25 @@ private fun TvLibraryContinueRow(
                                 model = req,
                                 contentDescription = entry.title,
                                 contentScale = ContentScale.Crop,
+                                alpha = if (cwBlur) 0.18f else 1f,
                                 modifier = Modifier.fillMaxSize()
                             )
+                        }
+                        if (cwBlur) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color(0xB8090B12)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "SPOILER SHIELD",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 1.1.sp,
+                                    color = Color.White.copy(alpha = 0.72f)
+                                )
+                            }
                         }
                         Box(
                             modifier = Modifier

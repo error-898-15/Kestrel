@@ -202,6 +202,10 @@ fun SettingsScreen(
     val isTvLayout = rememberIsTvLayout(state.appCustomize.appDeviceMode)
     val mangaViewModel: MangaSourceViewModel = hiltViewModel()
     val mangaState by mangaViewModel.uiState.collectAsStateWithLifecycle()
+    // PERF: was recounted (1000+ extensions) on every recomposition, including during page transitions.
+    val mangaInstalledCount = remember(mangaState.extensions) {
+        mangaState.extensions.count { it.installState == MangaExtensionInstallState.INSTALLED }
+    }
     val backStack = remember { mutableStateListOf(SettingsDestination.HUB) }
     var activePickerFamily by remember { mutableStateOf<RepoType?>(null) }
 
@@ -259,9 +263,7 @@ fun SettingsScreen(
                         TvSettingsScreen(
                             state = state,
                             mangaRepoCount = mangaState.repos.size,
-                            mangaInstalledCount = mangaState.extensions.count {
-                                it.installState == MangaExtensionInstallState.INSTALLED
-                            },
+                            mangaInstalledCount = mangaInstalledCount,
                             activeProfile = activeProfile,
                             onSwitchProfile = onSwitchProfile,
                             onOpenPhoneSubPage = navigateTo,
@@ -272,9 +274,7 @@ fun SettingsScreen(
                         SettingsHubPage(
                             state = state,
                             mangaRepoCount = mangaState.repos.size,
-                            mangaInstalledCount = mangaState.extensions.count {
-                                it.installState == MangaExtensionInstallState.INSTALLED
-                            },
+                            mangaInstalledCount = mangaInstalledCount,
                             onSearchChanged = viewModel::onSettingsSearchChanged,
                             onNavigate = navigateTo,
                             onResetDisclaimer = viewModel::resetDisclaimer,
@@ -1564,7 +1564,9 @@ private fun PluginsPage(
                 }
             }
         } else {
-            itemsIndexed(visiblePlugins, key = { idx, it -> "plugin_${it.id}_$idx" }, contentType = { _, _ -> "plugin_card" }) { _, plugin ->
+            // PERF: key by plugin id only. With the list index in the key, one install moved a plugin in
+            // the sorted list, changed the key of every card in between and re-created all of them.
+            items(visiblePlugins, key = { "plugin_${it.id}" }, contentType = { "plugin_card" }) { plugin ->
                 val repoName = state.repoNameById[plugin.repoId] ?: plugin.repoType.name
                 val isBusy = plugin.id in state.actions.busyPluginIds || plugin.installState == PluginInstallState.INSTALLING
                 val isConfigurable = plugin.id in state.configurablePluginIds

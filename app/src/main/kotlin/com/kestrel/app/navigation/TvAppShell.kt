@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.app.navigation
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -8,12 +12,12 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,13 +44,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -58,6 +63,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -65,11 +71,12 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
 import com.kestrel.core.designsystem.KestrelTheme
-import com.kestrel.core.designsystem.ProfileAvatarBadge
+import com.kestrel.core.designsystem.LocalTvFastNavigation
 import com.kestrel.core.designsystem.LocalTvOpenSidebar
+import com.kestrel.core.designsystem.ProfileAvatarBadge
 import com.kestrel.core.designsystem.TvModalFocusScope
-import com.kestrel.core.designsystem.tvBlockFocus
 import com.kestrel.core.designsystem.rememberKestrelImageRequest
+import com.kestrel.core.designsystem.tvBlockFocus
 import com.kestrel.core.designsystem.tvFocusable
 import com.kestrel.domain.model.AppCustomizeSettings
 import com.kestrel.domain.model.TvUiLayout
@@ -87,11 +94,18 @@ private val TvSidebarRoutes = listOf(
     KestrelRoute.Settings
 )
 
+private tailrec fun Context.findActivityOrNull(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivityOrNull()
+    else -> null
+}
+
 /**
  * TV Navigation Chrome hosting ALL Kestrel tabs (Discover, Search, Manga, Library, Settings),
  * Profile Avatar ("Who's watching?"), and switching between:
- * - Left Collapsible Sidebar Rail (for MODERN_SIDEBAR and GRID_DISCOVERY)
+ * - Left Collapsible / Persistent Modern or Classic Sidebar Rail (for MODERN_SIDEBAR and GRID_DISCOVERY)
  * - Floating Top Navigation Bar (for CLASSIC_TOP_BAR)
+ * Also wires Fast Horizontal Navigation and Full Exit on Back.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -105,294 +119,467 @@ fun TvNavigationChrome(
     content: @Composable () -> Unit
 ) {
     val colors = KestrelTheme.colors
+    val context = LocalContext.current
+    val activity = remember(context) { context.findActivityOrNull() }
+
     val isTopLevel = currentRoute == KestrelRoute.Home.route ||
         currentRoute?.startsWith("search") == true ||
         currentRoute == KestrelRoute.Manga.route ||
         currentRoute == KestrelRoute.Library.route ||
         currentRoute == KestrelRoute.Settings.route
 
-    if (!isTopLevel) {
-        Box(modifier = modifier.fillMaxSize()) {
-            content()
+    // Double-back to cleanly exit the app on Home when "Full exit on back" is enabled
+    var lastBackPressMs by remember { mutableLongStateOf(0L) }
+    var showExitHint by remember { mutableStateOf(false) }
+
+    LaunchedEffect(showExitHint) {
+        if (showExitHint) {
+            delay(2_500L)
+            showExitHint = false
         }
-        return
     }
 
-    if (customize.tvUiLayout == TvUiLayout.CLASSIC_TOP_BAR) {
-        Column(
-            modifier = modifier
-                .fillMaxSize()
-                .background(colors.canvas)
-        ) {
-            TvClassicTopNavBar(
-                currentRoute = currentRoute,
-                activeProfile = activeProfile,
-                onNavigateRoute = onNavigateRoute,
-                onOpenProfilePicker = onOpenProfilePicker
-            )
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+    val handleDoubleBackExit = customize.tvFullExitOnBack && currentRoute == KestrelRoute.Home.route
+    BackHandler(enabled = handleDoubleBackExit) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastBackPressMs <= 2_500L) {
+            activity?.finishAffinity()
+        } else {
+            lastBackPressMs = now
+            showExitHint = true
+        }
+    }
+
+    CompositionLocalProvider(LocalTvFastNavigation provides customize.tvFastHorizontalNav) {
+        if (!isTopLevel) {
+            Box(modifier = modifier.fillMaxSize()) {
                 content()
             }
-        }
-    } else {
-        var sidebarVisible by remember { mutableStateOf(false) }
-        var edgeArmed by remember { mutableStateOf(false) }
-        val contentFocusGroup = remember { FocusRequester() }
-        val routeFocusRequesters = remember {
-            TvSidebarRoutes.associateWith { FocusRequester() }
+            return@CompositionLocalProvider
         }
 
-        // Arm the left-edge D-Pad trigger slightly after hiding the sidebar so initial screen
-        // focus or Right-key dismissal never accidentally re-triggers the sidebar.
-        LaunchedEffect(sidebarVisible) {
-            if (!sidebarVisible) {
-                edgeArmed = false
-                delay(60L)
-                runCatching { contentFocusGroup.requestFocus() }
-                delay(260L)
-                edgeArmed = true
-            } else {
-                edgeArmed = false
-                delay(40L)
-                val activeRoute = TvSidebarRoutes.firstOrNull { isRouteActive(currentRoute, it) }
-                    ?: KestrelRoute.Home
-                runCatching { routeFocusRequesters[activeRoute]?.requestFocus() }
+        val exitHintOverlay: @Composable () -> Unit = {
+            AnimatedVisibility(
+                visible = showExitHint,
+                enter = fadeIn(tween(150)),
+                exit = fadeOut(tween(180))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(bottom = 36.dp),
+                    contentAlignment = Alignment.BottomCenter
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.88f))
+                            .border(1.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+                            .padding(horizontal = 22.dp, vertical = 10.dp)
+                    ) {
+                        Text(
+                            text = "Press Back again to exit Kestrel",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White
+                        )
+                    }
+                }
             }
         }
 
-        val closeSidebarToContent: () -> Unit = {
-            sidebarVisible = false
-        }
-
-        BackHandler(enabled = sidebarVisible) {
-            closeSidebarToContent()
-        }
-
-        CompositionLocalProvider(LocalTvOpenSidebar provides { sidebarVisible = true }) {
+        if (customize.tvUiLayout == TvUiLayout.CLASSIC_TOP_BAR) {
             Box(
                 modifier = modifier
                     .fillMaxSize()
                     .background(colors.canvas)
             ) {
-                // Full-screen app content (edge-to-edge, no permanent sidebar gutter)
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .focusRequester(contentFocusGroup)
-                        .focusGroup()
-                        .tvBlockFocus(sidebarVisible)
-                ) {
-                    content()
+                Column(modifier = Modifier.fillMaxSize()) {
+                    TvClassicTopNavBar(
+                        currentRoute = currentRoute,
+                        activeProfile = activeProfile,
+                        onNavigateRoute = onNavigateRoute,
+                        onOpenProfilePicker = onOpenProfilePicker
+                    )
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        content()
+                    }
                 }
+                exitHintOverlay()
+            }
+        } else {
+            var sidebarVisible by remember { mutableStateOf(false) }
+            var edgeArmed by remember { mutableStateOf(false) }
+            val contentFocusGroup = remember { FocusRequester() }
+            val routeFocusRequesters = remember {
+                TvSidebarRoutes.associateWith { FocusRequester() }
+            }
 
-                // Invisible left-edge focus rail: pressing D-Pad Left past the leftmost screen
-                // element opens the overlay sidebar so users can switch tabs anytime.
+            // Arm the left-edge D-Pad trigger slightly after hiding the sidebar so initial screen
+            // focus or Right-key dismissal never accidentally re-triggers the sidebar.
+            LaunchedEffect(sidebarVisible) {
                 if (!sidebarVisible) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .width(3.dp)
-                            .fillMaxHeight()
-                            .zIndex(2f)
-                            .focusProperties { canFocus = edgeArmed }
-                            .onFocusChanged { focusState ->
-                                if (edgeArmed && (focusState.isFocused || focusState.hasFocus)) {
-                                    sidebarVisible = true
-                                }
-                            }
-                            .focusable(enabled = edgeArmed)
-                    )
+                    edgeArmed = false
+                    delay(60L)
+                    runCatching { contentFocusGroup.requestFocus() }
+                    delay(260L)
+                    edgeArmed = true
+                } else {
+                    edgeArmed = false
+                    delay(40L)
+                    val activeRoute = TvSidebarRoutes.firstOrNull { isRouteActive(currentRoute, it) }
+                        ?: KestrelRoute.Home
+                    runCatching { routeFocusRequesters[activeRoute]?.requestFocus() }
                 }
+            }
 
-                // Scrim behind overlay sidebar
-                AnimatedVisibility(
-                    visible = sidebarVisible,
-                    enter = fadeIn(animationSpec = tween(180)),
-                    exit = fadeOut(animationSpec = tween(180)),
-                    modifier = Modifier.zIndex(9f)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color.Black.copy(alpha = 0.62f))
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = closeSidebarToContent
-                            )
-                    )
-                }
+            val closeSidebarToContent: () -> Unit = {
+                sidebarVisible = false
+            }
 
-                // Slide-out Full-Height Overlay Sidebar
-                AnimatedVisibility(
-                    visible = sidebarVisible,
-                    enter = slideInHorizontally(
-                        initialOffsetX = { -it },
-                        animationSpec = tween(220)
-                    ) + fadeIn(animationSpec = tween(180)),
-                    exit = slideOutHorizontally(
-                        targetOffsetX = { -it },
-                        animationSpec = tween(200)
-                    ) + fadeOut(animationSpec = tween(160)),
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .zIndex(10f)
+            BackHandler(enabled = sidebarVisible) {
+                closeSidebarToContent()
+            }
+
+            val showPinnedRail = !customize.tvCollapseSidebar
+            val useModernFloating = customize.tvModernSidebar
+            val sidebarBg = if (customize.tvPureBlackSurfaces) {
+                Color.Black.copy(alpha = 0.96f)
+            } else {
+                Color(0xFF101216).copy(alpha = 0.96f)
+            }
+
+            CompositionLocalProvider(LocalTvOpenSidebar provides { sidebarVisible = true }) {
+                Box(
+                    modifier = modifier
+                        .fillMaxSize()
+                        .background(colors.canvas)
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .width(236.dp)
-                            .fillMaxHeight()
-                            .background(
-                                if (customize.tvPureBlackSurfaces) {
-                                    Color.Black.copy(alpha = 0.96f)
-                                } else {
-                                    Color(0xFF101216).copy(alpha = 0.96f)
-                                }
-                            )
-                            .border(1.dp, Color.White.copy(alpha = 0.10f))
-                            .focusProperties { exit = { FocusRequester.Cancel } }
-                            .focusGroup()
-                            .onPreviewKeyEvent { ev ->
-                                if (ev.type == KeyEventType.KeyUp && ev.key == Key.DirectionRight) {
-                                    closeSidebarToContent()
-                                    true
-                                } else {
-                                    false
-                                }
-                            }
-                            .padding(horizontal = 16.dp, vertical = 24.dp),
-                        verticalArrangement = Arrangement.SpaceBetween,
-                        horizontalAlignment = Alignment.Start
-                    ) {
-                        // Brand Header ("KESTREL")
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Box(
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        // Optional persistent compact icon rail when "Collapse Sidebar" is OFF
+                        if (showPinnedRail) {
+                            Column(
                                 modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(colors.accent),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "K",
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 16.sp,
-                                    color = colors.onAccent
-                                )
-                            }
-                            Text(
-                                text = "KESTREL",
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = 1.6.sp,
-                                color = Color.White,
-                                maxLines = 1
-                            )
-                        }
-
-                        // All 5 Kestrel Tabs in Overlay Sidebar — clicking any tab navigates & hides sidebar
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            horizontalAlignment = Alignment.Start,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            TvSidebarRoutes.forEach { route ->
-                                val selected = isRouteActive(currentRoute, route)
-                                var itemFocused by remember { mutableStateOf(false) }
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .onFocusChanged { itemFocused = it.isFocused || it.hasFocus }
-                                        .tvFocusable(
-                                            shape = RoundedCornerShape(14.dp),
-                                            focusedScale = 1.03f,
-                                            focusedBorderColor = Color.White,
-                                            unfocusedBorderColor = if (selected) {
-                                                Color.White.copy(alpha = 0.20f)
-                                            } else {
-                                                Color.Transparent
-                                            },
-                                            focusedBackground = Color.White,
-                                            unfocusedBackground = if (selected) {
-                                                Color.White.copy(alpha = 0.14f)
-                                            } else {
-                                                Color.Transparent
-                                            },
-                                            focusRequester = routeFocusRequesters[route],
-                                            onClick = {
-                                                sidebarVisible = false
-                                                onNavigateRoute(route)
-                                            }
-                                        )
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                                ) {
-                                    val contentTint = when {
-                                        itemFocused -> Color.Black
-                                        selected -> Color.White
-                                        else -> Color.White.copy(alpha = 0.72f)
-                                    }
-                                    Icon(
-                                        imageVector = if (selected) route.selectedIcon else route.icon,
-                                        contentDescription = route.label,
-                                        tint = contentTint,
-                                        modifier = Modifier.size(21.dp)
+                                    .then(
+                                        if (useModernFloating) {
+                                            Modifier
+                                                .padding(start = 12.dp, top = 16.dp, bottom = 16.dp)
+                                                .width(64.dp)
+                                                .fillMaxHeight()
+                                                .clip(RoundedCornerShape(20.dp))
+                                                .background(sidebarBg)
+                                                .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(20.dp))
+                                        } else {
+                                            Modifier
+                                                .width(66.dp)
+                                                .fillMaxHeight()
+                                                .background(sidebarBg)
+                                                .border(1.dp, Color.White.copy(alpha = 0.08f))
+                                        }
                                     )
+                                    .padding(vertical = 18.dp, horizontal = 8.dp),
+                                verticalArrangement = Arrangement.SpaceBetween,
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .background(colors.accent),
+                                    contentAlignment = Alignment.Center
+                                ) {
                                     Text(
-                                        text = if (route == KestrelRoute.Home) "Home" else route.label,
-                                        fontSize = 15.sp,
-                                        fontWeight = if (selected || itemFocused) FontWeight.Bold else FontWeight.Medium,
-                                        color = contentTint,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        text = "K",
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 16.sp,
+                                        color = colors.onAccent
+                                    )
+                                }
+
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    TvSidebarRoutes.forEach { route ->
+                                        val selected = isRouteActive(currentRoute, route)
+                                        Box(
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .tvFocusable(
+                                                    shape = CircleShape,
+                                                    focusedScale = 1.08f,
+                                                    focusedBorderColor = Color.White,
+                                                    unfocusedBorderColor = if (selected) colors.accent.copy(alpha = 0.7f) else Color.Transparent,
+                                                    focusedBackground = Color.White,
+                                                    unfocusedBackground = if (selected) colors.accentDim else Color.Transparent,
+                                                    onFocused = {
+                                                        if (useModernFloating && !sidebarVisible) {
+                                                            sidebarVisible = true
+                                                        }
+                                                    },
+                                                    onClick = { onNavigateRoute(route) }
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = if (selected) route.selectedIcon else route.icon,
+                                                contentDescription = route.label,
+                                                tint = if (selected) colors.accent else Color.White.copy(alpha = 0.76f),
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .tvFocusable(
+                                            shape = CircleShape,
+                                            focusedScale = 1.08f,
+                                            focusedBorderColor = Color.White,
+                                            onClick = onOpenProfilePicker
+                                        )
+                                ) {
+                                    ProfileAvatarBadge(
+                                        name = activeProfile.name,
+                                        avatarUrl = activeProfile.avatarUrl,
+                                        avatarColorHex = activeProfile.avatarColorHex,
+                                        size = 32.dp
                                     )
                                 }
                             }
                         }
 
-                        // Profile Avatar at bottom of sidebar
-                        Row(
+                        // Full-screen app content
+                        Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .tvFocusable(
-                                    shape = CircleShape,
-                                    focusedScale = 1.03f,
-                                    focusedBorderColor = Color.White,
-                                    unfocusedBorderColor = Color.Transparent,
-                                    focusedBackground = colors.surfaceHigh,
-                                    unfocusedBackground = Color.White.copy(alpha = 0.06f),
-                                    onClick = {
-                                        sidebarVisible = false
-                                        onOpenProfilePicker()
-                                    }
-                                )
-                                .padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .focusRequester(contentFocusGroup)
+                                .focusGroup()
+                                .tvBlockFocus(sidebarVisible)
                         ) {
-                            ProfileAvatarBadge(
-                                name = activeProfile.name,
-                                avatarUrl = activeProfile.avatarUrl,
-                                avatarColorHex = activeProfile.avatarColorHex,
-                                size = 30.dp
-                            )
-                            Text(
-                                text = activeProfile.name,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            content()
                         }
                     }
+
+                    // Invisible left-edge focus rail when collapsed
+                    if (!sidebarVisible && !showPinnedRail) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .width(3.dp)
+                                .fillMaxHeight()
+                                .zIndex(2f)
+                                .focusProperties { canFocus = edgeArmed }
+                                .onFocusChanged { focusState ->
+                                    if (edgeArmed && (focusState.isFocused || focusState.hasFocus)) {
+                                        sidebarVisible = true
+                                    }
+                                }
+                                .focusable(enabled = edgeArmed)
+                        )
+                    }
+
+                    // Scrim behind overlay sidebar
+                    AnimatedVisibility(
+                        visible = sidebarVisible,
+                        enter = fadeIn(animationSpec = tween(180)),
+                        exit = fadeOut(animationSpec = tween(180)),
+                        modifier = Modifier.zIndex(9f)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = 0.62f))
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = closeSidebarToContent
+                                )
+                        )
+                    }
+
+                    // Slide-out Full-Height or Floating Modern Overlay Sidebar
+                    AnimatedVisibility(
+                        visible = sidebarVisible,
+                        enter = slideInHorizontally(
+                            initialOffsetX = { -it },
+                            animationSpec = tween(if (customize.tvFastHorizontalNav) 120 else 220)
+                        ) + fadeIn(animationSpec = tween(160)),
+                        exit = slideOutHorizontally(
+                            targetOffsetX = { -it },
+                            animationSpec = tween(if (customize.tvFastHorizontalNav) 100 else 200)
+                        ) + fadeOut(animationSpec = tween(140)),
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .zIndex(10f)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .then(
+                                    if (useModernFloating) {
+                                        Modifier
+                                            .padding(start = 14.dp, top = 16.dp, bottom = 16.dp)
+                                            .width(236.dp)
+                                            .fillMaxHeight()
+                                            .clip(RoundedCornerShape(22.dp))
+                                            .background(sidebarBg)
+                                            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(22.dp))
+                                    } else {
+                                        Modifier
+                                            .width(236.dp)
+                                            .fillMaxHeight()
+                                            .background(sidebarBg)
+                                            .border(1.dp, Color.White.copy(alpha = 0.10f))
+                                    }
+                                )
+                                .focusProperties { exit = { FocusRequester.Cancel } }
+                                .focusGroup()
+                                .onPreviewKeyEvent { ev ->
+                                    if (ev.type == KeyEventType.KeyUp && ev.key == Key.DirectionRight) {
+                                        closeSidebarToContent()
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                }
+                                .padding(horizontal = 16.dp, vertical = 24.dp),
+                            verticalArrangement = Arrangement.SpaceBetween,
+                            horizontalAlignment = Alignment.Start
+                        ) {
+                            // Brand Header ("KESTREL")
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(colors.accent),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "K",
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 16.sp,
+                                        color = colors.onAccent
+                                    )
+                                }
+                                Text(
+                                    text = "KESTREL",
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 1.6.sp,
+                                    color = Color.White,
+                                    maxLines = 1
+                                )
+                            }
+
+                            // All 5 Kestrel Tabs in Overlay Sidebar — clicking any tab navigates & hides sidebar
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalAlignment = Alignment.Start,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                TvSidebarRoutes.forEach { route ->
+                                    val selected = isRouteActive(currentRoute, route)
+                                    var itemFocused by remember { mutableStateOf(false) }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .onFocusChanged { itemFocused = it.isFocused || it.hasFocus }
+                                            .tvFocusable(
+                                                shape = RoundedCornerShape(14.dp),
+                                                focusedScale = 1.03f,
+                                                focusedBorderColor = Color.White,
+                                                unfocusedBorderColor = if (selected) {
+                                                    Color.White.copy(alpha = 0.20f)
+                                                } else {
+                                                    Color.Transparent
+                                                },
+                                                focusedBackground = Color.White,
+                                                unfocusedBackground = if (selected) {
+                                                    Color.White.copy(alpha = 0.14f)
+                                                } else {
+                                                    Color.Transparent
+                                                },
+                                                focusRequester = routeFocusRequesters[route],
+                                                onClick = {
+                                                    sidebarVisible = false
+                                                    onNavigateRoute(route)
+                                                }
+                                            )
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                    ) {
+                                        val contentTint = when {
+                                            itemFocused -> Color.Black
+                                            selected -> Color.White
+                                            else -> Color.White.copy(alpha = 0.72f)
+                                        }
+                                        Icon(
+                                            imageVector = if (selected) route.selectedIcon else route.icon,
+                                            contentDescription = route.label,
+                                            tint = contentTint,
+                                            modifier = Modifier.size(21.dp)
+                                        )
+                                        Text(
+                                            text = if (route == KestrelRoute.Home) "Home" else route.label,
+                                            fontSize = 15.sp,
+                                            fontWeight = if (selected || itemFocused) FontWeight.Bold else FontWeight.Medium,
+                                            color = contentTint,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Profile Avatar at bottom of sidebar
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .tvFocusable(
+                                        shape = CircleShape,
+                                        focusedScale = 1.03f,
+                                        focusedBorderColor = Color.White,
+                                        unfocusedBorderColor = Color.Transparent,
+                                        focusedBackground = colors.surfaceHigh,
+                                        unfocusedBackground = Color.White.copy(alpha = 0.06f),
+                                        onClick = {
+                                            sidebarVisible = false
+                                            onOpenProfilePicker()
+                                        }
+                                    )
+                                    .padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                ProfileAvatarBadge(
+                                    name = activeProfile.name,
+                                    avatarUrl = activeProfile.avatarUrl,
+                                    avatarColorHex = activeProfile.avatarColorHex,
+                                    size = 30.dp
+                                )
+                                Text(
+                                    text = activeProfile.name,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    exitHintOverlay()
                 }
             }
         }
@@ -533,7 +720,7 @@ private fun TvClassicTopNavBar(
 }
 
 /**
- * Full-Screen Kestrel TV Profile Switcher ("KESTREL — Who's watching?", Image 5 reference)
+ * Full-Screen Kestrel TV Profile Switcher ("KESTREL — Who's watching?")
  */
 @Composable
 fun TvProfileSelectorScreen(
@@ -545,7 +732,6 @@ fun TvProfileSelectorScreen(
     onAddProfile: (() -> Unit)? = null
 ) {
     val colors = KestrelTheme.colors
-    // Remote Back closes the picker; focus starts on the currently active profile.
     BackHandler(onBack = onDismiss)
     val activeProfileFocus = remember { FocusRequester() }
     val focusTargetProfileId = remember(profiles, activeProfileId) {
@@ -600,7 +786,7 @@ fun TvProfileSelectorScreen(
                                     shape = RoundedCornerShape(14.dp),
                                     focusedScale = 1.08f,
                                     focusedBorderColor = Color.White,
-                                    unfocusedBorderColor = if (selected) Color.White.copy(alpha = 0.5f) else Color.Transparent,
+                                    unfocusedBorderColor = if (selected) colors.accent else Color.White.copy(alpha = 0.14f),
                                     focusedBackground = Color(profile.avatarColorHex),
                                     unfocusedBackground = Color(profile.avatarColorHex),
                                     focusRequester = if (profile.id == focusTargetProfileId) activeProfileFocus else null,

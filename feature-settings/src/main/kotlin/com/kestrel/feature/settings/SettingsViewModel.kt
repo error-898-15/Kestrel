@@ -19,10 +19,25 @@ import com.kestrel.domain.model.TvCardStyle
 import com.kestrel.domain.model.TvPlayerUiStyle
 import com.kestrel.domain.model.TvSearchStyle
 import com.kestrel.domain.model.TvSettingsStyle
+import com.kestrel.core.network.TvSpeedTestResult
+import com.kestrel.core.network.TvSpeedTestRunner
+import com.kestrel.domain.model.TvAppFont
+import com.kestrel.domain.model.TvAppLanguage
+import com.kestrel.domain.model.TvAutoFrameRateMode
+import com.kestrel.domain.model.TvContinueWatchingSort
+import com.kestrel.domain.model.TvContinueWatchingStyle
+import com.kestrel.domain.model.TvDecoderPriority
+import com.kestrel.domain.model.TvDolbyVisionMode
+import com.kestrel.domain.model.TvEpisodeClickAction
+import com.kestrel.domain.model.TvExperienceMode
+import com.kestrel.domain.model.TvPosterCornerRadius
+import com.kestrel.domain.model.TvPosterWidthPreset
+import com.kestrel.domain.model.TvStreamBadgePosition
 import com.kestrel.domain.model.TvUiLayout
 import com.kestrel.domain.model.UiLayoutMode
 import com.kestrel.domain.repository.CatalogRepository
 import com.kestrel.domain.repository.ExtensionRepository
+import com.kestrel.domain.repository.LibraryRepository
 import com.kestrel.domain.repository.SettingsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
@@ -70,7 +85,10 @@ data class SettingsActionState(
     val isSavingSettings: Boolean = false,
     val settingsError: String? = null,
     val bannerMessage: String? = null,
-    val bannerIsError: Boolean = false
+    val bannerIsError: Boolean = false,
+    val isRunningSpeedTest: Boolean = false,
+    val lastSpeedTestResult: TvSpeedTestResult? = null,
+    val lastSpeedTestError: String? = null
 )
 
 data class SettingsUiState(
@@ -119,7 +137,9 @@ private data class IndexedRepoData(
 class SettingsViewModel @Inject constructor(
     private val settingsRepository: SettingsRepository,
     private val extensionRepository: ExtensionRepository,
-    private val catalogRepository: CatalogRepository
+    private val catalogRepository: CatalogRepository,
+    private val libraryRepository: LibraryRepository,
+    private val tvSpeedTestRunner: TvSpeedTestRunner
 ) : ViewModel() {
 
     private val actionState = MutableStateFlow(SettingsActionState())
@@ -936,6 +956,206 @@ class SettingsViewModel @Inject constructor(
 
     fun dismissBanner() {
         actionState.update { it.copy(bannerMessage = null, bannerIsError = false) }
+    }
+
+    // ==================== EXTENDED TV APPEARANCE, LAYOUT, PLAYBACK & ADVANCED ====================
+
+    fun setTvAppFont(font: TvAppFont) {
+        viewModelScope.launch {
+            settingsRepository.updateAppAppearanceSettings { it.copy(tvAppFont = font) }
+        }
+    }
+
+    fun setTvAppLanguage(language: TvAppLanguage) {
+        viewModelScope.launch {
+            settingsRepository.updateAppAppearanceSettings { it.copy(tvAppLanguage = language) }
+        }
+    }
+
+    fun setTvExperienceMode(mode: TvExperienceMode) {
+        updateCustomize { it.copy(tvExperienceMode = mode) }
+    }
+
+    // Home Content
+    fun setTvCollapseSidebar(enabled: Boolean) = updateCustomize { it.copy(tvCollapseSidebar = enabled) }
+    fun setTvModernSidebar(enabled: Boolean) = updateCustomize { it.copy(tvModernSidebar = enabled) }
+    fun setTvShowDiscoverSection(enabled: Boolean) = updateCustomize { it.copy(tvShowDiscoverSection = enabled) }
+    fun setTvShowCatalogType(enabled: Boolean) = updateCustomize { it.copy(tvShowCatalogType = enabled) }
+    fun setTvHideUnreleasedContent(enabled: Boolean) = updateCustomize { it.copy(tvHideUnreleasedContent = enabled) }
+    fun setTvShowOverallRatings(enabled: Boolean) = updateCustomize { it.copy(tvShowOverallRatings = enabled) }
+
+    // Detail Page
+    fun setTvEpisodeClickAction(action: TvEpisodeClickAction) = updateCustomize { it.copy(tvEpisodeClickAction = action) }
+    fun setTvBlurUnwatchedEpisodes(enabled: Boolean) = updateCustomize { it.copy(tvBlurUnwatchedEpisodes = enabled) }
+    fun setTvShowEpisodeRatings(enabled: Boolean) = updateCustomize { it.copy(tvShowEpisodeRatings = enabled) }
+    fun setTvAutoPlayTrailers(enabled: Boolean) = updateCustomize { it.copy(tvAutoPlayTrailers = enabled) }
+    fun setTvTrailerDelaySec(seconds: Int) = updateCustomize { it.copy(tvTrailerDelaySec = seconds.coerceIn(2, 15)) }
+    fun setTvShowTrailerButton(enabled: Boolean) = updateCustomize { it.copy(tvShowTrailerButton = enabled) }
+    fun setTvShowFullReleaseDate(enabled: Boolean) = updateCustomize { it.copy(tvShowFullReleaseDate = enabled) }
+
+    // Streams Display
+    fun setTvStreamSizeBadges(enabled: Boolean) = updateCustomize { it.copy(tvStreamSizeBadges = enabled) }
+    fun setTvStreamBadgePosition(position: TvStreamBadgePosition) = updateCustomize { it.copy(tvStreamBadgePosition = position) }
+    fun setTvShowAddonLogos(enabled: Boolean) = updateCustomize { it.copy(tvShowAddonLogos = enabled) }
+
+    // Continue Watching
+    fun setTvContinueWatchingStyle(style: TvContinueWatchingStyle) = updateCustomize { it.copy(tvContinueWatchingStyle = style) }
+    fun setTvUseEpisodeThumbnailsInCw(enabled: Boolean) = updateCustomize { it.copy(tvUseEpisodeThumbnailsInCw = enabled) }
+    fun setTvBlurUnwatchedInCw(enabled: Boolean) = updateCustomize { it.copy(tvBlurUnwatchedInCw = enabled) }
+    fun setTvContinueWatchingSort(sort: TvContinueWatchingSort) = updateCustomize { it.copy(tvContinueWatchingSort = sort) }
+
+    // Focused Poster
+    fun setTvExpandFocusedPosterToBackdrop(enabled: Boolean) = updateCustomize { it.copy(tvExpandFocusedPosterToBackdrop = enabled) }
+    fun setTvBackdropExpandDelaySec(seconds: Int) = updateCustomize { it.copy(tvBackdropExpandDelaySec = seconds.coerceIn(1, 10)) }
+    fun setTvAutoplayTrailerOnFocus(enabled: Boolean) = updateCustomize { it.copy(tvAutoplayTrailerOnFocus = enabled) }
+
+    // Poster Card Style
+    fun setTvPosterWidthPreset(preset: TvPosterWidthPreset) = updateCustomize {
+        it.copy(
+            tvPosterWidthPreset = preset,
+            tvPosterScale = preset.scaleFactor.coerceIn(0.75f, 1.45f)
+        )
+    }
+
+    fun setTvPosterCornerRadius(radius: TvPosterCornerRadius) = updateCustomize { it.copy(tvPosterCornerRadius = radius) }
+    fun setTvCardDepthEffect(enabled: Boolean) = updateCustomize { it.copy(tvCardDepthEffect = enabled) }
+
+    fun resetTvPosterCardStyle() = updateCustomize {
+        it.copy(
+            tvPosterWidthPreset = TvPosterWidthPreset.BALANCED,
+            tvPosterCornerRadius = TvPosterCornerRadius.ROUNDED,
+            tvCardDepthEffect = false,
+            tvPosterScale = 1.0f
+        )
+    }
+
+    // Playback -> General & Automatic Skipping
+    fun setTvLoadingOverlay(enabled: Boolean) = updateCustomize { it.copy(tvLoadingOverlay = enabled) }
+    fun setTvPauseOverlay(enabled: Boolean) = updateCustomize { it.copy(tvPauseOverlay = enabled) }
+    fun setTvOsdClock(enabled: Boolean) = updateCustomize { it.copy(tvOsdClock = enabled) }
+    fun setTvSkipIntroButton(enabled: Boolean) = updateCustomize { it.copy(tvSkipIntroButton = enabled) }
+    fun setTvAutoSkipIntro(enabled: Boolean) = updateCustomize { it.copy(tvAutoSkipIntro = enabled) }
+    fun setTvAutoSkipRecap(enabled: Boolean) = updateCustomize { it.copy(tvAutoSkipRecap = enabled) }
+    fun setTvAutoSkipOutro(enabled: Boolean) = updateCustomize { it.copy(tvAutoSkipOutro = enabled) }
+    fun setTvAutoSkipCredits(enabled: Boolean) = updateCustomize { it.copy(tvAutoSkipCredits = enabled) }
+
+    // Playback -> Player & Stream Selection
+    fun setTvReuseLastLink(enabled: Boolean) = updateCustomize { it.copy(tvReuseLastLink = enabled) }
+    fun setTvAutoPlayNextEpisode(enabled: Boolean) = updateCustomize { it.copy(tvAutoPlayNextEpisode = enabled) }
+    fun setTvNextEpisodeThresholdPercent(percent: Int) = updateCustomize {
+        it.copy(tvNextEpisodeThresholdPercent = percent.coerceIn(80, 99))
+    }
+    fun setTvShowLoadingStatus(enabled: Boolean) = updateCustomize { it.copy(tvShowLoadingStatus = enabled) }
+
+    // Playback -> Audio & Video
+    fun setTvPreferredAudioLang(code: String) = updateCustomize { it.copy(tvPreferredAudioLang = code) }
+    fun setTvSecondaryAudioLang(code: String) = updateCustomize { it.copy(tvSecondaryAudioLang = code) }
+    fun setTvSkipSilence(enabled: Boolean) = updateCustomize { it.copy(tvSkipSilence = enabled) }
+    fun setTvDecoderPriority(priority: TvDecoderPriority) = updateCustomize { it.copy(tvDecoderPriority = priority) }
+    fun setTvTunnelledPlayback(enabled: Boolean) = updateCustomize { it.copy(tvTunnelledPlayback = enabled) }
+    fun setTvAutoFrameRateMode(mode: TvAutoFrameRateMode) = updateCustomize { it.copy(tvAutoFrameRateMode = mode) }
+    fun setTvDolbyVisionMode(mode: TvDolbyVisionMode) = updateCustomize { it.copy(tvDolbyVisionMode = mode) }
+
+    // Playback -> Subtitles
+    fun setTvPreferredSubtitleLang(code: String) = updateCustomize { it.copy(tvPreferredSubtitleLang = code) }
+    fun setTvSecondarySubtitleLang(code: String) = updateCustomize { it.copy(tvSecondarySubtitleLang = code) }
+    fun setTvUseForcedSubtitles(enabled: Boolean) = updateCustomize { it.copy(tvUseForcedSubtitles = enabled) }
+    fun setTvSubtitleSizePercent(percent: Int) = updateCustomize { it.copy(tvSubtitleSizePercent = percent.coerceIn(50, 200)) }
+    fun setTvSubtitleVerticalOffsetPercent(percent: Int) = updateCustomize { it.copy(tvSubtitleVerticalOffsetPercent = percent.coerceIn(0, 25)) }
+    fun setTvSubtitleBold(enabled: Boolean) = updateCustomize { it.copy(tvSubtitleBold = enabled) }
+    fun setTvSubtitleTextColorHex(hex: Long) = updateCustomize { it.copy(tvSubtitleTextColorHex = hex) }
+    fun setTvSubtitleBgColorHex(hex: Long) = updateCustomize { it.copy(tvSubtitleBgColorHex = hex) }
+    fun setTvSubtitleOutline(enabled: Boolean) = updateCustomize { it.copy(tvSubtitleOutline = enabled) }
+    fun setTvSubtitleOutlineColorHex(hex: Long) = updateCustomize { it.copy(tvSubtitleOutlineColorHex = hex) }
+
+    // Playback -> Buffer & Network
+    fun setTvCustomPlaybackBuffers(enabled: Boolean) = updateCustomize { it.copy(tvCustomPlaybackBuffers = enabled) }
+    fun setTvMinBufferMs(ms: Int) = updateCustomize { s ->
+        val minClamped = ms.coerceIn(5_000, 60_000)
+        val maxAdjusted = s.tvMaxBufferMs.coerceAtLeast(minClamped + 5_000)
+        s.copy(tvMinBufferMs = minClamped, tvMaxBufferMs = maxAdjusted)
+    }
+    fun setTvMaxBufferMs(ms: Int) = updateCustomize { s ->
+        val maxClamped = ms.coerceIn(15_000, 120_000)
+        val minAdjusted = s.tvMinBufferMs.coerceAtMost(maxClamped - 5_000).coerceAtLeast(5_000)
+        s.copy(tvMinBufferMs = minAdjusted, tvMaxBufferMs = maxClamped)
+    }
+    fun setTvBufferForPlaybackMs(ms: Int) = updateCustomize { it.copy(tvBufferForPlaybackMs = ms.coerceIn(500, 10_000)) }
+    fun setTvLowMemoryBufferMode(enabled: Boolean) = updateCustomize { it.copy(tvLowMemoryBufferMode = enabled) }
+
+    // Advanced -> Performance, Navigation, Diagnostics & Cache
+    fun setTvFastHorizontalNav(enabled: Boolean) = updateCustomize { it.copy(tvFastHorizontalNav = enabled) }
+    fun setTvSmoothFocusScrolling(enabled: Boolean) = updateCustomize { it.copy(tvSmoothFocusScrolling = enabled) }
+    fun setTvRgb565ImageDecoding(enabled: Boolean) = updateCustomize { it.copy(tvRgb565ImageDecoding = enabled) }
+    fun setTvRememberLastProfile(enabled: Boolean) = updateCustomize {
+        it.copy(
+            tvRememberLastProfile = enabled,
+            tvProfilePickerOnLaunch = !enabled
+        )
+    }
+    fun setTvFullExitOnBack(enabled: Boolean) = updateCustomize { it.copy(tvFullExitOnBack = enabled) }
+    fun setTvPlaybackStatsOverlay(enabled: Boolean) = updateCustomize { it.copy(tvPlaybackStatsOverlay = enabled) }
+
+    fun clearContinueWatchingCache() {
+        viewModelScope.launch {
+            runCatching { libraryRepository.clearHistory() }
+                .onSuccess {
+                    actionState.update {
+                        it.copy(
+                            bannerMessage = "Cleared Continue Watching & watch history cache",
+                            bannerIsError = false
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    actionState.update {
+                        it.copy(
+                            bannerMessage = err.message ?: "Failed to clear Continue Watching cache",
+                            bannerIsError = true
+                        )
+                    }
+                }
+        }
+    }
+
+    fun runNetworkSpeedTest() {
+        if (actionState.value.isRunningSpeedTest) return
+        viewModelScope.launch {
+            actionState.update {
+                it.copy(
+                    isRunningSpeedTest = true,
+                    lastSpeedTestError = null
+                )
+            }
+            tvSpeedTestRunner.runSpeedTest()
+                .onSuccess { result ->
+                    actionState.update {
+                        it.copy(
+                            isRunningSpeedTest = false,
+                            lastSpeedTestResult = result,
+                            lastSpeedTestError = null
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    actionState.update {
+                        it.copy(
+                            isRunningSpeedTest = false,
+                            lastSpeedTestError = err.message ?: "Speed test failed"
+                        )
+                    }
+                }
+        }
+    }
+
+    fun notifyBanner(message: String, isError: Boolean = false) {
+        actionState.update { it.copy(bannerMessage = message, bannerIsError = isError) }
+    }
+
+    private fun updateCustomize(transform: (AppCustomizeSettings) -> AppCustomizeSettings) {
+        viewModelScope.launch {
+            settingsRepository.updateAppCustomizeSettings(transform)
+        }
     }
 
     private fun updateSettings(transform: (ServerSearchSettings) -> ServerSearchSettings) {

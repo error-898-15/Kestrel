@@ -282,6 +282,25 @@ fun PlayerScreen(
     var positionMs by remember { mutableLongStateOf(session.resumePositionMs) }
     var durationMs by remember { mutableLongStateOf(0L) }
     var currentTracks by remember { mutableStateOf(Tracks.EMPTY) }
+    var tvStatsSnapshot by remember { mutableStateOf<TvPlaybackStatsSnapshot?>(null) }
+    var tvSkipIntroDismissed by remember(session.selectedSource.id, session.selectedEpisode?.id) {
+        mutableStateOf(false)
+    }
+    var tvAutoSkippedIntro by remember(session.selectedSource.id, session.selectedEpisode?.id) {
+        mutableStateOf(false)
+    }
+    var tvUpNextVisible by remember(session.selectedSource.id, session.selectedEpisode?.id) {
+        mutableStateOf(false)
+    }
+    var tvUpNextDismissed by remember(session.selectedSource.id, session.selectedEpisode?.id) {
+        mutableStateOf(false)
+    }
+    var tvPlaybackEnded by remember(session.selectedSource.id, session.selectedEpisode?.id) {
+        mutableStateOf(false)
+    }
+    var tvCurrentPosForOverlays by remember(session.selectedSource.id, session.selectedEpisode?.id) {
+        mutableLongStateOf(session.resumePositionMs)
+    }
 
     // Brightness & volume gesture state
     val audioManager = remember(context) {
@@ -360,11 +379,16 @@ fun PlayerScreen(
                         playerError = null
                         isBuffering = true
                     }
-                }
+                },
+                initialCustomize = appCustomize
             )
         } else {
             null
         }
+    }
+
+    LaunchedEffect(tvPlaybackManager, appCustomize) {
+        tvPlaybackManager?.applyRuntimeTvSettings(appCustomize)
     }
 
     val phoneExoPlayer = remember(isTvLayout, if (isTvLayout) "tv_managed" else session.selectedSource.id) {
@@ -496,10 +520,13 @@ fun PlayerScreen(
                 isBuffering = playbackState == Player.STATE_BUFFERING
                 if (playbackState == Player.STATE_READY) {
                     hasReachedReadyForSource = true
+                    tvPlaybackEnded = false
                     playerError = null
                     if (isTvLayout) {
                         durationMs = exoPlayer.duration.coerceAtLeast(0L)
                     }
+                } else if (playbackState == Player.STATE_ENDED && isTvLayout) {
+                    tvPlaybackEnded = true
                 }
                 tvPlaybackManager?.onPlaybackStateChanged(playbackState)
             }
@@ -575,8 +602,30 @@ fun PlayerScreen(
                 if (exoPlayer.isPlaying && curPos > 2_000L) {
                     viewModel.saveProgressThrottledForTv(curPos, curDur)
                 }
+                if (appCustomize.tvPlaybackStatsOverlay) {
+                    tvStatsSnapshot = tvPlaybackManager?.getPlaybackStatsSnapshot()
+                } else if (tvStatsSnapshot != null) {
+                    tvStatsSnapshot = null
+                }
+                // Track position for Skip Intro / Auto-Play Next Episode overlays when enabled
+                val isEpisode = session.selectedEpisode != null
+                if (isEpisode && (appCustomize.tvSkipIntroButton || appCustomize.tvAutoSkipIntro || appCustomize.tvAutoPlayNextEpisode)) {
+                    tvCurrentPosForOverlays = curPos
+                    // Auto-skip intro once during standard TV opening window (5s .. 25s)
+                    if (appCustomize.tvAutoSkipIntro && !tvAutoSkippedIntro && curPos in 5_000L..25_000L && curDur > 180_000L) {
+                        tvAutoSkippedIntro = true
+                        exoPlayer.seekTo(curPos + 85_000L)
+                    }
+                    // Auto-play next episode threshold trigger
+                    if (appCustomize.tvAutoPlayNextEpisode && !tvUpNextDismissed && curDur > 60_000L) {
+                        val pct = ((curPos * 100L) / curDur).toInt()
+                        if (pct >= appCustomize.tvNextEpisodeThresholdPercent.coerceIn(80, 99)) {
+                            tvUpNextVisible = true
+                        }
+                    }
+                }
                 tvPlaybackManager?.checkStallWatchdog()
-                delay(if (latestControlsVisible || latestTvPopup != TvPlayerPopup.NONE) 1_000L else 1_500L)
+                delay(if (latestControlsVisible || latestTvPopup != TvPlayerPopup.NONE || appCustomize.tvPlaybackStatsOverlay) 1_000L else 1_500L)
             }
         } else {
             while (true) {
@@ -763,6 +812,9 @@ fun PlayerScreen(
                         useController = false
                         keepScreenOn = true
                         resizeMode = resizeModes[resizeModeIndex]
+                        if (isTvLayout) {
+                            applyTvSubtitleStyle(this, appCustomize)
+                        }
                     }
             },
             update = { view ->
@@ -772,6 +824,9 @@ fun PlayerScreen(
                 val targetResize = resizeModes[resizeModeIndex]
                 if (view.resizeMode != targetResize) {
                     view.resizeMode = targetResize
+                }
+                if (isTvLayout) {
+                    applyTvSubtitleStyle(view, appCustomize)
                 }
             },
             modifier = Modifier.fillMaxSize()
@@ -797,12 +852,97 @@ fun PlayerScreen(
             )
         }
 
+        // TV Cinematic Loading Overlay (before first frame renders)
+        val showTvLoadingOverlay = isTvLayout && appCustomize.tvLoadingOverlay &&
+            isBuffering && !hasReachedReadyForSource && playerError == null
+        if (isTvLayout) {
+            TvLoadingOverlay(
+                visible = showTvLoadingOverlay,
+                title = session.details.title,
+                subtitle = episodeSubtitle,
+                backdropUrl = session.details.backdropUrl ?: session.details.posterUrl,
+                statusText = if (appCustomize.tvShowLoadingStatus) {
+                    "Connecting to ${session.selectedSource.extractorName} (${session.selectedSource.qualityLabel})..."
+                } else {
+                    null
+                }
+            )
+        }
+
         // Center buffering spinner (when controls hidden or buffering during playback)
-        if (isBuffering && playerError == null && (!controlsVisible || isControlsLocked)) {
+        if (isBuffering && playerError == null && !showTvLoadingOverlay && (!controlsVisible || isControlsLocked)) {
             CircularProgressIndicator(
                 color = Color.White,
                 strokeWidth = 3.dp,
                 modifier = Modifier.align(Alignment.Center)
+            )
+        }
+
+        // TV Pause Details Overlay (when paused & HUD hidden)
+        if (isTvLayout) {
+            TvPauseDetailsOverlay(
+                visible = appCustomize.tvPauseOverlay && !isPlaying && hasReachedReadyForSource &&
+                    !controlsVisible && tvPopup == TvPlayerPopup.NONE && playerError == null && !tvUpNextVisible,
+                title = session.details.title,
+                subtitle = episodeSubtitle,
+                synopsis = session.selectedEpisode?.description ?: session.details.plot,
+                year = session.details.year,
+                rating = session.details.rating,
+                onResume = {
+                    exoPlayer.play()
+                    interactionNonce++
+                }
+            )
+        }
+
+        // TV Diagnostics Playback Stats Overlay
+        if (isTvLayout && appCustomize.tvPlaybackStatsOverlay) {
+            tvStatsSnapshot?.let { stats ->
+                TvPlaybackStatsOverlay(
+                    stats = stats,
+                    sourceLabel = "${session.selectedSource.providerName} • ${session.selectedSource.extractorName}",
+                    modifier = Modifier.align(Alignment.TopStart)
+                )
+            }
+        }
+
+        // TV Skip Intro Pill (episodes only, opening window)
+        if (isTvLayout && session.selectedEpisode != null && appCustomize.tvSkipIntroButton && !appCustomize.tvAutoSkipIntro) {
+            val showSkipIntro = hasReachedReadyForSource &&
+                !tvSkipIntroDismissed &&
+                tvPopup == TvPlayerPopup.NONE &&
+                tvCurrentPosForOverlays in 5_000L..115_000L &&
+                durationMs > 180_000L
+            TvSkipIntroPill(
+                visible = showSkipIntro,
+                onSkip = {
+                    exoPlayer.seekTo((exoPlayer.currentPosition + 85_000L).coerceAtMost(durationMs))
+                    tvSkipIntroDismissed = true
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 36.dp, bottom = if (controlsVisible) 136.dp else 44.dp)
+            )
+        }
+
+        // TV Auto-Play Next Episode Countdown Overlay
+        if (isTvLayout && appCustomize.tvAutoPlayNextEpisode && nextEp != null) {
+            val showUpNext = (tvUpNextVisible || tvPlaybackEnded) && !tvUpNextDismissed && playerError == null
+            TvUpNextCountdownOverlay(
+                visible = showUpNext,
+                nextEpisode = nextEp,
+                onPlayNextNow = {
+                    tvUpNextVisible = false
+                    tvUpNextDismissed = true
+                    viewModel.playEpisode(nextEp)
+                },
+                onDismiss = {
+                    tvUpNextVisible = false
+                    tvUpNextDismissed = true
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 36.dp, bottom = 44.dp)
             )
         }
 
@@ -1015,6 +1155,9 @@ fun PlayerScreen(
                     },
                     formatTimeFn = ::formatTime,
                     uiScale = appCustomize.tvCinemaPlayerUiScale,
+                    showOsdClock = appCustomize.tvOsdClock,
+                    showSizeBadges = appCustomize.tvStreamSizeBadges,
+                    showAddonLogos = appCustomize.tvShowAddonLogos,
                     onUserInteraction = { interactionNonce++ }
                 )
             } else {
@@ -1102,7 +1245,10 @@ fun PlayerScreen(
                         .build()
                 },
                 formatTimeFn = ::formatTime,
-                buttonScale = appCustomize.tvClassicPlayerButtonScale
+                buttonScale = appCustomize.tvClassicPlayerButtonScale,
+                showOsdClock = appCustomize.tvOsdClock,
+                showSizeBadges = appCustomize.tvStreamSizeBadges,
+                showAddonLogos = appCustomize.tvShowAddonLogos
                 )
             }
         }

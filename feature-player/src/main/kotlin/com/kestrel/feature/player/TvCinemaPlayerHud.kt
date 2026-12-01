@@ -128,6 +128,9 @@ fun TvCinemaPlayerHudOverlay(
     onDisableSubtitles: () -> Unit,
     formatTimeFn: (Long) -> String,
     uiScale: Float = 1.0f,
+    showOsdClock: Boolean = true,
+    showSizeBadges: Boolean = true,
+    showAddonLogos: Boolean = true,
     onUserInteraction: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -210,27 +213,29 @@ fun TvCinemaPlayerHudOverlay(
                     }
                 }
 
-                // Top-right Live Clock & "Ends at HH:mm"
-                Column(
-                    horizontalAlignment = Alignment.End,
-                    verticalArrangement = Arrangement.spacedBy(2.dp * scale),
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(top = 24.dp, end = 34.dp)
-                ) {
-                    Text(
-                        text = clockText,
-                        fontSize = (18f * scale).sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White
-                    )
-                    if (durationMs > 0L) {
+                // Top-right Live Clock & "Ends at HH:mm" (controlled by TV Playback -> Show Clock in OSD)
+                if (showOsdClock) {
+                    Column(
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(2.dp * scale),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 24.dp, end = 34.dp)
+                    ) {
                         Text(
-                            text = "Ends at $endsAtText",
-                            fontSize = (12f * scale).sp,
-                            fontWeight = FontWeight.Medium,
-                            color = Color.White.copy(alpha = 0.72f)
+                            text = clockText,
+                            fontSize = (18f * scale).sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White
                         )
+                        if (durationMs > 0L) {
+                            Text(
+                                text = "Ends at $endsAtText",
+                                fontSize = (12f * scale).sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Color.White.copy(alpha = 0.72f)
+                            )
+                        }
                     }
                 }
 
@@ -465,6 +470,8 @@ fun TvCinemaPlayerHudOverlay(
                                 currentSource = currentSource,
                                 allSources = allSources,
                                 scale = scale,
+                                showSizeBadges = showSizeBadges,
+                                showAddonLogos = showAddonLogos,
                                 initialFocus = overlayInitialFocus,
                                 onSelectSource = {
                                     onSelectSource(it)
@@ -882,6 +889,8 @@ private fun TvCinemaSourcesOverlay(
     currentSource: StreamSource,
     allSources: List<StreamSource>,
     scale: Float = 1.0f,
+    showSizeBadges: Boolean = true,
+    showAddonLogos: Boolean = true,
     initialFocus: FocusRequester,
     onSelectSource: (StreamSource) -> Unit,
     onClose: () -> Unit
@@ -915,9 +924,17 @@ private fun TvCinemaSourcesOverlay(
             itemsIndexed(sourcesList, key = { idx, src -> "${src.id}_$idx" }) { idx, src ->
                 val selected = src.id == currentSource.id
                 val targetFirst = selected || (idx == 0 && sourcesList.none { it.id == currentSource.id })
+                val srcTitle = buildList {
+                    if (showSizeBadges && src.qualityLabel.isNotBlank()) add(src.qualityLabel)
+                    add(src.extractorName.ifBlank { src.providerName })
+                }.joinToString(" • ")
+                val srcSubtitle = buildList {
+                    if (showAddonLogos && src.providerName.isNotBlank()) add(src.providerName)
+                    add(src.format.name)
+                }.joinToString(" • ")
                 TvCinemaTrackCard(
-                    title = "${src.qualityLabel} • ${src.extractorName}",
-                    subtitle = "${src.providerName} • ${src.format.name}",
+                    title = srcTitle,
+                    subtitle = srcSubtitle,
                     selected = selected,
                     scale = scale,
                     focusRequester = if (targetFirst) initialFocus else null,

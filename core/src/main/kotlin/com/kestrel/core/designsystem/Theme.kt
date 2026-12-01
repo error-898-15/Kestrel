@@ -2,6 +2,7 @@
 package com.kestrel.core.designsystem
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
@@ -27,6 +28,7 @@ object KestrelTheme {
 fun KestrelTheme(
     colors: KestrelColorTokens = DefaultKestrelColors,
     spacing: KestrelSpacingTokens = DefaultKestrelSpacing,
+    typography: Typography = KestrelTypography,
     content: @Composable () -> Unit
 ) {
     val colorScheme = remember(colors) { kestrelDarkColorSchemeFor(colors) }
@@ -36,7 +38,7 @@ fun KestrelTheme(
     ) {
         MaterialTheme(
             colorScheme = colorScheme,
-            typography = KestrelTypography,
+            typography = typography,
             shapes = KestrelShapes,
             content = content
         )
