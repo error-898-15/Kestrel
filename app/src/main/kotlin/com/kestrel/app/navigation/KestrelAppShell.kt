@@ -2,6 +2,8 @@
 package com.kestrel.app.navigation
 
 import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -221,8 +223,6 @@ fun KestrelAppShell(
 
     val customize by shellViewModel.customize.collectAsStateWithLifecycle(initialValue = AppCustomizeSettings())
     val profilesState by shellViewModel.profiles.collectAsStateWithLifecycle(initialValue = ProfilesState())
-    val homeState by homeViewModel.uiState.collectAsStateWithLifecycle()
-    val libraryState by libraryViewModel.uiState.collectAsStateWithLifecycle()
 
     val isTvLayout = rememberIsTvLayout(customize.appDeviceMode)
 
@@ -268,10 +268,6 @@ fun KestrelAppShell(
         pendingSettingsDestination = dest
         settingsNavNonce++
         navigateToTopTab(KestrelRoute.Settings.route)
-    }
-
-    val activeProvider = homeState.providers.firstOrNull {
-        it.providerId == homeState.selectedProviderId
     }
 
     // Bottom dock tabs: Home | Movies | Series | Manga | Library (+ Search orb)
@@ -325,6 +321,7 @@ fun KestrelAppShell(
             modifier = Modifier.fillMaxSize()
         ) {
             composable(KestrelRoute.Home.route) {
+                val libraryState by libraryViewModel.uiState.collectAsStateWithLifecycle()
                 HomeScreen(
                     feedFilter = if (customize.uiLayoutMode == UiLayoutMode.MODERN_HUB) modernFeedTab else HomeFeedFilter.ALL,
                     customizeSettings = customize,
@@ -429,7 +426,21 @@ fun KestrelAppShell(
             ) {
                 MangaReaderScreen(onBack = { navController.popBackStack() })
             }
-            composable("player") {
+            composable(
+                route = "player",
+                enterTransition = {
+                    if (isTvLayout) EnterTransition.None else fadeIn(animationSpec = tween(220))
+                },
+                exitTransition = {
+                    if (isTvLayout) ExitTransition.None else fadeOut(animationSpec = tween(180))
+                },
+                popEnterTransition = {
+                    if (isTvLayout) EnterTransition.None else fadeIn(animationSpec = tween(220))
+                },
+                popExitTransition = {
+                    if (isTvLayout) ExitTransition.None else fadeOut(animationSpec = tween(180))
+                }
+            ) {
                 PlayerScreen(onBack = { navController.popBackStack() })
             }
         }
@@ -456,6 +467,10 @@ fun KestrelAppShell(
         }
 
         if (showModernTopBar) {
+            val homeState by homeViewModel.uiState.collectAsStateWithLifecycle()
+            val activeProvider = homeState.providers.firstOrNull {
+                it.providerId == homeState.selectedProviderId
+            }
             val targetSingleProviderId = homeState.selectedProviderId
                 ?: homeState.providers.firstOrNull()?.providerId
             HubTopBar(
@@ -597,6 +612,7 @@ fun KestrelAppShell(
     }
 
     if (showProviderSheet) {
+        val homeState by homeViewModel.uiState.collectAsStateWithLifecycle()
         ProviderSelectorSheet(
             providers = homeState.providers,
             selectedProviderId = homeState.selectedProviderId,

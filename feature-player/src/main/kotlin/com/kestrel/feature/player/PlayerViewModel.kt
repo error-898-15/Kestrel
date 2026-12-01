@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import android.os.SystemClock
 import okhttp3.OkHttpClient
 import javax.inject.Inject
 
@@ -53,7 +54,8 @@ class PlayerViewModel @Inject constructor(
     private val catalogRepository: CatalogRepository,
     private val libraryRepository: LibraryRepository,
     private val settingsRepository: SettingsRepository,
-    val okHttpClient: OkHttpClient
+    val okHttpClient: OkHttpClient,
+    val tvServerManager: TvServerManager
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(PlayerUiState(session = playbackSessionManager.session.value))
@@ -66,6 +68,7 @@ class PlayerViewModel @Inject constructor(
     private var lastEpisodeKey: String? = null
     private var nextEpisodeJob: Job? = null
     private var userOverrodeSpeed = false
+    private var lastTvProgressSaveElapsedMs = 0L
 
     init {
         viewModelScope.launch {
@@ -94,6 +97,7 @@ class PlayerViewModel @Inject constructor(
 
     fun selectStreamSource(source: StreamSource, currentPositionMs: Long) {
         failedSourceIds.remove(source.id)
+        tvServerManager.clearSourceQuarantine(source)
         playbackSessionManager.updateSession { current ->
             current.copy(
                 selectedSource = source,
@@ -113,6 +117,57 @@ class PlayerViewModel @Inject constructor(
             )
         }
         return next
+    }
+
+    /**
+     * TV-only smart failover: uses [TvServerManager]'s real-time health & lag scoring to
+     * pick the healthiest non-quarantined backup server at [currentPositionMs].
+     */
+    fun tryNextHealthyStreamSourceForTv(
+        currentPositionMs: Long,
+        markCurrentFailed: Boolean = true
+    ): StreamSource? {
+        val session = _uiState.value.session ?: return null
+        if (markCurrentFailed) {
+            failedSourceIds.add(session.selectedSource.id)
+        }
+        val next = tvServerManager.pickBestBackupSource(
+            currentSource = session.selectedSource,
+            allSources = session.links.streams,
+            excludedIds = failedSourceIds
+        ) ?: return null
+        playbackSessionManager.updateSession { current ->
+            current.copy(
+                selectedSource = next,
+                resumePositionMs = currentPositionMs.coerceAtLeast(0L)
+            )
+        }
+        return next
+    }
+
+    /**
+     * TV-only DNS pre-warming for top backup servers so failover & manual switches start fast.
+     */
+    fun prewarmTvBackupServers() {
+        val session = _uiState.value.session ?: return
+        tvServerManager.prewarmBackupServers(
+            sources = session.links.streams,
+            currentSourceId = session.selectedSource.id,
+            scope = viewModelScope
+        )
+    }
+
+    /**
+     * TV-only throttled watch-progress persistence: writes to Room at most once every 15s
+     * during playback (or immediately when [force] is true on pause / seek / switch / exit),
+     * avoiding the 1-second SQLite write & app-wide Flow emission storm on low-RAM TVs.
+     */
+    fun saveProgressThrottledForTv(positionMs: Long, durationMs: Long, force: Boolean = false) {
+        if (positionMs <= 2_000L && !force) return
+        val now = SystemClock.elapsedRealtime()
+        if (!force && now - lastTvProgressSaveElapsedMs < 15_000L) return
+        lastTvProgressSaveElapsedMs = now
+        saveProgress(positionMs, durationMs)
     }
 
     fun setPlaybackSpeed(speed: Float) {

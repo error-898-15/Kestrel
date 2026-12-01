@@ -89,8 +89,8 @@ import coil3.compose.AsyncImage
 import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.LocalTvOpenSidebar
 import com.kestrel.core.designsystem.TvModalFocusScope
-import com.kestrel.core.designsystem.rememberDynamicBackdropColor
 import com.kestrel.core.designsystem.rememberKestrelImageRequest
+import com.kestrel.core.designsystem.rememberKestrelTvImageRequest
 import com.kestrel.core.designsystem.tvBlockFocus
 import com.kestrel.core.designsystem.tvFocusable
 import com.kestrel.domain.model.AppCustomizeSettings
@@ -113,7 +113,7 @@ import java.util.Locale
  * [filter] is the catalog the service opens. Crunchyroll uses the anime catalog
  * ([StreamingServiceFilter.ANIME]); the old separate "Anime" service is gone from the TV layout.
  */
-private data class TvServiceBrand(
+internal data class TvServiceBrand(
     val filter: StreamingServiceFilter,
     val title: String,
     val hint: String,
@@ -252,84 +252,57 @@ fun TvHomeScreen(
         list
     }
 
-    var focusedMedia by remember { mutableStateOf<MediaSummary?>(null) }
-    var focusedRemainingMs by remember { mutableStateOf<Long?>(null) }
-    var focusedServiceBrand by remember { mutableStateOf<TvServiceBrand?>(null) }
-    var userLockedHero by remember { mutableStateOf(false) }
-    var spotlightIndex by remember { mutableIntStateOf(0) }
+    // Dedicated TV Home Screen Manager: isolates focus & hero state so D-Pad browsing
+    // never recomposes the entire Home tree or sibling catalog rows, throttles rapid
+    // scrolling, cancels stale scrapes, and prefetches upcoming row posters.
+    val homeManager = rememberTvHomeScreenManager(
+        onRequestHeroDetails = homeViewModel::requestHeroDetailsForTv
+    )
+    val isAtTop by remember(homeListState) {
+        derivedStateOf { homeListState.firstVisibleItemIndex == 0 }
+    }
 
     val chooseCatalogProvider: (String?) -> Unit = { providerId ->
         providerPickerOpen = false
-        focusedMedia = null
-        focusedRemainingMs = null
-        focusedServiceBrand = null
-        userLockedHero = false
-        spotlightIndex = 0
+        homeManager.resetForProviderSwitch()
         onSelectProvider(providerId)
     }
 
     LaunchedEffect(spotlightItems) {
-        if (spotlightItems.isNotEmpty() && spotlightIndex >= spotlightItems.size) {
-            spotlightIndex = 0
-        }
-        if (spotlightItems.isNotEmpty()) {
-            homeViewModel.prefetchHeroDetails(spotlightItems)
+        homeManager.syncSpotlightSize(spotlightItems.size)
+        spotlightItems.firstOrNull()?.let { firstItem ->
+            homeViewModel.requestHeroDetailsForTv(firstItem)
         }
     }
 
     // Gently rotate spotlight hero when user hasn't focused a card below
     LaunchedEffect(
-        userLockedHero,
+        homeManager.userLockedHero,
         selectedService,
-        focusedServiceBrand,
+        homeManager.focusedServiceBrand,
         providerPickerOpen,
         spotlightItems.size,
-        homeListState.firstVisibleItemIndex
+        isAtTop
     ) {
         while (
-            !userLockedHero &&
+            !homeManager.userLockedHero &&
             !providerPickerOpen &&
             selectedService == StreamingServiceFilter.ALL &&
-            focusedServiceBrand == null &&
+            homeManager.focusedServiceBrand == null &&
             spotlightItems.size > 1 &&
-            homeListState.firstVisibleItemIndex == 0
+            isAtTop
         ) {
             delay(9000L)
-            spotlightIndex = (spotlightIndex + 1) % spotlightItems.size
-        }
-    }
-
-    val spotlightActiveItem = spotlightItems.getOrNull(spotlightIndex)
-    val activeHeroMedia = focusedMedia ?: spotlightActiveItem ?: defaultContinueEntry?.toMediaSummary()
-        ?: filteredRows.firstOrNull()?.items?.firstOrNull()
-    val activeHeroDetails = activeHeroMedia?.let { state.heroDetails[heroKey(it)] }
-
-    val effectiveRemainingMs = when {
-        focusedMedia != null -> focusedRemainingMs
-        defaultContinueEntry != null &&
-            activeHeroMedia?.id == defaultContinueEntry.mediaId &&
-            activeHeroMedia.providerId == defaultContinueEntry.providerId -> defaultContinueEntry.remainingPlaybackMs()
-        else -> null
-    }
-
-    // Resolve real metadata via provider loadDetails + TMDB/Stremio progressive enrichment (same as Details)
-    LaunchedEffect(activeHeroMedia?.providerId, activeHeroMedia?.id, selectedService, focusedServiceBrand) {
-        if (selectedService == StreamingServiceFilter.ALL && focusedServiceBrand == null && activeHeroMedia != null) {
-            if (userLockedHero && !state.heroDetails.containsKey(heroKey(activeHeroMedia))) {
-                delay(110L)
+            homeManager.advanceSpotlight(spotlightItems.size)
+            spotlightItems.getOrNull(homeManager.spotlightIndex)?.let { nextSpot ->
+                homeViewModel.requestHeroDetailsForTv(nextSpot)
             }
-            homeViewModel.requestHeroDetails(activeHeroMedia)
         }
     }
 
-    val heroBackdrop = activeHeroDetails?.backdropUrl?.takeIf { it.isNotBlank() }
-        ?: activeHeroMedia?.backdropUrl?.takeIf { it.isNotBlank() }
-        ?: activeHeroMedia?.posterUrl
-    val dynamicAccent by rememberDynamicBackdropColor(
-        imageUrl = heroBackdrop,
-        headers = activeHeroDetails?.posterHeaders ?: activeHeroMedia?.posterHeaders.orEmpty(),
-        enabled = customizeSettings.dynamicBackground
-    )
+    val hasInitialHero = spotlightItems.isNotEmpty() ||
+        defaultContinueEntry != null ||
+        filteredRows.firstOrNull()?.items?.isNotEmpty() == true
 
     val pureBlack = customizeSettings.tvPureBlackSurfaces
     val rootBg = if (pureBlack) Color.Black else colors.canvas
@@ -344,9 +317,9 @@ fun TvHomeScreen(
 
     // Focus primary Play CTA on initial launch so the hero button is immediately active.
     var didInitialHeroFocus by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(activeHeroMedia != null, selectedService, customizeSettings.tvUiLayout) {
+    LaunchedEffect(hasInitialHero, selectedService, customizeSettings.tvUiLayout) {
         if (!didInitialHeroFocus &&
-            activeHeroMedia != null &&
+            hasInitialHero &&
             selectedService == StreamingServiceFilter.ALL &&
             lastOpenedService == null &&
             customizeSettings.tvUiLayout == TvUiLayout.MODERN_SIDEBAR
@@ -451,7 +424,7 @@ fun TvHomeScreen(
             posterScale = customizeSettings.tvPosterScale,
             tvHeaderScale = customizeSettings.tvHeaderScale,
             rootBg = rootBg,
-            onRequestHeroDetails = homeViewModel::requestHeroDetails,
+            onRequestHeroDetails = homeViewModel::requestHeroDetailsForTv,
             onLoadMore = { onLoadMoreService(selectedService) },
             onRetry = { onSelectService(selectedService) },
             onBackToHome = { selectedService = StreamingServiceFilter.ALL },
@@ -477,7 +450,6 @@ fun TvHomeScreen(
                         activeFilter = activeFilter,
                         selectedService = selectedService,
                         serviceLoading = serviceLoading,
-                        dynamicAccent = dynamicAccent,
                         rootBg = rootBg,
                         providerButtonFocusRequester = providerButtonFocusRequester,
                         onOpenProviderPicker = { providerPickerOpen = true },
@@ -498,17 +470,12 @@ fun TvHomeScreen(
                         rows = filteredRows,
                         continueWatching = continueWatching,
                         watchlist = watchlist,
-                        focusedMedia = activeHeroMedia,
-                        focusedDetails = activeHeroDetails,
-                        focusedRemainingMs = effectiveRemainingMs,
+                        spotlightItems = spotlightItems,
+                        defaultContinueEntry = defaultContinueEntry,
+                        homeManager = homeManager,
                         rootBg = rootBg,
                         providerButtonFocusRequester = providerButtonFocusRequester,
                         onOpenProviderPicker = { providerPickerOpen = true },
-                        onFocusMedia = { item, remMs ->
-                            userLockedHero = true
-                            focusedMedia = item
-                            focusedRemainingMs = remMs
-                        },
                         onOpenMedia = onOpenMedia
                     )
                 }
@@ -521,10 +488,9 @@ fun TvHomeScreen(
                         rows = filteredRows,
                         continueWatching = continueWatching,
                         watchlist = watchlist,
-                        focusedMedia = activeHeroMedia,
-                        focusedDetails = activeHeroDetails,
-                        focusedRemainingMs = effectiveRemainingMs,
-                        focusedServiceBrand = focusedServiceBrand,
+                        spotlightItems = spotlightItems,
+                        defaultContinueEntry = defaultContinueEntry,
+                        homeManager = homeManager,
                         selectedService = selectedService,
                         serviceLoading = serviceLoading,
                         rootBg = rootBg,
@@ -535,13 +501,6 @@ fun TvHomeScreen(
                         onOpenProviderPicker = { providerPickerOpen = true },
                         onLoadMoreService = { if (selectedService.usesFeed()) onLoadMoreService(selectedService) },
                         onRetryService = { onSelectService(selectedService) },
-                        onFocusMedia = { item, remMs ->
-                            userLockedHero = true
-                            focusedServiceBrand = null
-                            focusedMedia = item
-                            focusedRemainingMs = remMs
-                        },
-                        onFocusServiceBrand = { brand -> focusedServiceBrand = brand },
                         onClickServiceBrand = { brand -> openService(brand.filter) },
                         onOpenMedia = onOpenMedia
                     )
@@ -1043,10 +1002,9 @@ private fun TvHomeModernSidebarLayout(
     rows: List<CatalogRow>,
     continueWatching: List<LibraryEntry>,
     watchlist: List<LibraryEntry>,
-    focusedMedia: MediaSummary?,
-    focusedDetails: MediaDetails?,
-    focusedRemainingMs: Long?,
-    focusedServiceBrand: TvServiceBrand?,
+    spotlightItems: List<MediaSummary>,
+    defaultContinueEntry: LibraryEntry?,
+    homeManager: TvHomeScreenManager,
     selectedService: StreamingServiceFilter,
     serviceLoading: Boolean,
     rootBg: Color,
@@ -1057,8 +1015,6 @@ private fun TvHomeModernSidebarLayout(
     onOpenProviderPicker: () -> Unit,
     onLoadMoreService: () -> Unit,
     onRetryService: () -> Unit,
-    onFocusMedia: (MediaSummary, Long?) -> Unit,
-    onFocusServiceBrand: (TvServiceBrand) -> Unit,
     onClickServiceBrand: (TvServiceBrand) -> Unit,
     onOpenMedia: (MediaSummary) -> Unit,
     modifier: Modifier = Modifier
@@ -1113,6 +1069,19 @@ private fun TvHomeModernSidebarLayout(
                     }
                 }
 
+                // Read focus & hero state ONLY inside this isolated LazyColumn item so
+                // pressing Left/Right on rows below NEVER recomposes sibling rows or cards!
+                val focusedServiceBrand = homeManager.focusedServiceBrand
+                val activeHeroMedia = homeManager.resolveActiveHeroMedia(
+                    spotlightItems = spotlightItems,
+                    defaultContinueEntry = defaultContinueEntry,
+                    filteredRows = rows
+                )
+                val focusedDetails = activeHeroMedia?.let { state.heroDetails[heroKey(it)] }
+                val focusedRemainingMs = homeManager.resolveEffectiveRemainingMs(
+                    activeHeroMedia = activeHeroMedia,
+                    defaultContinueEntry = defaultContinueEntry
+                )
                 if (focusedServiceBrand != null) {
                     val cardShape = RoundedCornerShape(22.dp)
                     Box(
@@ -1182,17 +1151,17 @@ private fun TvHomeModernSidebarLayout(
                             )
                         }
                     }
-                } else if (focusedMedia != null) {
+                } else if (activeHeroMedia != null) {
                     TvModernCinemaHero(
-                        media = focusedMedia,
+                        media = activeHeroMedia,
                         enrichedDetails = focusedDetails,
                         headerHeight = heroHeight,
                         headerScale = headerScale,
                         remainingMs = focusedRemainingMs,
                         activeProvider = activeProvider,
                         playFocusRequester = heroPlayFocusRequester,
-                        onPlayClick = { onOpenMedia(focusedMedia) },
-                        onInfoClick = { onOpenMedia(focusedMedia) }
+                        onPlayClick = { onOpenMedia(activeHeroMedia) },
+                        onInfoClick = { onOpenMedia(activeHeroMedia) }
                     )
                 } else if (state.isLoading) {
                     Row(
@@ -1232,7 +1201,8 @@ private fun TvHomeModernSidebarLayout(
                     posterScale = customizeSettings.tvPosterScale,
                     forcedVariant = firstVariant,
                     showProviderBadge = false,
-                    onFocusItem = { item -> onFocusMedia(item, null) },
+                    homeManager = homeManager,
+                    onFocusItem = {},
                     onOpenMedia = onOpenMedia,
                     onNearEnd = onLoadMoreService
                 )
@@ -1249,7 +1219,7 @@ private fun TvHomeModernSidebarLayout(
                     posterScale = customizeSettings.tvPosterScale,
                     entries = continueWatching,
                     onFocusEntry = { entry ->
-                        onFocusMedia(entry.toMediaSummary(), entry.remainingPlaybackMs())
+                        homeManager.onMediaFocused(entry.toMediaSummary(), entry.remainingPlaybackMs())
                     },
                     onClickEntry = { entry ->
                         onOpenMedia(entry.toMediaSummary())
@@ -1280,7 +1250,8 @@ private fun TvHomeModernSidebarLayout(
                     posterScale = customizeSettings.tvPosterScale,
                     forcedVariant = secondVariant,
                     showProviderBadge = activeProvider == null,
-                    onFocusItem = { item -> onFocusMedia(item, null) },
+                    homeManager = homeManager,
+                    onFocusItem = {},
                     onOpenMedia = onOpenMedia,
                     onNearEnd = onLoadMoreService
                 )
@@ -1318,7 +1289,7 @@ private fun TvHomeModernSidebarLayout(
                                         focusedBorderColor = Color.White,
                                         unfocusedBorderColor = if (isActive) colors.accent else Color.White.copy(alpha = 0.14f),
                                         focusRequester = brandFocusRequesters[brand.filter],
-                                        onFocused = { onFocusServiceBrand(brand) },
+                                        onFocused = { homeManager.onServiceBrandFocused(brand) },
                                         onClick = { onClickServiceBrand(brand) }
                                     )
                                     .background(
@@ -1358,7 +1329,7 @@ private fun TvHomeModernSidebarLayout(
                     posterScale = customizeSettings.tvPosterScale,
                     entries = watchlist,
                     onFocusEntry = { entry ->
-                        onFocusMedia(entry.toMediaSummary(), entry.remainingPlaybackMs())
+                        homeManager.onMediaFocused(entry.toMediaSummary(), entry.remainingPlaybackMs())
                     },
                     onClickEntry = { entry ->
                         onOpenMedia(entry.toMediaSummary())
@@ -1386,7 +1357,8 @@ private fun TvHomeModernSidebarLayout(
                 posterScale = customizeSettings.tvPosterScale,
                 forcedVariant = variant,
                 showProviderBadge = activeProvider == null,
-                onFocusItem = { item -> onFocusMedia(item, null) },
+                homeManager = homeManager,
+                onFocusItem = {},
                 onOpenMedia = onOpenMedia,
                 onNearEnd = onLoadMoreService
             )
@@ -1451,11 +1423,17 @@ private fun TvModernCinemaHero(
         // Full-bleed smoothly crossfaded backdrop inside the rounded card
         Crossfade(
             targetState = backdropUrl,
-            animationSpec = tween(durationMillis = 360),
+            animationSpec = tween(durationMillis = 150),
             label = "tvModernHeroBackdrop",
             modifier = Modifier.fillMaxSize()
         ) { targetUrl ->
-            val req = rememberKestrelImageRequest(targetUrl, headers, 1280, 720)
+            val req = rememberKestrelTvImageRequest(
+                url = targetUrl,
+                headers = headers,
+                width = TvHomeScreenManager.TV_HERO_BACKDROP_W,
+                height = TvHomeScreenManager.TV_HERO_BACKDROP_H,
+                fastScroll = false
+            )
             if (req != null) {
                 AsyncImage(
                     model = req,
@@ -1542,14 +1520,19 @@ private fun TvModernCinemaHero(
         ) {
             Crossfade(
                 targetState = media to enrichedDetails,
-                animationSpec = tween(durationMillis = 220),
+                animationSpec = tween(durationMillis = 120),
                 label = "tvHeroContentFade"
             ) { (heroItem, heroDet) ->
                 val itemHeaders = heroDet?.posterHeaders?.takeIf { it.isNotEmpty() } ?: heroItem.posterHeaders
                 val displayTitle = heroDet?.title?.takeIf { it.isNotBlank() } ?: heroItem.title
                 val logoUrl = heroDet?.logoUrl?.takeIf { it.isNotBlank() }
                 var logoFailed by remember(logoUrl) { mutableStateOf(false) }
-                val rawLogoReq = rememberKestrelImageRequest(logoUrl, itemHeaders, 760, 280)
+                val rawLogoReq = rememberKestrelImageRequest(
+                    logoUrl,
+                    itemHeaders,
+                    TvHomeScreenManager.TV_HERO_LOGO_W,
+                    TvHomeScreenManager.TV_HERO_LOGO_H
+                )
                 val logoReq = if (!logoFailed) rawLogoReq else null
 
                 val typeLabel = heroItem.tvTypeLabel()
@@ -1784,13 +1767,12 @@ private fun TvHomeClassicBillboardLayout(
     rows: List<CatalogRow>,
     continueWatching: List<LibraryEntry>,
     watchlist: List<LibraryEntry>,
-    focusedMedia: MediaSummary?,
-    focusedDetails: MediaDetails?,
-    focusedRemainingMs: Long?,
+    spotlightItems: List<MediaSummary>,
+    defaultContinueEntry: LibraryEntry?,
+    homeManager: TvHomeScreenManager,
     rootBg: Color,
     providerButtonFocusRequester: FocusRequester,
     onOpenProviderPicker: () -> Unit,
-    onFocusMedia: (MediaSummary, Long?) -> Unit,
     onOpenMedia: (MediaSummary) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1805,8 +1787,18 @@ private fun TvHomeClassicBillboardLayout(
         contentPadding = PaddingValues(top = 8.dp, bottom = 42.dp),
         verticalArrangement = Arrangement.spacedBy(24.dp)
     ) {
-        if (customizeSettings.tvNetflixStyleHome && focusedMedia != null) {
+        if (customizeSettings.tvNetflixStyleHome) {
             item(key = "tv_classic_billboard") {
+                val activeHeroMedia = homeManager.resolveActiveHeroMedia(
+                    spotlightItems = spotlightItems,
+                    defaultContinueEntry = defaultContinueEntry,
+                    filteredRows = rows
+                )
+                val focusedDetails = activeHeroMedia?.let { state.heroDetails[heroKey(it)] }
+                val focusedRemainingMs = homeManager.resolveEffectiveRemainingMs(
+                    activeHeroMedia = activeHeroMedia,
+                    defaultContinueEntry = defaultContinueEntry
+                )
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -1827,16 +1819,18 @@ private fun TvHomeClassicBillboardLayout(
                             )
                         }
                     }
-                    TvModernCinemaHero(
-                        media = focusedMedia,
-                        enrichedDetails = focusedDetails,
-                        headerHeight = 310.dp * headerScale.coerceIn(0.75f, 1.30f),
-                        headerScale = headerScale,
-                        remainingMs = focusedRemainingMs,
-                        activeProvider = activeProvider,
-                        onPlayClick = { onOpenMedia(focusedMedia) },
-                        onInfoClick = { onOpenMedia(focusedMedia) }
-                    )
+                    if (activeHeroMedia != null) {
+                        TvModernCinemaHero(
+                            media = activeHeroMedia,
+                            enrichedDetails = focusedDetails,
+                            headerHeight = 310.dp * headerScale.coerceIn(0.75f, 1.30f),
+                            headerScale = headerScale,
+                            remainingMs = focusedRemainingMs,
+                            activeProvider = activeProvider,
+                            onPlayClick = { onOpenMedia(activeHeroMedia) },
+                            onInfoClick = { onOpenMedia(activeHeroMedia) }
+                        )
+                    }
                 }
             }
         } else if (customizeSettings.showProviderButton && state.providers.isNotEmpty()) {
@@ -1865,7 +1859,7 @@ private fun TvHomeClassicBillboardLayout(
                     posterScale = customizeSettings.tvPosterScale,
                     entries = continueWatching,
                     onFocusEntry = { entry ->
-                        onFocusMedia(entry.toMediaSummary(), entry.remainingPlaybackMs())
+                        homeManager.onMediaFocused(entry.toMediaSummary(), entry.remainingPlaybackMs())
                     },
                     onClickEntry = { entry ->
                         onOpenMedia(entry.toMediaSummary())
@@ -1881,9 +1875,9 @@ private fun TvHomeClassicBillboardLayout(
                     cardStyle = customizeSettings.tvCardStyle,
                     posterScale = customizeSettings.tvPosterScale,
                     expandOnFocus = customizeSettings.tvNetflixStyleHome,
+                    homeManager = homeManager,
                     onFocusItem = { item ->
                         activeRowFocusedItem = item
-                        onFocusMedia(item, null)
                     },
                     onOpenMedia = onOpenMedia
                 )
@@ -1929,7 +1923,6 @@ private fun TvHomeGridDiscoveryLayout(
     activeFilter: HomeFeedFilter,
     selectedService: StreamingServiceFilter,
     serviceLoading: Boolean,
-    dynamicAccent: Color,
     rootBg: Color,
     providerButtonFocusRequester: FocusRequester,
     onOpenProviderPicker: () -> Unit,
@@ -2144,7 +2137,7 @@ private fun TvServicePage(
     LaunchedEffect(effectiveFocused?.providerId, effectiveFocused?.id) {
         val target = effectiveFocused ?: return@LaunchedEffect
         if (!state.heroDetails.containsKey(heroKey(target))) {
-            delay(90L)
+            delay(180L)
         }
         onRequestHeroDetails(target)
     }
@@ -2451,6 +2444,7 @@ private fun TvCatalogCarouselRow(
     posterScale: Float = 1.0f,
     forcedVariant: TvHomeCardVariant? = null,
     showProviderBadge: Boolean = true,
+    homeManager: TvHomeScreenManager? = null,
     onFocusItem: (MediaSummary) -> Unit,
     onOpenMedia: (MediaSummary) -> Unit,
     onNearEnd: () -> Unit = {},
@@ -2488,7 +2482,15 @@ private fun TvCatalogCarouselRow(
                 if (forcedVariant == TvHomeCardVariant.POSTER_RANKED) 18.dp else 14.dp
             )
         ) {
-            itemsIndexed(displayItems, key = { idx, item -> "${row.id}_${item.id}_$idx" }) { idx, item ->
+            val cardContentType = forcedVariant?.name ?: if (isLandscape) "legacy_land" else "legacy_port"
+            val rowIsLandscape = forcedVariant == TvHomeCardVariant.LANDSCAPE_PILL ||
+                forcedVariant == TvHomeCardVariant.LANDSCAPE_META ||
+                (forcedVariant == null && isLandscape)
+            itemsIndexed(
+                items = displayItems,
+                key = { idx, item -> "${row.id}_${item.id}_$idx" },
+                contentType = { _, _ -> cardContentType }
+            ) { idx, item ->
                 if (idx >= displayItems.size - 6) {
                     LaunchedEffect(displayItems.size) { onNearEnd() }
                 }
@@ -2499,8 +2501,19 @@ private fun TvCatalogCarouselRow(
                     posterScale = posterScale,
                     forcedVariant = forcedVariant,
                     rankNumber = if (forcedVariant == TvHomeCardVariant.POSTER_RANKED) idx + 1 else null,
+                    fastScroll = homeManager?.isRapidScrolling == true,
                     focusRequester = if (idx == 0) firstItemFocus else null,
-                    onFocused = { onFocusItem(item) },
+                    onFocused = {
+                        homeManager?.onMediaFocused(
+                            item = item,
+                            remainingMs = null,
+                            rowId = row.id,
+                            rowItems = displayItems,
+                            itemIndex = idx,
+                            isLandscape = rowIsLandscape
+                        )
+                        onFocusItem(item)
+                    },
                     onClick = { onOpenMedia(item) }
                 )
             }
@@ -2516,6 +2529,7 @@ private fun TvMediaCard(
     posterScale: Float = 1.0f,
     forcedVariant: TvHomeCardVariant? = null,
     rankNumber: Int? = null,
+    fastScroll: Boolean = false,
     focusRequester: FocusRequester? = null,
     onFocused: () -> Unit,
     onClick: () -> Unit
@@ -2530,7 +2544,13 @@ private fun TvMediaCard(
             val posterW = 138.dp * scale
             val posterH = 204.dp * scale
             val numGutter = (if (rankNumber >= 10) 50.dp else 36.dp) * scale
-            val req = rememberKestrelImageRequest(item.posterUrl, item.posterHeaders, 360, 540)
+            val req = rememberKestrelTvImageRequest(
+                url = item.posterUrl,
+                headers = item.posterHeaders,
+                width = TvHomeScreenManager.TV_POSTER_W,
+                height = TvHomeScreenManager.TV_POSTER_H,
+                fastScroll = fastScroll
+            )
 
             Column(
                 modifier = Modifier.width(posterW + numGutter),
@@ -2645,11 +2665,12 @@ private fun TvMediaCard(
         } else {
             item.posterUrl
         }
-        val req = rememberKestrelImageRequest(
-            imageUrl,
-            item.posterHeaders,
-            if (useLandscape) 560 else 360,
-            if (useLandscape) 315 else 540
+        val req = rememberKestrelTvImageRequest(
+            url = imageUrl,
+            headers = item.posterHeaders,
+            width = if (useLandscape) TvHomeScreenManager.TV_LANDSCAPE_W else TvHomeScreenManager.TV_POSTER_W,
+            height = if (useLandscape) TvHomeScreenManager.TV_LANDSCAPE_H else TvHomeScreenManager.TV_POSTER_H,
+            fastScroll = fastScroll
         )
 
         Column(
@@ -2660,7 +2681,6 @@ private fun TvMediaCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(cardHeight)
-                    .onFocusChanged { focused = it.isFocused || it.hasFocus }
                     .tvFocusable(
                         shape = RoundedCornerShape(12.dp),
                         focusedScale = 1.05f,
@@ -2669,10 +2689,7 @@ private fun TvMediaCard(
                         focusedBackground = colors.surfaceHigh,
                         unfocusedBackground = colors.surfaceLow,
                         focusRequester = focusRequester,
-                        onFocused = {
-                            focused = true
-                            onFocused()
-                        },
+                        onFocused = onFocused,
                         onClick = onClick
                     )
             ) {
@@ -2870,7 +2887,13 @@ private fun TvMediaCard(
     )
     val cardHeight = if (isLandscape || (expandOnFocus && focused)) 156.dp * scale else 212.dp * scale
     val imgUrl = if (isLandscape) item.backdropUrl?.takeIf { it.isNotBlank() } ?: item.posterUrl else item.posterUrl
-    val req = rememberKestrelImageRequest(imgUrl, item.posterHeaders, 480, 320)
+    val req = rememberKestrelTvImageRequest(
+        url = imgUrl,
+        headers = item.posterHeaders,
+        width = TvHomeScreenManager.TV_LANDSCAPE_W,
+        height = TvHomeScreenManager.TV_LANDSCAPE_H,
+        fastScroll = fastScroll
+    )
 
     Column(
         modifier = Modifier.width(cardWidth),
@@ -3008,7 +3031,12 @@ private fun TvLibraryContinueRow(
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             items(entries, key = { "${title}_${it.mediaId}_${it.providerId}" }) { entry ->
-                val req = rememberKestrelImageRequest(entry.posterUrl, emptyMap(), 480, 270)
+                val req = rememberKestrelTvImageRequest(
+                    url = entry.posterUrl,
+                    headers = emptyMap(),
+                    width = TvHomeScreenManager.TV_LANDSCAPE_W,
+                    height = TvHomeScreenManager.TV_LANDSCAPE_H
+                )
                 val progress = if (entry.durationMs > 0L) {
                     (entry.lastPositionMs.toFloat() / entry.durationMs.toFloat()).coerceIn(0f, 1f)
                 } else {
@@ -3147,7 +3175,7 @@ private fun MediaType.tvTypeLabel(): String = when (this) {
     MediaType.OTHER -> "Other"
 }
 
-private fun LibraryEntry.toMediaSummary(): MediaSummary = MediaSummary(
+internal fun LibraryEntry.toMediaSummary(): MediaSummary = MediaSummary(
     id = mediaId,
     providerId = providerId,
     providerName = providerName,
@@ -3157,7 +3185,7 @@ private fun LibraryEntry.toMediaSummary(): MediaSummary = MediaSummary(
     posterUrl = posterUrl
 )
 
-private fun LibraryEntry.remainingPlaybackMs(): Long? =
+internal fun LibraryEntry.remainingPlaybackMs(): Long? =
     if (durationMs > 0L && lastPositionMs < durationMs) {
         (durationMs - lastPositionMs).takeIf { it > 60_000L }
     } else {

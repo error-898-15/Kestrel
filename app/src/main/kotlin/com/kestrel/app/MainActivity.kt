@@ -14,6 +14,8 @@ import com.hikari.app.HikariApp
 import com.kestrel.app.navigation.KestrelAppShell
 import com.kestrel.app.ui.FirstLaunchDisclaimerDialog
 import com.kestrel.core.designsystem.KestrelTheme
+import com.kestrel.core.designsystem.TvDisplayPerformanceController
+import com.kestrel.core.designsystem.detectAndroidTv
 import com.kestrel.core.designsystem.kestrelColorTokensFor
 import com.kestrel.data.preferences.AppPreferences
 import com.kestrel.domain.model.AppAppearanceSettings
@@ -32,24 +34,23 @@ class MainActivity : com.hikari.app.MainActivity() {
         super.onCreate(savedInstanceState)
         CommonActivity.setActivityInstance(this)
         HikariApp.mainActivity = this
-
+        TvDisplayPerformanceController.applyTvHighRefreshRate(
+            activity = this,
+            isTv = detectAndroidTv(this, resources.configuration)
+        )
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
         )
-
         setContent {
             val appearance by appPreferences.appAppearanceSettings.collectAsState(
                 initial = AppAppearanceSettings()
             )
             val themeColors = remember(appearance) { kestrelColorTokensFor(appearance) }
-
             KestrelTheme(colors = themeColors) {
                 val disclaimerAccepted by appPreferences.disclaimerAccepted.collectAsState(initial = true)
                 val scope = rememberCoroutineScope()
-
                 KestrelAppShell()
-
                 if (!disclaimerAccepted) {
                     FirstLaunchDisclaimerDialog(
                         onAccept = {
@@ -65,6 +66,10 @@ class MainActivity : com.hikari.app.MainActivity() {
         super.onResume()
         CommonActivity.setActivityInstance(this)
         HikariApp.mainActivity = this
+        TvDisplayPerformanceController.applyTvHighRefreshRate(
+            activity = this,
+            isTv = detectAndroidTv(this, resources.configuration)
+        )
     }
 
     override fun onDestroy() {

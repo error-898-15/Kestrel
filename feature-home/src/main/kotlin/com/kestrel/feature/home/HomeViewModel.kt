@@ -89,6 +89,8 @@ class HomeViewModel @Inject constructor(
     private val heroTrailerRequested = HashSet<String>()
     private val heroDetailsJobs = HashMap<String, Job>()
     private val heroDetailsCompleted = HashSet<String>()
+    private var activeTvHeroJob: Job? = null
+    private var activeTvHeroKey: String? = null
 
     init {
         viewModelScope.launch {
@@ -247,6 +249,84 @@ class HomeViewModel @Inject constructor(
      *    IMDb Rating, Content Rating, Runtime, Year, Genres, Status & Synopsis, while preserving
      *    any provider field that metadata addons do not supply.
      */
+    /**
+     * TV-optimized single-flight hero details resolver invoked by [TvHomeScreenManager].
+     * Cancels any stale previous TV hero scrape so rapid D-Pad scrolling never spawns
+     * 10-20 concurrent HTML scrapers / metadata requests or floods Compose with outdated
+     * state updates. Phone and non-TV callers continue using [requestHeroDetails] unchanged.
+     */
+    fun requestHeroDetailsForTv(item: MediaSummary) {
+        val key = heroKey(item)
+        if (heroDetailsCompleted.contains(key) && _uiState.value.heroDetails.containsKey(key)) return
+        if (activeTvHeroKey == key && activeTvHeroJob?.isActive == true) return
+
+        activeTvHeroJob?.cancel()
+        activeTvHeroKey = key
+        activeTvHeroJob = viewModelScope.launch {
+            var gotRealData = false
+            val summaryBase = MediaDetails(
+                id = item.id,
+                providerId = item.providerId,
+                providerName = item.providerName,
+                title = item.title,
+                url = item.url,
+                type = item.type,
+                posterUrl = item.posterUrl,
+                backdropUrl = item.backdropUrl,
+                posterHeaders = item.posterHeaders,
+                year = item.year,
+                rating = item.rating,
+                tags = item.genres
+            )
+            var latest: MediaDetails = summaryBase
+            var lastEmitted: MediaDetails? = _uiState.value.heroDetails[key]
+
+            try {
+                var enrichBase: MediaDetails = summaryBase
+                if (item.url.isNotBlank()) {
+                    val providerLoaded = withTimeoutOrNull(6_000L) {
+                        catalogRepository.loadDetails(item.providerId, item.url).getOrNull()
+                    }
+                    if (providerLoaded != null) {
+                        enrichBase = mergeHeroDetails(primary = providerLoaded, fallback = summaryBase)
+                        latest = enrichBase
+                        gotRealData = true
+                        if (latest != lastEmitted) {
+                            lastEmitted = latest
+                            putHeroDetails(key, latest)
+                        }
+                    }
+                }
+
+                withTimeoutOrNull(8_000L) {
+                    catalogRepository.enrichDetailsProgressive(enrichBase)
+                        .catch { }
+                        .collect { enriched ->
+                            val merged = mergeHeroDetails(primary = enriched, fallback = latest)
+                            latest = merged
+                            gotRealData = true
+                            if (merged != lastEmitted) {
+                                lastEmitted = merged
+                                putHeroDetails(key, merged)
+                            }
+                        }
+                }
+
+                if (gotRealData) {
+                    heroDetailsCompleted.add(key)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Ignore transient errors so the title can retry on next focus
+            } finally {
+                if (activeTvHeroKey == key) {
+                    activeTvHeroKey = null
+                }
+            }
+        }
+    }
+
     fun requestHeroDetails(item: MediaSummary) {
         val key = heroKey(item)
         if (heroDetailsCompleted.contains(key) && _uiState.value.heroDetails.containsKey(key)) return

@@ -15,18 +15,19 @@ import coil3.network.httpHeaders
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
+import coil3.request.allowRgb565
 import coil3.request.crossfade
+import coil3.size.Precision
 import coil3.size.Size
 import okhttp3.OkHttpClient
 import java.io.File
 
-/**
- * Installs a bounded Coil 3 ImageLoader backed by Kestrel's shared OkHttpClient
- * to keep memory and disk usage smooth while scrolling catalog rows.
- */
 object KestrelImageLoading {
+
     fun install(context: Context, okHttpClient: OkHttpClient) {
         val appCtx = context.applicationContext
+        val tvLowRam = TvDisplayPerformanceController.isLowRamTv(appCtx)
+        val memPercent = if (tvLowRam) 0.14 else 0.20
         SingletonImageLoader.setSafe {
             ImageLoader.Builder(appCtx)
                 .components {
@@ -34,7 +35,7 @@ object KestrelImageLoading {
                 }
                 .memoryCache {
                     MemoryCache.Builder()
-                        .maxSizePercent(appCtx, 0.20)
+                        .maxSizePercent(appCtx, memPercent)
                         .build()
                 }
                 .diskCache {
@@ -48,12 +49,43 @@ object KestrelImageLoading {
                 .build()
         }
     }
+
+    fun trimMemoryForTvPlayback(context: Context) {
+        runCatching {
+            SingletonImageLoader.get(context.applicationContext).memoryCache?.clear()
+        }
+    }
+
+    fun prefetchTvImage(
+        context: Context,
+        url: String?,
+        headers: Map<String, String>,
+        width: Int,
+        height: Int
+    ) {
+        if (url.isNullOrBlank()) return
+        val appCtx = context.applicationContext
+        runCatching {
+            val req = ImageRequest.Builder(appCtx)
+                .data(url)
+                .size(width, height)
+                .precision(Precision.INEXACT)
+                .allowHardware(true)
+                .allowRgb565(true)
+                .crossfade(false)
+                .apply {
+                    if (headers.isNotEmpty()) {
+                        val hb = NetworkHeaders.Builder()
+                        headers.forEach { (k, v) -> hb[k] = v }
+                        httpHeaders(hb.build())
+                    }
+                }
+                .build()
+            SingletonImageLoader.get(appCtx).enqueue(req)
+        }
+    }
 }
 
-/**
- * Builds (and remembers) a Coil ImageRequest for the given url, optional HTTP headers and
- * target pixel size. Returns null when the url is null or blank.
- */
 @Composable
 fun rememberKestrelImageRequest(
     url: String?,
@@ -81,10 +113,38 @@ fun rememberKestrelImageRequest(
     }
 }
 
-/**
- * Builds (and remembers) a Coil ImageRequest preserving original aspect/dimensions,
- * ideal for tall manga/webtoon strips where bounding pixel dimensions causes distortion or collapse.
- */
+@Composable
+fun rememberKestrelTvImageRequest(
+    url: String?,
+    headers: Map<String, String>,
+    width: Int,
+    height: Int,
+    fastScroll: Boolean = false
+): ImageRequest? {
+    val context = LocalContext.current
+    return remember(url, headers, width, height, fastScroll) {
+        if (url.isNullOrBlank()) {
+            null
+        } else {
+            ImageRequest.Builder(context)
+                .data(url)
+                .size(width, height)
+                .precision(Precision.INEXACT)
+                .allowHardware(true)
+                .allowRgb565(true)
+                .crossfade(if (fastScroll) 0 else 80)
+                .apply {
+                    if (headers.isNotEmpty()) {
+                        val hb = NetworkHeaders.Builder()
+                        headers.forEach { (k, v) -> hb[k] = v }
+                        httpHeaders(hb.build())
+                    }
+                }
+                .build()
+        }
+    }
+}
+
 @Composable
 fun rememberKestrelOriginalImageRequest(
     url: String?,

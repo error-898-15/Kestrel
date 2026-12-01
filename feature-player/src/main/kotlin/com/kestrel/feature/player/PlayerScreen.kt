@@ -87,6 +87,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -136,7 +137,9 @@ import androidx.media3.ui.PlayerView
 import com.kestrel.core.designsystem.EmptyStateView
 import com.kestrel.core.designsystem.KestrelOutlinedButton
 import com.kestrel.core.designsystem.KestrelPrimaryButton
+import com.kestrel.core.designsystem.KestrelImageLoading
 import com.kestrel.core.designsystem.KestrelTheme
+import com.kestrel.core.designsystem.TvDisplayPerformanceController
 import com.kestrel.core.designsystem.glassPanel
 import com.kestrel.core.designsystem.rememberIsTvLayout
 import com.kestrel.domain.model.AppCustomizeSettings
@@ -313,42 +316,99 @@ fun PlayerScreen(
         }
     }
 
-    val exoPlayer = remember(session.selectedSource.id) {
-        val rawHeaders = buildMap {
-            putAll(session.selectedSource.headers)
-            session.selectedSource.referer?.takeIf { it.isNotBlank() }?.let { ref ->
-                if (keys.none { it.equals("referer", ignoreCase = true) }) {
-                    put("Referer", ref)
-                }
+    // TV-only: free Home/catalog poster RAM and engage sustained high-refresh performance
+    // mode for the duration of hardware video playback. Phone path is completely skipped.
+    DisposableEffect(isTvLayout, activity) {
+        if (isTvLayout) {
+            KestrelImageLoading.trimMemoryForTvPlayback(context)
+            TvDisplayPerformanceController.setTvPlaybackPerformanceMode(
+                activity = activity,
+                active = true,
+                isTv = true
+            )
+        }
+        onDispose {
+            if (isTvLayout) {
+                TvDisplayPerformanceController.setTvPlaybackPerformanceMode(
+                    activity = activity,
+                    active = false,
+                    isTv = true
+                )
             }
         }
-        val userAgent = rawHeaders.entries
-            .firstOrNull { it.key.equals("user-agent", ignoreCase = true) }
-            ?.value
-            ?.takeIf { it.isNotBlank() }
-            ?: DEFAULT_PLAYER_UA
-        val requestHeaders = rawHeaders.filterKeys { !it.equals("user-agent", ignoreCase = true) }
-
-        val okHttpFactory = OkHttpDataSource.Factory(viewModel.okHttpClient)
-            .setUserAgent(userAgent)
-            .setDefaultRequestProperties(requestHeaders)
-
-        val renderersFactory = DefaultRenderersFactory(context)
-            .setEnableDecoderFallback(true)
-        val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(15_000, 60_000, 2_000, 4_000)
-            .build()
-        val audioAttrs = AudioAttributes.Builder()
-            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-            .setUsage(C.USAGE_MEDIA)
-            .build()
-
-        ExoPlayer.Builder(context, renderersFactory)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(okHttpFactory))
-            .setLoadControl(loadControl)
-            .setAudioAttributes(audioAttrs, true)
-            .build()
     }
+
+    // Keep live state references so the long-lived TV ExoPlayer listener never sees stale values
+    // across server switches or episode transitions.
+    val latestSession by rememberUpdatedState(session)
+    val latestDisableExternalSubtitles by rememberUpdatedState(disableExternalSubtitles)
+    val latestHasReachedReady by rememberUpdatedState(hasReachedReadyForSource)
+    val latestControlsVisible by rememberUpdatedState(controlsVisible)
+    val latestTvPopup by rememberUpdatedState(tvPopup)
+
+    // TV-only: single reusable TvPlaybackManager (NEVER recreates ExoPlayer/MediaCodec on
+    // server switch). Phone keeps its exact original per-source ExoPlayer unchanged.
+    val tvPlaybackManager = remember(isTvLayout) {
+        if (isTvLayout) {
+            TvPlaybackManager(
+                context = context,
+                serverManager = viewModel.tvServerManager,
+                defaultUserAgent = DEFAULT_PLAYER_UA,
+                onRequestAutoFailover = { resumePosMs ->
+                    val switched = viewModel.tryNextHealthyStreamSourceForTv(resumePosMs)
+                    if (switched != null) {
+                        playerError = null
+                        isBuffering = true
+                    }
+                }
+            )
+        } else {
+            null
+        }
+    }
+
+    val phoneExoPlayer = remember(isTvLayout, if (isTvLayout) "tv_managed" else session.selectedSource.id) {
+        if (isTvLayout) {
+            null
+        } else {
+            val rawHeaders = buildMap {
+                putAll(session.selectedSource.headers)
+                session.selectedSource.referer?.takeIf { it.isNotBlank() }?.let { ref ->
+                    if (keys.none { it.equals("referer", ignoreCase = true) }) {
+                        put("Referer", ref)
+                    }
+                }
+            }
+            val userAgent = rawHeaders.entries
+                .firstOrNull { it.key.equals("user-agent", ignoreCase = true) }
+                ?.value
+                ?.takeIf { it.isNotBlank() }
+                ?: DEFAULT_PLAYER_UA
+            val requestHeaders = rawHeaders.filterKeys { !it.equals("user-agent", ignoreCase = true) }
+
+            val okHttpFactory = OkHttpDataSource.Factory(viewModel.okHttpClient)
+                .setUserAgent(userAgent)
+                .setDefaultRequestProperties(requestHeaders)
+
+            val renderersFactory = DefaultRenderersFactory(context)
+                .setEnableDecoderFallback(true)
+            val loadControl = DefaultLoadControl.Builder()
+                .setBufferDurationsMs(15_000, 60_000, 2_000, 4_000)
+                .build()
+            val audioAttrs = AudioAttributes.Builder()
+                .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                .setUsage(C.USAGE_MEDIA)
+                .build()
+
+            ExoPlayer.Builder(context, renderersFactory)
+                .setMediaSourceFactory(DefaultMediaSourceFactory(okHttpFactory))
+                .setLoadControl(loadControl)
+                .setAudioAttributes(audioAttrs, true)
+                .build()
+        }
+    }
+
+    val exoPlayer = tvPlaybackManager?.exoPlayer ?: phoneExoPlayer!!
 
     LaunchedEffect(
         session.selectedSource.id,
@@ -374,20 +434,32 @@ fun PlayerScreen(
                         .build()
                 }
         }
-        val mediaItemBuilder = MediaItem.Builder()
-            .setUri(src.url)
-            .setSubtitleConfigurations(subtitleConfigs)
-        if (mimeType != null) mediaItemBuilder.setMimeType(mimeType)
 
-        exoPlayer.setMediaItem(mediaItemBuilder.build())
-        exoPlayer.prepare()
-        if (session.resumePositionMs > 0L) {
-            exoPlayer.seekTo(session.resumePositionMs)
+        if (tvPlaybackManager != null) {
+            // TV-only: hot-swap source on the existing hardware ExoPlayer + prewarm backup DNS.
+            tvPlaybackManager.loadSource(
+                source = src,
+                subtitleConfigs = subtitleConfigs,
+                mimeType = mimeType,
+                resumePositionMs = session.resumePositionMs
+            )
+            viewModel.prewarmTvBackupServers()
+        } else {
+            val mediaItemBuilder = MediaItem.Builder()
+                .setUri(src.url)
+                .setSubtitleConfigurations(subtitleConfigs)
+            if (mimeType != null) mediaItemBuilder.setMimeType(mimeType)
+
+            exoPlayer.setMediaItem(mediaItemBuilder.build())
+            exoPlayer.prepare()
+            if (session.resumePositionMs > 0L) {
+                exoPlayer.seekTo(session.resumePositionMs)
+            }
+            exoPlayer.playWhenReady = true
         }
-        exoPlayer.playWhenReady = true
     }
 
-    LaunchedEffect(state.playbackSpeed) {
+    LaunchedEffect(state.playbackSpeed, exoPlayer) {
         exoPlayer.setPlaybackSpeed(state.playbackSpeed)
     }
 
@@ -411,6 +483,13 @@ fun PlayerScreen(
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
+                if (isTvLayout && !playing) {
+                    viewModel.saveProgressThrottledForTv(
+                        positionMs = exoPlayer.currentPosition.coerceAtLeast(0L),
+                        durationMs = exoPlayer.duration.coerceAtLeast(0L),
+                        force = true
+                    )
+                }
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -418,7 +497,11 @@ fun PlayerScreen(
                 if (playbackState == Player.STATE_READY) {
                     hasReachedReadyForSource = true
                     playerError = null
+                    if (isTvLayout) {
+                        durationMs = exoPlayer.duration.coerceAtLeast(0L)
+                    }
                 }
+                tvPlaybackManager?.onPlaybackStateChanged(playbackState)
             }
 
             override fun onTracksChanged(tracks: Tracks) {
@@ -427,11 +510,22 @@ fun PlayerScreen(
 
             override fun onPlayerError(error: PlaybackException) {
                 Log.e("KestrelPlayer", "PlaybackException: ${error.errorCodeName}", error)
-                val hasExternalSubs = !disableExternalSubtitles &&
-                    (session.links.subtitles.isNotEmpty() || session.selectedSource.subtitles.isNotEmpty())
+                val curSession = latestSession
+                val hasExternalSubs = !latestDisableExternalSubtitles &&
+                    (curSession.links.subtitles.isNotEmpty() || curSession.selectedSource.subtitles.isNotEmpty())
                 if (hasExternalSubs) {
                     disableExternalSubtitles = true
-                } else if (!hasReachedReadyForSource && viewModel.tryNextStreamSource(0L) != null) {
+                } else if (isTvLayout) {
+                    viewModel.tvServerManager.recordFatalError(curSession.selectedSource)
+                    val resumeAt = if (latestHasReachedReady) exoPlayer.currentPosition.coerceAtLeast(0L) else 0L
+                    if (viewModel.tryNextHealthyStreamSourceForTv(resumeAt) != null) {
+                        playerError = null
+                        isBuffering = true
+                    } else {
+                        isBuffering = false
+                        playerError = error.localizedMessage ?: error.errorCodeName
+                    }
+                } else if (!latestHasReachedReady && viewModel.tryNextStreamSource(0L) != null) {
                     playerError = null
                     isBuffering = true
                 } else {
@@ -442,20 +536,57 @@ fun PlayerScreen(
         }
         exoPlayer.addListener(listener)
         onDispose {
-            viewModel.saveProgress(exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
+            val finalPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+            val finalDur = exoPlayer.duration.coerceAtLeast(0L)
+            if (isTvLayout) {
+                viewModel.saveProgressThrottledForTv(finalPos, finalDur, force = true)
+            } else {
+                viewModel.saveProgress(finalPos, finalDur)
+            }
             exoPlayer.removeListener(listener)
-            exoPlayer.release()
+            if (tvPlaybackManager != null) {
+                tvPlaybackManager.release()
+            } else {
+                exoPlayer.release()
+            }
         }
     }
 
-    LaunchedEffect(exoPlayer) {
-        while (true) {
+    // TV-only: sync seekbar clock instantaneously whenever the TV HUD opens so controls are
+    // immediately accurate even though background recompositions are suppressed while hidden.
+    LaunchedEffect(isTvLayout, controlsVisible, tvPopup, exoPlayer) {
+        if (isTvLayout && (controlsVisible || tvPopup != TvPlayerPopup.NONE)) {
             positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
             durationMs = exoPlayer.duration.coerceAtLeast(0L)
-            if (exoPlayer.isPlaying && positionMs > 2_000L) {
-                viewModel.saveProgress(positionMs, durationMs)
+        }
+    }
+
+    LaunchedEffect(exoPlayer, isTvLayout) {
+        if (isTvLayout) {
+            while (true) {
+                val curPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                val curDur = exoPlayer.duration.coerceAtLeast(0L)
+                // Only mutate Compose HUD state while controls/popup are actually visible ->
+                // ZERO Compose recompositions per second during full-screen TV playback!
+                if (latestControlsVisible || latestTvPopup != TvPlayerPopup.NONE) {
+                    positionMs = curPos
+                    durationMs = curDur
+                }
+                if (exoPlayer.isPlaying && curPos > 2_000L) {
+                    viewModel.saveProgressThrottledForTv(curPos, curDur)
+                }
+                tvPlaybackManager?.checkStallWatchdog()
+                delay(if (latestControlsVisible || latestTvPopup != TvPlayerPopup.NONE) 1_000L else 1_500L)
             }
-            delay(1_000L)
+        } else {
+            while (true) {
+                positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                durationMs = exoPlayer.duration.coerceAtLeast(0L)
+                if (exoPlayer.isPlaying && positionMs > 2_000L) {
+                    viewModel.saveProgress(positionMs, durationMs)
+                }
+                delay(1_000L)
+            }
         }
     }
 
@@ -526,7 +657,9 @@ fun PlayerScreen(
                         }
                         Key.DirectionLeft -> {
                             if (!controlsVisible && tvPopup == TvPlayerPopup.NONE && sheetMode == PlayerSheetMode.NONE) {
-                                exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L))
+                                val target = (exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)
+                                exoPlayer.seekTo(target)
+                                positionMs = target
                                 controlsVisible = true
                                 interactionNonce++
                                 true
@@ -537,7 +670,9 @@ fun PlayerScreen(
                         }
                         Key.DirectionRight -> {
                             if (!controlsVisible && tvPopup == TvPlayerPopup.NONE && sheetMode == PlayerSheetMode.NONE) {
-                                exoPlayer.seekTo(exoPlayer.currentPosition + 10_000L)
+                                val target = exoPlayer.currentPosition + 10_000L
+                                exoPlayer.seekTo(target)
+                                positionMs = target
                                 controlsVisible = true
                                 interactionNonce++
                                 true
@@ -563,8 +698,8 @@ fun PlayerScreen(
                 }
             }
             .onSizeChanged { containerSize = it }
-            .pointerInput(isControlsLocked, sheetMode) {
-                if (isControlsLocked || sheetMode != PlayerSheetMode.NONE) return@pointerInput
+            .pointerInput(isTvLayout, isControlsLocked, sheetMode) {
+                if (isTvLayout || isControlsLocked || sheetMode != PlayerSheetMode.NONE) return@pointerInput
                 var dragMode = EdgeDragHud.NONE
                 detectVerticalDragGestures(
                     onDragStart = { startOffset ->
@@ -613,10 +748,16 @@ fun PlayerScreen(
                 }
             }
     ) {
-        // TextureView-backed PlayerView avoids Compose NavHost / SurfaceView black-screen occlusion.
+        // TV uses hardware SurfaceView overlay (kestrel_tv_player_view.xml) for zero-copy HWC
+        // 60 FPS video rendering (just like YouTube TV). Phone keeps TextureView unchanged.
         AndroidView(
             factory = { ctx ->
-                (LayoutInflater.from(ctx).inflate(R.layout.kestrel_player_view, null, false) as PlayerView)
+                val layoutRes = if (isTvLayout) {
+                    R.layout.kestrel_tv_player_view
+                } else {
+                    R.layout.kestrel_player_view
+                }
+                (LayoutInflater.from(ctx).inflate(layoutRes, null, false) as PlayerView)
                     .apply {
                         player = exoPlayer
                         useController = false
@@ -628,7 +769,10 @@ fun PlayerScreen(
                 if (view.player !== exoPlayer) {
                     view.player = exoPlayer
                 }
-                view.resizeMode = resizeModes[resizeModeIndex]
+                val targetResize = resizeModes[resizeModeIndex]
+                if (view.resizeMode != targetResize) {
+                    view.resizeMode = targetResize
+                }
             },
             modifier = Modifier.fillMaxSize()
         )
@@ -702,7 +846,11 @@ fun PlayerScreen(
                             KestrelPrimaryButton(
                                 text = "Next Server",
                                 onClick = {
-                                    val switched = viewModel.tryNextStreamSource(exoPlayer.currentPosition)
+                                    val switched = if (isTvLayout) {
+                                        viewModel.tryNextHealthyStreamSourceForTv(exoPlayer.currentPosition)
+                                    } else {
+                                        viewModel.tryNextStreamSource(exoPlayer.currentPosition)
+                                    }
                                     if (switched != null) {
                                         playerError = null
                                         isBuffering = true
