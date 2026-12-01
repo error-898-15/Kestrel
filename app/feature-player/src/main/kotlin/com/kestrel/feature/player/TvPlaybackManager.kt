@@ -523,11 +523,12 @@ class TvPlaybackManager(
         val subSecondary = customize.tvSecondarySubtitleLang.trim().lowercase(Locale.US)
         if (subPrimary == "off" || subPrimary.isBlank()) {
             builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !customize.tvUseForcedSubtitles)
-            if (customize.tvUseForcedSubtitles) {
-                builder.setPreferredTextRoleFlags(C.ROLE_FLAG_FORCED_SUBTITLE)
-            } else {
-                builder.setPreferredTextRoleFlags(0)
-            }
+            // Media3 has no "forced subtitle" ROLE flag; forced tracks are a SELECTION flag.
+            // Allow forced tracks when enabled, otherwise ignore them.
+            builder.setPreferredTextRoleFlags(0)
+            builder.setIgnoredTextSelectionFlags(
+                if (customize.tvUseForcedSubtitles) 0 else C.SELECTION_FLAG_FORCED
+            )
         } else {
             builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
             val subLangs = buildList {
@@ -539,8 +540,9 @@ class TvPlaybackManager(
             if (subLangs.isNotEmpty()) {
                 builder.setPreferredTextLanguages(*subLangs.toTypedArray())
             }
-            builder.setPreferredTextRoleFlags(
-                if (customize.tvUseForcedSubtitles) C.ROLE_FLAG_FORCED_SUBTITLE else 0
+            builder.setPreferredTextRoleFlags(0)
+            builder.setIgnoredTextSelectionFlags(
+                if (customize.tvUseForcedSubtitles) 0 else C.SELECTION_FLAG_FORCED
             )
         }
 
