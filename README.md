@@ -72,18 +72,10 @@ Kestrel ships with **zero built-in content sources**. Users add repositories man
 
 Licensed under the **GNU General Public License v3.0 or later** (`GPL-3.0-or-later`), compatible with `recloudstream/cloudstream`'s `library` module.
 
-## Repository layout
 
-```
-.github/workflows/        CI (GitHub Actions)
-gradle/, gradlew          Gradle wrapper + version catalog      (repo root)
-settings.gradle.kts       module list + paths                   (repo root)
-build.gradle.kts          root build config                     (repo root)
-compose-stability.conf    Compose stability config              (repo root)
-scripts/                  helper scripts                        (repo root)
-app/                      the APK module + every other module inside it
-  src/, build.gradle.kts, debug.keystore, proguard-rules.pro
-  core/ domain/ data/ plugin-host/
-  feature-home/ feature-search/ feature-details/ feature-player/
-  feature-extensions/ feature-library/ feature-settings/ feature-manga/
-```
+
+
+
+
+
+## still in devloping 
