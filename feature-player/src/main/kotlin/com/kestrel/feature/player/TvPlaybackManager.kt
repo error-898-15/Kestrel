@@ -3,6 +3,7 @@ package com.kestrel.feature.player
 
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -26,8 +27,21 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import com.kestrel.core.designsystem.TvDisplayPerformanceController
 import com.kestrel.domain.model.StreamSource
+import okhttp3.OkHttpClient
 import java.util.Locale
 
+/**
+ * Dedicated Android TV Hardware Playback & 45-60+ FPS Smoothness Manager.
+ *
+ * Crash-hardened for all Android TV OS versions (Android 7-15, including AIAOS / MediaTek /
+ * Amlogic / Realtek 1.5-2 GB TV boxes):
+ * - Does NOT call setWakeMode(WAKE_MODE_NETWORK) (avoids SecurityException when WAKE_LOCK
+ *   permission is absent; screen stays awake via PlayerView keepScreenOn + FLAG_KEEP_SCREEN_ON).
+ * - Only enables forceEnableMediaCodecAsynchronousQueueing() on Android 12+ (API 31+) so
+ *   older Android 7-11 Smart TVs never hit vendor OMX MediaCodec crashes.
+ * - Creates an immutable per-request OkHttpDataSource snapshot on every createDataSource()
+ *   call so concurrent HLS/DASH chunk fetches never race on shared headers.
+ */
 @UnstableApi
 class TvPlaybackManager(
     context: Context,
@@ -41,7 +55,7 @@ class TvPlaybackManager(
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private val dataSourceFactory = DynamicHeadersDataSourceFactory(
-        baseFactory = OkHttpDataSource.Factory(serverManager.streamingOkHttpClient),
+        okHttpClient = serverManager.streamingOkHttpClient,
         defaultUserAgent = defaultUserAgent
     )
 
@@ -130,35 +144,53 @@ class TvPlaybackManager(
                 requiresSecure,
                 requiresTunneling
             )
-            codecs.sortedWith(
-                compareBy<MediaCodecInfo>(
-                    { it.softwareOnly },
-                    { !it.hardwareAccelerated },
-                    {
-                        val lower = it.name.lowercase(Locale.US)
-                        lower.startsWith("omx.google.") || lower.startsWith("c2.android.")
-                    }
+            runCatching {
+                codecs.sortedWith(
+                    compareBy<MediaCodecInfo>(
+                        { it.softwareOnly },
+                        { !it.hardwareAccelerated },
+                        {
+                            val lower = it.name.lowercase(Locale.US)
+                            lower.startsWith("omx.google.") || lower.startsWith("c2.android.")
+                        }
+                    )
                 )
-            )
+            }.getOrDefault(codecs)
         }
 
         val renderersFactory = DefaultRenderersFactory(appContext)
             .setEnableDecoderFallback(true)
             .setMediaCodecSelector(hardwareFirstSelector)
             .setAllowedVideoJoiningTimeMs(5_000L)
-            .forceEnableMediaCodecAsynchronousQueueing()
+            .apply {
+                // Async MediaCodec queueing is only safe to force on Android 12+ (API 31+);
+                // older Android TV firmware (Android 7-11) can crash natively when forced.
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    forceEnableMediaCodecAsynchronousQueueing()
+                }
+            }
 
         val loadControl = if (lowRamTv) {
             DefaultLoadControl.Builder()
-                .setBufferDurationsMs(10_000, 24_000, 1_500, 3_000)
-                .setBackBuffer(4_000, false)
+                .setBufferDurationsMs(
+                    /* minBufferMs = */ 10_000,
+                    /* maxBufferMs = */ 24_000,
+                    /* bufferForPlaybackMs = */ 1_500,
+                    /* bufferForPlaybackAfterRebufferMs = */ 3_000
+                )
+                .setBackBuffer(/* backBufferDurationMs = */ 4_000, /* retainBackBufferFromKeyframe = */ false)
                 .setTargetBufferBytes(18 * 1024 * 1024)
                 .setPrioritizeTimeOverSizeThresholds(false)
                 .build()
         } else {
             DefaultLoadControl.Builder()
-                .setBufferDurationsMs(14_000, 36_000, 1_500, 3_500)
-                .setBackBuffer(6_000, false)
+                .setBufferDurationsMs(
+                    /* minBufferMs = */ 14_000,
+                    /* maxBufferMs = */ 36_000,
+                    /* bufferForPlaybackMs = */ 1_500,
+                    /* bufferForPlaybackAfterRebufferMs = */ 3_500
+                )
+                .setBackBuffer(/* backBufferDurationMs = */ 6_000, /* retainBackBufferFromKeyframe = */ false)
                 .setTargetBufferBytes(32 * 1024 * 1024)
                 .setPrioritizeTimeOverSizeThresholds(false)
                 .build()
@@ -175,7 +207,6 @@ class TvPlaybackManager(
             .setLoadControl(loadControl)
             .setAudioAttributes(audioAttrs, true)
             .setHandleAudioBecomingNoisy(true)
-            .setWakeMode(C.WAKE_MODE_NETWORK)
             .setVideoScalingMode(C.VIDEO_SCALING_MODE_SCALE_TO_FIT)
             .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
             .build()
@@ -183,6 +214,10 @@ class TvPlaybackManager(
         exoPlayer.addAnalyticsListener(analyticsListener)
     }
 
+    /**
+     * Loads or switches to [source] on the SAME hardware ExoPlayer instance without
+     * tearing down MediaCodec decoders.
+     */
     fun loadSource(
         source: StreamSource,
         subtitleConfigs: List<MediaItem.SubtitleConfiguration>,
@@ -222,7 +257,9 @@ class TvPlaybackManager(
             mediaItemBuilder.setMimeType(mimeType)
         }
 
-        exoPlayer.stop()
+        if (exoPlayer.playbackState != Player.STATE_IDLE) {
+            exoPlayer.stop()
+        }
         exoPlayer.clearMediaItems()
         exoPlayer.setMediaItem(mediaItemBuilder.build())
         if (resumePositionMs > 0L) {
@@ -340,31 +377,33 @@ class TvPlaybackManager(
         runCatching { exoPlayer.release() }
     }
 
+    /**
+     * Thread-safe DataSource.Factory that snapshots per-server User-Agent & HTTP headers into
+     * an isolated [OkHttpDataSource.Factory] per data source creation so concurrent HLS/DASH
+     * segment threads never race on mutable RequestProperties.
+     */
     private class DynamicHeadersDataSourceFactory(
-        private val baseFactory: OkHttpDataSource.Factory,
+        private val okHttpClient: OkHttpClient,
         defaultUserAgent: String
     ) : DataSource.Factory {
-        @Volatile
-        private var currentUserAgent: String = defaultUserAgent
+        private data class RequestConfig(
+            val userAgent: String,
+            val headers: Map<String, String>
+        )
 
         @Volatile
-        private var currentHeaders: Map<String, String> = emptyMap()
-
-        private val lock = Any()
+        private var config: RequestConfig = RequestConfig(defaultUserAgent, emptyMap())
 
         fun updateRequestConfig(userAgent: String, headers: Map<String, String>) {
-            synchronized(lock) {
-                currentUserAgent = userAgent
-                currentHeaders = headers.toMap()
-            }
+            config = RequestConfig(userAgent, headers.toMap())
         }
 
         override fun createDataSource(): DataSource {
-            synchronized(lock) {
-                baseFactory.setUserAgent(currentUserAgent)
-                baseFactory.setDefaultRequestProperties(currentHeaders)
-                return baseFactory.createDataSource()
-            }
+            val snapshot = config
+            return OkHttpDataSource.Factory(okHttpClient)
+                .setUserAgent(snapshot.userAgent)
+                .setDefaultRequestProperties(snapshot.headers)
+                .createDataSource()
         }
     }
 

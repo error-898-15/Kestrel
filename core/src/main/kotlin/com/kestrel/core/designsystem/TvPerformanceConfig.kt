@@ -71,12 +71,15 @@ object TvDisplayPerformanceController {
         }
     }
 
+    /**
+     * Enables/disables sustained performance mode and screen-on lock during TV video
+     * playback without re-triggering a window display-mode reset while SurfaceView attaches.
+     */
     fun setTvPlaybackPerformanceMode(activity: Activity?, active: Boolean, isTv: Boolean) {
         if (!isTv || activity == null) return
         val window = activity.window ?: return
         runCatching {
             if (active) {
-                applyTvHighRefreshRate(activity, isTv = true)
                 window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 val pm = activity.getSystemService(Context.POWER_SERVICE) as? PowerManager
                 if (pm?.isSustainedPerformanceModeSupported == true) {
