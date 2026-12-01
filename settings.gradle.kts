@@ -39,16 +39,24 @@ dependencyResolutionManagement {
 
 rootProject.name = "Kestrel"
 
+// Layout: the APK module (app/) holds every other module inside it, e.g. app/core, app/feature-home.
+// Gradle files (settings, build, gradle/, gradlew, compose-stability.conf) stay in the repo root.
 include(":app")
-include(":core")
-include(":domain")
-include(":data")
-include(":plugin-host")
-include(":feature-home")
-include(":feature-search")
-include(":feature-details")
-include(":feature-player")
-include(":feature-extensions")
-include(":feature-library")
-include(":feature-settings")
-include(":feature-manga")
+
+listOf(
+    "core",
+    "domain",
+    "data",
+    "plugin-host",
+    "feature-home",
+    "feature-search",
+    "feature-details",
+    "feature-player",
+    "feature-extensions",
+    "feature-library",
+    "feature-settings",
+    "feature-manga"
+).forEach { moduleName ->
+    include(":$moduleName")
+    project(":$moduleName").projectDir = file("app/$moduleName")
+}

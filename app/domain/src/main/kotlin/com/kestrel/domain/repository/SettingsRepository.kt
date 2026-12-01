@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package com.kestrel.domain.repository
+
+import com.kestrel.domain.model.AppAppearanceSettings
+import com.kestrel.domain.model.AppCustomizeSettings
+import com.kestrel.domain.model.PlayerOrientationMode
+import com.kestrel.domain.model.ProfilesState
+import com.kestrel.domain.model.ServerSearchSettings
+import kotlinx.coroutines.flow.Flow
+
+interface SettingsRepository {
+    val serverSearchSettings: Flow<ServerSearchSettings>
+    val defaultPlaybackSpeed: Flow<Float>
+    val playerOrientationMode: Flow<PlayerOrientationMode>
+    val appCustomizeSettings: Flow<AppCustomizeSettings>
+    val appAppearanceSettings: Flow<AppAppearanceSettings>
+    val profilesState: Flow<ProfilesState>
+
+    suspend fun updateServerSearchSettings(transform: (ServerSearchSettings) -> ServerSearchSettings)
+    suspend fun setDefaultPlaybackSpeed(speed: Float)
+    suspend fun setPlayerOrientationMode(mode: PlayerOrientationMode)
+    suspend fun updateAppCustomizeSettings(transform: (AppCustomizeSettings) -> AppCustomizeSettings)
+    suspend fun updateAppAppearanceSettings(transform: (AppAppearanceSettings) -> AppAppearanceSettings)
+    suspend fun updateProfilesState(transform: (ProfilesState) -> ProfilesState)
+    suspend fun resetDisclaimer()
+}

@@ -63,7 +63,7 @@ Kestrel ships with **zero built-in content sources**. Users add repositories man
 2. Delete `local-m2/` and re-run `bash scripts/fetch-cloudstream-lib.sh`.
 3. Verify `CloudStreamMappers`, `CloudStreamAdapter`, `Cs3PluginLoader`, and `CloudStreamShims` compile cleanly against updated `MainAPI` / `BasePlugin` / `LoadResponse` / `ExtractorLink` signatures.
 4. Update `PluginSandbox.SUPPORTED_CLOUDSTREAM_API_VERSION` if the upstream plugin `apiVersion` increments.
-5. Verify `plugin-host/consumer-rules.pro` retains all required `com.lagradost.*` classes for R8 release builds.
+5. Verify `app/plugin-host/consumer-rules.pro` retains all required `com.lagradost.*` classes for R8 release builds.
 6. Run `./gradlew testDebugUnitTest assembleDebug lintDebug` and verify a `.cs3` build from `recloudstream/TestPlugins` end-to-end.
 
 ---
@@ -71,3 +71,19 @@ Kestrel ships with **zero built-in content sources**. Users add repositories man
 ## License
 
 Licensed under the **GNU General Public License v3.0 or later** (`GPL-3.0-or-later`), compatible with `recloudstream/cloudstream`'s `library` module.
+
+## Repository layout
+
+```
+.github/workflows/        CI (GitHub Actions)
+gradle/, gradlew          Gradle wrapper + version catalog      (repo root)
+settings.gradle.kts       module list + paths                   (repo root)
+build.gradle.kts          root build config                     (repo root)
+compose-stability.conf    Compose stability config              (repo root)
+scripts/                  helper scripts                        (repo root)
+app/                      the APK module + every other module inside it
+  src/, build.gradle.kts, debug.keystore, proguard-rules.pro
+  core/ domain/ data/ plugin-host/
+  feature-home/ feature-search/ feature-details/ feature-player/
+  feature-extensions/ feature-library/ feature-settings/ feature-manga/
+```
