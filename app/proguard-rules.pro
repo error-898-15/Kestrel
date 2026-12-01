@@ -69,3 +69,7 @@
 -dontwarn jdk.dynalink.**
 -dontwarn io.ktor.**
 -dontwarn org.mozilla.javascript.**
+
+# Media3 FFmpeg audio decoder (instantiated via reflection by DefaultRenderersFactory)
+-keep class androidx.media3.decoder.ffmpeg.** { *; }
+-dontwarn androidx.media3.decoder.ffmpeg.**

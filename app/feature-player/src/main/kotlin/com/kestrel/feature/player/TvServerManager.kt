@@ -28,7 +28,7 @@ class TvServerManager @Inject constructor(
     private val baseOkHttpClient: OkHttpClient
 ) {
     private data class ServerHealthRecord(
-        var smoothnessScore: Int = 75,
+        var smoothnessScore: Int = 78,
         var lastTtffMs: Long = -1L,
         var fatalErrors: Int = 0,
         var lowFpsEvents: Int = 0,
@@ -38,16 +38,18 @@ class TvServerManager @Inject constructor(
 
     val streamingOkHttpClient: OkHttpClient by lazy {
         val streamDispatcher = Dispatcher().apply {
-            maxRequests = 32
-            maxRequestsPerHost = 8
+            maxRequests = 48
+            maxRequestsPerHost = 12
         }
         baseOkHttpClient.newBuilder()
             .dispatcher(streamDispatcher)
-            .connectionPool(ConnectionPool(12, 5, TimeUnit.MINUTES))
-            .connectTimeout(8, TimeUnit.SECONDS)
-            .readTimeout(12, TimeUnit.SECONDS)
-            .writeTimeout(10, TimeUnit.SECONDS)
+            .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
+            .connectTimeout(18, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
+            .followRedirects(true)
+            .followSslRedirects(true)
             .build()
     }
 
@@ -64,37 +66,43 @@ class TvServerManager @Inject constructor(
     fun recordFirstFrameRendered(source: StreamSource) {
         val started = startTimestampsMs.remove(source.id) ?: return
         val ttffMs = (SystemClock.elapsedRealtime() - started).coerceAtLeast(1L)
-        updateRecords(source) { rec ->
+        updateSourceRecord(source) { rec ->
             rec.lastTtffMs = ttffMs
             rec.fatalErrors = 0
             rec.lowFpsEvents = 0
+            rec.quarantinedUntilMs = 0L
+            rec.recentStallTimestampsMs.clear()
             val bonus = when {
-                ttffMs < 1_800L -> 12
-                ttffMs < 3_500L -> 6
-                ttffMs > 7_500L -> -8
-                else -> 2
+                ttffMs < 2_000L -> 14
+                ttffMs < 4_500L -> 8
+                ttffMs > 10_000L -> -4
+                else -> 4
             }
-            rec.smoothnessScore = (rec.smoothnessScore + bonus).coerceIn(10, 100)
+            rec.smoothnessScore = (rec.smoothnessScore + bonus).coerceIn(15, 100)
+        }
+        updateHostRecord(source) { rec ->
+            rec.lastTtffMs = ttffMs
+            rec.smoothnessScore = (rec.smoothnessScore + 6).coerceIn(20, 100)
         }
     }
 
     fun recordMidPlaybackRebuffer(source: StreamSource): TvServerAction {
         val now = SystemClock.elapsedRealtime()
         var stallCount = 0
-        updateRecords(source) { rec ->
+        updateSourceRecord(source) { rec ->
             pruneOldStalls(rec, now)
             rec.recentStallTimestampsMs.addLast(now)
-            stallCount = maxOf(stallCount, rec.recentStallTimestampsMs.size)
-            rec.smoothnessScore = (rec.smoothnessScore - 10).coerceIn(5, 100)
+            stallCount = rec.recentStallTimestampsMs.size
+            rec.smoothnessScore = (rec.smoothnessScore - 6).coerceIn(10, 100)
         }
 
         val isAdaptive = source.format == StreamFormat.HLS || source.format == StreamFormat.DASH
         return when {
-            isAdaptive && stallCount == 2 && smoothnessGuardedIds.add(source.id) -> {
+            isAdaptive && stallCount == 3 && smoothnessGuardedIds.add(source.id) -> {
                 TvServerAction.ENGAGE_SMOOTHNESS_GUARD
             }
-            stallCount >= 3 || (!isAdaptive && stallCount >= 2) -> {
-                quarantineSource(source, STALL_QUARANTINE_MS)
+            stallCount >= 5 -> {
+                quarantineSourceOnly(source, STALL_QUARANTINE_MS)
                 TvServerAction.SWITCH_SERVER
             }
             else -> TvServerAction.KEEP_PLAYING
@@ -104,29 +112,29 @@ class TvServerManager @Inject constructor(
     fun recordStallTimeout(source: StreamSource, hasReachedReady: Boolean): TvServerAction {
         val isAdaptive = source.format == StreamFormat.HLS || source.format == StreamFormat.DASH
         if (hasReachedReady && isAdaptive && smoothnessGuardedIds.add(source.id)) {
-            updateRecords(source) { rec ->
-                rec.smoothnessScore = (rec.smoothnessScore - 16).coerceIn(5, 100)
+            updateSourceRecord(source) { rec ->
+                rec.smoothnessScore = (rec.smoothnessScore - 12).coerceIn(10, 100)
             }
             return TvServerAction.ENGAGE_SMOOTHNESS_GUARD
         }
-        quarantineSource(source, if (hasReachedReady) STALL_QUARANTINE_MS else FATAL_QUARANTINE_MS)
+        quarantineSourceOnly(source, if (hasReachedReady) STALL_QUARANTINE_MS else FATAL_QUARANTINE_MS)
         return TvServerAction.SWITCH_SERVER
     }
 
     fun recordLowFpsSustained(source: StreamSource, effectiveFps: Float): TvServerAction {
         var events = 0
-        updateRecords(source) { rec ->
+        updateSourceRecord(source) { rec ->
             rec.lowFpsEvents += 1
             events = rec.lowFpsEvents
-            val penalty = if (effectiveFps < 30f) 18 else 10
-            rec.smoothnessScore = (rec.smoothnessScore - penalty).coerceIn(5, 100)
+            val penalty = if (effectiveFps < 30f) 14 else 8
+            rec.smoothnessScore = (rec.smoothnessScore - penalty).coerceIn(10, 100)
         }
 
         val isAdaptive = source.format == StreamFormat.HLS || source.format == StreamFormat.DASH
         return when {
             isAdaptive && smoothnessGuardedIds.add(source.id) -> TvServerAction.ENGAGE_SMOOTHNESS_GUARD
-            events >= 2 -> {
-                quarantineSource(source, STALL_QUARANTINE_MS)
+            events >= 3 -> {
+                quarantineSourceOnly(source, STALL_QUARANTINE_MS)
                 TvServerAction.SWITCH_SERVER
             }
             else -> TvServerAction.ENGAGE_SMOOTHNESS_GUARD
@@ -134,10 +142,14 @@ class TvServerManager @Inject constructor(
     }
 
     fun recordFatalError(source: StreamSource) {
-        updateRecords(source) { rec ->
+        updateSourceRecord(source) { rec ->
             rec.fatalErrors += 1
             rec.smoothnessScore = (rec.smoothnessScore - 28).coerceIn(0, 100)
             rec.quarantinedUntilMs = SystemClock.elapsedRealtime() + FATAL_QUARANTINE_MS
+        }
+        // Only apply a mild score penalty to the host so sibling mirrors on the same CDN remain selectable.
+        updateHostRecord(source) { rec ->
+            rec.smoothnessScore = (rec.smoothnessScore - 6).coerceIn(15, 100)
         }
     }
 
@@ -147,9 +159,21 @@ class TvServerManager @Inject constructor(
                 rec.quarantinedUntilMs = 0L
                 rec.recentStallTimestampsMs.clear()
                 rec.lowFpsEvents = 0
+                rec.fatalErrors = 0
             }
         }
         smoothnessGuardedIds.remove(source.id)
+    }
+
+    fun clearAllQuarantines() {
+        sourceRecords.values.forEach { rec ->
+            synchronized(rec) {
+                rec.quarantinedUntilMs = 0L
+                rec.recentStallTimestampsMs.clear()
+                rec.lowFpsEvents = 0
+            }
+        }
+        smoothnessGuardedIds.clear()
     }
 
     fun rankSources(sources: List<StreamSource>): List<StreamSource> {
@@ -171,7 +195,7 @@ class TvServerManager @Inject constructor(
             var score = scoreSource(candidate, now)
             val candHost = extractHost(candidate.url)
             if (currentHost.isNotEmpty() && candHost.isNotEmpty() && candHost != currentHost) {
-                score += 20
+                score += 18
             }
             score
         }
@@ -188,7 +212,7 @@ class TvServerManager @Inject constructor(
             .map { extractHost(it.url) }
             .filter { it.isNotBlank() }
             .distinct()
-            .take(3)
+            .take(4)
             .toList()
         if (hosts.isEmpty()) return
 
@@ -205,42 +229,45 @@ class TvServerManager @Inject constructor(
         val hostRec = hostRecords[extractHost(source.url)]
 
         val srcQuarantined = (srcRec?.quarantinedUntilMs ?: 0L) > nowMs
-        val hostQuarantined = (hostRec?.quarantinedUntilMs ?: 0L) > nowMs
         var score = 0
         if (!srcQuarantined) score += 500
-        if (!hostQuarantined) score += 180
 
-        val baseHealth = ((srcRec?.smoothnessScore ?: 75) + (hostRec?.smoothnessScore ?: 75)) / 2
+        val baseHealth = ((srcRec?.smoothnessScore ?: 78) * 2 + (hostRec?.smoothnessScore ?: 78)) / 3
         score += baseHealth
 
         score += when (source.format) {
             StreamFormat.HLS -> 24
             StreamFormat.DASH -> 22
-            StreamFormat.MP4 -> 10
-            StreamFormat.OTHER -> 4
+            StreamFormat.MP4 -> 14
+            StreamFormat.OTHER -> 6
         }
 
         val ttff = srcRec?.lastTtffMs ?: hostRec?.lastTtffMs ?: -1L
-        if (ttff in 1L..2_500L) score += 18
+        if (ttff in 1L..3_000L) score += 18
         score += (source.qualityScore / 120).coerceIn(0, 12)
         return score
     }
 
-    private fun quarantineSource(source: StreamSource, durationMs: Long) {
+    private fun quarantineSourceOnly(source: StreamSource, durationMs: Long) {
         val until = SystemClock.elapsedRealtime() + durationMs
-        updateRecords(source) { rec ->
+        updateSourceRecord(source) { rec ->
             rec.quarantinedUntilMs = maxOf(rec.quarantinedUntilMs, until)
-            rec.smoothnessScore = (rec.smoothnessScore - 20).coerceIn(0, 100)
+            rec.smoothnessScore = (rec.smoothnessScore - 18).coerceIn(0, 100)
         }
     }
 
-    private inline fun updateRecords(
+    private inline fun updateSourceRecord(
         source: StreamSource,
         block: (ServerHealthRecord) -> Unit
     ) {
         val srcRec = sourceRecords.getOrPut(source.id) { ServerHealthRecord() }
         synchronized(srcRec) { block(srcRec) }
+    }
 
+    private inline fun updateHostRecord(
+        source: StreamSource,
+        block: (ServerHealthRecord) -> Unit
+    ) {
         val host = extractHost(source.url)
         if (host.isNotEmpty()) {
             val hostRec = hostRecords.getOrPut(host) { ServerHealthRecord() }
@@ -260,8 +287,8 @@ class TvServerManager @Inject constructor(
         runCatching { Uri.parse(url).host.orEmpty().lowercase(Locale.US) }.getOrDefault("")
 
     companion object {
-        private const val STALL_WINDOW_MS = 35_000L
-        private const val STALL_QUARANTINE_MS = 75_000L
-        private const val FATAL_QUARANTINE_MS = 120_000L
+        private const val STALL_WINDOW_MS = 60_000L
+        private const val STALL_QUARANTINE_MS = 45_000L
+        private const val FATAL_QUARANTINE_MS = 90_000L
     }
 }

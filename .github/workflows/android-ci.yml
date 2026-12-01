@@ -2,14 +2,25 @@ name: Android CI
 
 on:
   workflow_dispatch:
+    inputs:
+      build_debug:
+        description: "Also build the (slower, laggy) debug APK"
+        type: boolean
+        default: false
   push:
     branches: [ main, master ]
   pull_request:
     branches: [ main, master ]
 
+# A newer push cancels the older still-running build instead of queueing behind it.
+concurrency:
+  group: android-ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       CLOUDSTREAM_COMMIT: a28e6468f54cfe420feebd205d3d21d08ed0cde8
 
@@ -73,10 +84,14 @@ jobs:
           fi
 
       # PERF: the release build (R8 + baseline profile) is the one to install for real use.
-      # The debug build runs Compose un-optimised and feels laggy.
-      - name: Build Release + Debug APK
+      # SPEED: ONE gradle run (no repeated JVM start / configuration), release only by default.
+      # The debug APK is built only when you tick "build_debug" in Run workflow.
+      - name: Build Release APK
         shell: bash
-        run: gradle assembleRelease assembleDebug --no-daemon --stacktrace 2>&1 | tee build.log
+        run: |
+          TASKS="assembleRelease"
+          if [ "${{ github.event.inputs.build_debug }}" = "true" ]; then TASKS="$TASKS assembleDebug"; fi
+          gradle $TASKS --no-daemon --parallel --build-cache --stacktrace 2>&1 | tee build.log
 
       - name: Build error summary
         if: failure()
@@ -123,22 +138,4 @@ jobs:
         with:
           name: kestrel-debug-arm64-v8a
           path: app/build/outputs/apk/debug/*arm64-v8a*.apk
-          if-no-files-found: ignore
-
-      - name: Run Unit Tests
-        shell: bash
-        run: gradle testDebugUnitTest --no-daemon 2>&1 | tee test.log
-
-      - name: Run Lint
-        shell: bash
-        run: gradle lintDebug --no-daemon 2>&1 | tee lint.log
-
-      - name: Upload test and lint logs
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: test-lint-logs
-          path: |
-            test.log
-            lint.log
           if-no-files-found: ignore

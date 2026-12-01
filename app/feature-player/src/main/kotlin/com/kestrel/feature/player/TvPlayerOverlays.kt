@@ -5,7 +5,29 @@ import android.graphics.Typeface
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.ContentScale
+import coil3.compose.AsyncImage
+import com.kestrel.core.designsystem.TvModalFocusScope
+import com.kestrel.core.designsystem.rememberKestrelTvImageRequest
+import java.text.SimpleDateFormat
+import java.util.Date
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -362,15 +384,25 @@ private fun StatLine(label: String, value: String) {
 }
 
 /**
- * Floating D-Pad focusable "Skip Intro" pill button shown during the opening window of TV episodes.
+ * Floating D-Pad focusable "Skip Intro / Outro / Recap / Credits" pill button shown during
+ * active intro, outro, recap, or credits segments on TV.
  */
 @Composable
 fun TvSkipIntroPill(
     visible: Boolean,
     label: String = "Skip Intro",
+    autoFocus: Boolean = false,
     onSkip: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val skipFocusRequester = remember { FocusRequester() }
+    LaunchedEffect(visible, autoFocus, label) {
+        if (visible && autoFocus) {
+            delay(80L)
+            runCatching { skipFocusRequester.requestFocus() }
+        }
+    }
+
     AnimatedVisibility(
         visible = visible,
         enter = fadeIn(),
@@ -382,29 +414,69 @@ fun TvSkipIntroPill(
             modifier = Modifier
                 .onFocusChanged { skipFocused = it.isFocused }
                 .tvFocusable(
-                    shape = RoundedCornerShape(12.dp),
-                    focusedScale = 1.06f,
+                    shape = RoundedCornerShape(14.dp),
+                    focusedScale = 1.07f,
                     focusedBorderColor = Color.White,
-                    unfocusedBorderColor = Color.White.copy(alpha = 0.28f),
+                    unfocusedBorderColor = Color.White.copy(alpha = 0.36f),
                     focusedBackground = Color.White,
-                    unfocusedBackground = Color(0xD9121622),
+                    unfocusedBackground = Color(0xE6121622),
+                    focusRequester = skipFocusRequester,
                     onClick = onSkip
                 )
-                .padding(horizontal = 18.dp, vertical = 10.dp),
+                .padding(horizontal = 20.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(9.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.FastForward,
+                contentDescription = null,
+                tint = if (skipFocused) Color.Black else KestrelTheme.colors.accent,
+                modifier = Modifier.size(19.dp)
+            )
+            Text(
+                text = label,
+                fontSize = 14.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (skipFocused) Color.Black else Color.White
+            )
+        }
+    }
+}
+
+/**
+ * Brief feedback pill displayed when Automatic Skipping (Intro / Recap / Outro / Credits) triggers.
+ */
+@Composable
+fun TvAutoSkipToastPill(
+    message: String?,
+    modifier: Modifier = Modifier
+) {
+    AnimatedVisibility(
+        visible = !message.isNullOrBlank(),
+        enter = fadeIn(),
+        exit = fadeOut(),
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color(0xE6121622))
+                .border(1.dp, KestrelTheme.colors.accent.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
+                .padding(horizontal = 16.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Icon(
                 imageVector = Icons.Outlined.FastForward,
                 contentDescription = null,
-                tint = if (skipFocused) Color.Black else KestrelTheme.colors.accent,
-                modifier = Modifier.size(18.dp)
+                tint = KestrelTheme.colors.accent,
+                modifier = Modifier.size(16.dp)
             )
             Text(
-                text = label,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (skipFocused) Color.Black else Color.White
+                text = message.orEmpty(),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White
             )
         }
     }
@@ -538,6 +610,394 @@ fun TvUpNextCountdownOverlay(
                         fontWeight = FontWeight.SemiBold,
                         color = Color.White
                     )
+                }
+            }
+        }
+    }
+}
+
+
+/**
+ * YouTube TV / SmartTube-inspired full-width scrollable Episode Grid drawer triggered by pressing
+ * D-Pad Down inside the TV Player. Displays all episodes of the current show with season selector,
+ * 16:9 landscape thumbnails, runtime, rating, air date, and episode synopsis metadata.
+ */
+@Composable
+fun TvPlayerEpisodesOverlay(
+    visible: Boolean,
+    showTitle: String,
+    episodes: List<Episode>,
+    currentEpisodeId: String?,
+    fallbackBackdropUrl: String?,
+    posterHeaders: Map<String, String>,
+    positionMs: Long,
+    durationMs: Long,
+    formatTimeFn: (Long) -> String,
+    onSelectEpisode: (Episode) -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    AnimatedVisibility(
+        visible = visible && episodes.isNotEmpty(),
+        enter = fadeIn() + slideInVertically(initialOffsetY = { it / 5 }),
+        exit = fadeOut() + slideOutVertically(targetOffsetY = { it / 5 }),
+        modifier = modifier.fillMaxSize()
+    ) {
+        val colors = KestrelTheme.colors
+        val seasons = remember(episodes) {
+            episodes.mapNotNull { it.season }.distinct().sorted()
+        }
+        val currentEpSeason = remember(episodes, currentEpisodeId) {
+            episodes.firstOrNull { it.id == currentEpisodeId }?.season
+        }
+        var selectedSeason by remember(seasons, currentEpSeason) {
+            mutableStateOf(currentEpSeason ?: seasons.firstOrNull())
+        }
+        val displayedEpisodes = remember(episodes, selectedSeason) {
+            if (selectedSeason != null && seasons.size > 1) {
+                episodes.filter { it.season == selectedSeason }
+            } else {
+                episodes
+            }
+        }
+        val initialFocusRequester = remember { FocusRequester() }
+        val dateFmt = remember { SimpleDateFormat("MMM d, yyyy", Locale.getDefault()) }
+        val clockFmt = remember { SimpleDateFormat("EEE MMM d  h:mm a", Locale.getDefault()) }
+        val clockLabel = remember(visible) { clockFmt.format(Date()) }
+        val remainingMs = (durationMs - positionMs).coerceAtLeast(0L)
+
+        TvModalFocusScope(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to Color(0xCC090B10),
+                        0.22f to Color(0xEC0A0D14),
+                        1.0f to Color(0xF806080D)
+                    )
+                )
+                .onPreviewKeyEvent { ev ->
+                    if (ev.type == KeyEventType.KeyUp && ev.key == Key.Back) {
+                        onDismiss()
+                        true
+                    } else {
+                        false
+                    }
+                }
+                .padding(horizontal = 36.dp, vertical = 22.dp),
+            initialFocus = initialFocusRequester,
+            useDialogWindow = false
+        ) {
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                // Top Bar: Show title + Episode count + Remaining time & Clock + Close
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "Episodes",
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color.White.copy(alpha = 0.14f))
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = "${displayedEpisodes.size} Total",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White.copy(alpha = 0.90f)
+                                )
+                            }
+                        }
+                        Text(
+                            text = showTitle,
+                            fontSize = 13.sp,
+                            color = Color.White.copy(alpha = 0.72f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                text = clockLabel,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Color.White.copy(alpha = 0.78f)
+                            )
+                            if (durationMs > 0L) {
+                                Text(
+                                    text = "Remaining ${formatTimeFn(remainingMs)}  •  ${formatTimeFn(positionMs)} / ${formatTimeFn(durationMs)}",
+                                    fontSize = 11.5.sp,
+                                    color = Color.White.copy(alpha = 0.64f)
+                                )
+                            }
+                        }
+
+                        var closeFocused by remember { mutableStateOf(false) }
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .onFocusChanged { closeFocused = it.isFocused }
+                                .tvFocusable(
+                                    shape = CircleShape,
+                                    focusedScale = 1.08f,
+                                    focusedBorderColor = Color.White,
+                                    unfocusedBorderColor = Color.White.copy(alpha = 0.18f),
+                                    focusedBackground = Color.White,
+                                    unfocusedBackground = Color.White.copy(alpha = 0.12f),
+                                    onClick = onDismiss
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = "Close Episodes",
+                                tint = if (closeFocused) Color.Black else Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Optional Season Filter Row
+                if (seasons.size > 1) {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        items(seasons, key = { "season_$it" }) { seasonNum ->
+                            val isSelected = selectedSeason == seasonNum
+                            var tabFocused by remember { mutableStateOf(false) }
+                            Box(
+                                modifier = Modifier
+                                    .onFocusChanged { tabFocused = it.isFocused }
+                                    .tvFocusable(
+                                        shape = RoundedCornerShape(10.dp),
+                                        focusedScale = 1.04f,
+                                        focusedBorderColor = Color.White,
+                                        unfocusedBorderColor = if (isSelected) colors.accent else Color.White.copy(alpha = 0.16f),
+                                        focusedBackground = Color.White,
+                                        unfocusedBackground = if (isSelected) colors.accent.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.08f),
+                                        onClick = { selectedSeason = seasonNum }
+                                    )
+                                    .padding(horizontal = 14.dp, vertical = 7.dp)
+                            ) {
+                                Text(
+                                    text = "Season $seasonNum",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (tabFocused) Color.Black else Color.White
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 3-Column Scrollable Episode Grid with 16:9 Thumbnails & Full Metadata
+                val activeIdx = remember(displayedEpisodes, currentEpisodeId) {
+                    displayedEpisodes.indexOfFirst { it.id == currentEpisodeId }.coerceAtLeast(0)
+                }
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(3),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                    contentPadding = PaddingValues(top = 4.dp, bottom = 28.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    itemsIndexed(
+                        items = displayedEpisodes,
+                        key = { idx, ep -> "${ep.id}_$idx" }
+                    ) { idx, ep ->
+                        val isCurrent = ep.id == currentEpisodeId
+                        var cardFocused by remember { mutableStateOf(false) }
+                        val thumbUrl = ep.posterUrl?.takeIf { it.isNotBlank() } ?: fallbackBackdropUrl
+                        val thumbReq = rememberKestrelTvImageRequest(
+                            url = thumbUrl,
+                            headers = posterHeaders,
+                            widthPx = 480,
+                            heightPx = 270
+                        )
+                        val epCode = when {
+                            ep.season != null && ep.episodeNumber != null ->
+                                String.format(Locale.US, "S%02d E%02d", ep.season, ep.episodeNumber)
+                            ep.episodeNumber != null ->
+                                "EP ${ep.episodeNumber}"
+                            else -> "EP ${idx + 1}"
+                        }
+                        val metaLine = buildList {
+                            add(epCode)
+                            ep.runtimeMinutes?.takeIf { it > 0 }?.let { add("${it}m") }
+                            ep.airDateEpochMs?.takeIf { it > 0L }?.let {
+                                runCatching { dateFmt.format(Date(it)) }.getOrNull()?.let(::add)
+                            }
+                        }.joinToString(" • ")
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onFocusChanged { cardFocused = it.isFocused }
+                                .tvFocusable(
+                                    shape = RoundedCornerShape(14.dp),
+                                    focusedScale = 1.04f,
+                                    focusedBorderColor = Color.White,
+                                    unfocusedBorderColor = if (isCurrent) colors.accent else Color.White.copy(alpha = 0.12f),
+                                    focusedBorderWidth = 2.5.dp,
+                                    unfocusedBorderWidth = if (isCurrent) 1.5.dp else 1.dp,
+                                    focusedBackground = Color(0xFF1A1F2B),
+                                    unfocusedBackground = Color(0xCC11151E),
+                                    focusRequester = if (idx == activeIdx) initialFocusRequester else null,
+                                    onClick = { onSelectEpisode(ep) }
+                                )
+                                .padding(bottom = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(16f / 9f)
+                                    .clip(RoundedCornerShape(topStart = 13.dp, topEnd = 13.dp))
+                                    .background(Color(0xFF161A24))
+                            ) {
+                                if (thumbReq != null) {
+                                    AsyncImage(
+                                        model = thumbReq,
+                                        contentDescription = ep.name,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            Brush.verticalGradient(
+                                                0.0f to Color.Transparent,
+                                                0.62f to Color.Transparent,
+                                                1.0f to Color(0xB8000000)
+                                            )
+                                        )
+                                )
+                                // Top-Left Badge: NOW PLAYING or EP Code
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .padding(8.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(if (isCurrent) colors.accent else Color(0xC00B0E14))
+                                        .padding(horizontal = 7.dp, vertical = 3.dp)
+                                ) {
+                                    Text(
+                                        text = if (isCurrent) "PLAYING • $epCode" else epCode,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color.White,
+                                        maxLines = 1
+                                    )
+                                }
+                                // Bottom-Right Runtime & Rating Pills
+                                Row(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    ep.rating?.takeIf { it > 0.0 }?.let { rating ->
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(5.dp))
+                                                .background(Color(0xCC0B0E14))
+                                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Star,
+                                                contentDescription = null,
+                                                tint = Color(0xFFF5C518),
+                                                modifier = Modifier.size(11.dp)
+                                            )
+                                            Text(
+                                                text = String.format(Locale.US, "%.1f", rating),
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White
+                                            )
+                                        }
+                                    }
+                                    ep.runtimeMinutes?.takeIf { it > 0 }?.let { mins ->
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(5.dp))
+                                                .background(Color(0xCC0B0E14))
+                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        ) {
+                                            Text(
+                                                text = "${mins}m",
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            Column(
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text(
+                                    text = ep.name.ifBlank { epCode },
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (cardFocused || isCurrent) Color.White else Color.White.copy(alpha = 0.92f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = metaLine,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (isCurrent) colors.accent else Color.White.copy(alpha = 0.62f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                ep.description?.trim()?.takeIf { it.isNotEmpty() }?.let { desc ->
+                                    Text(
+                                        text = desc,
+                                        fontSize = 11.5.sp,
+                                        lineHeight = 15.5.sp,
+                                        color = Color.White.copy(alpha = 0.74f),
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

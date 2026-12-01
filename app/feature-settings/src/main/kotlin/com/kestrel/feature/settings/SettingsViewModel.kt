@@ -16,6 +16,7 @@ import com.kestrel.domain.model.RepoConfig
 import com.kestrel.domain.model.RepoType
 import com.kestrel.domain.model.ServerSearchSettings
 import com.kestrel.domain.model.TvCardStyle
+import com.kestrel.domain.model.TvHomeHeaderStyle
 import com.kestrel.domain.model.TvPlayerUiStyle
 import com.kestrel.domain.model.TvSearchStyle
 import com.kestrel.domain.model.TvSettingsStyle
@@ -462,6 +463,12 @@ class SettingsViewModel @Inject constructor(
     fun setTvSearchStyle(style: TvSearchStyle) {
         viewModelScope.launch {
             settingsRepository.updateAppCustomizeSettings { it.copy(tvSearchStyle = style) }
+        }
+    }
+
+    fun setTvHomeHeaderStyle(style: TvHomeHeaderStyle) {
+        viewModelScope.launch {
+            settingsRepository.updateAppCustomizeSettings { it.copy(tvHomeHeaderStyle = style) }
         }
     }
 

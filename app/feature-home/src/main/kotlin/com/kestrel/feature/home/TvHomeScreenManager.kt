@@ -158,6 +158,26 @@ class TvHomeScreenManager(
         }
     }
 
+    fun stepSpotlight(delta: Int, size: Int) {
+        if (size <= 1) return
+        focusedMedia = null
+        settledHeroMedia = null
+        focusedRemainingMs = null
+        focusedServiceBrand = null
+        userLockedHero = false
+        spotlightIndex = ((spotlightIndex + delta) % size + size) % size
+    }
+
+    fun selectSpotlight(index: Int, size: Int) {
+        if (size <= 0) return
+        focusedMedia = null
+        settledHeroMedia = null
+        focusedRemainingMs = null
+        focusedServiceBrand = null
+        userLockedHero = false
+        spotlightIndex = index.coerceIn(0, size - 1)
+    }
+
     fun resolveActiveHeroMedia(
         spotlightItems: List<MediaSummary>,
         defaultContinueEntry: LibraryEntry?,

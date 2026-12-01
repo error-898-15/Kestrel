@@ -40,6 +40,7 @@ import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material.icons.outlined.SkipPrevious
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -108,6 +109,7 @@ fun TvCinemaPlayerHudOverlay(
     audioGainDb: Int,
     hasPrevEpisode: Boolean,
     nextEpisode: Episode?,
+    episodes: List<Episode> = emptyList(),
     audioTracks: List<TrackOption>,
     subtitleTracks: List<TrackOption>,
     disableSubtitles: Boolean,
@@ -146,7 +148,7 @@ fun TvCinemaPlayerHudOverlay(
     }
 
     AnimatedVisibility(
-        visible = visible || activePopup != TvPlayerPopup.NONE,
+        visible = (visible || activePopup != TvPlayerPopup.NONE) && activePopup != TvPlayerPopup.EPISODES,
         enter = fadeIn(),
         exit = fadeOut(),
         modifier = modifier.fillMaxSize()
@@ -337,9 +339,22 @@ fun TvCinemaPlayerHudOverlay(
                         )
                     }
 
-                    // Row of 6 Circular Action Icons + Elapsed/Total Runtime
+                    // Row of Circular Action Icons + Elapsed/Total Runtime (D-Pad Down opens Episodes when available)
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onPreviewKeyEvent { ev ->
+                                if (ev.type == KeyEventType.KeyUp &&
+                                    ev.key == Key.DirectionDown &&
+                                    episodes.isNotEmpty() &&
+                                    activePopup == TvPlayerPopup.NONE
+                                ) {
+                                    onChangePopup(TvPlayerPopup.EPISODES)
+                                    true
+                                } else {
+                                    false
+                                }
+                            },
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -383,6 +398,15 @@ fun TvCinemaPlayerHudOverlay(
                                 onFocused = onUserInteraction,
                                 onClick = { onChangePopup(TvPlayerPopup.RESIZE) }
                             )
+                            if (episodes.isNotEmpty()) {
+                                TvCinemaDockIconButton(
+                                    icon = Icons.Outlined.VideoLibrary,
+                                    contentDescription = "Episodes",
+                                    scale = scale,
+                                    onFocused = onUserInteraction,
+                                    onClick = { onChangePopup(TvPlayerPopup.EPISODES) }
+                                )
+                            }
                             TvCinemaDockIconButton(
                                 icon = if (nextEpisode != null) Icons.Outlined.SkipNext else Icons.AutoMirrored.Outlined.KeyboardArrowRight,
                                 contentDescription = if (nextEpisode != null) "Next Episode" else "Skip Forward 30s",

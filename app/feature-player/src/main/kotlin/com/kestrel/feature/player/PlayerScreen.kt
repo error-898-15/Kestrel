@@ -87,6 +87,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -132,6 +133,7 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.kestrel.core.designsystem.EmptyStateView
@@ -149,7 +151,9 @@ import com.kestrel.domain.model.StreamFormat
 import com.kestrel.domain.model.StreamSource
 import com.kestrel.domain.model.SubtitleTrack
 import com.kestrel.domain.playback.PlaybackSession
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 private enum class PlayerSheetMode(val tabTitle: String) {
@@ -283,11 +287,19 @@ fun PlayerScreen(
     var durationMs by remember { mutableLongStateOf(0L) }
     var currentTracks by remember { mutableStateOf(Tracks.EMPTY) }
     var tvStatsSnapshot by remember { mutableStateOf<TvPlaybackStatsSnapshot?>(null) }
-    var tvSkipIntroDismissed by remember(session.selectedSource.id, session.selectedEpisode?.id) {
-        mutableStateOf(false)
+    var tvDismissedSkipTypes by remember(session.selectedSource.id, session.selectedEpisode?.id) {
+        mutableStateOf<Set<SkipSegmentType>>(emptySet())
     }
-    var tvAutoSkippedIntro by remember(session.selectedSource.id, session.selectedEpisode?.id) {
-        mutableStateOf(false)
+    var tvAutoSkippedTypes by remember(session.selectedSource.id, session.selectedEpisode?.id) {
+        mutableStateOf<Set<SkipSegmentType>>(emptySet())
+    }
+    var tvAutoSkipToastMessage by remember(session.selectedSource.id, session.selectedEpisode?.id) {
+        mutableStateOf<String?>(null)
+    }
+    val tvCoroutineScope = rememberCoroutineScope()
+    var tvSeekDebounceJob by remember { mutableStateOf<Job?>(null) }
+    var tvPendingSeekTargetMs by remember(session.selectedSource.id, session.selectedEpisode?.id) {
+        mutableStateOf<Long?>(null)
     }
     var tvUpNextVisible by remember(session.selectedSource.id, session.selectedEpisode?.id) {
         mutableStateOf(false)
@@ -364,6 +376,15 @@ fun PlayerScreen(
     val latestHasReachedReady by rememberUpdatedState(hasReachedReadyForSource)
     val latestControlsVisible by rememberUpdatedState(controlsVisible)
     val latestTvPopup by rememberUpdatedState(tvPopup)
+    val latestSkipSegments by rememberUpdatedState(state.skipSegments)
+    val latestAppCustomize by rememberUpdatedState(appCustomize)
+
+    LaunchedEffect(tvAutoSkipToastMessage) {
+        if (tvAutoSkipToastMessage != null) {
+            delay(2_600L)
+            tvAutoSkipToastMessage = null
+        }
+    }
 
     // TV-only: single reusable TvPlaybackManager (NEVER recreates ExoPlayer/MediaCodec on
     // server switch). Phone keeps its exact original per-source ExoPlayer unchanged.
@@ -415,7 +436,18 @@ fun PlayerScreen(
                 .setDefaultRequestProperties(requestHeaders)
 
             val renderersFactory = DefaultRenderersFactory(context)
+                .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
                 .setEnableDecoderFallback(true)
+            val phoneTrackSelector = DefaultTrackSelector(context).apply {
+                parameters = buildUponParameters()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                    .setExceedAudioConstraintsIfNecessary(true)
+                    .setExceedRendererCapabilitiesIfNecessary(true)
+                    .setAllowAudioMixedMimeTypeAdaptiveness(true)
+                    .setAllowAudioMixedSampleRateAdaptiveness(true)
+                    .setAllowAudioMixedChannelCountAdaptiveness(true)
+                    .build()
+            }
             val loadControl = DefaultLoadControl.Builder()
                 .setBufferDurationsMs(15_000, 60_000, 2_000, 4_000)
                 .build()
@@ -425,10 +457,14 @@ fun PlayerScreen(
                 .build()
 
             ExoPlayer.Builder(context, renderersFactory)
+                .setTrackSelector(phoneTrackSelector)
                 .setMediaSourceFactory(DefaultMediaSourceFactory(okHttpFactory))
                 .setLoadControl(loadControl)
                 .setAudioAttributes(audioAttrs, true)
                 .build()
+                .apply {
+                    volume = 1f
+                }
         }
     }
 
@@ -474,6 +510,7 @@ fun PlayerScreen(
                 .setSubtitleConfigurations(subtitleConfigs)
             if (mimeType != null) mediaItemBuilder.setMimeType(mimeType)
 
+            exoPlayer.volume = 1f
             exoPlayer.setMediaItem(mediaItemBuilder.build())
             exoPlayer.prepare()
             if (session.resumePositionMs > 0L) {
@@ -522,8 +559,12 @@ fun PlayerScreen(
                     hasReachedReadyForSource = true
                     tvPlaybackEnded = false
                     playerError = null
-                    if (isTvLayout) {
-                        durationMs = exoPlayer.duration.coerceAtLeast(0L)
+                    if (exoPlayer.volume < 0.01f) {
+                        exoPlayer.volume = 1f
+                    }
+                    val readyDur = exoPlayer.duration.coerceAtLeast(0L)
+                    if (readyDur > 0L) {
+                        durationMs = readyDur
                     }
                 } else if (playbackState == Player.STATE_ENDED && isTvLayout) {
                     tvPlaybackEnded = true
@@ -533,6 +574,30 @@ fun PlayerScreen(
 
             override fun onTracksChanged(tracks: Tracks) {
                 currentTracks = tracks
+                if (tvPlaybackManager != null) {
+                    tvPlaybackManager.ensureAudioTrackSelected(tracks)
+                } else {
+                    val audioGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+                    if (audioGroups.isNotEmpty() && audioGroups.none { it.isSelected }) {
+                        val fallback = audioGroups.firstNotNullOfOrNull { g ->
+                            (0 until g.length).firstOrNull { idx ->
+                                g.isTrackSupported(idx, /* allowExceedsCapabilities= */ true)
+                            }?.let { idx -> g to idx }
+                        } ?: (audioGroups.first() to 0)
+                        runCatching {
+                            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                                .buildUpon()
+                                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                                .setExceedAudioConstraintsIfNecessary(true)
+                                .setExceedRendererCapabilitiesIfNecessary(true)
+                                .setOverrideForType(
+                                    TrackSelectionOverride(fallback.first.mediaTrackGroup, fallback.second)
+                                )
+                                .build()
+                            exoPlayer.volume = 1f
+                        }
+                    }
+                }
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -593,39 +658,75 @@ fun PlayerScreen(
             while (true) {
                 val curPos = exoPlayer.currentPosition.coerceAtLeast(0L)
                 val curDur = exoPlayer.duration.coerceAtLeast(0L)
-                // Only mutate Compose HUD state while controls/popup are actually visible ->
-                // ZERO Compose recompositions per second during full-screen TV playback!
-                if (latestControlsVisible || latestTvPopup != TvPlayerPopup.NONE) {
-                    positionMs = curPos
+                val cust = latestAppCustomize
+                if (curDur > 0L && durationMs != curDur) {
                     durationMs = curDur
+                }
+                if ((latestControlsVisible || latestTvPopup != TvPlayerPopup.NONE) && tvPendingSeekTargetMs == null) {
+                    positionMs = curPos
                 }
                 if (exoPlayer.isPlaying && curPos > 2_000L) {
                     viewModel.saveProgressThrottledForTv(curPos, curDur)
                 }
-                if (appCustomize.tvPlaybackStatsOverlay) {
+                if (cust.tvPlaybackStatsOverlay) {
                     tvStatsSnapshot = tvPlaybackManager?.getPlaybackStatsSnapshot()
                 } else if (tvStatsSnapshot != null) {
                     tvStatsSnapshot = null
                 }
-                // Track position for Skip Intro / Auto-Play Next Episode overlays when enabled
-                val isEpisode = session.selectedEpisode != null
-                if (isEpisode && (appCustomize.tvSkipIntroButton || appCustomize.tvAutoSkipIntro || appCustomize.tvAutoPlayNextEpisode)) {
+                val isEpisode = latestSession.selectedEpisode != null
+                val anySkipEnabled = cust.tvSkipIntroButton ||
+                    cust.tvAutoSkipIntro ||
+                    cust.tvAutoSkipRecap ||
+                    cust.tvAutoSkipOutro ||
+                    cust.tvAutoSkipCredits
+                if (isEpisode && (anySkipEnabled || cust.tvAutoPlayNextEpisode)) {
                     tvCurrentPosForOverlays = curPos
-                    // Auto-skip intro once during standard TV opening window (5s .. 25s)
-                    if (appCustomize.tvAutoSkipIntro && !tvAutoSkippedIntro && curPos in 5_000L..25_000L && curDur > 180_000L) {
-                        tvAutoSkippedIntro = true
-                        exoPlayer.seekTo(curPos + 85_000L)
-                    }
-                    // Auto-play next episode threshold trigger
-                    if (appCustomize.tvAutoPlayNextEpisode && !tvUpNextDismissed && curDur > 60_000L) {
-                        val pct = ((curPos * 100L) / curDur).toInt()
-                        if (pct >= appCustomize.tvNextEpisodeThresholdPercent.coerceIn(80, 99)) {
-                            tvUpNextVisible = true
+                    val effectiveDur = if (curDur > 0L) curDur else durationMs
+                    if (effectiveDur > 60_000L) {
+                        val allSegments = SkipSegmentsClient.mergeWithFallbacks(
+                            apiSegments = latestSkipSegments,
+                            durationMs = effectiveDur,
+                            isEpisode = true
+                        )
+                        for (seg in allSegments) {
+                            val shouldAutoSkip = when (seg.type) {
+                                SkipSegmentType.RECAP -> cust.tvAutoSkipRecap
+                                SkipSegmentType.INTRO -> cust.tvAutoSkipIntro
+                                SkipSegmentType.OUTRO -> cust.tvAutoSkipOutro
+                                SkipSegmentType.CREDITS -> cust.tvAutoSkipCredits
+                            }
+                            if (!shouldAutoSkip || seg.type in tvAutoSkippedTypes) continue
+                            val inAutoWindow = if (seg.isHeuristic && seg.type == SkipSegmentType.INTRO) {
+                                curPos in seg.startMs..(seg.startMs + 25_000L)
+                            } else {
+                                curPos in seg.startMs..(seg.endMs - 1_500L).coerceAtLeast(seg.startMs)
+                            }
+                            if (inAutoWindow) {
+                                val skipTarget = if (seg.isHeuristic && seg.type == SkipSegmentType.INTRO) {
+                                    (curPos + 85_000L).coerceAtMost((effectiveDur - 1_000L).coerceAtLeast(curPos))
+                                } else {
+                                    seg.endMs.coerceAtMost((effectiveDur - 1_000L).coerceAtLeast(curPos))
+                                }
+                                tvAutoSkippedTypes = tvAutoSkippedTypes + seg.type
+                                tvDismissedSkipTypes = tvDismissedSkipTypes + seg.type
+                                tvPlaybackManager?.notifyUserSeek(skipTarget) ?: exoPlayer.seekTo(skipTarget)
+                                positionMs = skipTarget
+                                tvCurrentPosForOverlays = skipTarget
+                                val niceName = seg.type.name.lowercase(Locale.US).replaceFirstChar { it.uppercase(Locale.US) }
+                                tvAutoSkipToastMessage = "Auto-skipped $niceName"
+                                break
+                            }
+                        }
+                        if (cust.tvAutoPlayNextEpisode && !tvUpNextDismissed) {
+                            val pct = ((curPos * 100L) / effectiveDur).toInt()
+                            if (pct >= cust.tvNextEpisodeThresholdPercent.coerceIn(80, 99)) {
+                                tvUpNextVisible = true
+                            }
                         }
                     }
                 }
                 tvPlaybackManager?.checkStallWatchdog()
-                delay(if (latestControlsVisible || latestTvPopup != TvPlayerPopup.NONE || appCustomize.tvPlaybackStatsOverlay) 1_000L else 1_500L)
+                delay(if (latestControlsVisible || latestTvPopup != TvPlayerPopup.NONE || cust.tvPlaybackStatsOverlay) 1_000L else 1_200L)
             }
         } else {
             while (true) {
@@ -641,6 +742,62 @@ fun PlayerScreen(
 
     val prevEp = viewModel.previousEpisode()
     val nextEp = viewModel.nextEpisode()
+
+    val effectiveSkipSegments = remember(state.skipSegments, durationMs, session.selectedEpisode?.id) {
+        if (!isTvLayout) emptyList()
+        else SkipSegmentsClient.mergeWithFallbacks(
+            apiSegments = state.skipSegments,
+            durationMs = durationMs,
+            isEpisode = session.selectedEpisode != null
+        )
+    }
+    val activeSkipSegment = remember(
+        isTvLayout,
+        hasReachedReadyForSource,
+        tvCurrentPosForOverlays,
+        effectiveSkipSegments,
+        tvDismissedSkipTypes,
+        tvAutoSkippedTypes,
+        appCustomize.tvSkipIntroButton,
+        appCustomize.tvAutoSkipIntro,
+        appCustomize.tvAutoSkipRecap,
+        appCustomize.tvAutoSkipOutro,
+        appCustomize.tvAutoSkipCredits,
+        tvPopup,
+        playerError
+    ) {
+        if (!isTvLayout || !hasReachedReadyForSource || !appCustomize.tvSkipIntroButton ||
+            tvPopup != TvPlayerPopup.NONE || playerError != null
+        ) {
+            null
+        } else {
+            effectiveSkipSegments.firstOrNull { seg ->
+                val autoHandles = when (seg.type) {
+                    SkipSegmentType.RECAP -> appCustomize.tvAutoSkipRecap
+                    SkipSegmentType.INTRO -> appCustomize.tvAutoSkipIntro
+                    SkipSegmentType.OUTRO -> appCustomize.tvAutoSkipOutro
+                    SkipSegmentType.CREDITS -> appCustomize.tvAutoSkipCredits
+                }
+                !autoHandles &&
+                    seg.type !in tvDismissedSkipTypes &&
+                    seg.type !in tvAutoSkippedTypes &&
+                    tvCurrentPosForOverlays in seg.startMs..(seg.endMs - 1_000L).coerceAtLeast(seg.startMs)
+            }
+        }
+    }
+
+    val performTvDebouncedSeek: (Long) -> Unit = { targetMs ->
+        val maxDur = exoPlayer.duration.takeIf { it > 0L } ?: durationMs.takeIf { it > 0L } ?: Long.MAX_VALUE
+        val clamped = targetMs.coerceIn(0L, maxDur)
+        tvPendingSeekTargetMs = clamped
+        positionMs = clamped
+        tvSeekDebounceJob?.cancel()
+        tvSeekDebounceJob = tvCoroutineScope.launch {
+            delay(220L)
+            tvPlaybackManager?.notifyUserSeek(clamped) ?: exoPlayer.seekTo(clamped)
+            tvPendingSeekTargetMs = null
+        }
+    }
     val clickInteraction = remember { MutableInteractionSource() }
     val episodeSubtitle = session.selectedEpisode?.let { ep ->
         if (ep.season != null && ep.episodeNumber != null) {
@@ -671,6 +828,10 @@ fun PlayerScreen(
                             controlsVisible = false
                             true
                         }
+                        activeSkipSegment != null -> {
+                            tvDismissedSkipTypes = tvDismissedSkipTypes + activeSkipSegment.type
+                            true
+                        }
                         else -> {
                             onBack()
                             true
@@ -695,8 +856,12 @@ fun PlayerScreen(
                             }
                         }
                         Key.DirectionDown -> {
-                            if (!controlsVisible) {
-                                controlsVisible = true
+                            if (!controlsVisible && tvPopup == TvPlayerPopup.NONE && sheetMode == PlayerSheetMode.NONE) {
+                                if (session.details.episodes.isNotEmpty()) {
+                                    tvPopup = TvPlayerPopup.EPISODES
+                                } else {
+                                    controlsVisible = true
+                                }
                                 interactionNonce++
                                 true
                             } else {
@@ -706,9 +871,8 @@ fun PlayerScreen(
                         }
                         Key.DirectionLeft -> {
                             if (!controlsVisible && tvPopup == TvPlayerPopup.NONE && sheetMode == PlayerSheetMode.NONE) {
-                                val target = (exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)
-                                exoPlayer.seekTo(target)
-                                positionMs = target
+                                val basePos = tvPendingSeekTargetMs ?: exoPlayer.currentPosition.coerceAtLeast(0L)
+                                performTvDebouncedSeek((basePos - 10_000L).coerceAtLeast(0L))
                                 controlsVisible = true
                                 interactionNonce++
                                 true
@@ -719,9 +883,8 @@ fun PlayerScreen(
                         }
                         Key.DirectionRight -> {
                             if (!controlsVisible && tvPopup == TvPlayerPopup.NONE && sheetMode == PlayerSheetMode.NONE) {
-                                val target = exoPlayer.currentPosition + 10_000L
-                                exoPlayer.seekTo(target)
-                                positionMs = target
+                                val basePos = tvPendingSeekTargetMs ?: exoPlayer.currentPosition.coerceAtLeast(0L)
+                                performTvDebouncedSeek(basePos + 10_000L)
                                 controlsVisible = true
                                 interactionNonce++
                                 true
@@ -906,22 +1069,37 @@ fun PlayerScreen(
             }
         }
 
-        // TV Skip Intro Pill (episodes only, opening window)
-        if (isTvLayout && session.selectedEpisode != null && appCustomize.tvSkipIntroButton && !appCustomize.tvAutoSkipIntro) {
-            val showSkipIntro = hasReachedReadyForSource &&
-                !tvSkipIntroDismissed &&
-                tvPopup == TvPlayerPopup.NONE &&
-                tvCurrentPosForOverlays in 5_000L..115_000L &&
-                durationMs > 180_000L
+        // TV Skip Intro / Recap / Outro / Credits Pill (AniSkip + IntroDB + smart fallback)
+        if (isTvLayout && session.selectedEpisode != null) {
+            val segToSkip = activeSkipSegment
             TvSkipIntroPill(
-                visible = showSkipIntro,
+                visible = segToSkip != null,
+                label = segToSkip?.label ?: "Skip Intro",
+                autoFocus = segToSkip != null && !controlsVisible && tvPopup == TvPlayerPopup.NONE && !tvUpNextVisible,
                 onSkip = {
-                    exoPlayer.seekTo((exoPlayer.currentPosition + 85_000L).coerceAtMost(durationMs))
-                    tvSkipIntroDismissed = true
+                    val seg = segToSkip ?: return@TvSkipIntroPill
+                    val curPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                    val curDur = exoPlayer.duration.takeIf { it > 0L } ?: durationMs.coerceAtLeast(curPos + 1_000L)
+                    val targetMs = if (seg.isHeuristic && seg.type == SkipSegmentType.INTRO) {
+                        (curPos + 85_000L).coerceAtMost((curDur - 1_000L).coerceAtLeast(curPos))
+                    } else {
+                        seg.endMs.coerceAtMost((curDur - 1_000L).coerceAtLeast(curPos))
+                    }
+                    tvPlaybackManager?.notifyUserSeek(targetMs) ?: exoPlayer.seekTo(targetMs)
+                    positionMs = targetMs
+                    tvCurrentPosForOverlays = targetMs
+                    tvDismissedSkipTypes = tvDismissedSkipTypes + seg.type
+                    interactionNonce++
                 },
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 36.dp, bottom = if (controlsVisible) 136.dp else 44.dp)
+                    .padding(end = 36.dp, bottom = if (controlsVisible) 142.dp else 44.dp)
+            )
+            TvAutoSkipToastPill(
+                message = tvAutoSkipToastMessage,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 28.dp, end = 36.dp)
             )
         }
 
@@ -1067,6 +1245,60 @@ fun PlayerScreen(
             val subOpts = remember(currentTracks) { extractTracks(currentTracks, C.TRACK_TYPE_TEXT) }
             val anySubSelected = subOpts.any { it.isSelected }
 
+            val handleTvSeek: (Long) -> Unit = { targetMs ->
+                tvPlaybackManager?.notifyUserSeek(targetMs) ?: exoPlayer.seekTo(targetMs)
+                positionMs = targetMs
+                interactionNonce++
+            }
+            val handleTvSelectSource: (StreamSource) -> Unit = { src ->
+                val resumeAt = if (hasReachedReadyForSource) exoPlayer.currentPosition.coerceAtLeast(0L) else 0L
+                viewModel.selectStreamSource(src, resumeAt)
+                tvPopup = TvPlayerPopup.NONE
+            }
+            val handleTvSelectAudio: (TrackOption) -> Unit = { opt ->
+                val group = currentTracks.groups.getOrNull(opt.groupIndex)
+                if (group != null) {
+                    hasCustomAudioOverride = true
+                    tvPlaybackManager?.notifyTrackOrLanguageChange()
+                    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                        .buildUpon()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                        .setExceedAudioConstraintsIfNecessary(true)
+                        .setExceedRendererCapabilitiesIfNecessary(true)
+                        .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, opt.trackIndex))
+                        .build()
+                    exoPlayer.volume = 1f
+                }
+            }
+            val handleTvResetAudioDefault: () -> Unit = {
+                hasCustomAudioOverride = false
+                tvPlaybackManager?.notifyTrackOrLanguageChange()
+                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                    .buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                    .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                    .build()
+                exoPlayer.volume = 1f
+            }
+            val handleTvSelectSubtitle: (TrackOption) -> Unit = { opt ->
+                val group = currentTracks.groups.getOrNull(opt.groupIndex)
+                if (group != null) {
+                    tvPlaybackManager?.notifyTrackOrLanguageChange()
+                    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                        .buildUpon()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                        .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, opt.trackIndex))
+                        .build()
+                }
+            }
+            val handleTvDisableSubtitles: () -> Unit = {
+                tvPlaybackManager?.notifyTrackOrLanguageChange()
+                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                    .buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                    .build()
+            }
+
             if (appCustomize.tvPlayerUiStyle == TvPlayerUiStyle.CINEMA_DOCK) {
                 TvCinemaPlayerHudOverlay(
                     visible = controlsVisible,
@@ -1083,6 +1315,7 @@ fun PlayerScreen(
                     audioGainDb = audioGainDb,
                     hasPrevEpisode = prevEp != null,
                     nextEpisode = nextEp,
+                    episodes = session.details.episodes,
                     audioTracks = audioOpts,
                     subtitleTracks = subOpts,
                     disableSubtitles = !anySubSelected,
@@ -1096,20 +1329,14 @@ fun PlayerScreen(
                         if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
                         interactionNonce++
                     },
-                    onSeekTo = { targetMs ->
-                        exoPlayer.seekTo(targetMs)
-                        interactionNonce++
-                    },
+                    onSeekTo = handleTvSeek,
                     onPreviousEpisode = {
                         prevEp?.let { viewModel.playEpisode(it) }
                     },
                     onNextEpisode = {
                         nextEp?.let { viewModel.playEpisode(it) }
                     },
-                    onSelectSource = { src ->
-                        viewModel.selectStreamSource(src, exoPlayer.currentPosition)
-                        tvPopup = TvPlayerPopup.NONE
-                    },
+                    onSelectSource = handleTvSelectSource,
                     onSelectSpeed = { spd ->
                         viewModel.setPlaybackSpeed(spd)
                     },
@@ -1120,39 +1347,10 @@ fun PlayerScreen(
                     onChangeAudioGainDb = { db ->
                         audioGainDb = db.coerceIn(0, 10)
                     },
-                    onSelectAudio = { opt ->
-                        val group = currentTracks.groups.getOrNull(opt.groupIndex)
-                        if (group != null) {
-                            hasCustomAudioOverride = true
-                            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
-                                .buildUpon()
-                                .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, opt.trackIndex))
-                                .build()
-                        }
-                    },
-                    onResetAudioDefault = {
-                        hasCustomAudioOverride = false
-                        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
-                            .buildUpon()
-                            .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
-                            .build()
-                    },
-                    onSelectSubtitle = { opt ->
-                        val group = currentTracks.groups.getOrNull(opt.groupIndex)
-                        if (group != null) {
-                            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
-                                .buildUpon()
-                                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                                .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, opt.trackIndex))
-                                .build()
-                        }
-                    },
-                    onDisableSubtitles = {
-                        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
-                            .buildUpon()
-                            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-                            .build()
-                    },
+                    onSelectAudio = handleTvSelectAudio,
+                    onResetAudioDefault = handleTvResetAudioDefault,
+                    onSelectSubtitle = handleTvSelectSubtitle,
+                    onDisableSubtitles = handleTvDisableSubtitles,
                     formatTimeFn = ::formatTime,
                     uiScale = appCustomize.tvCinemaPlayerUiScale,
                     showOsdClock = appCustomize.tvOsdClock,
@@ -1162,95 +1360,83 @@ fun PlayerScreen(
                 )
             } else {
                 TvPlayerHudOverlay(
-                visible = controlsVisible,
-                title = session.details.title,
-                episodeLabel = tvEpLabel,
-                isPlaying = isPlaying,
-                isBuffering = isBuffering,
-                positionMs = positionMs,
-                durationMs = durationMs,
-                currentSource = session.selectedSource,
-                allSources = session.links.streams,
-                playbackSpeed = state.playbackSpeed,
-                resizeMode = resizeModes[resizeModeIndex],
-                hasPrevEpisode = prevEp != null,
-                nextEpisode = nextEp,
-                audioTracks = audioOpts,
-                subtitleTracks = subOpts,
-                disableSubtitles = !anySubSelected,
-                hasCustomAudioOverride = hasCustomAudioOverride,
-                activePopup = tvPopup,
-                onChangePopup = { popup ->
-                    tvPopup = popup
-                    interactionNonce++
-                },
-                onTogglePlayPause = {
-                    if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
-                    interactionNonce++
-                },
-                onSeekTo = { targetMs ->
-                    exoPlayer.seekTo(targetMs)
-                    interactionNonce++
-                },
-                onPreviousEpisode = {
-                    prevEp?.let { viewModel.playEpisode(it) }
-                },
-                onNextEpisode = {
-                    nextEp?.let { viewModel.playEpisode(it) }
-                },
-                onSelectSource = { src ->
-                    viewModel.selectStreamSource(src, exoPlayer.currentPosition)
-                    tvPopup = TvPlayerPopup.NONE
-                },
-                onSelectSpeed = { spd ->
-                    viewModel.setPlaybackSpeed(spd)
-                    tvPopup = TvPlayerPopup.NONE
-                },
-                onSelectResizeMode = { mode ->
-                    val idx = resizeModes.indexOf(mode)
-                    if (idx >= 0) resizeModeIndex = idx
-                    tvPopup = TvPlayerPopup.NONE
-                },
-                onSelectAudio = { opt ->
-                    val group = currentTracks.groups.getOrNull(opt.groupIndex)
-                    if (group != null) {
-                        hasCustomAudioOverride = true
-                        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
-                            .buildUpon()
-                            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, opt.trackIndex))
-                            .build()
-                    }
-                },
-                onResetAudioDefault = {
-                    hasCustomAudioOverride = false
-                    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
-                        .buildUpon()
-                        .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
-                        .build()
-                },
-                onSelectSubtitle = { opt ->
-                    val group = currentTracks.groups.getOrNull(opt.groupIndex)
-                    if (group != null) {
-                        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
-                            .buildUpon()
-                            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, opt.trackIndex))
-                            .build()
-                    }
-                },
-                onDisableSubtitles = {
-                    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
-                        .buildUpon()
-                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-                        .build()
-                },
-                formatTimeFn = ::formatTime,
-                buttonScale = appCustomize.tvClassicPlayerButtonScale,
-                showOsdClock = appCustomize.tvOsdClock,
-                showSizeBadges = appCustomize.tvStreamSizeBadges,
-                showAddonLogos = appCustomize.tvShowAddonLogos
+                    visible = controlsVisible,
+                    title = session.details.title,
+                    episodeLabel = tvEpLabel,
+                    isPlaying = isPlaying,
+                    isBuffering = isBuffering,
+                    positionMs = positionMs,
+                    durationMs = durationMs,
+                    currentSource = session.selectedSource,
+                    allSources = session.links.streams,
+                    playbackSpeed = state.playbackSpeed,
+                    resizeMode = resizeModes[resizeModeIndex],
+                    hasPrevEpisode = prevEp != null,
+                    nextEpisode = nextEp,
+                    episodes = session.details.episodes,
+                    audioTracks = audioOpts,
+                    subtitleTracks = subOpts,
+                    disableSubtitles = !anySubSelected,
+                    hasCustomAudioOverride = hasCustomAudioOverride,
+                    activePopup = tvPopup,
+                    onChangePopup = { popup ->
+                        tvPopup = popup
+                        interactionNonce++
+                    },
+                    onTogglePlayPause = {
+                        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                        interactionNonce++
+                    },
+                    onSeekTo = handleTvSeek,
+                    onPreviousEpisode = {
+                        prevEp?.let { viewModel.playEpisode(it) }
+                    },
+                    onNextEpisode = {
+                        nextEp?.let { viewModel.playEpisode(it) }
+                    },
+                    onSelectSource = handleTvSelectSource,
+                    onSelectSpeed = { spd ->
+                        viewModel.setPlaybackSpeed(spd)
+                        tvPopup = TvPlayerPopup.NONE
+                    },
+                    onSelectResizeMode = { mode ->
+                        val idx = resizeModes.indexOf(mode)
+                        if (idx >= 0) resizeModeIndex = idx
+                        tvPopup = TvPlayerPopup.NONE
+                    },
+                    onSelectAudio = handleTvSelectAudio,
+                    onResetAudioDefault = handleTvResetAudioDefault,
+                    onSelectSubtitle = handleTvSelectSubtitle,
+                    onDisableSubtitles = handleTvDisableSubtitles,
+                    formatTimeFn = ::formatTime,
+                    buttonScale = appCustomize.tvClassicPlayerButtonScale,
+                    showOsdClock = appCustomize.tvOsdClock,
+                    showSizeBadges = appCustomize.tvStreamSizeBadges,
+                    showAddonLogos = appCustomize.tvShowAddonLogos
                 )
             }
+
+            // TV Full-Width Scrollable Episodes Grid (opened via D-pad Down or Episodes button)
+            TvPlayerEpisodesOverlay(
+                visible = tvPopup == TvPlayerPopup.EPISODES && session.details.episodes.isNotEmpty(),
+                showTitle = session.details.title,
+                episodes = session.details.episodes,
+                currentEpisodeId = session.selectedEpisode?.id,
+                fallbackBackdropUrl = session.details.backdropUrl ?: session.details.posterUrl,
+                posterHeaders = session.details.posterHeaders,
+                positionMs = positionMs,
+                durationMs = durationMs,
+                formatTimeFn = ::formatTime,
+                onSelectEpisode = { ep ->
+                    tvPopup = TvPlayerPopup.NONE
+                    controlsVisible = false
+                    viewModel.playEpisode(ep)
+                },
+                onDismiss = {
+                    tvPopup = TvPlayerPopup.NONE
+                    interactionNonce++
+                }
+            )
         }
 
         // Main Phone Player HUD (when unlocked, non-TV layout, and drawer closed)

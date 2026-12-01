@@ -60,6 +60,21 @@ enum class TvPlayerUiStyle(
 }
 
 @Serializable
+enum class TvHomeHeaderStyle(
+    val displayName: String,
+    val subtitle: String
+) {
+    CLASSIC(
+        "Classic Header",
+        "Existing framed hero card with Play and More Info buttons"
+    ),
+    CINEMATIC_HERO(
+        "Cinematic Hero",
+        "Full-bleed widescreen hero with carousel dots, synopsis, ratings & 7s auto-trailer"
+    )
+}
+
+@Serializable
 enum class TvSearchStyle(
     val displayName: String,
     val subtitle: String
@@ -276,6 +291,8 @@ data class AppCustomizeSettings(
     val tvEpisodeScale: Float = 1.3f,
     val tvEpisodeTextScale: Float = 1.3f,
     val tvPlayerUiStyle: TvPlayerUiStyle = TvPlayerUiStyle.CLASSIC_HUD,
+    // TV Home Header Style: Classic (existing) or Cinematic Hero (full-bleed + 7s auto-trailer)
+    val tvHomeHeaderStyle: TvHomeHeaderStyle = TvHomeHeaderStyle.CINEMATIC_HERO,
     // TV Home & Streaming Service header size (1.0 = default aesthetic header size)
     val tvHeaderScale: Float = 1.0f,
     // TV Classic Pill Bar player: initial HUD buttons scale only (popups stay default size)

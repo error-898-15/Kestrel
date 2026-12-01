@@ -45,7 +45,8 @@ data class PlayerUiState(
     val playbackSpeed: Float = 1.0f,
     val orientationMode: PlayerOrientationMode = PlayerOrientationMode.LANDSCAPE,
     val isResolvingNextEpisode: Boolean = false,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val skipSegments: List<SkipSegment> = emptyList()
 )
 
 @HiltViewModel
@@ -67,6 +68,7 @@ class PlayerViewModel @Inject constructor(
     private val failedSourceIds = mutableSetOf<String>()
     private var lastEpisodeKey: String? = null
     private var nextEpisodeJob: Job? = null
+    private var skipSegmentsJob: Job? = null
     private var userOverrodeSpeed = false
     private var lastTvProgressSaveElapsedMs = 0L
 
@@ -77,8 +79,13 @@ class PlayerViewModel @Inject constructor(
                 if (epKey != lastEpisodeKey) {
                     lastEpisodeKey = epKey
                     failedSourceIds.clear()
+                    _uiState.update { it.copy(session = s, skipSegments = emptyList()) }
+                    if (s != null) {
+                        loadSkipSegments(s)
+                    }
+                } else {
+                    _uiState.update { it.copy(session = s) }
                 }
-                _uiState.update { it.copy(session = s) }
             }
         }
         viewModelScope.launch {
@@ -96,13 +103,37 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun selectStreamSource(source: StreamSource, currentPositionMs: Long) {
-        failedSourceIds.remove(source.id)
+        failedSourceIds.clear()
         tvServerManager.clearSourceQuarantine(source)
         playbackSessionManager.updateSession { current ->
             current.copy(
                 selectedSource = source,
-                resumePositionMs = currentPositionMs
+                resumePositionMs = currentPositionMs.coerceAtLeast(0L)
             )
+        }
+    }
+
+    private fun loadSkipSegments(session: PlaybackSession) {
+        skipSegmentsJob?.cancel()
+        val ep = session.selectedEpisode ?: return
+        val epId = ep.id
+        val details = session.details
+        skipSegmentsJob = viewModelScope.launch {
+            val segments = runCatching {
+                SkipSegmentsClient.fetchSegments(
+                    okHttpClient = okHttpClient,
+                    details = details,
+                    episode = ep,
+                    durationHintMs = (ep.runtimeMinutes?.toLong() ?: 0L) * 60_000L
+                )
+            }.getOrDefault(emptyList())
+            _uiState.update { cur ->
+                if (cur.session?.selectedEpisode?.id == epId) {
+                    cur.copy(skipSegments = segments)
+                } else {
+                    cur
+                }
+            }
         }
     }
 
@@ -288,6 +319,7 @@ class PlayerViewModel @Inject constructor(
 
     override fun onCleared() {
         nextEpisodeJob?.cancel()
+        skipSegmentsJob?.cancel()
         super.onCleared()
     }
 }

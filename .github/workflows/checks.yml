@@ -1,0 +1,49 @@
+name: Tests and Lint
+
+# Slow checks live here so they never delay the APK build.
+# Run them by hand (Actions -> Tests and Lint -> Run workflow) or on pull requests.
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [ main, master ]
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      CLOUDSTREAM_COMMIT: a28e6468f54cfe420feebd205d3d21d08ed0cde8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Accept Android SDK licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+      - name: Restore CloudStream local-m2
+        id: cache-m2
+        uses: actions/cache/restore@v4
+        with:
+          path: local-m2
+          key: cloudstream-lib-${{ env.CLOUDSTREAM_COMMIT }}
+      - name: Publish pinned CloudStream library
+        if: steps.cache-m2.outputs.cache-hit != 'true'
+        run: bash scripts/fetch-cloudstream-lib.sh || (sleep 20 && bash scripts/fetch-cloudstream-lib.sh)
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.13
+      - name: Unit tests + lint (single gradle run)
+        shell: bash
+        run: gradle testDebugUnitTest lintDebug --no-daemon --parallel --build-cache --continue 2>&1 | tee checks.log
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-lint-logs
+          path: checks.log
+          if-no-files-found: ignore

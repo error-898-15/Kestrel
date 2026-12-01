@@ -36,6 +36,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ExitToApp
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
@@ -65,6 +66,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -128,9 +130,10 @@ fun TvNavigationChrome(
         currentRoute == KestrelRoute.Library.route ||
         currentRoute == KestrelRoute.Settings.route
 
-    // Double-back to cleanly exit the app on Home when "Full exit on back" is enabled
+    // Double-click Back on Home opens the "Exit Kestrel TV?" confirmation dialog with Cancel / Exit App
     var lastBackPressMs by remember { mutableLongStateOf(0L) }
     var showExitHint by remember { mutableStateOf(false) }
+    var showExitConfirmDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(showExitHint) {
         if (showExitHint) {
@@ -139,15 +142,20 @@ fun TvNavigationChrome(
         }
     }
 
-    val handleDoubleBackExit = customize.tvFullExitOnBack && currentRoute == KestrelRoute.Home.route
+    val handleDoubleBackExit = currentRoute == KestrelRoute.Home.route && !showExitConfirmDialog
     BackHandler(enabled = handleDoubleBackExit) {
         val now = SystemClock.elapsedRealtime()
         if (now - lastBackPressMs <= 2_500L) {
-            activity?.finishAffinity()
+            showExitHint = false
+            showExitConfirmDialog = true
         } else {
             lastBackPressMs = now
             showExitHint = true
         }
+    }
+
+    BackHandler(enabled = showExitConfirmDialog) {
+        showExitConfirmDialog = false
     }
 
     CompositionLocalProvider(LocalTvFastNavigation provides customize.tvFastHorizontalNav) {
@@ -206,6 +214,14 @@ fun TvNavigationChrome(
                     }
                 }
                 exitHintOverlay()
+                TvExitConfirmDialog(
+                    visible = showExitConfirmDialog,
+                    onCancel = { showExitConfirmDialog = false },
+                    onConfirmExit = {
+                        showExitConfirmDialog = false
+                        activity?.finishAffinity()
+                    }
+                )
             }
         } else {
             var sidebarVisible by remember { mutableStateOf(false) }
@@ -580,6 +596,151 @@ fun TvNavigationChrome(
                     }
 
                     exitHintOverlay()
+                    TvExitConfirmDialog(
+                        visible = showExitConfirmDialog,
+                        onCancel = { showExitConfirmDialog = false },
+                        onConfirmExit = {
+                            showExitConfirmDialog = false
+                            activity?.finishAffinity()
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvExitConfirmDialog(
+    visible: Boolean,
+    onCancel: () -> Unit,
+    onConfirmExit: () -> Unit
+) {
+    if (!visible) return
+    val colors = KestrelTheme.colors
+    val cancelFocusRequester = remember { FocusRequester() }
+
+    TvModalFocusScope(
+        initialFocus = cancelFocusRequester,
+        contentAlignment = Alignment.Center,
+        onDismissRequest = onCancel,
+        useDialogWindow = false
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.76f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onCancel
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                modifier = Modifier
+                    .width(460.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(Color(0xF0181B22))
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(24.dp))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    )
+                    .padding(horizontal = 32.dp, vertical = 28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(CircleShape)
+                        .background(colors.accent.copy(alpha = 0.18f))
+                        .border(1.dp, colors.accent.copy(alpha = 0.45f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ExitToApp,
+                        contentDescription = null,
+                        tint = colors.accent,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+
+                Text(
+                    text = "Exit Kestrel TV?",
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    textAlign = TextAlign.Center
+                )
+
+                Text(
+                    text = "Do you want to exit the application or stay and continue watching?",
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                    color = Color.White.copy(alpha = 0.72f),
+                    textAlign = TextAlign.Center
+                )
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    var cancelFocused by remember { mutableStateOf(false) }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .onFocusChanged { cancelFocused = it.isFocused || it.hasFocus }
+                            .tvFocusable(
+                                shape = CircleShape,
+                                focusedScale = 1.05f,
+                                focusedBorderColor = Color.White,
+                                unfocusedBorderColor = Color.White.copy(alpha = 0.16f),
+                                focusedBackground = Color.White,
+                                unfocusedBackground = Color.White.copy(alpha = 0.10f),
+                                focusRequester = cancelFocusRequester,
+                                onClick = onCancel
+                            )
+                            .padding(vertical = 13.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Cancel",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (cancelFocused) Color.Black else Color.White
+                        )
+                    }
+
+                    var exitFocused by remember { mutableStateOf(false) }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .onFocusChanged { exitFocused = it.isFocused || it.hasFocus }
+                            .tvFocusable(
+                                shape = CircleShape,
+                                focusedScale = 1.05f,
+                                focusedBorderColor = Color.White,
+                                unfocusedBorderColor = colors.accent.copy(alpha = 0.72f),
+                                focusedBackground = colors.accent,
+                                unfocusedBackground = colors.accent.copy(alpha = 0.85f),
+                                onClick = onConfirmExit
+                            )
+                            .padding(vertical = 13.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Exit App",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                    }
                 }
             }
         }

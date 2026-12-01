@@ -67,6 +67,7 @@ import com.kestrel.domain.model.TvDecoderPriority
 import com.kestrel.domain.model.TvDolbyVisionMode
 import com.kestrel.domain.model.TvEpisodeClickAction
 import com.kestrel.domain.model.TvExperienceMode
+import com.kestrel.domain.model.TvHomeHeaderStyle
 import com.kestrel.domain.model.TvPlayerUiStyle
 import com.kestrel.domain.model.TvSearchStyle
 import com.kestrel.domain.model.TvSettingsStyle
@@ -839,6 +840,60 @@ fun TvSettingsScreen(
                                         ),
                                         onChange = viewModel::setTvCinemaPlayerUiScale
                                     )
+                                }
+
+                                item(key = "tv_cust_home_header_style") {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .background(rowBg)
+                                            .padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Text(
+                                            text = "TV Home Header Style",
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = colors.textPrimary
+                                        )
+                                        Text(
+                                            text = "Choose between the existing Classic header or the full-bleed Cinematic Hero with 7s auto-trailer",
+                                            fontSize = 12.sp,
+                                            color = colors.textSecondary
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            TvHomeHeaderStyle.entries.forEach { style ->
+                                                val selected = state.appCustomize.tvHomeHeaderStyle == style
+                                                Column(
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .tvFocusable(
+                                                            shape = RoundedCornerShape(12.dp),
+                                                            focusedScale = 1.03f,
+                                                            focusedBorderColor = Color.White,
+                                                            unfocusedBorderColor = if (selected) colors.accent else colors.borderSubtle,
+                                                            focusedBackground = if (selected) colors.accentDim else colors.surfaceHigh,
+                                                            unfocusedBackground = if (selected) colors.accentDim else colors.surfaceLow,
+                                                            onClick = { viewModel.setTvHomeHeaderStyle(style) }
+                                                        )
+                                                        .padding(12.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                                ) {
+                                                    Text(
+                                                        text = style.displayName,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = colors.textPrimary
+                                                    )
+                                                    Text(
+                                                        text = style.subtitle,
+                                                        fontSize = 11.sp,
+                                                        color = colors.textSecondary
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
 
                                 item(key = "tv_cust_header_size") {

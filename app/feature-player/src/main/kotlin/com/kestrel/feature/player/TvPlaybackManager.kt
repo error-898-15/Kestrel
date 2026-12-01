@@ -14,6 +14,8 @@ import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -21,11 +23,14 @@ import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.extractor.DefaultExtractorsFactory
 import com.kestrel.core.designsystem.TvDisplayPerformanceController
 import com.kestrel.domain.model.AppCustomizeSettings
 import com.kestrel.domain.model.StreamSource
@@ -48,19 +53,19 @@ data class TvPlaybackStatsSnapshot(
 )
 
 /**
- * Dedicated Android TV Hardware Playback & 45-60+ FPS Smoothness Manager.
+ * Dedicated Android TV Hardware Video + FFmpeg Audio Playback Manager.
  *
- * Crash-hardened for all Android TV OS versions (Android 7-15, including AIAOS / MediaTek /
- * Amlogic / Realtek 1.5-2 GB TV boxes):
- * - Does NOT call setWakeMode(WAKE_MODE_NETWORK) (avoids SecurityException when WAKE_LOCK
- *   permission is absent; screen stays awake via PlayerView keepScreenOn + FLAG_KEEP_SCREEN_ON).
- * - Only enables forceEnableMediaCodecAsynchronousQueueing() on Android 12+ (API 31+) so
- *   older Android 7-11 Smart TVs never hit vendor OMX MediaCodec crashes.
- * - Creates an immutable per-request OkHttpDataSource snapshot on every createDataSource()
- *   call so concurrent HLS/DASH chunk fetches never race on shared headers.
- * - Applies user-configured TV Playback settings (decoder priority, tunnelled playback,
- *   auto frame rate, Dolby Vision/HDR preference, audio/subtitle languages, skip silence,
- *   custom/low-memory buffers, and live diagnostics telemetry).
+ * - Uses EXTENSION_RENDERER_MODE_PREFER so Jellyfin's FFmpeg audio renderer decodes AC-3,
+ *   E-AC-3, DTS, TrueHD, Opus, Vorbis, FLAC, MP2, AAC and multichannel tracks into clean PCM
+ *   (fixing silent playback on Android TV devices), while video continues using 100% hardware
+ *   MediaCodec decoders for smooth 45-60 FPS rendering.
+ * - Never forces vendor OMX hardware codecs for audio tracks (only applies HARDWARE_FIRST to
+ *   video MIME types).
+ * - Protects user-initiated seeks (fast-forward/rewind) and audio/subtitle language switches
+ *   with a transition grace window so seeking or changing language NEVER quarantines or drops
+ *   the active server.
+ * - Uses atomic setMediaItem(item, startPositionMs), SeekParameters.CLOSEST_SYNC, CBR seeking,
+ *   automatic Origin header derivation, and resilient 4-retry segment loading.
  */
 @UnstableApi
 class TvPlaybackManager(
@@ -97,6 +102,9 @@ class TvPlaybackManager(
 
     @Volatile
     private var bufferingStartedAtMs = 0L
+
+    @Volatile
+    private var userTransitionGraceUntilMs = 0L
 
     @Volatile
     private var targetVideoFps = 60f
@@ -142,6 +150,7 @@ class TvPlaybackManager(
             totalDroppedFrames += droppedFrames.coerceAtLeast(0)
             val src = activeSource ?: return
             if (!hasReachedReady || elapsedMs < 400L || droppedFrames <= 0) return
+            if (SystemClock.elapsedRealtime() < userTransitionGraceUntilMs) return
 
             val droppedPerSec = droppedFrames * 1_000f / elapsedMs.coerceAtLeast(1L)
             val effectiveRatio = ((targetVideoFps - droppedPerSec) / targetVideoFps.coerceAtLeast(24f))
@@ -150,7 +159,7 @@ class TvPlaybackManager(
 
             if (normalizedFps < MIN_SMOOTH_FPS || droppedPerSec >= SEVERE_DROPPED_FPS) {
                 consecutiveLowFpsWindows += 1
-                if (consecutiveLowFpsWindows >= 2) {
+                if (consecutiveLowFpsWindows >= 3) {
                     consecutiveLowFpsWindows = 0
                     Log.w(
                         TAG,
@@ -169,6 +178,7 @@ class TvPlaybackManager(
         val codecSelector = buildCodecSelector(initialCustomize.tvDecoderPriority)
 
         val renderersFactory = DefaultRenderersFactory(appContext)
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
             .setEnableDecoderFallback(true)
             .setMediaCodecSelector(codecSelector)
             .setAllowedVideoJoiningTimeMs(5_000L)
@@ -193,8 +203,15 @@ class TvPlaybackManager(
             TvAutoFrameRateMode.ALWAYS -> C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS
         }
 
+        val extractorsFactory = DefaultExtractorsFactory()
+            .setConstantBitrateSeekingEnabled(true)
+            .setConstantBitrateSeekingAlwaysEnabled(true)
+
+        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
+            .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(4))
+
         exoPlayer = ExoPlayer.Builder(appContext, renderersFactory)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .setMediaSourceFactory(mediaSourceFactory)
             .setTrackSelector(trackSelector)
             .setLoadControl(loadControl)
             .setAudioAttributes(audioAttrs, true)
@@ -203,6 +220,8 @@ class TvPlaybackManager(
             .setVideoChangeFrameRateStrategy(frameRateStrategy)
             .build()
 
+        exoPlayer.volume = 1f
+        exoPlayer.setSeekParameters(SeekParameters.CLOSEST_SYNC)
         exoPlayer.skipSilenceEnabled = initialCustomize.tvSkipSilence
         exoPlayer.addAnalyticsListener(analyticsListener)
     }
@@ -216,6 +235,10 @@ class TvPlaybackManager(
                     requiresSecure,
                     requiresTunneling
                 )
+                // Never prioritize buggy vendor hardware audio decoders over standard Android/FFmpeg audio.
+                if (!MimeTypes.isVideo(mimeType)) {
+                    return@MediaCodecSelector codecs
+                }
                 runCatching {
                     codecs.sortedWith(
                         compareBy<MediaCodecInfo>(
@@ -255,10 +278,10 @@ class TvPlaybackManager(
                 val rebufferMs = (playMs * 2).coerceIn(1_000, 20_000)
                 val minMs = customize.tvMinBufferMs.coerceAtLeast(rebufferMs).coerceIn(2_000, 90_000)
                 val maxMs = customize.tvMaxBufferMs.coerceAtLeast(minMs).coerceIn(minMs, 180_000)
-                val targetBytes = if (useLowMem) 16 * 1024 * 1024 else 40 * 1024 * 1024
+                val targetBytes = if (useLowMem) 20 * 1024 * 1024 else 48 * 1024 * 1024
                 DefaultLoadControl.Builder()
                     .setBufferDurationsMs(minMs, maxMs, playMs, rebufferMs)
-                    .setBackBuffer(if (useLowMem) 3_000 else 6_000, false)
+                    .setBackBuffer(if (useLowMem) 5_000 else 10_000, true)
                     .setTargetBufferBytes(targetBytes)
                     .setPrioritizeTimeOverSizeThresholds(false)
                     .build()
@@ -266,26 +289,26 @@ class TvPlaybackManager(
             useLowMem -> {
                 DefaultLoadControl.Builder()
                     .setBufferDurationsMs(
-                        /* minBufferMs = */ 10_000,
-                        /* maxBufferMs = */ 24_000,
-                        /* bufferForPlaybackMs = */ 1_500,
-                        /* bufferForPlaybackAfterRebufferMs = */ 3_000
+                        /* minBufferMs = */ 12_000,
+                        /* maxBufferMs = */ 28_000,
+                        /* bufferForPlaybackMs = */ 1_000,
+                        /* bufferForPlaybackAfterRebufferMs = */ 2_000
                     )
-                    .setBackBuffer(/* backBufferDurationMs = */ 4_000, /* retainBackBufferFromKeyframe = */ false)
-                    .setTargetBufferBytes(18 * 1024 * 1024)
+                    .setBackBuffer(/* backBufferDurationMs = */ 6_000, /* retainBackBufferFromKeyframe = */ true)
+                    .setTargetBufferBytes(22 * 1024 * 1024)
                     .setPrioritizeTimeOverSizeThresholds(false)
                     .build()
             }
             else -> {
                 DefaultLoadControl.Builder()
                     .setBufferDurationsMs(
-                        /* minBufferMs = */ 14_000,
-                        /* maxBufferMs = */ 36_000,
-                        /* bufferForPlaybackMs = */ 1_500,
-                        /* bufferForPlaybackAfterRebufferMs = */ 3_500
+                        /* minBufferMs = */ 15_000,
+                        /* maxBufferMs = */ 45_000,
+                        /* bufferForPlaybackMs = */ 1_000,
+                        /* bufferForPlaybackAfterRebufferMs = */ 2_000
                     )
-                    .setBackBuffer(/* backBufferDurationMs = */ 6_000, /* retainBackBufferFromKeyframe = */ false)
-                    .setTargetBufferBytes(32 * 1024 * 1024)
+                    .setBackBuffer(/* backBufferDurationMs = */ 10_000, /* retainBackBufferFromKeyframe = */ true)
+                    .setTargetBufferBytes(40 * 1024 * 1024)
                     .setPrioritizeTimeOverSizeThresholds(false)
                     .build()
             }
@@ -300,6 +323,7 @@ class TvPlaybackManager(
         activeCustomize = customize
         runCatching {
             exoPlayer.skipSilenceEnabled = customize.tvSkipSilence
+            exoPlayer.volume = 1f
             exoPlayer.videoChangeFrameRateStrategy = when (customize.tvAutoFrameRateMode) {
                 TvAutoFrameRateMode.OFF -> C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
                 TvAutoFrameRateMode.SEAMLESS_ONLY,
@@ -315,6 +339,55 @@ class TvPlaybackManager(
             }
             trackSelector.setParameters(builder)
         }
+    }
+
+    /**
+     * Ensures at least one audio track is actively selected when the media has audio tracks.
+     * Prevents silent video when a stream's default audio track is skipped due to language or
+     * channel-count constraints.
+     */
+    fun ensureAudioTrackSelected(tracks: Tracks) {
+        if (released) return
+        val audioGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+        if (audioGroups.isEmpty()) return
+        if (audioGroups.any { it.isSelected }) return
+
+        val preferred = audioGroups.firstOrNull { g ->
+            (0 until g.length).any { idx -> g.isTrackSupported(idx) }
+        } ?: audioGroups.first()
+
+        val trackIdx = (0 until preferred.length).firstOrNull { preferred.isTrackSupported(it) } ?: 0
+        runCatching {
+            exoPlayer.volume = 1f
+            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                .buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                .setOverrideForType(TrackSelectionOverride(preferred.mediaTrackGroup, trackIdx))
+                .build()
+        }
+    }
+
+    /**
+     * Called right before a user-initiated seek (fast-forward / rewind / seekbar scrub) so
+     * normal seek buffering NEVER triggers server quarantine or auto-failover.
+     */
+    fun notifyUserSeek(targetPositionMs: Long) {
+        if (released) return
+        val clamped = targetPositionMs.coerceAtLeast(0L)
+        userTransitionGraceUntilMs = SystemClock.elapsedRealtime() + USER_TRANSITION_GRACE_MS
+        bufferingStartedAtMs = SystemClock.elapsedRealtime()
+        exoPlayer.seekTo(clamped)
+    }
+
+    /**
+     * Called right before an audio or subtitle language switch so track switching / re-buffering
+     * NEVER triggers server quarantine or auto-failover.
+     */
+    fun notifyTrackOrLanguageChange() {
+        if (released) return
+        userTransitionGraceUntilMs = SystemClock.elapsedRealtime() + USER_TRANSITION_GRACE_MS
+        bufferingStartedAtMs = SystemClock.elapsedRealtime()
+        exoPlayer.volume = 1f
     }
 
     fun getPlaybackStatsSnapshot(): TvPlaybackStatsSnapshot {
@@ -346,8 +419,9 @@ class TvPlaybackManager(
     }
 
     /**
-     * Loads or switches to [source] on the SAME hardware ExoPlayer instance without
-     * tearing down MediaCodec decoders.
+     * Loads or switches to [source] on the SAME ExoPlayer instance without tearing down
+     * MediaCodec video decoders, using atomic setMediaItem(item, startPositionMs) so resume
+     * and server switches never double-buffer from 0ms.
      */
     fun loadSource(
         source: StreamSource,
@@ -359,6 +433,7 @@ class TvPlaybackManager(
         activeSource = source
         hasReachedReady = false
         bufferingStartedAtMs = SystemClock.elapsedRealtime()
+        userTransitionGraceUntilMs = SystemClock.elapsedRealtime() + 6_000L
         targetVideoFps = 60f
         totalDroppedFrames = 0
         consecutiveLowFpsWindows = 0
@@ -370,6 +445,16 @@ class TvPlaybackManager(
                 if (keys.none { it.equals("referer", ignoreCase = true) }) {
                     put("Referer", ref)
                 }
+            }
+            // Many video CDNs (HydraX, SRuby, VidSrc, NeoCDN) validate Origin alongside Referer
+            val effectiveReferer = entries.firstOrNull { it.key.equals("referer", ignoreCase = true) }?.value
+            if (!effectiveReferer.isNullOrBlank() && keys.none { it.equals("origin", ignoreCase = true) }) {
+                deriveOriginHeader(effectiveReferer)?.let { origin ->
+                    put("Origin", origin)
+                }
+            }
+            if (keys.none { it.equals("accept", ignoreCase = true) }) {
+                put("Accept", "*/*")
             }
         }
         val userAgent = rawHeaders.entries
@@ -389,13 +474,12 @@ class TvPlaybackManager(
             mediaItemBuilder.setMimeType(mimeType)
         }
 
-        if (exoPlayer.playbackState != Player.STATE_IDLE) {
-            exoPlayer.stop()
-        }
-        exoPlayer.clearMediaItems()
-        exoPlayer.setMediaItem(mediaItemBuilder.build())
-        if (resumePositionMs > 0L) {
-            exoPlayer.seekTo(resumePositionMs)
+        val startPosition = resumePositionMs.coerceAtLeast(0L)
+        exoPlayer.volume = 1f
+        if (startPosition > 0L) {
+            exoPlayer.setMediaItem(mediaItemBuilder.build(), startPosition)
+        } else {
+            exoPlayer.setMediaItem(mediaItemBuilder.build())
         }
         exoPlayer.prepare()
         exoPlayer.playWhenReady = true
@@ -404,18 +488,22 @@ class TvPlaybackManager(
     fun onPlaybackStateChanged(playbackState: Int) {
         if (released) return
         val src = activeSource ?: return
+        val now = SystemClock.elapsedRealtime()
         when (playbackState) {
             Player.STATE_BUFFERING -> {
                 if (bufferingStartedAtMs == 0L) {
-                    bufferingStartedAtMs = SystemClock.elapsedRealtime()
+                    bufferingStartedAtMs = now
                 }
-                if (hasReachedReady) {
+                // Only count as a server rebuffer stall if we were already playing smoothly AND
+                // this buffering was NOT triggered by a user seek or audio/subtitle language switch.
+                if (hasReachedReady && now >= userTransitionGraceUntilMs) {
                     handleServerAction(serverManager.recordMidPlaybackRebuffer(src))
                 }
             }
             Player.STATE_READY -> {
                 hasReachedReady = true
                 bufferingStartedAtMs = 0L
+                exoPlayer.volume = 1f
             }
             Player.STATE_IDLE, Player.STATE_ENDED -> {
                 bufferingStartedAtMs = 0L
@@ -430,10 +518,15 @@ class TvPlaybackManager(
         if (bufStart <= 0L) return
         if (!exoPlayer.playWhenReady) return
 
-        val elapsed = SystemClock.elapsedRealtime() - bufStart
-        val limitMs = if (hasReachedReady) MID_PLAY_STALL_TIMEOUT_MS else INITIAL_CONNECT_TIMEOUT_MS
+        val now = SystemClock.elapsedRealtime()
+        val elapsed = now - bufStart
+        val limitMs = when {
+            now < userTransitionGraceUntilMs -> USER_TRANSITION_TIMEOUT_MS
+            hasReachedReady -> MID_PLAY_STALL_TIMEOUT_MS
+            else -> INITIAL_CONNECT_TIMEOUT_MS
+        }
         if (elapsed >= limitMs) {
-            bufferingStartedAtMs = SystemClock.elapsedRealtime()
+            bufferingStartedAtMs = now
             Log.w(TAG, "TV stall watchdog fired after ${elapsed}ms on ${src.extractorName}")
             handleServerAction(serverManager.recordStallTimeout(src, hasReachedReady))
         }
@@ -453,7 +546,8 @@ class TvPlaybackManager(
                 .setMaxVideoSize(maxW, maxH)
                 .setMaxVideoBitrate(maxBitrate)
                 .setExceedVideoConstraintsIfNecessary(true)
-                .setExceedRendererCapabilitiesIfNecessary(false)
+                .setExceedAudioConstraintsIfNecessary(true)
+                .setExceedRendererCapabilitiesIfNecessary(true)
         )
     }
 
@@ -473,7 +567,11 @@ class TvPlaybackManager(
                 lastFailoverTriggerMs = now
                 val trigger = {
                     if (!released) {
-                        val resumePos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                        val resumePos = if (hasReachedReady) {
+                            exoPlayer.currentPosition.coerceAtLeast(0L)
+                        } else {
+                            0L
+                        }
                         onRequestAutoFailover(resumePos)
                     }
                 }
@@ -496,9 +594,14 @@ class TvPlaybackManager(
             .setMaxVideoSize(maxW, maxH)
             .setMaxVideoBitrate(Int.MAX_VALUE)
             .setExceedVideoConstraintsIfNecessary(true)
-            .setExceedRendererCapabilitiesIfNecessary(false)
+            .setExceedAudioConstraintsIfNecessary(true)
+            .setExceedRendererCapabilitiesIfNecessary(true)
+            .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
             .setAllowVideoMixedMimeTypeAdaptiveness(true)
             .setAllowVideoNonSeamlessAdaptiveness(true)
+            .setAllowAudioMixedMimeTypeAdaptiveness(true)
+            .setAllowAudioMixedSampleRateAdaptiveness(true)
+            .setAllowAudioMixedChannelCountAdaptiveness(true)
             .setTunnelingEnabled(customize.tvTunnelledPlayback)
 
         // Preferred audio languages
@@ -523,8 +626,6 @@ class TvPlaybackManager(
         val subSecondary = customize.tvSecondarySubtitleLang.trim().lowercase(Locale.US)
         if (subPrimary == "off" || subPrimary.isBlank()) {
             builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !customize.tvUseForcedSubtitles)
-            // Media3 has no "forced subtitle" ROLE flag; forced tracks are a SELECTION flag.
-            // Allow forced tracks when enabled, otherwise ignore them.
             builder.setPreferredTextRoleFlags(0)
             builder.setIgnoredTextSelectionFlags(
                 if (customize.tvUseForcedSubtitles) 0 else C.SELECTION_FLAG_FORCED
@@ -563,6 +664,14 @@ class TvPlaybackManager(
 
         return builder
     }
+
+    private fun deriveOriginHeader(referer: String): String? = runCatching {
+        val uri = Uri.parse(referer)
+        val scheme = uri.scheme?.takeIf { it.isNotBlank() } ?: return@runCatching null
+        val host = uri.host?.takeIf { it.isNotBlank() } ?: return@runCatching null
+        val port = uri.port
+        if (port > 0 && port != 80 && port != 443) "$scheme://$host:$port" else "$scheme://$host"
+    }.getOrNull()
 
     fun release() {
         if (released) return
@@ -604,10 +713,12 @@ class TvPlaybackManager(
 
     companion object {
         private const val TAG = "KestrelTvPlayback"
-        private const val MIN_SMOOTH_FPS = 45f
-        private const val SEVERE_DROPPED_FPS = 10f
-        private const val INITIAL_CONNECT_TIMEOUT_MS = 10_000L
-        private const val MID_PLAY_STALL_TIMEOUT_MS = 9_000L
-        private const val FAILOVER_COOLDOWN_MS = 4_000L
+        private const val MIN_SMOOTH_FPS = 42f
+        private const val SEVERE_DROPPED_FPS = 12f
+        private const val INITIAL_CONNECT_TIMEOUT_MS = 18_000L
+        private const val MID_PLAY_STALL_TIMEOUT_MS = 20_000L
+        private const val USER_TRANSITION_GRACE_MS = 14_000L
+        private const val USER_TRANSITION_TIMEOUT_MS = 24_000L
+        private const val FAILOVER_COOLDOWN_MS = 6_000L
     }
 }

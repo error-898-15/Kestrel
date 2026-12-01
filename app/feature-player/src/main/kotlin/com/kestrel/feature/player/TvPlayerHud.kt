@@ -79,7 +79,8 @@ enum class TvPlayerPopup {
     RESIZE,
     LANGUAGE,
     AUDIO,
-    SUBTITLES
+    SUBTITLES,
+    EPISODES
 }
 
 private enum class TvLanguageTab { AUDIO, SUBTITLE }
@@ -109,6 +110,7 @@ fun TvPlayerHudOverlay(
     resizeMode: Int,
     hasPrevEpisode: Boolean,
     nextEpisode: Episode?,
+    episodes: List<Episode> = emptyList(),
     audioTracks: List<TrackOption>,
     subtitleTracks: List<TrackOption>,
     disableSubtitles: Boolean,
@@ -153,7 +155,7 @@ fun TvPlayerHudOverlay(
     }
 
     AnimatedVisibility(
-        visible = visible || activePopup != TvPlayerPopup.NONE,
+        visible = (visible || activePopup != TvPlayerPopup.NONE) && activePopup != TvPlayerPopup.EPISODES,
         enter = fadeIn(),
         exit = fadeOut(),
         modifier = modifier.fillMaxSize()
@@ -475,8 +477,12 @@ fun TvPlayerHudOverlay(
                                     }
                                     itemsIndexed(audioTracks, key = { idx, t -> "aud_${t.id}_$idx" }) { _, track ->
                                         val selected = hasCustomAudioOverride && track.isSelected
+                                        val richLabel = buildList {
+                                            add(track.label)
+                                            track.channelTag?.let { add(it) }
+                                        }.joinToString(" • ")
                                         TvLanguageTrackRow(
-                                            label = track.label,
+                                            label = richLabel,
                                             selected = selected,
                                             greenActive = greenActive,
                                             onClick = { onSelectAudio(track) }
@@ -596,7 +602,7 @@ fun TvPlayerHudOverlay(
                                     .background(Color.White.copy(alpha = 0.22f))
                             )
                             Text(
-                                text = "down button to change settings",
+                                text = if (episodes.isNotEmpty()) "down button for episodes & settings" else "down button to change settings",
                                 fontSize = 12.sp,
                                 color = Color.White.copy(alpha = 0.80f)
                             )
@@ -660,6 +666,19 @@ fun TvPlayerHudOverlay(
                             }
                         )
 
+                        if (episodes.isNotEmpty()) {
+                            TvHudPill(
+                                text = "Episodes",
+                                active = activePopup == TvPlayerPopup.EPISODES,
+                                scale = scale,
+                                onClick = {
+                                    onChangePopup(
+                                        if (activePopup == TvPlayerPopup.EPISODES) TvPlayerPopup.NONE else TvPlayerPopup.EPISODES
+                                    )
+                                }
+                            )
+                        }
+
                         TvHudPill(
                             text = "Language",
                             active = activePopup == TvPlayerPopup.LANGUAGE,
@@ -690,15 +709,25 @@ fun TvPlayerHudOverlay(
                                 onClick = onTogglePlayPause
                             )
                             .onPreviewKeyEvent { ev ->
-                                if (ev.type == KeyEventType.KeyUp && durationMs > 0L) {
+                                if (ev.type == KeyEventType.KeyUp) {
                                     when (ev.key) {
-                                        Key.DirectionLeft -> {
+                                        Key.DirectionLeft -> if (durationMs > 0L) {
                                             onSeekTo((positionMs - 10_000L).coerceAtLeast(0L))
                                             true
+                                        } else {
+                                            false
                                         }
-                                        Key.DirectionRight -> {
+                                        Key.DirectionRight -> if (durationMs > 0L) {
                                             onSeekTo((positionMs + 10_000L).coerceAtMost(durationMs))
                                             true
+                                        } else {
+                                            false
+                                        }
+                                        Key.DirectionDown -> if (episodes.isNotEmpty() && activePopup == TvPlayerPopup.NONE) {
+                                            onChangePopup(TvPlayerPopup.EPISODES)
+                                            true
+                                        } else {
+                                            false
                                         }
                                         else -> false
                                     }
