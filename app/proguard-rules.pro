@@ -61,3 +61,11 @@
 -dontwarn com.google.android.material.**
 -dontwarn org.brotli.**
 -dontwarn com.squareup.zstd.**
+
+# R8 "Missing classes" fix: these are desktop-JVM only classes that Android does not have.
+# Rhino (org.mozilla.javascript) references jdk.dynalink, ktor references java.lang.management.
+# They are never used on Android, so R8 can safely ignore them.
+-dontwarn java.lang.management.**
+-dontwarn jdk.dynalink.**
+-dontwarn io.ktor.**
+-dontwarn org.mozilla.javascript.**
