@@ -28,6 +28,12 @@ All notable changes to **Kestrel** are listed here. Newest version on top.
 - Settings screen: stable plugin keys and fewer recompositions.
 - Image cache increased to **250 MB** and Coil can reuse already cached bitmaps.
 
+### Changed — Builds & updates
+- Updates now install **over the old app** (no uninstall needed). A private signing key is read from GitHub Secrets, and the version number goes up automatically on every GitHub build.
+- Repository layout: all modules (`core`, `domain`, `data`, `plugin-host`, `feature-*`) now live inside the `app/` folder. Gradle files stay in the repo root.
+- CI now builds both **Release** (recommended) and Debug APKs for 32-bit (armeabi-v7a) and 64-bit (arm64-v8a).
+
+> **Note for users:** if your current install was signed with the old key, uninstall once, install this version, and every later update will install normally over it.
 
 ## [0.1.0] - Initial version
 - First Kestrel release (phone + TV, Manga, plugins, providers).
