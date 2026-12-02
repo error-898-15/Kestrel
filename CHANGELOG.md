@@ -2,8 +2,11 @@
 
 All notable changes to **Kestrel** are listed here. Newest version on top.
 
-## [0.2.0] - 2026-12-01
+## [0.2.0] - 2026-12-02
 
+- Added New Dynamic Header for TV Home (Play/Add/Info, pagination dots, 7s auto-trailer); switch via Settings → Customize → TV Home Header Style, with Existing Header kept.
+- Improved trailer loading with multi-candidate fallback (12s budget) and fixed trailers/seasons getting dropped during hero enrichment.
+- 
 ### Added — TV Settings & customization
 - Big new **TV Settings** area (D-pad friendly): Home Layout, Home Content, Detail Page, Streams, Continue Watching, Poster Card Style, and Player sections.
 - **Home layouts** for TV: Modern View (sidebar), Classic View (top bar) and Grid View, plus Auto / Phone / TV device mode.
