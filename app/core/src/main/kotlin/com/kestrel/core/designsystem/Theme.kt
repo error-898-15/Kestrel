@@ -8,9 +8,11 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import com.kestrel.domain.model.KestrelPlugState
 
 val LocalKestrelColors = staticCompositionLocalOf { DefaultKestrelColors }
 val LocalKestrelSpacing = staticCompositionLocalOf { DefaultKestrelSpacing }
+val LocalKestrelPlugState = staticCompositionLocalOf { KestrelPlugState() }
 
 object KestrelTheme {
     val colors: KestrelColorTokens
@@ -27,6 +29,11 @@ object KestrelTheme {
         @Composable
         @ReadOnlyComposable
         get() = LocalKestrelLiquidGlass.current
+
+    val plugState: KestrelPlugState
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalKestrelPlugState.current
 }
 
 @Composable
@@ -35,13 +42,15 @@ fun KestrelTheme(
     spacing: KestrelSpacingTokens = DefaultKestrelSpacing,
     typography: Typography = KestrelTypography,
     liquidGlass: KestrelLiquidGlassTokens = KestrelLiquidGlassTokens.Disabled,
+    plugState: KestrelPlugState = KestrelPlugState(),
     content: @Composable () -> Unit
 ) {
     val colorScheme = remember(colors) { kestrelDarkColorSchemeFor(colors) }
     CompositionLocalProvider(
         LocalKestrelColors provides colors,
         LocalKestrelSpacing provides spacing,
-        LocalKestrelLiquidGlass provides liquidGlass
+        LocalKestrelLiquidGlass provides liquidGlass,
+        LocalKestrelPlugState provides plugState
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

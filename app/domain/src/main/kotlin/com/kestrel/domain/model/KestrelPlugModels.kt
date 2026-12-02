@@ -3,6 +3,10 @@ package com.kestrel.domain.model
 
 import kotlinx.serialization.Serializable
 
+/**
+ * Kestrel Plug — Phone-only downloadable UI & iOS Liquid Glass pack system.
+ * Android TV layout always ignores these packs and preserves all TV features untouched.
+ */
 @Serializable
 enum class KestrelPlugCategory(val label: String) {
     UI_PACK("UI"),
@@ -11,20 +15,101 @@ enum class KestrelPlugCategory(val label: String) {
     DOCK_PRESET("Dock preset")
 }
 
+/**
+ * Independent UI pack slots inside Kestrel Plug's `UI` section so users can combine
+ * Home Layout, Split Spotlight Header, Glass Transparent Player UI, Aura Violet Controls,
+ * and Animated Buffering UI — and delete any pack individually to restore the original UI.
+ */
+@Serializable
+enum class KestrelUiSlot(val badgeLabel: String) {
+    HOME_LAYOUT("Home UI"),
+    HEADER_UI("Header UI"),
+    PLAYER_UI("Player UI"),
+    PLAYER_CONTROL_UI("Player Controls"),
+    BUFFERING_UI("Buffering UI")
+}
+
 @Serializable
 enum class KestrelUiPack(
     val packId: String,
     val displayName: String,
     val description: String,
+    val slot: KestrelUiSlot,
     val swatchHex: Long,
-    val iconContainerHex: Long
+    val iconContainerHex: Long,
+    val sizeKb: Int = 128
 ) {
     AMBIENT_CINEMA(
         packId = "ui_ambient_cinema",
         displayName = "Ambient Cinema UI",
-        description = "Dynamic poster-tinted UI with top Kestrel icon, live multi-scraper genre pills, rounded hero & 4-icon capsule dock.",
+        description = "Dynamic poster-tinted Phone Home UI with top Kestrel icon, multi-scraper genre pills & 4-icon floating glass dock.",
+        slot = KestrelUiSlot.HOME_LAYOUT,
         swatchHex = 0xFF2EE59D,
-        iconContainerHex = 0xFF153830
+        iconContainerHex = 0xFF153830,
+        sizeKb = 128
+    ),
+    GLASS_TRANSPARENT_PLAYER(
+        packId = "ui_player_glass_transparent",
+        displayName = "Glass Transparent Player",
+        description = "Ultra-transparent crystal glass player HUD with top quality pill, 5 glass orbs, floating settings popover & frosted action pills.",
+        slot = KestrelUiSlot.PLAYER_UI,
+        swatchHex = 0xFFF8FAFC,
+        iconContainerHex = 0xFF1E2433,
+        sizeKb = 164
+    ),
+    AURA_VIOLET_CONTROLS(
+        packId = "ui_player_controls_aura_violet",
+        displayName = "Aura Violet Controls",
+        description = "Glowing neon violet progress bar with swirling plasma flame aura around the transparent glass play/pause sphere.",
+        slot = KestrelUiSlot.PLAYER_CONTROL_UI,
+        swatchHex = 0xFFA855F7,
+        iconContainerHex = 0xFF2B1447,
+        sizeKb = 142
+    ),
+    SOLO_SPOTLIGHT_HEADER(
+        packId = "ui_header_solo_spotlight",
+        displayName = "Solo Spotlight Header",
+        description = "Split wide hero header card with violet Trending badge, star rating, genre chips, white Watch Now CTA & right artwork blend.",
+        slot = KestrelUiSlot.HEADER_UI,
+        swatchHex = 0xFF6366F1,
+        iconContainerHex = 0xFF1E1B4B,
+        sizeKb = 116
+    ),
+    BUFFERING_TORII_MIST(
+        packId = "ui_buffering_torii_mist",
+        displayName = "Torii Mist Buffering",
+        description = "Animated rotating silver-glass ring around misty Mt. Fuji & Torii shrine over shimmering water with drifting clouds & petals.",
+        slot = KestrelUiSlot.BUFFERING_UI,
+        swatchHex = 0xFFCBD5E1,
+        iconContainerHex = 0xFF1E293B,
+        sizeKb = 96
+    ),
+    BUFFERING_ANIME_STARLIGHT(
+        packId = "ui_buffering_anime_starlight",
+        displayName = "Starlight Ring Buffering",
+        description = "Animated dual-tone silver & violet glowing ring with orbiting wind wisps, twinkling stars & skyward anime silhouette.",
+        slot = KestrelUiSlot.BUFFERING_UI,
+        swatchHex = 0xFFC084FC,
+        iconContainerHex = 0xFF291B3E,
+        sizeKb = 96
+    ),
+    BUFFERING_SLEEPING_KITTY(
+        packId = "ui_buffering_sleeping_kitty",
+        displayName = "Sleeping Kitty Buffering",
+        description = "Animated breathing white kitten resting atop a translucent glass capsule progress bar with rising Zzz & soft paw prints.",
+        slot = KestrelUiSlot.BUFFERING_UI,
+        swatchHex = 0xFFF1F5F9,
+        iconContainerHex = 0xFF252A36,
+        sizeKb = 104
+    ),
+    BUFFERING_SAKURA_TORII(
+        packId = "ui_buffering_sakura_torii",
+        displayName = "Sakura Torii Buffering",
+        description = "Animated glowing 12-petal radiant spinner inside a moonlit Torii gate with swaying cherry blossom branches & water ripples.",
+        slot = KestrelUiSlot.BUFFERING_UI,
+        swatchHex = 0xFFE879F9,
+        iconContainerHex = 0xFF331B3B,
+        sizeKb = 108
     );
 
     companion object {
@@ -230,11 +315,13 @@ data class KestrelPlugPack(
     val colorPack: LiquidGlassColorPack? = null,
     val roundingPack: GlassRoundingPack? = null,
     val dockPreset: GlassDockPreset? = null
-)
+) {
+    val subCategoryLabel: String
+        get() = uiPack?.slot?.badgeLabel ?: category.label
+}
 
 object KestrelPlugCatalog {
     val allPacks: List<KestrelPlugPack> = buildList {
-        // New UI Pack Section
         KestrelUiPack.entries.forEach { pack ->
             add(
                 KestrelPlugPack(
@@ -245,7 +332,7 @@ object KestrelPlugCatalog {
                     description = pack.description,
                     swatchHex = pack.swatchHex,
                     iconContainerHex = pack.iconContainerHex,
-                    sizeKb = 128,
+                    sizeKb = pack.sizeKb,
                     uiPack = pack
                 )
             )
@@ -304,6 +391,10 @@ object KestrelPlugCatalog {
 data class KestrelPlugState(
     val downloadedPackIds: Set<String> = emptySet(),
     val activeUiPackId: String? = null,
+    val activeHeaderUiPackId: String? = null,
+    val activePlayerUiPackId: String? = null,
+    val activePlayerControlPackId: String? = null,
+    val activeBufferingUiPackId: String? = null,
     val activeGlassPackId: String? = null,
     val activeRoundingPackId: String? = null,
     val activeDockPresetId: String? = null,
@@ -316,6 +407,27 @@ data class KestrelPlugState(
     val isAmbientCinemaUiActive: Boolean
         get() = activeUiPack == KestrelUiPack.AMBIENT_CINEMA
 
+    val activeHeaderUiPack: KestrelUiPack?
+        get() = KestrelUiPack.fromPackId(activeHeaderUiPackId)
+
+    val isSoloSpotlightHeaderActive: Boolean
+        get() = activeHeaderUiPack == KestrelUiPack.SOLO_SPOTLIGHT_HEADER
+
+    val activePlayerUiPack: KestrelUiPack?
+        get() = KestrelUiPack.fromPackId(activePlayerUiPackId)
+
+    val isGlassTransparentPlayerActive: Boolean
+        get() = activePlayerUiPack == KestrelUiPack.GLASS_TRANSPARENT_PLAYER
+
+    val activePlayerControlPack: KestrelUiPack?
+        get() = KestrelUiPack.fromPackId(activePlayerControlPackId)
+
+    val isAuraVioletControlsActive: Boolean
+        get() = activePlayerControlPack == KestrelUiPack.AURA_VIOLET_CONTROLS
+
+    val activeBufferingUiPack: KestrelUiPack?
+        get() = KestrelUiPack.fromPackId(activeBufferingUiPackId)
+
     val activeColorPack: LiquidGlassColorPack?
         get() = if (enabled) LiquidGlassColorPack.fromPackId(activeGlassPackId) else null
 
@@ -324,4 +436,76 @@ data class KestrelPlugState(
 
     val activeDockPreset: GlassDockPreset?
         get() = GlassDockPreset.fromPackId(activeDockPresetId)
+
+    fun isPackActive(pack: KestrelPlugPack): Boolean = when (pack.category) {
+        KestrelPlugCategory.UI_PACK -> when (pack.uiPack?.slot) {
+            KestrelUiSlot.HOME_LAYOUT -> activeUiPackId == pack.id
+            KestrelUiSlot.HEADER_UI -> activeHeaderUiPackId == pack.id
+            KestrelUiSlot.PLAYER_UI -> activePlayerUiPackId == pack.id
+            KestrelUiSlot.PLAYER_CONTROL_UI -> activePlayerControlPackId == pack.id
+            KestrelUiSlot.BUFFERING_UI -> activeBufferingUiPackId == pack.id
+            null -> false
+        }
+        KestrelPlugCategory.LIQUID_GLASS -> enabled && activeGlassPackId == pack.id
+        KestrelPlugCategory.LOOK_AND_ROUNDING -> activeRoundingPackId == pack.id
+        KestrelPlugCategory.DOCK_PRESET -> activeDockPresetId == pack.id
+    }
+
+    fun withPackApplied(pack: KestrelPlugPack): KestrelPlugState {
+        val updatedDownloaded = downloadedPackIds + pack.id
+        return when (pack.category) {
+            KestrelPlugCategory.UI_PACK -> when (pack.uiPack?.slot) {
+                KestrelUiSlot.HOME_LAYOUT -> copy(
+                    downloadedPackIds = updatedDownloaded,
+                    activeUiPackId = pack.id
+                )
+                KestrelUiSlot.HEADER_UI -> copy(
+                    downloadedPackIds = updatedDownloaded,
+                    activeHeaderUiPackId = pack.id
+                )
+                KestrelUiSlot.PLAYER_UI -> copy(
+                    downloadedPackIds = updatedDownloaded,
+                    activePlayerUiPackId = pack.id
+                )
+                KestrelUiSlot.PLAYER_CONTROL_UI -> copy(
+                    downloadedPackIds = updatedDownloaded,
+                    activePlayerControlPackId = pack.id
+                )
+                KestrelUiSlot.BUFFERING_UI -> copy(
+                    downloadedPackIds = updatedDownloaded,
+                    activeBufferingUiPackId = pack.id
+                )
+                null -> copy(downloadedPackIds = updatedDownloaded)
+            }
+            KestrelPlugCategory.LIQUID_GLASS -> copy(
+                downloadedPackIds = updatedDownloaded,
+                activeGlassPackId = pack.id,
+                enabled = true
+            )
+            KestrelPlugCategory.LOOK_AND_ROUNDING -> copy(
+                downloadedPackIds = updatedDownloaded,
+                activeRoundingPackId = pack.id
+            )
+            KestrelPlugCategory.DOCK_PRESET -> copy(
+                downloadedPackIds = updatedDownloaded,
+                activeDockPresetId = pack.id
+            )
+        }
+    }
+
+    fun withPackUninstalled(packId: String): KestrelPlugState {
+        val nextGlass = if (activeGlassPackId == packId) null else activeGlassPackId
+        return copy(
+            downloadedPackIds = downloadedPackIds - packId,
+            activeUiPackId = if (activeUiPackId == packId) null else activeUiPackId,
+            activeHeaderUiPackId = if (activeHeaderUiPackId == packId) null else activeHeaderUiPackId,
+            activePlayerUiPackId = if (activePlayerUiPackId == packId) null else activePlayerUiPackId,
+            activePlayerControlPackId = if (activePlayerControlPackId == packId) null else activePlayerControlPackId,
+            activeBufferingUiPackId = if (activeBufferingUiPackId == packId) null else activeBufferingUiPackId,
+            activeGlassPackId = nextGlass,
+            enabled = if (nextGlass == null) false else enabled,
+            activeRoundingPackId = if (activeRoundingPackId == packId) null else activeRoundingPackId,
+            activeDockPresetId = if (activeDockPresetId == packId) null else activeDockPresetId
+        )
+    }
 }

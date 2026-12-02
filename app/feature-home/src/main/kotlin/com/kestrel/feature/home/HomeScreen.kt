@@ -179,6 +179,10 @@ fun HomeScreen(
     }
 
     val colors = KestrelTheme.colors
+    val plugState = KestrelTheme.plugState
+    val homeWatchlistKeys = remember(watchlist) {
+        watchlist.map { "${it.providerId}:${it.mediaId}" }.toSet()
+    }
     var selectedService by remember { mutableStateOf(StreamingServiceFilter.ALL) }
 
     val providersById = remember(state.providers) {
@@ -354,7 +358,19 @@ fun HomeScreen(
             contentPadding = PaddingValues(bottom = 148.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
-            if (heroItems.isNotEmpty()) {
+            if (heroItems.isNotEmpty() && plugState.isSoloSpotlightHeaderActive) {
+                item(key = "plug_spotlight_header") {
+                    PlugSplitSpotlightHeader(
+                        heroItems = heroItems,
+                        heroDetails = state.heroDetails,
+                        watchlistKeys = homeWatchlistKeys,
+                        includeStatusBarPadding = true,
+                        onWatchNow = onOpenMedia,
+                        onToggleWatchlist = viewModel::toggleWatchlist,
+                        onRequestHeroDetails = viewModel::requestHeroDetails
+                    )
+                }
+            } else if (heroItems.isNotEmpty()) {
                 item(key = "hero") {
                     // The carousel waits while a trailer is playing on the visible page.
                     val trailerHoldsHero = heroPlayingIndex >= 0 && heroPlayingIndex == pagerState.currentPage
@@ -1148,3 +1164,4 @@ fun ProviderSelectorSheet(
 
 /** A hero trailer preview stops after this long, then the carousel moves on. */
 private const val HERO_TRAILER_MAX_MS = 30_000L
+

@@ -25,26 +25,26 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Resolved iOS-style Liquid Glass tokens provided app-wide via [KestrelTheme.liquidGlass].
- * Always disabled on Android TV so existing TV UI remains 100% unchanged.
+ * Runtime iOS Liquid Glass design tokens provided across Phone screens (Home, Details,
+ * Player, Settings, Top Bars & Bottom Dock). Always [Disabled] on Android TV.
  */
 @Immutable
 data class KestrelLiquidGlassTokens(
     val enabled: Boolean = false,
-    val colorPack: LiquidGlassColorPack = LiquidGlassColorPack.WHITE,
-    val frostBaseColor: Color = Color(0x2EFFFFFF),
-    val tintColor: Color = Color(0x26FFFFFF),
-    val strongTintColor: Color = Color(0x3DFFFFFF),
-    val rimBrightColor: Color = Color(0xCCFFFFFF),
-    val rimSoftColor: Color = Color(0x33FFFFFF),
-    val sheenTopColor: Color = Color(0x40FFFFFF),
-    val ambientGlowColor: Color = Color(0x40DCE6F7),
+    val colorPack: LiquidGlassColorPack? = null,
+    val frostBaseColor: Color = Color.Transparent,
+    val tintColor: Color = Color.Transparent,
+    val strongTintColor: Color = Color.Transparent,
+    val rimBrightColor: Color = Color.Transparent,
+    val rimSoftColor: Color = Color.Transparent,
+    val sheenTopColor: Color = Color.Transparent,
+    val ambientGlowColor: Color = Color.Transparent,
     val contentOnGlass: Color = Color.White,
-    val secondaryOnGlass: Color = Color(0xD9F1F5F9),
+    val secondaryOnGlass: Color = Color(0xCCFFFFFF),
     val frostIntensity: Float = 0.85f,
     val cardCornerDp: Dp = 22.dp,
     val buttonCornerDp: Dp = 18.dp,
-    val dockHeightDp: Dp = 62.dp,
+    val dockHeightDp: Dp = 64.dp,
     val dockHorizontalInsetDp: Dp = 16.dp
 ) {
     companion object {
@@ -54,28 +54,24 @@ data class KestrelLiquidGlassTokens(
 
 val LocalKestrelLiquidGlass = staticCompositionLocalOf { KestrelLiquidGlassTokens.Disabled }
 
-/**
- * Computes active [KestrelLiquidGlassTokens] for Phone.
- * Forces [KestrelLiquidGlassTokens.Disabled] when [isTv] is true.
- */
 fun liquidGlassTokensFor(
     plugState: KestrelPlugState,
     isTv: Boolean
 ): KestrelLiquidGlassTokens {
+    // Strictly Phone-only: TV keeps all existing UI & styling completely untouched.
     if (isTv) return KestrelLiquidGlassTokens.Disabled
     val pack = plugState.activeColorPack ?: return KestrelLiquidGlassTokens.Disabled
-    val intensity = plugState.frostIntensity.coerceIn(0.40f, 1.15f)
-    val fillBase = Color(pack.glassFillHex)
-    val rimBase = Color(pack.rimHighlightHex)
-    val glowBase = Color(pack.ambientGlowHex)
+    val intensity = plugState.frostIntensity.coerceIn(0.45f, 1.10f)
     val rounding = plugState.activeRoundingPack
     val dock = plugState.activeDockPreset
 
     val isPureWhite = pack == LiquidGlassColorPack.WHITE
     val isObsidian = pack == LiquidGlassColorPack.BLACK
 
-    // Frosted glass body tuned per color so white glass has signature translucent milky iOS gloss
-    // while red/orange/yellow/green/blue/brown/black/lilac show rich tinted liquid glass with legible white text.
+    val fillBase = Color(pack.glassFillHex)
+    val rimBase = Color(pack.rimHighlightHex)
+    val glowBase = Color(pack.ambientGlowHex)
+
     val frostBase = when {
         isPureWhite -> Color(0xFF141822).copy(alpha = (0.46f * intensity).coerceIn(0.28f, 0.58f))
         isObsidian -> Color(0xFF06070A).copy(alpha = (0.72f * intensity).coerceIn(0.55f, 0.84f))
@@ -127,12 +123,7 @@ fun liquidGlassTokensFor(
 }
 
 /**
- * Multi-layer iOS Liquid Glass draw modifier (GPU-light, zero offscreen RenderEffect scroll lag):
- * 1) Translucent frosted base layer
- * 2) Active glass color tint (White frosted clear or Red/Orange/Yellow/Green/Blue/Brown/Black/Lilac)
- * 3) Top convex specular crest + diagonal liquid light refraction
- * 4) Soft lower edge thickness shadow
- * 5) Crisp dual-stop luminous specular hairline rim
+ * Multi-layer iOS Liquid Glass draw modifier (GPU-light, zero offscreen RenderEffect scroll lag).
  */
 fun Modifier.iosLiquidGlass(
     tokens: KestrelLiquidGlassTokens,
@@ -146,13 +137,11 @@ fun Modifier.iosLiquidGlass(
     val r = min(cornerRadius.toPx(), min(w, h) / 2f)
     val radius = CornerRadius(r, r)
 
-    // 1. Frosted milk/smoked backdrop base
     drawRoundRect(
         color = tokens.frostBaseColor,
         cornerRadius = radius
     )
 
-    // 2. Active liquid glass tint wash
     val activeTint = accentOverride?.copy(alpha = if (elevated) 0.34f else 0.22f)
         ?: if (elevated) tokens.strongTintColor else tokens.tintColor
     drawRoundRect(
@@ -160,7 +149,6 @@ fun Modifier.iosLiquidGlass(
         cornerRadius = radius
     )
 
-    // 3. Convex iOS top specular crest
     drawRoundRect(
         brush = Brush.verticalGradient(
             colors = listOf(
@@ -174,7 +162,6 @@ fun Modifier.iosLiquidGlass(
         cornerRadius = radius
     )
 
-    // 4. Diagonal inner refraction shimmer
     drawRoundRect(
         brush = Brush.linearGradient(
             colors = listOf(
@@ -188,7 +175,6 @@ fun Modifier.iosLiquidGlass(
         cornerRadius = radius
     )
 
-    // 5. Lower glass thickness shadow
     drawRoundRect(
         brush = Brush.verticalGradient(
             colors = listOf(
@@ -201,7 +187,6 @@ fun Modifier.iosLiquidGlass(
         cornerRadius = radius
     )
 
-    // 6. Luminous dual-stop specular hairline rim
     val stroke = 1.15.dp.toPx()
     val rimBright = accentOverride?.copy(alpha = 0.80f) ?: tokens.rimBrightColor
     val rimSoft = accentOverride?.copy(alpha = 0.16f) ?: tokens.rimSoftColor
@@ -214,6 +199,129 @@ fun Modifier.iosLiquidGlass(
                 rimBright.copy(alpha = rimBright.alpha * 0.72f)
             ),
             start = Offset.Zero,
+            end = Offset(w, h)
+        ),
+        topLeft = Offset(stroke / 2f, stroke / 2f),
+        size = Size(w - stroke, h - stroke),
+        cornerRadius = CornerRadius(max(r - stroke / 2f, 0f)),
+        style = Stroke(width = stroke)
+    )
+}
+
+/**
+ * Crystal-clear ultra-transparent glass modifier for the "Glass Transparent Player" pack.
+ * Renders genuinely see-through frosted glass orbs, pills & settings popovers over video
+ * with bright curved specular top/bottom reflections and fine white glass rims.
+ */
+fun Modifier.transparentPlayerGlass(
+    cornerRadius: Dp = 50.dp,
+    elevated: Boolean = false,
+    tintOverride: Color? = null
+): Modifier = this.drawBehind {
+    val w = size.width
+    val h = size.height
+    if (w <= 0f || h <= 0f) return@drawBehind
+    val r = min(cornerRadius.toPx(), min(w, h) / 2f)
+    val radius = CornerRadius(r, r)
+
+    // Ultra-transparent clear smoked glass base so video shines cleanly through
+    drawRoundRect(
+        color = Color(0xFF0A0C12).copy(alpha = if (elevated) 0.34f else 0.24f),
+        cornerRadius = radius
+    )
+
+    // Subtle frosted crystal wash
+    drawRoundRect(
+        color = (tintOverride ?: Color.White).copy(alpha = if (elevated) 0.12f else 0.08f),
+        cornerRadius = radius
+    )
+
+    // Top convex liquid lens sheen
+    drawRoundRect(
+        brush = Brush.verticalGradient(
+            colors = listOf(
+                Color.White.copy(alpha = if (elevated) 0.30f else 0.22f),
+                Color.White.copy(alpha = 0.06f),
+                Color.Transparent
+            ),
+            startY = 0f,
+            endY = h * 0.48f
+        ),
+        cornerRadius = radius
+    )
+
+    // Lower refractive edge bounce (gives true 3D glass orb / capsule thickness)
+    drawRoundRect(
+        brush = Brush.verticalGradient(
+            colors = listOf(
+                Color.Transparent,
+                Color.White.copy(alpha = if (elevated) 0.16f else 0.11f)
+            ),
+            startY = h * 0.72f,
+            endY = h
+        ),
+        cornerRadius = radius
+    )
+
+    // Crisp luminous dual-stop specular hairline rim
+    val stroke = 1.15.dp.toPx()
+    drawRoundRect(
+        brush = Brush.linearGradient(
+            colors = listOf(
+                Color.White.copy(alpha = if (elevated) 0.72f else 0.56f),
+                Color.White.copy(alpha = 0.18f),
+                Color.White.copy(alpha = 0.14f),
+                Color.White.copy(alpha = if (elevated) 0.62f else 0.46f)
+            ),
+            start = Offset(w * 0.15f, 0f),
+            end = Offset(w * 0.85f, h)
+        ),
+        topLeft = Offset(stroke / 2f, stroke / 2f),
+        size = Size(w - stroke, h - stroke),
+        cornerRadius = CornerRadius(max(r - stroke / 2f, 0f)),
+        style = Stroke(width = stroke)
+    )
+}
+
+/**
+ * Smoked dark-violet translucent glass modifier for the "Aura Violet Controls" pack.
+ */
+fun Modifier.auraVioletGlass(
+    cornerRadius: Dp = 50.dp,
+    elevated: Boolean = false
+): Modifier = this.drawBehind {
+    val w = size.width
+    val h = size.height
+    if (w <= 0f || h <= 0f) return@drawBehind
+    val r = min(cornerRadius.toPx(), min(w, h) / 2f)
+    val radius = CornerRadius(r, r)
+
+    drawRoundRect(
+        color = Color(0xFF0E0B1F).copy(alpha = if (elevated) 0.56f else 0.46f),
+        cornerRadius = radius
+    )
+
+    drawRoundRect(
+        brush = Brush.verticalGradient(
+            colors = listOf(
+                Color(0xFFC4B5FD).copy(alpha = if (elevated) 0.28f else 0.18f),
+                Color(0xFF6D28D9).copy(alpha = 0.08f),
+                Color(0xFF312E81).copy(alpha = 0.18f)
+            )
+        ),
+        cornerRadius = radius
+    )
+
+    val stroke = 1.2.dp.toPx()
+    drawRoundRect(
+        brush = Brush.linearGradient(
+            colors = listOf(
+                Color(0xFFE9D5FF).copy(alpha = if (elevated) 0.78f else 0.52f),
+                Color(0xFF8B5CF6).copy(alpha = 0.24f),
+                Color(0xFF6366F1).copy(alpha = 0.20f),
+                Color(0xFFD8B4FE).copy(alpha = if (elevated) 0.68f else 0.45f)
+            ),
+            start = Offset(0f, 0f),
             end = Offset(w, h)
         ),
         topLeft = Offset(stroke / 2f, stroke / 2f),

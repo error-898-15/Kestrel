@@ -207,6 +207,7 @@ fun PlayerScreen(
     val isTvLayout = rememberIsTvLayout(appCustomize.appDeviceMode)
     val colors = KestrelTheme.colors
     val liquid = KestrelTheme.liquidGlass
+    val plugState = KestrelTheme.plugState
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
     val configuration = LocalConfiguration.current
@@ -259,6 +260,9 @@ fun PlayerScreen(
     var tvPopup by remember { mutableStateOf(TvPlayerPopup.NONE) }
     var controlsVisible by remember { mutableStateOf(true) }
     var isControlsLocked by remember { mutableStateOf(false) }
+    var plugRepeatEnabled by remember { mutableStateOf(false) }
+    var plugAutoPlayEnabled by remember { mutableStateOf(true) }
+    var plugInMyList by remember(session.details.id) { mutableStateOf(false) }
     var interactionNonce by remember { mutableIntStateOf(0) }
     var isPlaying by remember { mutableStateOf(true) }
     var isBuffering by remember { mutableStateOf(true) }
@@ -1034,11 +1038,19 @@ fun PlayerScreen(
 
         // Center buffering spinner (when controls hidden or buffering during playback)
         if (isBuffering && playerError == null && !showTvLoadingOverlay && (!controlsVisible || isControlsLocked)) {
-            CircularProgressIndicator(
-                color = Color.White,
-                strokeWidth = 3.dp,
-                modifier = Modifier.align(Alignment.Center)
-            )
+            val activeBufferingPack = if (!isTvLayout) plugState.activeBufferingUiPack else null
+            if (activeBufferingPack != null) {
+                PlugAnimatedBufferingOverlay(
+                    pack = activeBufferingPack,
+                    modifier = Modifier.align(Alignment.Center)
+                )
+            } else {
+                CircularProgressIndicator(
+                    color = Color.White,
+                    strokeWidth = 3.dp,
+                    modifier = Modifier.align(Alignment.Center)
+                )
+            }
         }
 
         // TV Pause Details Overlay (when paused & HUD hidden)
@@ -1443,6 +1455,104 @@ fun PlayerScreen(
             enter = fadeIn(),
             exit = fadeOut()
         ) {
+            if (plugState.isGlassTransparentPlayerActive || plugState.isAuraVioletControlsActive) {
+                val plugAudioLabel = remember(currentTracks) {
+                    extractTracks(currentTracks, C.TRACK_TYPE_AUDIO)
+                        .firstOrNull { it.isSelected }?.label ?: "Original"
+                }
+                val plugSubLabel = remember(currentTracks) {
+                    extractTracks(currentTracks, C.TRACK_TYPE_TEXT)
+                        .firstOrNull { it.isSelected }?.label ?: "Off"
+                }
+                val plugAspectLabel = when (resizeModes.getOrElse(resizeModeIndex) { AspectRatioFrameLayout.RESIZE_MODE_FIT }) {
+                    AspectRatioFrameLayout.RESIZE_MODE_FIT -> "Auto"
+                    AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> "Zoom"
+                    AspectRatioFrameLayout.RESIZE_MODE_FILL -> "Fill"
+                    else -> "Fit"
+                }
+                val plugSpeedLabel = if (state.playbackSpeed == 1.0f) "1.0x" else "${state.playbackSpeed}x"
+
+                PlugPhonePlayerHud(
+                    useGlassTransparentPlayer = plugState.isGlassTransparentPlayerActive,
+                    useAuraVioletControls = plugState.isAuraVioletControlsActive,
+                    activeBufferingPack = plugState.activeBufferingUiPack,
+                    title = session.details.title,
+                    qualityLabel = session.selectedSource.qualityLabel.ifBlank { "1080p" },
+                    speedLabel = plugSpeedLabel,
+                    subtitleLabel = plugSubLabel,
+                    audioLabel = plugAudioLabel,
+                    aspectRatioLabel = plugAspectLabel,
+                    isPlaying = isPlaying,
+                    isBuffering = isBuffering,
+                    positionMs = positionMs,
+                    durationMs = durationMs,
+                    hasPreviousEpisode = prevEp != null,
+                    hasNextEpisode = nextEp != null,
+                    hasEpisodes = session.details.episodes.size > 1,
+                    repeatEnabled = plugRepeatEnabled,
+                    autoPlayEnabled = plugAutoPlayEnabled,
+                    inMyList = plugInMyList,
+                    isLandscapeLayout = isLandscapeLayout,
+                    onBack = onBack,
+                    onTogglePlayPause = {
+                        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                    },
+                    onSeekBy = { deltaMs ->
+                        val cur = exoPlayer.currentPosition.coerceAtLeast(0L)
+                        val maxPos = durationMs.takeIf { it > 0L } ?: (cur + 60_000L)
+                        val target = (cur + deltaMs).coerceIn(0L, maxPos)
+                        exoPlayer.seekTo(target)
+                        positionMs = target
+                    },
+                    onSeekToFraction = { frac ->
+                        if (durationMs > 0L) {
+                            val target = (frac * durationMs).toLong().coerceIn(0L, durationMs)
+                            exoPlayer.seekTo(target)
+                            positionMs = target
+                        }
+                    },
+                    onSkipIntro = {
+                        val cur = exoPlayer.currentPosition.coerceAtLeast(0L)
+                        val maxPos = durationMs.takeIf { it > 0L } ?: (cur + 90_000L)
+                        val seg = activeSkipSegment
+                        val target = if (seg != null && !seg.isHeuristic) {
+                            seg.endMs.coerceAtMost(maxPos)
+                        } else {
+                            (cur + 85_000L).coerceAtMost(maxPos)
+                        }
+                        exoPlayer.seekTo(target)
+                        positionMs = target
+                    },
+                    onPreviousEpisode = { prevEp?.let { viewModel.playEpisode(it) } },
+                    onNextEpisode = { nextEp?.let { viewModel.playEpisode(it) } },
+                    onOpenQuality = { sheetMode = PlayerSheetMode.SOURCES },
+                    onOpenSubtitles = { sheetMode = PlayerSheetMode.SUBTITLES },
+                    onOpenAudio = { sheetMode = PlayerSheetMode.AUDIO },
+                    onOpenSpeed = { sheetMode = PlayerSheetMode.SPEED },
+                    onOpenEpisodes = { sheetMode = PlayerSheetMode.MORE },
+                    onOpenMore = { sheetMode = PlayerSheetMode.MORE },
+                    onCycleAspectRatio = {
+                        resizeModeIndex = (resizeModeIndex + 1) % resizeModes.size
+                    },
+                    onToggleRepeat = {
+                        plugRepeatEnabled = !plugRepeatEnabled
+                        exoPlayer.repeatMode = if (plugRepeatEnabled) {
+                            Player.REPEAT_MODE_ONE
+                        } else {
+                            Player.REPEAT_MODE_OFF
+                        }
+                    },
+                    onToggleAutoPlay = {
+                        plugAutoPlayEnabled = !plugAutoPlayEnabled
+                    },
+                    onToggleMyList = {
+                        plugInMyList = !plugInMyList
+                    },
+                    onLockScreen = { isControlsLocked = true },
+                    onEnterPip = { enterPip(context) },
+                    onInteract = { interactionNonce++ }
+                )
+            } else {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1591,11 +1701,19 @@ fun PlayerScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             if (isBuffering) {
-                                CircularProgressIndicator(
-                                    color = Color.White,
-                                    strokeWidth = 3.dp,
-                                    modifier = Modifier.size(40.dp)
-                                )
+                                val hudBufferingPack = plugState.activeBufferingUiPack
+                                if (hudBufferingPack != null) {
+                                    PlugAnimatedBufferingOverlay(
+                                        pack = hudBufferingPack,
+                                        compact = true
+                                    )
+                                } else {
+                                    CircularProgressIndicator(
+                                        color = Color.White,
+                                        strokeWidth = 3.dp,
+                                        modifier = Modifier.size(40.dp)
+                                    )
+                                }
                             } else {
                                 Icon(
                                     imageVector = if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
@@ -1758,6 +1876,7 @@ fun PlayerScreen(
                         }
                     }
                 }
+            }
             }
         }
 
@@ -2824,3 +2943,4 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     is ContextWrapper -> baseContext.findActivity()
     else -> null
 }
+

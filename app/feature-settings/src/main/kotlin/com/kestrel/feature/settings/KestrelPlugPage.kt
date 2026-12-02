@@ -34,10 +34,14 @@ import androidx.compose.material.icons.outlined.DashboardCustomize
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Dock
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.HourglassTop
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.PlayCircleOutline
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.RoundedCorner
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.ViewCarousel
 import androidx.compose.material.icons.outlined.WaterDrop
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -68,7 +72,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kestrel.core.designsystem.KestrelLiquidGlassTokens
 import com.kestrel.core.designsystem.KestrelPlugAmbientBackground
-import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.iosLiquidGlass
 import com.kestrel.core.designsystem.kestrelNavClearance
 import com.kestrel.core.designsystem.liquidGlassTokensFor
@@ -76,6 +79,7 @@ import com.kestrel.domain.model.KestrelPlugCatalog
 import com.kestrel.domain.model.KestrelPlugCategory
 import com.kestrel.domain.model.KestrelPlugPack
 import com.kestrel.domain.model.KestrelPlugState
+import com.kestrel.domain.model.KestrelUiSlot
 import com.kestrel.domain.model.LiquidGlassColorPack
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -105,15 +109,13 @@ internal fun KestrelPlugPage(
     var sortMode by remember { mutableStateOf(PlugSortMode.INSTALLED) }
     var selectedCategory by remember { mutableStateOf<KestrelPlugCategory?>(null) }
     var refreshSpinCount by remember { mutableIntStateOf(0) }
-
     val refreshRotation by animateFloatAsState(
         targetValue = refreshSpinCount * 360f,
         animationSpec = tween(durationMillis = 520, easing = LinearEasing),
         label = "plugRefreshRotation"
     )
 
-    // Always render the Kestrel Plug store itself in signature iOS Liquid Glass
-    // using the active pack (or crisp White Liquid Glass preview if none applied yet).
+    // Always render Kestrel Plug store itself in signature iOS Liquid Glass
     val previewGlass = remember(plugState) {
         if (plugState.enabled && plugState.activeColorPack != null) {
             liquidGlassTokensFor(plugState, isTv = false)
@@ -135,26 +137,27 @@ internal fun KestrelPlugPage(
             val matchesQuery = q.isEmpty() ||
                 pack.title.lowercase(Locale.US).contains(q) ||
                 pack.description.lowercase(Locale.US).contains(q) ||
-                pack.category.label.lowercase(Locale.US).contains(q)
+                pack.category.label.lowercase(Locale.US).contains(q) ||
+                pack.subCategoryLabel.lowercase(Locale.US).contains(q)
             matchesCategory && matchesQuery
         }
         when (sortMode) {
             PlugSortMode.INSTALLED -> base.sortedWith(
                 compareByDescending<KestrelPlugPack> { it.id in plugState.downloadedPackIds }
-                    .thenBy { it.category.ordinal }
+                    .thenBy { it.category != KestrelPlugCategory.UI_PACK }
             )
             PlugSortMode.AZ -> base.sortedBy { it.title.lowercase(Locale.US) }
             PlugSortMode.TYPE -> base.sortedWith(
-                compareBy<KestrelPlugPack> { it.category.ordinal }.thenBy { it.title }
+                compareBy<KestrelPlugPack> { it.category.ordinal }
+                    .thenBy { it.uiPack?.slot?.ordinal ?: 0 }
+                    .thenBy { it.title.lowercase(Locale.US) }
             )
         }
     }
 
     val packRows = remember(filteredPacks) { filteredPacks.chunked(2) }
 
-    KestrelPlugAmbientBackground(
-        glowColor = previewGlass.ambientGlowColor
-    ) {
+    KestrelPlugAmbientBackground(glowColor = previewGlass.ambientGlowColor) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
@@ -162,12 +165,12 @@ internal fun KestrelPlugPage(
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
-                top = 10.dp,
-                bottom = navClearance + 24.dp
+                top = 12.dp,
+                bottom = navClearance + 28.dp
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Top Header: Circular Glass Back Button + Centered "Kestrel Plug" Title
+            // Top Bar: Glass Circular Back Orb + Centered "Kestrel Plug" Title
             item(key = "plug_header") {
                 Box(
                     modifier = Modifier
@@ -244,9 +247,9 @@ internal fun KestrelPlugPage(
                         textStyle = TextStyle(fontSize = 15.sp, color = Color.White),
                         placeholder = {
                             Text(
-                                text = "Search glass colors & packs",
+                                text = "Search UI, player, buffering & glass packs",
                                 color = Color.White.copy(alpha = 0.55f),
-                                fontSize = 15.sp
+                                fontSize = 14.sp
                             )
                         },
                         leadingIcon = {
@@ -295,7 +298,7 @@ internal fun KestrelPlugPage(
                 }
             }
 
-            // Active Liquid Glass Control Card (shown when a glass pack is applied)
+            // Active Liquid Glass Control Card
             if (plugState.enabled && plugState.activeColorPack != null) {
                 val activePack = plugState.activeColorPack!!
                 item(key = "plug_active_bar") {
@@ -341,6 +344,7 @@ internal fun KestrelPlugPage(
                                 )
                             }
                         }
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -358,21 +362,22 @@ internal fun KestrelPlugPage(
                                 color = Color.White
                             )
                         }
+
                         Slider(
                             value = plugState.frostIntensity,
                             onValueChange = onFrostIntensityChange,
                             valueRange = 0.45f..1.10f,
                             colors = SliderDefaults.colors(
                                 thumbColor = Color.White,
-                                activeTrackColor = Color.White.copy(alpha = 0.85f),
-                                inactiveTrackColor = Color.White.copy(alpha = 0.22f)
+                                activeTrackColor = Color.White,
+                                inactiveTrackColor = Color.White.copy(alpha = 0.24f)
                             )
                         )
                     }
                 }
             }
 
-            // Sort Filter Row 1: Installed | A - Z | Type
+            // Sort Row 1: Installed · A - Z · Type
             item(key = "plug_sort_row") {
                 Row(
                     modifier = Modifier
@@ -391,7 +396,7 @@ internal fun KestrelPlugPage(
                 }
             }
 
-            // Category Filter Row 2: All | Liquid Glass | Look & rounding | Dock preset
+            // Category Row 2: All · UI · Liquid Glass · Look & rounding · Dock preset
             item(key = "plug_category_row") {
                 Row(
                     modifier = Modifier
@@ -416,48 +421,63 @@ internal fun KestrelPlugPage(
                 }
             }
 
-            // 2-Column Grid of Downloadable Liquid Glass Pack Cards
-            items(
-                count = packRows.size,
-                key = { idx -> "plug_row_${packRows[idx].joinToString("_") { it.id }}" }
-            ) { rowIdx ->
-                val pair = packRows[rowIdx]
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    pair.forEach { pack ->
-                        val isDownloaded = pack.id in plugState.downloadedPackIds
-                        val isDownloading = pack.id in downloadingPackIds
-                        val isActive = when (pack.category) {
-                            KestrelPlugCategory.UI_PACK ->
-                                plugState.activeUiPackId == pack.id
-                            KestrelPlugCategory.LIQUID_GLASS ->
-                                plugState.enabled && plugState.activeGlassPackId == pack.id
-                            KestrelPlugCategory.LOOK_AND_ROUNDING ->
-                                plugState.activeRoundingPackId == pack.id
-                            KestrelPlugCategory.DOCK_PRESET ->
-                                plugState.activeDockPresetId == pack.id
-                        }
-                        KestrelPlugPackCard(
-                            pack = pack,
-                            isDownloaded = isDownloaded,
-                            isDownloading = isDownloading,
-                            isActive = isActive,
-                            tokens = previewGlass,
-                            onDownload = { onDownloadPack(pack.id) },
-                            onApply = { onApplyPack(pack.id) },
-                            onUninstall = { onUninstallPack(pack.id) },
-                            modifier = Modifier.weight(1f)
+            // 2-Column Glass Pack Cards Grid
+            if (packRows.isEmpty()) {
+                item(key = "plug_empty") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(22.dp))
+                            .iosLiquidGlass(tokens = previewGlass, cornerRadius = 22.dp)
+                            .padding(vertical = 28.dp, horizontal = 20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AutoAwesome,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.7f),
+                            modifier = Modifier.size(28.dp)
+                        )
+                        Text(
+                            text = "No matching Kestrel Plug packs",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White
                         )
                     }
-                    if (pair.size == 1) {
-                        Spacer(modifier = Modifier.weight(1f))
+                }
+            } else {
+                items(
+                    count = packRows.size,
+                    key = { idx -> "plug_row_${packRows[idx].joinToString("_") { it.id }}" }
+                ) { rowIdx ->
+                    val rowPacks = packRows[rowIdx]
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        rowPacks.forEach { pack ->
+                            PlugPackCard(
+                                pack = pack,
+                                isDownloaded = pack.id in plugState.downloadedPackIds,
+                                isDownloading = pack.id in downloadingPackIds,
+                                isActive = plugState.isPackActive(pack),
+                                tokens = previewGlass,
+                                onDownload = { onDownloadPack(pack.id) },
+                                onApply = { onApplyPack(pack.id) },
+                                onUninstall = { onUninstallPack(pack.id) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (rowPacks.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
                     }
                 }
             }
 
-            // Full-width "Reset all packs" Bottom Glass Button
+            // Bottom Full-Width "Reset all packs" Pill
             item(key = "plug_reset_all") {
                 Spacer(modifier = Modifier.height(6.dp))
                 PlugWideGlassButton(
@@ -485,13 +505,13 @@ private fun PlugWideGlassButton(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(48.dp)
+            .height(50.dp)
             .clip(CircleShape)
-            .iosLiquidGlass(tokens = tokens, cornerRadius = 24.dp, elevated = true)
+            .iosLiquidGlass(tokens = tokens, cornerRadius = 25.dp, elevated = true)
             .clickable(onClick = onClick)
-            .padding(horizontal = 18.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = 20.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
     ) {
         content()
     }
@@ -512,7 +532,7 @@ private fun PlugFilterPill(
                 tokens = tokens,
                 cornerRadius = 19.dp,
                 elevated = selected,
-                accentOverride = if (selected) Color.White.copy(alpha = 0.90f) else null
+                accentOverride = if (selected) Color.White else null
             )
             .clickable(onClick = onClick)
             .padding(horizontal = 18.dp),
@@ -520,7 +540,7 @@ private fun PlugFilterPill(
     ) {
         Text(
             text = label,
-            fontSize = 14.sp,
+            fontSize = 13.5.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             color = if (selected) Color.White else Color.White.copy(alpha = 0.78f),
             maxLines = 1
@@ -529,7 +549,7 @@ private fun PlugFilterPill(
 }
 
 @Composable
-private fun KestrelPlugPackCard(
+private fun PlugPackCard(
     pack: KestrelPlugPack,
     isDownloaded: Boolean,
     isDownloading: Boolean,
@@ -543,7 +563,14 @@ private fun KestrelPlugPackCard(
     val swatch = Color(pack.swatchHex)
     val iconBg = Color(pack.iconContainerHex)
     val icon: ImageVector = when (pack.category) {
-        KestrelPlugCategory.UI_PACK -> Icons.Outlined.DashboardCustomize
+        KestrelPlugCategory.UI_PACK -> when (pack.uiPack?.slot) {
+            KestrelUiSlot.HOME_LAYOUT -> Icons.Outlined.DashboardCustomize
+            KestrelUiSlot.HEADER_UI -> Icons.Outlined.ViewCarousel
+            KestrelUiSlot.PLAYER_UI -> Icons.Outlined.PlayCircleOutline
+            KestrelUiSlot.PLAYER_CONTROL_UI -> Icons.Outlined.Tune
+            KestrelUiSlot.BUFFERING_UI -> Icons.Outlined.HourglassTop
+            null -> Icons.Outlined.DashboardCustomize
+        }
         KestrelPlugCategory.LIQUID_GLASS ->
             if (pack.colorPack == LiquidGlassColorPack.WHITE) Icons.Outlined.WaterDrop
             else Icons.Outlined.Palette
@@ -568,17 +595,13 @@ private fun KestrelPlugPackCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Glowing Squircle Pack Icon (matches Shipplug card art)
             Box(
                 modifier = Modifier
                     .size(48.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .background(
                         Brush.linearGradient(
-                            colors = listOf(
-                                iconBg,
-                                swatch.copy(alpha = 0.34f)
-                            )
+                            colors = listOf(iconBg, swatch.copy(alpha = 0.34f))
                         )
                     )
                     .border(
@@ -592,23 +615,23 @@ private fun KestrelPlugPackCard(
                     imageVector = icon,
                     contentDescription = null,
                     tint = if (pack.colorPack == LiquidGlassColorPack.BLACK) Color(0xFFE4E4E7) else swatch,
-                    modifier = Modifier.size(25.dp)
+                    modifier = Modifier.size(24.dp)
                 )
             }
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = pack.title,
-                    fontSize = 14.sp,
+                    fontSize = 13.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = Color.White,
                     maxLines = 2,
-                    lineHeight = 17.sp,
+                    lineHeight = 16.sp,
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "${pack.category.label} · ${pack.version}",
+                    text = "${pack.subCategoryLabel} · ${pack.version}",
                     fontSize = 11.sp,
                     color = Color.White.copy(alpha = 0.68f),
                     maxLines = 1,

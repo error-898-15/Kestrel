@@ -230,6 +230,7 @@ internal fun AmbientCinemaHomeScreen(
     }
 
     val isGenreFiltered = !selectedGenre.equals(GENRE_FOR_YOU, ignoreCase = true)
+    val ambientPlugState = KestrelTheme.plugState
 
     Box(
         modifier = modifier
@@ -271,8 +272,21 @@ internal fun AmbientCinemaHomeScreen(
                     )
                 }
 
-                // 1. Full-Bleed Rounded Hero Billboard (exact match to Screenshots 2 & 3)
-                if (heroItems.isNotEmpty()) {
+                // 1. Hero Billboard (Switches to Solo Spotlight Split Header when installed in Kestrel Plug)
+                if (heroItems.isNotEmpty() && ambientPlugState.isSoloSpotlightHeaderActive) {
+                    item(key = "ambient_plug_spotlight_header") {
+                        PlugSplitSpotlightHeader(
+                            heroItems = heroItems,
+                            heroDetails = state.heroDetails,
+                            watchlistKeys = watchlistKeys,
+                            includeStatusBarPadding = false,
+                            onWatchNow = onOpenMedia,
+                            onToggleWatchlist = onToggleWatchlist,
+                            onRequestHeroDetails = onRequestHeroDetails,
+                            onGenreClick = { clickedGenre -> selectedGenre = clickedGenre }
+                        )
+                    }
+                } else if (heroItems.isNotEmpty()) {
                     item(key = "ambient_hero_pager") {
                         HorizontalPager(
                             state = pagerState,
@@ -1034,3 +1048,4 @@ private fun itemMatchesGenre(
         norm == g || norm.contains(g) || (g == "sci-fi" && norm.contains("science"))
     }
 }
+

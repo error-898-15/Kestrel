@@ -1188,26 +1188,7 @@ class SettingsViewModel @Inject constructor(
             actionState.update { it.copy(downloadingPlugIds = it.downloadingPlugIds + packId) }
             delay(450L)
             settingsRepository.updateKestrelPlugState { current ->
-                val updatedDownloaded = current.downloadedPackIds + packId
-                when (pack.category) {
-                    KestrelPlugCategory.UI_PACK -> current.copy(
-                        downloadedPackIds = updatedDownloaded,
-                        activeUiPackId = packId
-                    )
-                    KestrelPlugCategory.LIQUID_GLASS -> current.copy(
-                        downloadedPackIds = updatedDownloaded,
-                        activeGlassPackId = packId,
-                        enabled = true
-                    )
-                    KestrelPlugCategory.LOOK_AND_ROUNDING -> current.copy(
-                        downloadedPackIds = updatedDownloaded,
-                        activeRoundingPackId = packId
-                    )
-                    KestrelPlugCategory.DOCK_PRESET -> current.copy(
-                        downloadedPackIds = updatedDownloaded,
-                        activeDockPresetId = packId
-                    )
-                }
+                current.withPackApplied(pack)
             }
             actionState.update {
                 it.copy(
@@ -1223,25 +1204,7 @@ class SettingsViewModel @Inject constructor(
         val pack = KestrelPlugCatalog.findById(packId) ?: return
         viewModelScope.launch {
             settingsRepository.updateKestrelPlugState { current ->
-                when (pack.category) {
-                    KestrelPlugCategory.UI_PACK -> current.copy(
-                        downloadedPackIds = current.downloadedPackIds + packId,
-                        activeUiPackId = packId
-                    )
-                    KestrelPlugCategory.LIQUID_GLASS -> current.copy(
-                        downloadedPackIds = current.downloadedPackIds + packId,
-                        activeGlassPackId = packId,
-                        enabled = true
-                    )
-                    KestrelPlugCategory.LOOK_AND_ROUNDING -> current.copy(
-                        downloadedPackIds = current.downloadedPackIds + packId,
-                        activeRoundingPackId = packId
-                    )
-                    KestrelPlugCategory.DOCK_PRESET -> current.copy(
-                        downloadedPackIds = current.downloadedPackIds + packId,
-                        activeDockPresetId = packId
-                    )
-                }
+                current.withPackApplied(pack)
             }
             notifyBanner("Applied ${pack.title}")
         }
@@ -1258,17 +1221,7 @@ class SettingsViewModel @Inject constructor(
         val pack = KestrelPlugCatalog.findById(packId)
         viewModelScope.launch {
             settingsRepository.updateKestrelPlugState { current ->
-                val remaining = current.downloadedPackIds - packId
-                val nextGlass = if (current.activeGlassPackId == packId) null else current.activeGlassPackId
-                val nextUi = if (current.activeUiPackId == packId) null else current.activeUiPackId
-                current.copy(
-                    downloadedPackIds = remaining,
-                    activeUiPackId = nextUi,
-                    activeGlassPackId = nextGlass,
-                    enabled = if (nextGlass == null) false else current.enabled,
-                    activeRoundingPackId = if (current.activeRoundingPackId == packId) null else current.activeRoundingPackId,
-                    activeDockPresetId = if (current.activeDockPresetId == packId) null else current.activeDockPresetId
-                )
+                current.withPackUninstalled(packId)
             }
             if (pack != null) {
                 val msg = if (pack.category == KestrelPlugCategory.UI_PACK) {
@@ -1299,3 +1252,4 @@ class SettingsViewModel @Inject constructor(
         }
     }
 }
+

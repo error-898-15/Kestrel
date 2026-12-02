@@ -65,15 +65,17 @@ class MainActivity : com.hikari.app.MainActivity() {
             val liquidGlass = remember(plugState, isTvLayout) {
                 liquidGlassTokensFor(plugState = plugState, isTv = isTvLayout)
             }
+            // Strictly Phone-only: TV always receives an empty KestrelPlugState so TV UI is 100% untouched.
+            val phonePlugState = remember(plugState, isTvLayout) {
+                if (isTvLayout) KestrelPlugState() else plugState
+            }
             val themeColors = remember(appearance) { kestrelColorTokensFor(appearance) }
             val themeTypography = remember(appearance.tvAppFont) {
                 kestrelTypographyFor(appearance.tvAppFont)
             }
-
             LaunchedEffect(customize.tvRgb565ImageDecoding) {
                 KestrelImageLoading.rgb565DecodingEnabled = customize.tvRgb565ImageDecoding
             }
-
             LaunchedEffect(appearance.tvAppLanguage) {
                 val targetTag = appearance.tvAppLanguage.languageTag
                 val currentTags = AppCompatDelegate.getApplicationLocales().toLanguageTags()
@@ -86,11 +88,11 @@ class MainActivity : com.hikari.app.MainActivity() {
                     runCatching { AppCompatDelegate.setApplicationLocales(locales) }
                 }
             }
-
             KestrelTheme(
                 colors = themeColors,
                 typography = themeTypography,
-                liquidGlass = liquidGlass
+                liquidGlass = liquidGlass,
+                plugState = phonePlugState
             ) {
                 val disclaimerAccepted by appPreferences.disclaimerAccepted.collectAsState(initial = true)
                 val scope = rememberCoroutineScope()
