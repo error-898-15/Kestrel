@@ -12,6 +12,7 @@ import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import uy.kohesive.injekt.InjektRegistry
@@ -42,16 +43,20 @@ class KestrelApplication : HikariApp() {
 
         // PERF: Defer heavy singleton construction (OkHttpClient, Room DB, InjektRegistry,
         // plugin loaders, default repo seeding) off the cold-start critical path so MainActivity
-        // draws its first frame immediately.
+        // draws its first intro frame immediately.
         appScope.launch {
+            delay(250L)
             val client = okHttpClient.get()
             Http.init(this@KestrelApplication, client)
             InjektRegistry.ensureInitialized(this@KestrelApplication, client)
         }
         appScope.launch {
+            // Defer default repo seeding until after active providers begin loading.
+            delay(1_800L)
             extensionRepository.get().ensureDefaultRepositoriesSeeded()
         }
         appScope.launch {
+            delay(2_400L)
             val mangaRepo = mangaRepository.get()
             mangaRepo.ensureDefaultMangaRepositoriesSeeded()
             mangaRepo.ensureInstalledExtensionsLoaded()

@@ -337,13 +337,20 @@ private class SafeTrailerWebViewController {
         runCatching {
             wv.stopLoading()
             wv.onPause()
-            wv.removeJavascriptInterface(JS_BRIDGE_NAME)
-            wv.webChromeClient = null
-            wv.webViewClient = WebViewClient()
-            wv.loadUrl("about:blank")
-            wv.clearHistory()
-            wv.removeAllViews()
-            wv.destroy()
+            wv.visibility = View.GONE
+        }
+        // PERF: Defer heavy Chromium WebView teardown off the immediate scroll/fling frame
+        // so scrolling past the Hero banner never stutters.
+        mainHandler.post {
+            runCatching {
+                wv.removeJavascriptInterface(JS_BRIDGE_NAME)
+                wv.webChromeClient = null
+                wv.webViewClient = WebViewClient()
+                wv.loadUrl("about:blank")
+                wv.clearHistory()
+                wv.removeAllViews()
+                wv.destroy()
+            }
         }
     }
 }

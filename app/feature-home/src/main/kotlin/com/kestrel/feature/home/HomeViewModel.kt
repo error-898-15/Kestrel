@@ -130,7 +130,7 @@ class HomeViewModel @Inject constructor(
                 }
             }
                 .distinctUntilChanged()
-                .debounce(220L)
+                .debounce(450L)
                 .catch { _ ->
                     _uiState.update { it.copy(isLoading = false) }
                 }

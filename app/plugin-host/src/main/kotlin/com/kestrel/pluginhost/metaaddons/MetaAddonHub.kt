@@ -171,9 +171,12 @@ class MetaAddonHub @Inject constructor(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     init {
-        // Manifests are the first request of every addon call. Loading them as soon as the app
-        // starts means a title opened later only has to wait for its actual metadata request.
-        scope.launch { warmUp() }
+        // PERF: Defer metadata addon manifest warm-up until after cold startup & initial Home
+        // provider fetches settle so 9+ concurrent TLS handshakes do not compete with launch.
+        scope.launch {
+            kotlinx.coroutines.delay(2_500L)
+            warmUp()
+        }
     }
 
     private suspend fun warmUp() {

@@ -76,19 +76,27 @@ class Cs3PluginLoader @Inject constructor(
     )
 
     private val mutex = Mutex()
+    private val cloudStreamInitialized = java.util.concurrent.atomic.AtomicBoolean(false)
     private val loadedByPluginId = ConcurrentHashMap<String, LoadedPluginRecord>()
     private val _configurablePluginIds = MutableStateFlow<Set<String>>(emptySet())
     private val _homeReloadRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     override val homeReloadRequests: Flow<Unit> = _homeReloadRequests.asSharedFlow()
 
-    init {
-        CloudStreamApp.init(context)
-        LoadResponse.malIdPrefix = "mal"
-        LoadResponse.kitsuIdPrefix = "kitsu"
-        LoadResponse.aniListIdPrefix = "anilist"
-        LoadResponse.simklIdPrefix = "simkl"
-        MainActivity.reloadHomeEvent += { _ ->
-            _homeReloadRequests.tryEmit(Unit)
+    /**
+     * PERF: CloudStreamApp.init() reflectively loads MainAPIKt, nicehttp Requests, Jackson
+     * ObjectMapper, and SSL/OkHttp shims. Running it inside Hilt constructor init {} blocked
+     * the Main Thread for seconds on cold start! Initialize lazily on ioDispatcher instead.
+     */
+    private fun ensureCloudStreamInitialized() {
+        if (cloudStreamInitialized.compareAndSet(false, true)) {
+            CloudStreamApp.init(context)
+            LoadResponse.malIdPrefix = "mal"
+            LoadResponse.kitsuIdPrefix = "kitsu"
+            LoadResponse.aniListIdPrefix = "anilist"
+            LoadResponse.simklIdPrefix = "simkl"
+            MainActivity.reloadHomeEvent += { _ ->
+                _homeReloadRequests.tryEmit(Unit)
+            }
         }
     }
 
@@ -103,6 +111,7 @@ class Cs3PluginLoader @Inject constructor(
             if (plugin.repoType != RepoType.CLOUDSTREAM) {
                 return@withContext Result.success(emptyList())
             }
+            ensureCloudStreamInitialized()
             if (plugin.apiVersion !in 0..PluginSandbox.SUPPORTED_CLOUDSTREAM_API_VERSION) {
                 val msg = "Skipped ${plugin.displayName}: unsupported apiVersion ${plugin.apiVersion}"
                 sandbox.markError(plugin.id, msg)

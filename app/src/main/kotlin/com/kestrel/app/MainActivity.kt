@@ -81,6 +81,19 @@ class MainActivity : com.hikari.app.MainActivity() {
                 kestrelTypographyFor(appearance.tvAppFont)
             }
             var showIntro by rememberSaveable { mutableStateOf(true) }
+            // PERF: Defer mounting KestrelAppShell (3 Hilt ViewModels + NavHost + HomeScreen)
+            // until AFTER KestrelIntroOverlay has rendered its first frames on screen.
+            // This eliminates the 8-10 second black screen during cold launch so the intro
+            // starts immediately (~0.3s) while Home loads smoothly in the background!
+            var mountAppShell by rememberSaveable { mutableStateOf(false) }
+
+            LaunchedEffect(Unit) {
+                if (!mountAppShell) {
+                    androidx.compose.runtime.withFrameNanos { }
+                    kotlinx.coroutines.delay(180L)
+                    mountAppShell = true
+                }
+            }
 
             LaunchedEffect(customize.tvRgb565ImageDecoding) {
                 KestrelImageLoading.rgb565DecodingEnabled = customize.tvRgb565ImageDecoding
@@ -106,7 +119,9 @@ class MainActivity : com.hikari.app.MainActivity() {
                 val disclaimerAccepted by appPreferences.disclaimerAccepted.collectAsState(initial = true)
                 val scope = rememberCoroutineScope()
                 Box(modifier = Modifier.fillMaxSize()) {
-                    KestrelAppShell()
+                    if (mountAppShell) {
+                        KestrelAppShell()
+                    }
                     if (!disclaimerAccepted && !showIntro) {
                         FirstLaunchDisclaimerDialog(
                             onAccept = {
@@ -117,7 +132,10 @@ class MainActivity : com.hikari.app.MainActivity() {
                     if (showIntro) {
                         KestrelIntroOverlay(
                             isTvLayout = isTvLayout,
-                            onFinished = { showIntro = false }
+                            onFinished = {
+                                mountAppShell = true
+                                showIntro = false
+                            }
                         )
                     }
                 }

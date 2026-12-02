@@ -8,16 +8,22 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -29,14 +35,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kestrel.app.BuildConfig
@@ -45,15 +49,19 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+private val KESTREL_LETTERS = listOf("K", "e", "s", "t", "r", "e", "l")
+
 /**
- * Polished cinematic intro overlay for both Android Phone and Android TV.
+ * Polished ~4-second cinematic intro overlay for both Android Phone and Android TV.
  *
- * - Runs on top of [com.kestrel.app.navigation.KestrelAppShell] without delaying
- *   home screen composition or background provider warm-up.
- * - Smoothly animates the "Kestrel" brand wordmark down from the top into center focus.
- * - Dynamically styles the leading "K" with [KestrelTheme.colors.accent] so it always
- *   matches the user's selected theme accent color (Red, Blue, Teal, Custom, etc.).
- * - Dynamically displays the installed application version underneath (never hardcoded).
+ * - Draws immediately on frame 1 (before heavy app shell / ViewModel initialization) so there is
+ *   no multi-second black screen on cold start.
+ * - Drops each letter of "Kestrel" smoothly from the top into center alignment with staggered
+ *   spring physics, inspired by the Flix Vision intro experience.
+ * - Dynamically styles the leading "K" with [KestrelTheme.colors.accent] so it always matches
+ *   the user's selected theme accent color (Red, Blue, Teal, Custom, etc.).
+ * - Dynamically displays the actual installed application version underneath (never hardcoded)
+ *   alongside a subtle loading indicator while Home loads cleanly in the background.
  */
 @Composable
 fun KestrelIntroOverlay(
@@ -68,12 +76,12 @@ fun KestrelIntroOverlay(
     val versionLabel = remember(context) { resolveInstalledVersionLabel(context) }
 
     val density = LocalDensity.current
-    val initialDropPx = with(density) { (if (isTvLayout) -110.dp else -88.dp).toPx() }
-    val versionDropPx = with(density) { (if (isTvLayout) -22.dp else -18.dp).toPx() }
+    val letterDropPx = with(density) { (if (isTvLayout) -220.dp else -170.dp).toPx() }
+    val versionDropPx = with(density) { (if (isTvLayout) -24.dp else -18.dp).toPx() }
 
-    val brandOffsetY = remember { Animatable(initialDropPx) }
-    val brandAlpha = remember { Animatable(0f) }
-    val brandScale = remember { Animatable(0.94f) }
+    val letterOffsets = remember { List(KESTREL_LETTERS.size) { Animatable(letterDropPx) } }
+    val letterAlphas = remember { List(KESTREL_LETTERS.size) { Animatable(0f) } }
+    val letterScales = remember { List(KESTREL_LETTERS.size) { Animatable(1.18f) } }
     val glowAlpha = remember { Animatable(0f) }
     val accentBarProgress = remember { Animatable(0f) }
     val versionOffsetY = remember { Animatable(versionDropPx) }
@@ -81,100 +89,90 @@ fun KestrelIntroOverlay(
     val overlayAlpha = remember { Animatable(1f) }
 
     LaunchedEffect(Unit) {
-        // Phase 1: Soft ambient glow + prominent "Kestrel" drop-in from the top
+        // Phase 1 (~1.25s): Soft ambient aura + staggered top-down letter drop ("K" -> "l")
         coroutineScope {
             launch {
                 glowAlpha.animateTo(
                     targetValue = 1f,
-                    animationSpec = tween(durationMillis = 520, easing = LinearOutSlowInEasing)
+                    animationSpec = tween(durationMillis = 900, easing = LinearOutSlowInEasing)
                 )
             }
-            launch {
-                brandOffsetY.animateTo(
-                    targetValue = 0f,
-                    animationSpec = tween(durationMillis = 560, easing = FastOutSlowInEasing)
-                )
+            KESTREL_LETTERS.indices.forEach { index ->
+                val startDelay = 90L + index * 95L
+                launch {
+                    delay(startDelay)
+                    launch {
+                        letterAlphas[index].animateTo(
+                            targetValue = 1f,
+                            animationSpec = tween(durationMillis = 320, easing = LinearOutSlowInEasing)
+                        )
+                    }
+                    launch {
+                        letterOffsets[index].animateTo(
+                            targetValue = 0f,
+                            animationSpec = spring(
+                                dampingRatio = 0.68f,
+                                stiffness = Spring.StiffnessLow
+                            )
+                        )
+                    }
+                    launch {
+                        letterScales[index].animateTo(
+                            targetValue = 1f,
+                            animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing)
+                        )
+                    }
+                }
             }
+
+            // Phase 2 (~1.1s–1.8s): Accent bar sweep + version & loader reveal underneath
             launch {
-                brandAlpha.animateTo(
-                    targetValue = 1f,
-                    animationSpec = tween(durationMillis = 420, easing = LinearOutSlowInEasing)
-                )
-            }
-            launch {
-                brandScale.animateTo(
-                    targetValue = 1f,
-                    animationSpec = tween(durationMillis = 560, easing = FastOutSlowInEasing)
-                )
-            }
-            launch {
-                delay(220)
+                delay(920L)
                 accentBarProgress.animateTo(
                     targetValue = 1f,
-                    animationSpec = tween(durationMillis = 460, easing = FastOutSlowInEasing)
+                    animationSpec = tween(durationMillis = 680, easing = FastOutSlowInEasing)
                 )
             }
             launch {
-                delay(260)
-                versionOffsetY.animateTo(
-                    targetValue = 0f,
-                    animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing)
-                )
-            }
-            launch {
-                delay(260)
-                versionAlpha.animateTo(
-                    targetValue = 1f,
-                    animationSpec = tween(durationMillis = 360, easing = LinearOutSlowInEasing)
-                )
+                delay(1_100L)
+                launch {
+                    versionOffsetY.animateTo(
+                        targetValue = 0f,
+                        animationSpec = tween(durationMillis = 460, easing = FastOutSlowInEasing)
+                    )
+                }
+                launch {
+                    versionAlpha.animateTo(
+                        targetValue = 1f,
+                        animationSpec = tween(durationMillis = 460, easing = LinearOutSlowInEasing)
+                    )
+                }
             }
         }
 
-        // Phase 2: Brief hold so branding & version are clearly legible
-        delay(560)
+        // Phase 3 (~1.85s hold -> total ~3.55s): Hold cleanly while Home loads behind overlay
+        delay(1_700L)
 
-        // Phase 3: Smooth fade-out revealing the already-rendered app shell underneath
+        // Phase 4 (450ms fade-out -> total ~4.0s): Smooth dissolve into the ready Home screen
         overlayAlpha.animateTo(
             targetValue = 0f,
-            animationSpec = tween(durationMillis = 300, easing = FastOutLinearInEasing)
+            animationSpec = tween(durationMillis = 450, easing = FastOutLinearInEasing)
         )
         onFinished()
     }
 
-    val titleSize = if (isTvLayout) 74.sp else 52.sp
-    val accentKSize = if (isTvLayout) 82.sp else 58.sp
+    val titleSize = if (isTvLayout) 78.sp else 54.sp
+    val accentKSize = if (isTvLayout) 86.sp else 60.sp
     val versionSize = if (isTvLayout) 16.sp else 13.sp
-    val barWidth = if (isTvLayout) 136.dp else 96.dp
+    val barWidth = if (isTvLayout) 164.dp else 118.dp
     val barHeight = if (isTvLayout) 3.5.dp else 3.dp
-    val glowRadiusPx = with(density) { (if (isTvLayout) 340.dp else 220.dp).toPx() }
-
-    val brandText = remember(accent, accentKSize, titleSize) {
-        buildAnnotatedString {
-            withStyle(
-                SpanStyle(
-                    color = accent,
-                    fontSize = accentKSize,
-                    fontWeight = FontWeight.Black,
-                    shadow = Shadow(
-                        color = accent.copy(alpha = 0.55f),
-                        offset = Offset(0f, 0f),
-                        blurRadius = 26f
-                    )
-                )
-            ) {
-                append("K")
-            }
-            withStyle(
-                SpanStyle(
-                    color = Color.White,
-                    fontSize = titleSize,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 1.5.sp
-                )
-            ) {
-                append("estrel")
-            }
-        }
+    val glowRadiusPx = with(density) { (if (isTvLayout) 380.dp else 240.dp).toPx() }
+    val accentShadow = remember(accent) {
+        Shadow(
+            color = accent.copy(alpha = 0.65f),
+            offset = Offset(0f, 0f),
+            blurRadius = 30f
+        )
     }
 
     Box(
@@ -188,12 +186,12 @@ fun KestrelIntroOverlay(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer { alpha = glowAlpha.value * 0.32f }
+                .graphicsLayer { alpha = glowAlpha.value * 0.34f }
                 .background(
                     Brush.radialGradient(
                         colors = listOf(
-                            accent.copy(alpha = 0.45f),
-                            accent.copy(alpha = 0.12f),
+                            accent.copy(alpha = 0.48f),
+                            accent.copy(alpha = 0.14f),
                             Color.Transparent
                         ),
                         radius = glowRadiusPx
@@ -205,19 +203,43 @@ fun KestrelIntroOverlay(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Text(
-                text = brandText,
-                style = TextStyle(letterSpacing = 1.2.sp),
-                maxLines = 1,
-                modifier = Modifier.graphicsLayer {
-                    translationY = brandOffsetY.value
-                    alpha = brandAlpha.value
-                    scaleX = brandScale.value
-                    scaleY = brandScale.value
+            Row(
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                KESTREL_LETTERS.forEachIndexed { index, letter ->
+                    val isLeadingK = index == 0
+                    Text(
+                        text = letter,
+                        style = if (isLeadingK) {
+                            TextStyle(
+                                color = accent,
+                                fontSize = accentKSize,
+                                fontWeight = FontWeight.Black,
+                                letterSpacing = 0.5.sp,
+                                shadow = accentShadow
+                            )
+                        } else {
+                            TextStyle(
+                                color = Color.White,
+                                fontSize = titleSize,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = 1.6.sp
+                            )
+                        },
+                        maxLines = 1,
+                        modifier = Modifier.graphicsLayer {
+                            translationY = letterOffsets[index].value
+                            alpha = letterAlphas[index].value
+                            val s = letterScales[index].value
+                            scaleX = s
+                            scaleY = s
+                        }
+                    )
                 }
-            )
+            }
 
-            Spacer(modifier = Modifier.height(if (isTvLayout) 14.dp else 10.dp))
+            Spacer(modifier = Modifier.height(if (isTvLayout) 16.dp else 12.dp))
 
             // Dynamic accent underline progress bar
             Box(
@@ -226,32 +248,32 @@ fun KestrelIntroOverlay(
                     .height(barHeight)
                     .clip(RoundedCornerShape(50))
                     .background(Color.White.copy(alpha = 0.12f))
-                    .graphicsLayer { alpha = brandAlpha.value }
+                    .graphicsLayer { alpha = letterAlphas.first().value }
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
                             scaleX = accentBarProgress.value.coerceIn(0f, 1f)
-                            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
+                            transformOrigin = TransformOrigin(0f, 0.5f)
                         }
                         .background(
                             Brush.horizontalGradient(
                                 colors = listOf(
                                     accent.copy(alpha = 0.65f),
                                     accent,
-                                    Color.White.copy(alpha = 0.85f)
+                                    Color.White.copy(alpha = 0.88f)
                                 )
                             )
                         )
                 )
             }
 
-            Spacer(modifier = Modifier.height(if (isTvLayout) 16.dp else 12.dp))
+            Spacer(modifier = Modifier.height(if (isTvLayout) 18.dp else 14.dp))
 
             Text(
                 text = versionLabel,
-                color = Color.White.copy(alpha = 0.62f),
+                color = Color.White.copy(alpha = 0.68f),
                 fontSize = versionSize,
                 fontWeight = FontWeight.Medium,
                 letterSpacing = 2.0.sp,
@@ -260,6 +282,23 @@ fun KestrelIntroOverlay(
                     translationY = versionOffsetY.value
                     alpha = versionAlpha.value
                 }
+            )
+        }
+
+        // Subtle Flix Vision-style bottom loader indicator while home initializes underneath
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = if (isTvLayout) 44.dp else 40.dp)
+                .graphicsLayer { alpha = versionAlpha.value * 0.78f },
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            CircularProgressIndicator(
+                color = accent,
+                trackColor = Color.White.copy(alpha = 0.14f),
+                strokeWidth = if (isTvLayout) 2.6.dp else 2.2.dp,
+                modifier = Modifier.size(if (isTvLayout) 24.dp else 20.dp)
             )
         }
     }

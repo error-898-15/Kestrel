@@ -139,6 +139,17 @@ private data class IndexedRepoData(
     val configurableIds: Set<String>
 )
 
+private data class ActiveExtensionsBreakdown(
+    val nuvio: List<InstalledServerExtension>,
+    val stremio: List<InstalledServerExtension>,
+    val cloudStream: List<InstalledServerExtension>,
+    val vega: List<InstalledServerExtension>,
+    val zangetsu: List<InstalledServerExtension>,
+    val skyStream: List<InstalledServerExtension>,
+    val hikari: List<InstalledServerExtension>,
+    val total: Int
+)
+
 @OptIn(FlowPreview::class)
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
@@ -153,11 +164,16 @@ class SettingsViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(SettingsUiState())
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
 
+    // Incremental search-blob cache keyed by pluginId -> (signature, lowercasedSearchBlob)
+    // so downloading/installing 1 provider never rebuilds 1,000+ search strings.
+    private val searchBlobCache = HashMap<String, Pair<String, String>>()
+
     init {
-        viewModelScope.launch {
-            extensionRepository.ensureDefaultRepositoriesSeeded()
-            extensionRepository.reconcileMissingFiles()
-            catalogRepository.syncEnabledPlugins(force = false)
+        viewModelScope.launch(Dispatchers.IO) {
+            delay(500L)
+            runCatching { extensionRepository.ensureDefaultRepositoriesSeeded() }
+            runCatching { extensionRepository.reconcileMissingFiles() }
+            runCatching { catalogRepository.syncEnabledPlugins(force = false) }
         }
         viewModelScope.launch {
             val displayPrefsFlow = combine(
@@ -175,12 +191,12 @@ class SettingsViewModel @Inject constructor(
             ) { speed, orientation, displayPrefs ->
                 Triple(speed, orientation, displayPrefs)
             }
-            val serverSliceFlow = combine(
+
+            val prefsSliceFlow = combine(
                 settingsRepository.serverSearchSettings,
-                playbackPrefsFlow,
-                catalogRepository.activeProviders
-            ) { serverSettings, playbackPrefs, activeProviders ->
-                Triple(serverSettings, playbackPrefs, activeProviders)
+                playbackPrefsFlow
+            ) { serverSettings, playbackPrefs ->
+                serverSettings to playbackPrefs
             }
 
             val repoSliceFlow = combine(
@@ -219,24 +235,38 @@ class SettingsViewModel @Inject constructor(
                     (it.installState == PluginInstallState.INSTALLED ||
                         it.installState == PluginInstallState.UPDATE_AVAILABLE) && it.isEnabled
                 }
-                val searchBlobByPluginId = allNonStremioPlugins.associate { plugin ->
-                    plugin.id to buildString {
-                        append(plugin.displayName)
-                        append('\n')
-                        append(plugin.internalName)
-                        append('\n')
-                        append(plugin.description)
-                        append('\n')
-                        append(repoNameById[plugin.repoId].orEmpty())
-                        if (plugin.authors.isNotEmpty()) {
+                val searchBlobByPluginId = HashMap<String, String>(allNonStremioPlugins.size)
+                for (plugin in allNonStremioPlugins) {
+                    val repoName = repoNameById[plugin.repoId].orEmpty()
+                    val sig = "${plugin.version}|${plugin.displayName}|$repoName"
+                    val cached = searchBlobCache[plugin.id]
+                    val blob = if (cached != null && cached.first == sig) {
+                        cached.second
+                    } else {
+                        buildString {
+                            append(plugin.displayName)
                             append('\n')
-                            append(plugin.authors.joinToString("\n"))
-                        }
-                        if (plugin.tvTypes.isNotEmpty()) {
+                            append(plugin.internalName)
                             append('\n')
-                            append(plugin.tvTypes.joinToString("\n"))
+                            append(plugin.description)
+                            append('\n')
+                            append(repoName)
+                            if (plugin.authors.isNotEmpty()) {
+                                append('\n')
+                                append(plugin.authors.joinToString("\n"))
+                            }
+                            if (plugin.tvTypes.isNotEmpty()) {
+                                append('\n')
+                                append(plugin.tvTypes.joinToString("\n"))
+                            }
+                        }.lowercase(Locale.US).also { built ->
+                            searchBlobCache[plugin.id] = sig to built
                         }
-                    }.lowercase(Locale.US)
+                    }
+                    searchBlobByPluginId[plugin.id] = blob
+                }
+                if (searchBlobCache.size > allNonStremioPlugins.size + 128) {
+                    searchBlobCache.keys.retainAll(searchBlobByPluginId.keys)
                 }
 
                 IndexedRepoData(
@@ -251,50 +281,33 @@ class SettingsViewModel @Inject constructor(
                     byPluginIdTemplate = byPluginIdTemplate,
                     configurableIds = configurableIds
                 )
-            }
+            }.flowOn(Dispatchers.Default)
 
             val debouncedQueryFlow = actionState
                 .map { it.pluginSearchQuery.trim().lowercase(Locale.US) }
                 .distinctUntilChanged()
                 .debounce(120L)
 
-            combine(
-                serverSliceFlow,
+            val filterSelectionFlow = actionState
+                .map { it.selectedPluginRepoId to it.pluginFilterMode }
+                .distinctUntilChanged()
+
+            // Isolated from busyPluginIds / banners / URL inputs so tapping Install never re-filters 1,000+ plugins.
+            val filteredPluginsFlow = combine(
                 repoSliceFlow,
-                actionState,
-                debouncedQueryFlow
-            ) { (serverSettings, playbackPrefs, activeProviders), repoData, actions, query ->
-                val (playbackSpeed, playerOrientationMode, displayPrefs) = playbackPrefs
-                val (appCustomize, appAppearance, kestrelPlug) = displayPrefs
-                val byPluginId = LinkedHashMap<String, InstalledServerExtension>()
-
-                activeProviders.forEach { provider ->
-                    byPluginId[provider.pluginId] = InstalledServerExtension(
-                        id = provider.pluginId,
-                        name = provider.name,
-                        repoType = provider.repoType,
-                        language = provider.language
-                    )
-                }
-                repoData.byPluginIdTemplate.forEach { (id, ext) ->
-                    if (id !in byPluginId) {
-                        byPluginId[id] = ext
-                    }
-                }
-
-                val sortedActive = byPluginId.values.sortedBy { it.name.lowercase(Locale.US) }
-
-                val filteredPlugins = if (
+                debouncedQueryFlow,
+                filterSelectionFlow
+            ) { repoData, query, (selectedRepoId, filterMode) ->
+                val filtered = if (
                     query.isEmpty() &&
-                    actions.selectedPluginRepoId == null &&
-                    actions.pluginFilterMode == PluginFilterMode.ALL
+                    selectedRepoId == null &&
+                    filterMode == PluginFilterMode.ALL
                 ) {
                     repoData.allNonStremioPlugins
                 } else {
                     repoData.allNonStremioPlugins.filter { plugin ->
-                        val matchesRepo = actions.selectedPluginRepoId == null ||
-                            plugin.repoId == actions.selectedPluginRepoId
-                        val matchesMode = when (actions.pluginFilterMode) {
+                        val matchesRepo = selectedRepoId == null || plugin.repoId == selectedRepoId
+                        val matchesMode = when (filterMode) {
                             PluginFilterMode.ALL -> true
                             PluginFilterMode.INSTALLED -> plugin.installState == PluginInstallState.INSTALLED ||
                                 plugin.installState == PluginInstallState.UPDATE_AVAILABLE
@@ -305,6 +318,67 @@ class SettingsViewModel @Inject constructor(
                         matchesRepo && matchesMode && matchesQuery
                     }
                 }
+                repoData to filtered
+            }.flowOn(Dispatchers.Default)
+
+            // Isolated from actionState so typing or installing never re-sorts or re-buckets 7 extension families.
+            val activeExtensionsFlow = combine(
+                catalogRepository.activeProviders,
+                repoSliceFlow.map { it.byPluginIdTemplate }.distinctUntilChanged()
+            ) { activeProviders, byPluginIdTemplate ->
+                val byPluginId = LinkedHashMap<String, InstalledServerExtension>()
+                activeProviders.forEach { provider ->
+                    byPluginId[provider.pluginId] = InstalledServerExtension(
+                        id = provider.pluginId,
+                        name = provider.name,
+                        repoType = provider.repoType,
+                        language = provider.language
+                    )
+                }
+                byPluginIdTemplate.forEach { (id, ext) ->
+                    if (id !in byPluginId) {
+                        byPluginId[id] = ext
+                    }
+                }
+                val sortedActive = byPluginId.values.sortedBy { it.name.lowercase(Locale.US) }
+                val nuvio = ArrayList<InstalledServerExtension>()
+                val stremio = ArrayList<InstalledServerExtension>()
+                val cloudStream = ArrayList<InstalledServerExtension>()
+                val vega = ArrayList<InstalledServerExtension>()
+                val zangetsu = ArrayList<InstalledServerExtension>()
+                val skyStream = ArrayList<InstalledServerExtension>()
+                val hikari = ArrayList<InstalledServerExtension>()
+                for (ext in sortedActive) {
+                    when (ext.repoType) {
+                        RepoType.NUVIO -> nuvio.add(ext)
+                        RepoType.STREMIO -> stremio.add(ext)
+                        RepoType.CLOUDSTREAM -> cloudStream.add(ext)
+                        RepoType.VEGA -> vega.add(ext)
+                        RepoType.ZANGETSU -> zangetsu.add(ext)
+                        RepoType.SKYSTREAM -> skyStream.add(ext)
+                        RepoType.HIKARI -> hikari.add(ext)
+                    }
+                }
+                ActiveExtensionsBreakdown(
+                    nuvio = nuvio,
+                    stremio = stremio,
+                    cloudStream = cloudStream,
+                    vega = vega,
+                    zangetsu = zangetsu,
+                    skyStream = skyStream,
+                    hikari = hikari,
+                    total = sortedActive.size
+                )
+            }.flowOn(Dispatchers.Default)
+
+            combine(
+                prefsSliceFlow,
+                filteredPluginsFlow,
+                activeExtensionsFlow,
+                actionState
+            ) { (serverSettings, playbackPrefs), (repoData, filteredPlugins), activeBreakdown, actions ->
+                val (playbackSpeed, playerOrientationMode, displayPrefs) = playbackPrefs
+                val (appCustomize, appAppearance, kestrelPlug) = displayPrefs
 
                 SettingsUiState(
                     settings = serverSettings,
@@ -313,14 +387,14 @@ class SettingsViewModel @Inject constructor(
                     kestrelPlug = kestrelPlug,
                     defaultPlaybackSpeed = playbackSpeed,
                     playerOrientationMode = playerOrientationMode,
-                    nuvioExtensions = sortedActive.filter { it.repoType == RepoType.NUVIO },
-                    stremioExtensions = sortedActive.filter { it.repoType == RepoType.STREMIO },
-                    cloudStreamExtensions = sortedActive.filter { it.repoType == RepoType.CLOUDSTREAM },
-                    vegaExtensions = sortedActive.filter { it.repoType == RepoType.VEGA },
-                    zangetsuExtensions = sortedActive.filter { it.repoType == RepoType.ZANGETSU },
-                    skyStreamExtensions = sortedActive.filter { it.repoType == RepoType.SKYSTREAM },
-                    hikariExtensions = sortedActive.filter { it.repoType == RepoType.HIKARI },
-                    totalActiveExtensions = sortedActive.size,
+                    nuvioExtensions = activeBreakdown.nuvio,
+                    stremioExtensions = activeBreakdown.stremio,
+                    cloudStreamExtensions = activeBreakdown.cloudStream,
+                    vegaExtensions = activeBreakdown.vega,
+                    zangetsuExtensions = activeBreakdown.zangetsu,
+                    skyStreamExtensions = activeBreakdown.skyStream,
+                    hikariExtensions = activeBreakdown.hikari,
+                    totalActiveExtensions = activeBreakdown.total,
                     stremioRepos = repoData.stremioRepos,
                     stremioAddons = repoData.stremioAddons,
                     pluginRepos = repoData.pluginRepos,

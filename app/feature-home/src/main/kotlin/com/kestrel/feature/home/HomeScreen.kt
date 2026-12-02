@@ -333,19 +333,23 @@ fun HomeScreen(
 
     // Hoisted so the screen background can follow whichever hero poster is currently shown.
     val pagerState = rememberPagerState(pageCount = { heroItems.size })
-    val currentHero = heroItems.getOrNull(pagerState.currentPage)
+    val currentHero by remember(pagerState, heroItems) {
+        derivedStateOf { heroItems.getOrNull(pagerState.currentPage) }
+    }
     val dynamicBgState = rememberDynamicBackdropColor(
         imageUrl = currentHero?.posterUrl,
         headers = currentHero?.posterHeaders.orEmpty(),
-        enabled = customizeSettings.dynamicBackground
+        enabled = customizeSettings.dynamicBackground && heroNearTop
     )
 
     // Trailer preview behind the hero banner: muted by default, plays for the visible page only.
     var heroMuted by remember { mutableStateOf(true) }
     var heroFinished by remember { mutableStateOf(setOf<String>()) }
     var heroPlayingIndex by remember { mutableStateOf(-1) }
-    // Look up the trailer of the visible hero title (and the next one, so it is ready in time).
-    LaunchedEffect(pagerState.currentPage, heroItems) {
+    // Look up the trailer of the visible hero title only while hero is near top (not while scrolling rows).
+    LaunchedEffect(pagerState.currentPage, heroItems, heroNearTop) {
+        if (!heroNearTop) return@LaunchedEffect
+        delay(350L)
         heroItems.getOrNull(pagerState.currentPage)?.let { viewModel.requestHeroTrailer(it) }
         if (heroItems.size > 1) {
             heroItems.getOrNull((pagerState.currentPage + 1) % heroItems.size)
@@ -400,16 +404,18 @@ fun HomeScreen(
                 }
             } else if (heroItems.isNotEmpty()) {
                 item(key = "hero") {
-                    // The carousel waits while a trailer is playing on the visible page.
+                    // PERF: Only auto-advance while the hero is visible on screen and user isn't scrolling.
                     val trailerHoldsHero = heroPlayingIndex >= 0 && heroPlayingIndex == pagerState.currentPage
-                    LaunchedEffect(heroItems.size, trailerHoldsHero) {
-                        if (heroItems.size > 1 && !trailerHoldsHero) {
+                    LaunchedEffect(heroItems.size, trailerHoldsHero, heroNearTop) {
+                        if (heroItems.size > 1 && !trailerHoldsHero && heroNearTop) {
                             while (true) {
                                 delay(5800)
-                                pagerState.animateScrollToPage(
-                                    page = (pagerState.currentPage + 1) % heroItems.size,
-                                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 260f)
-                                )
+                                if (!listState.isScrollInProgress && heroNearTop) {
+                                    pagerState.animateScrollToPage(
+                                        page = (pagerState.currentPage + 1) % heroItems.size,
+                                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 260f)
+                                    )
+                                }
                             }
                         }
                     }
@@ -444,10 +450,11 @@ fun HomeScreen(
                                 val trailerKey = heroKey(item)
                                 TrailerVideoLayer(
                                     trailerUrls = listOfNotNull(state.heroTrailers[trailerKey]),
-                                    active = pagerState.currentPage == page && heroNearTop,
+                                    active = pagerState.currentPage == page && heroNearTop && !listState.isScrollInProgress,
                                     muted = heroMuted,
                                     modifier = Modifier.fillMaxSize(),
                                     finished = trailerKey in heroFinished,
+                                    startDelayMs = 2_400L,
                                     maxPlayMs = HERO_TRAILER_MAX_MS,
                                     onPlayingChanged = { playing ->
                                         if (playing) {
@@ -823,12 +830,15 @@ fun HomeScreen(
 /** The hero trailer (a WebView) is torn down once the page is scrolled this far (px) past the top. */
 private const val HERO_TRAILER_MAX_SCROLL_PX = 420
 
-private const val LANDSCAPE_REQUEST_WIDTH = 640
-private const val LANDSCAPE_REQUEST_HEIGHT = 360
+private const val LANDSCAPE_REQUEST_WIDTH = 480
+private const val LANDSCAPE_REQUEST_HEIGHT = 270
 
 /** How many cards of a row are loaded in the background before they scroll into view. */
 private const val ROW_PREFETCH_FROM = 3
-private const val ROW_PREFETCH_COUNT = 6
+private const val ROW_PREFETCH_COUNT = 5
+
+private val LandscapeCardShape = RoundedCornerShape(14.dp)
+private val LandscapeRatingShape = RoundedCornerShape(8.dp)
 
 /**
  * One catalog row (title + horizontally scrolling cards).
@@ -845,11 +855,14 @@ private fun CatalogRowSection(
 ) {
     val itemKeys = remember(row.items) { uniqueKeys(row.items) { it.id } }
     val context = LocalContext.current
+    val openThisProvider = remember(row.providerId, onOpenProvider) {
+        { onOpenProvider(row.providerId) }
+    }
 
-    // PERF: the first posters of the row load with the visible ones; the next few are fetched and
-    // decoded in the background so a horizontal swipe finds them in memory instead of waiting
-    // for the network (this is what made browsing titles feel laggy / pop in late).
+    // PERF: Wait 280ms before prefetching off-screen cards so fast vertical flings cancel
+    // automatically instead of flooding Coil's decoder while scrolling.
     LaunchedEffect(row.items, useLandscapeCards) {
+        delay(280L)
         val width = if (useLandscapeCards) LANDSCAPE_REQUEST_WIDTH else POSTER_REQUEST_WIDTH
         val height = if (useLandscapeCards) LANDSCAPE_REQUEST_HEIGHT else POSTER_REQUEST_HEIGHT
         val from = if (useLandscapeCards) 2 else ROW_PREFETCH_FROM
@@ -868,7 +881,7 @@ private fun CatalogRowSection(
                 GlassCircleButton(
                     icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                     contentDescription = "Only ${row.providerName}",
-                    onClick = { onOpenProvider(row.providerId) },
+                    onClick = openThisProvider,
                     diameter = 34.dp
                 )
             }
@@ -882,10 +895,11 @@ private fun CatalogRowSection(
                 key = { i, _ -> itemKeys.getOrElse(i) { "item_$i" } },
                 contentType = { _, _ -> if (useLandscapeCards) "landscape_card" else "poster_card" }
             ) { _, item ->
+                val openItem = remember(item, onOpenMedia) { { onOpenMedia(item) } }
                 if (useLandscapeCards) {
                     LandscapeCatalogCard(
                         item = item,
-                        onClick = { onOpenMedia(item) }
+                        onClick = openItem
                     )
                 } else {
                     MediaPosterCard(
@@ -895,7 +909,7 @@ private fun CatalogRowSection(
                         rating = item.rating,
                         subtitle = item.year?.toString(),
                         posterHeaders = item.posterHeaders,
-                        onClick = { onOpenMedia(item) }
+                        onClick = openItem
                     )
                 }
             }
@@ -910,35 +924,23 @@ private fun LandscapeCatalogCard(
     modifier: Modifier = Modifier
 ) {
     val colors = KestrelTheme.colors
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.96f else 1f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f),
-        label = "landscapePressScale"
-    )
     val req = rememberKestrelFadeRequest(item.posterUrl, item.posterHeaders, LANDSCAPE_REQUEST_WIDTH, LANDSCAPE_REQUEST_HEIGHT)
+    val ratingText = remember(item.rating) {
+        item.rating?.takeIf { it > 0 }?.let { String.format(Locale.US, "%.1f", it) }
+    }
 
     Column(
         modifier = modifier
             .width(232.dp)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick
-            )
+            .clickable(onClick = onClick)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(14.dp))
+                .clip(LandscapeCardShape)
                 .background(colors.surface)
-                .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(14.dp))
+                .border(1.dp, Color.White.copy(alpha = 0.12f), LandscapeCardShape)
         ) {
             KestrelFadeImage(
                 model = req,
@@ -947,14 +949,14 @@ private fun LandscapeCatalogCard(
                 alignment = Alignment.TopCenter,
                 modifier = Modifier.fillMaxSize()
             )
-            item.rating?.takeIf { it > 0 }?.let { r ->
+            if (ratingText != null) {
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(8.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(LandscapeRatingShape)
                         .background(Color.Black.copy(alpha = 0.78f))
-                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(8.dp))
+                        .border(1.dp, Color.White.copy(alpha = 0.14f), LandscapeRatingShape)
                         .padding(horizontal = 6.dp, vertical = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(3.dp)
@@ -966,7 +968,7 @@ private fun LandscapeCatalogCard(
                         modifier = Modifier.size(11.dp)
                     )
                     Text(
-                        text = String.format(Locale.US, "%.1f", r),
+                        text = ratingText,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color.White

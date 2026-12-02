@@ -49,7 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -489,40 +489,47 @@ fun StreamingServicesGlassBar(
         Box(
             modifier = Modifier
                 .clip(CircleShape)
-                .drawBehind {
+                .drawWithCache {
                     val w = size.width
                     val h = size.height
-                    if (w <= 0f || h <= 0f) return@drawBehind
+                    if (w <= 0f || h <= 0f) {
+                        return@drawWithCache onDrawBehind {}
+                    }
                     val r = h / 2f
                     val radius = CornerRadius(r, r)
+                    val sheenBrush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.08f),
+                            Color.Transparent,
+                            Color.Black.copy(alpha = 0.22f)
+                        ),
+                        startY = 0f,
+                        endY = h
+                    )
+                    val strokePx = 1.dp.toPx()
+                    val strokeStyle = Stroke(width = strokePx)
+                    val rimBrush = Brush.linearGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.22f),
+                            Color.White.copy(alpha = 0.06f),
+                            Color.White.copy(alpha = 0.16f)
+                        )
+                    )
+                    val strokeTopLeft = Offset(strokePx / 2f, strokePx / 2f)
+                    val strokeSize = Size(w - strokePx, h - strokePx)
+                    val strokeRadius = CornerRadius(max(r - strokePx / 2f, 0f))
 
-                    drawRoundRect(color = containerBg, cornerRadius = radius)
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = 0.08f),
-                                Color.Transparent,
-                                Color.Black.copy(alpha = 0.22f)
-                            ),
-                            startY = 0f,
-                            endY = h
-                        ),
-                        cornerRadius = radius
-                    )
-                    val stroke = 1.dp.toPx()
-                    drawRoundRect(
-                        brush = Brush.linearGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = 0.22f),
-                                Color.White.copy(alpha = 0.06f),
-                                Color.White.copy(alpha = 0.16f)
-                            )
-                        ),
-                        topLeft = Offset(stroke / 2f, stroke / 2f),
-                        size = Size(w - stroke, h - stroke),
-                        cornerRadius = CornerRadius(max(r - stroke / 2f, 0f)),
-                        style = Stroke(width = stroke)
-                    )
+                    onDrawBehind {
+                        drawRoundRect(color = containerBg, cornerRadius = radius)
+                        drawRoundRect(brush = sheenBrush, cornerRadius = radius)
+                        drawRoundRect(
+                            brush = rimBrush,
+                            topLeft = strokeTopLeft,
+                            size = strokeSize,
+                            cornerRadius = strokeRadius,
+                            style = strokeStyle
+                        )
+                    }
                 }
                 .padding(4.dp)
         ) {
@@ -533,36 +540,44 @@ fun StreamingServicesGlassBar(
                         .width(with(density) { animWidthPx.toDp() })
                         .height(36.dp)
                         .clip(CircleShape)
-                        .drawBehind {
+                        .drawWithCache {
                             val w = size.width
                             val h = size.height
-                            if (w <= 0f || h <= 0f) return@drawBehind
+                            if (w <= 0f || h <= 0f) {
+                                return@drawWithCache onDrawBehind {}
+                            }
                             val r = h / 2f
                             val radius = CornerRadius(r, r)
-                            drawRoundRect(
-                                brush = Brush.verticalGradient(
-                                    colors = listOf(
-                                        accentGlow.copy(alpha = 0.28f),
-                                        accentGlow.copy(alpha = 0.14f),
-                                        Color.White.copy(alpha = 0.08f)
-                                    )
-                                ),
-                                cornerRadius = radius
+                            val fillBrush = Brush.verticalGradient(
+                                colors = listOf(
+                                    accentGlow.copy(alpha = 0.28f),
+                                    accentGlow.copy(alpha = 0.14f),
+                                    Color.White.copy(alpha = 0.08f)
+                                )
                             )
-                            val stroke = 1.dp.toPx()
-                            drawRoundRect(
-                                brush = Brush.linearGradient(
-                                    colors = listOf(
-                                        accentGlow.copy(alpha = 0.60f),
-                                        Color.White.copy(alpha = 0.16f),
-                                        accentGlow.copy(alpha = 0.35f)
-                                    )
-                                ),
-                                topLeft = Offset(stroke / 2f, stroke / 2f),
-                                size = Size(w - stroke, h - stroke),
-                                cornerRadius = CornerRadius(max(r - stroke / 2f, 0f)),
-                                style = Stroke(width = stroke)
+                            val strokePx = 1.dp.toPx()
+                            val strokeStyle = Stroke(width = strokePx)
+                            val rimBrush = Brush.linearGradient(
+                                colors = listOf(
+                                    accentGlow.copy(alpha = 0.60f),
+                                    Color.White.copy(alpha = 0.16f),
+                                    accentGlow.copy(alpha = 0.35f)
+                                )
                             )
+                            val strokeTopLeft = Offset(strokePx / 2f, strokePx / 2f)
+                            val strokeSize = Size(w - strokePx, h - strokePx)
+                            val strokeRadius = CornerRadius(max(r - strokePx / 2f, 0f))
+
+                            onDrawBehind {
+                                drawRoundRect(brush = fillBrush, cornerRadius = radius)
+                                drawRoundRect(
+                                    brush = rimBrush,
+                                    topLeft = strokeTopLeft,
+                                    size = strokeSize,
+                                    cornerRadius = strokeRadius,
+                                    style = strokeStyle
+                                )
+                            }
                         }
                 )
             }
@@ -742,37 +757,45 @@ fun HubBottomDock(
                             elevated = true
                         )
                     } else {
-                        Modifier.drawBehind {
+                        Modifier.drawWithCache {
                             val w = size.width
                             val h = size.height
-                            if (w <= 0f || h <= 0f) return@drawBehind
+                            if (w <= 0f || h <= 0f) {
+                                return@drawWithCache onDrawBehind {}
+                            }
                             val r = h / 2f
                             val radius = CornerRadius(r, r)
-                            drawRoundRect(color = dockBg, cornerRadius = radius)
-                            drawRoundRect(
-                                brush = Brush.verticalGradient(
-                                    colors = listOf(
-                                        Color.White.copy(alpha = 0.09f),
-                                        Color.Transparent,
-                                        Color.Black.copy(alpha = 0.24f)
-                                    )
-                                ),
-                                cornerRadius = radius
+                            val sheenBrush = Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = 0.09f),
+                                    Color.Transparent,
+                                    Color.Black.copy(alpha = 0.24f)
+                                )
                             )
-                            val stroke = 1.dp.toPx()
-                            drawRoundRect(
-                                brush = Brush.linearGradient(
-                                    colors = listOf(
-                                        Color.White.copy(alpha = 0.24f),
-                                        Color.White.copy(alpha = 0.06f),
-                                        Color.White.copy(alpha = 0.18f)
-                                    )
-                                ),
-                                topLeft = Offset(stroke / 2f, stroke / 2f),
-                                size = Size(w - stroke, h - stroke),
-                                cornerRadius = CornerRadius(max(r - stroke / 2f, 0f)),
-                                style = Stroke(width = stroke)
+                            val strokePx = 1.dp.toPx()
+                            val strokeStyle = Stroke(width = strokePx)
+                            val rimBrush = Brush.linearGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = 0.24f),
+                                    Color.White.copy(alpha = 0.06f),
+                                    Color.White.copy(alpha = 0.18f)
+                                )
                             )
+                            val strokeTopLeft = Offset(strokePx / 2f, strokePx / 2f)
+                            val strokeSize = Size(w - strokePx, h - strokePx)
+                            val strokeRadius = CornerRadius(max(r - strokePx / 2f, 0f))
+
+                            onDrawBehind {
+                                drawRoundRect(color = dockBg, cornerRadius = radius)
+                                drawRoundRect(brush = sheenBrush, cornerRadius = radius)
+                                drawRoundRect(
+                                    brush = rimBrush,
+                                    topLeft = strokeTopLeft,
+                                    size = strokeSize,
+                                    cornerRadius = strokeRadius,
+                                    style = strokeStyle
+                                )
+                            }
                         }
                     }
                 )
@@ -796,36 +819,44 @@ fun HubBottomDock(
                             scaleY = 1f - 0.04f * travel
                         }
                         .clip(CircleShape)
-                        .drawBehind {
+                        .drawWithCache {
                             val w = size.width
                             val h = size.height
-                            if (w <= 0f || h <= 0f) return@drawBehind
+                            if (w <= 0f || h <= 0f) {
+                                return@drawWithCache onDrawBehind {}
+                            }
                             val r = h / 2f
                             val radius = CornerRadius(r, r)
-                            drawRoundRect(
-                                brush = Brush.verticalGradient(
-                                    colors = listOf(
-                                        accent.copy(alpha = 0.28f),
-                                        accent.copy(alpha = 0.14f),
-                                        Color.White.copy(alpha = 0.07f)
-                                    )
-                                ),
-                                cornerRadius = radius
+                            val fillBrush = Brush.verticalGradient(
+                                colors = listOf(
+                                    accent.copy(alpha = 0.28f),
+                                    accent.copy(alpha = 0.14f),
+                                    Color.White.copy(alpha = 0.07f)
+                                )
                             )
-                            val stroke = 1.dp.toPx()
-                            drawRoundRect(
-                                brush = Brush.linearGradient(
-                                    colors = listOf(
-                                        accent.copy(alpha = 0.62f),
-                                        Color.White.copy(alpha = 0.14f),
-                                        accent.copy(alpha = 0.34f)
-                                    )
-                                ),
-                                topLeft = Offset(stroke / 2f, stroke / 2f),
-                                size = Size(w - stroke, h - stroke),
-                                cornerRadius = CornerRadius(max(r - stroke / 2f, 0f)),
-                                style = Stroke(width = stroke)
+                            val strokePx = 1.dp.toPx()
+                            val strokeStyle = Stroke(width = strokePx)
+                            val rimBrush = Brush.linearGradient(
+                                colors = listOf(
+                                    accent.copy(alpha = 0.62f),
+                                    Color.White.copy(alpha = 0.14f),
+                                    accent.copy(alpha = 0.34f)
+                                )
                             )
+                            val strokeTopLeft = Offset(strokePx / 2f, strokePx / 2f)
+                            val strokeSize = Size(w - strokePx, h - strokePx)
+                            val strokeRadius = CornerRadius(max(r - strokePx / 2f, 0f))
+
+                            onDrawBehind {
+                                drawRoundRect(brush = fillBrush, cornerRadius = radius)
+                                drawRoundRect(
+                                    brush = rimBrush,
+                                    topLeft = strokeTopLeft,
+                                    size = strokeSize,
+                                    cornerRadius = strokeRadius,
+                                    style = strokeStyle
+                                )
+                            }
                         }
                 )
             }

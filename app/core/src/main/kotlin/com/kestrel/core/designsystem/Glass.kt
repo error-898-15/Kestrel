@@ -48,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -114,53 +115,61 @@ fun Modifier.glassPanel(
     val frostedBase = remember(tint) {
         if (tint.alpha < 0.28f) Color(0xA610131A) else Color.Transparent
     }
-    return this.drawBehind {
+    return this.drawWithCache {
         val w = size.width
         val h = size.height
-        if (w <= 0f || h <= 0f) return@drawBehind
+        if (w <= 0f || h <= 0f) return@drawWithCache onDrawBehind {}
         val r = min(cornerRadius.toPx(), min(w, h) / 2f)
         val radius = CornerRadius(r, r)
-        if (frostedBase.alpha > 0f) {
-            drawRoundRect(color = frostedBase, cornerRadius = radius)
-        }
-        drawRoundRect(color = tint, cornerRadius = radius)
-        if (depth) {
-            drawRoundRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.16f)),
-                    startY = h * 0.45f,
-                    endY = h
-                ),
-                cornerRadius = radius
+        val depthBrush = if (depth) {
+            Brush.verticalGradient(
+                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.16f)),
+                startY = h * 0.45f,
+                endY = h
             )
-        }
-        if (sheen) {
-            drawRoundRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(Color.White.copy(alpha = 0.13f), Color.Transparent),
-                    startY = 0f,
-                    endY = h * 0.55f
-                ),
-                cornerRadius = radius
+        } else null
+        val sheenBrush = if (sheen) {
+            Brush.verticalGradient(
+                colors = listOf(Color.White.copy(alpha = 0.13f), Color.Transparent),
+                startY = 0f,
+                endY = h * 0.55f
             )
-        }
+        } else null
         val stroke = 1.dp.toPx()
-        drawRoundRect(
-            brush = Brush.linearGradient(
-                colors = listOf(
-                    rimColor.copy(alpha = rimAlpha),
-                    rimColor.copy(alpha = 0.07f),
-                    rimColor.copy(alpha = 0.07f),
-                    rimColor.copy(alpha = rimAlpha * 0.65f)
-                ),
-                start = Offset.Zero,
-                end = Offset(w, h)
+        val rimBrush = Brush.linearGradient(
+            colors = listOf(
+                rimColor.copy(alpha = rimAlpha),
+                rimColor.copy(alpha = 0.07f),
+                rimColor.copy(alpha = 0.07f),
+                rimColor.copy(alpha = rimAlpha * 0.65f)
             ),
-            topLeft = Offset(stroke / 2f, stroke / 2f),
-            size = Size(w - stroke, h - stroke),
-            cornerRadius = CornerRadius(max(r - stroke / 2f, 0f)),
-            style = Stroke(width = stroke)
+            start = Offset.Zero,
+            end = Offset(w, h)
         )
+        val rimTopLeft = Offset(stroke / 2f, stroke / 2f)
+        val rimSize = Size(w - stroke, h - stroke)
+        val rimCorner = CornerRadius(max(r - stroke / 2f, 0f))
+        val rimStyle = Stroke(width = stroke)
+
+        onDrawBehind {
+            if (frostedBase.alpha > 0f) {
+                drawRoundRect(color = frostedBase, cornerRadius = radius)
+            }
+            drawRoundRect(color = tint, cornerRadius = radius)
+            if (depthBrush != null) {
+                drawRoundRect(brush = depthBrush, cornerRadius = radius)
+            }
+            if (sheenBrush != null) {
+                drawRoundRect(brush = sheenBrush, cornerRadius = radius)
+            }
+            drawRoundRect(
+                brush = rimBrush,
+                topLeft = rimTopLeft,
+                size = rimSize,
+                cornerRadius = rimCorner,
+                style = rimStyle
+            )
+        }
     }
 }
 
@@ -182,35 +191,39 @@ fun KestrelBackground(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .drawBehind {
+            .drawWithCache {
                 val w = size.width
                 val h = size.height
-                when (style) {
-                    KestrelBackdrop.Dark -> {
-                        drawRect(color = baseColorProvider?.invoke() ?: colors.canvas)
-                        if (!colors.amoledBlack) {
-                            drawRect(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(colors.accent.copy(alpha = 0.12f), Color.Transparent),
-                                    center = Offset(w * 0.15f, 0f),
-                                    radius = w * 1.1f
-                                )
-                            )
-                        }
-                    }
-
-                    KestrelBackdrop.Purple -> {
-                        drawRect(color = colors.canvas)
-                        drawRect(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    colors.accent.copy(alpha = if (colors.amoledBlack) 0.14f else 0.24f),
-                                    Color.Transparent
-                                ),
-                                center = Offset(w * 0.1f, h * 0.05f),
-                                radius = w * 1.0f
-                            )
+                val overlayBrush = when (style) {
+                    KestrelBackdrop.Dark -> if (!colors.amoledBlack && w > 0f) {
+                        Brush.radialGradient(
+                            colors = listOf(colors.accent.copy(alpha = 0.12f), Color.Transparent),
+                            center = Offset(w * 0.15f, 0f),
+                            radius = w * 1.1f
                         )
+                    } else null
+
+                    KestrelBackdrop.Purple -> if (w > 0f) {
+                        Brush.radialGradient(
+                            colors = listOf(
+                                colors.accent.copy(alpha = if (colors.amoledBlack) 0.14f else 0.24f),
+                                Color.Transparent
+                            ),
+                            center = Offset(w * 0.1f, h * 0.05f),
+                            radius = w * 1.0f
+                        )
+                    } else null
+                }
+                onDrawBehind {
+                    drawRect(
+                        color = if (style == KestrelBackdrop.Dark) {
+                            baseColorProvider?.invoke() ?: colors.canvas
+                        } else {
+                            colors.canvas
+                        }
+                    )
+                    if (overlayBrush != null) {
+                        drawRect(brush = overlayBrush)
                     }
                 }
             }

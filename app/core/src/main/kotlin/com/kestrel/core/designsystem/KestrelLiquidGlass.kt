@@ -8,7 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -130,82 +130,74 @@ fun Modifier.iosLiquidGlass(
     cornerRadius: Dp = tokens.cardCornerDp,
     elevated: Boolean = false,
     accentOverride: Color? = null
-): Modifier = this.drawBehind {
+): Modifier = this.drawWithCache {
     val w = size.width
     val h = size.height
-    if (w <= 0f || h <= 0f) return@drawBehind
+    if (w <= 0f || h <= 0f) {
+        return@drawWithCache onDrawBehind {}
+    }
     val r = min(cornerRadius.toPx(), min(w, h) / 2f)
     val radius = CornerRadius(r, r)
-
-    drawRoundRect(
-        color = tokens.frostBaseColor,
-        cornerRadius = radius
-    )
-
     val activeTint = accentOverride?.copy(alpha = if (elevated) 0.34f else 0.22f)
         ?: if (elevated) tokens.strongTintColor else tokens.tintColor
-    drawRoundRect(
-        color = activeTint,
-        cornerRadius = radius
-    )
-
-    drawRoundRect(
-        brush = Brush.verticalGradient(
-            colors = listOf(
-                tokens.sheenTopColor,
-                tokens.sheenTopColor.copy(alpha = tokens.sheenTopColor.alpha * 0.28f),
-                Color.Transparent
-            ),
-            startY = 0f,
-            endY = h * 0.52f
+    val topSheenBrush = Brush.verticalGradient(
+        colors = listOf(
+            tokens.sheenTopColor,
+            tokens.sheenTopColor.copy(alpha = tokens.sheenTopColor.alpha * 0.28f),
+            Color.Transparent
         ),
-        cornerRadius = radius
+        startY = 0f,
+        endY = h * 0.52f
     )
-
-    drawRoundRect(
-        brush = Brush.linearGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.12f),
-                Color.Transparent,
-                Color.White.copy(alpha = 0.08f)
-            ),
-            start = Offset(0f, 0f),
-            end = Offset(w, h)
+    val diagSheenBrush = Brush.linearGradient(
+        colors = listOf(
+            Color.White.copy(alpha = 0.12f),
+            Color.Transparent,
+            Color.White.copy(alpha = 0.08f)
         ),
-        cornerRadius = radius
+        start = Offset(0f, 0f),
+        end = Offset(w, h)
     )
-
-    drawRoundRect(
-        brush = Brush.verticalGradient(
-            colors = listOf(
-                Color.Transparent,
-                Color.Black.copy(alpha = 0.20f)
-            ),
-            startY = h * 0.62f,
-            endY = h
+    val bottomShadeBrush = Brush.verticalGradient(
+        colors = listOf(
+            Color.Transparent,
+            Color.Black.copy(alpha = 0.20f)
         ),
-        cornerRadius = radius
+        startY = h * 0.62f,
+        endY = h
     )
-
-    val stroke = 1.15.dp.toPx()
+    val strokePx = 1.15.dp.toPx()
+    val strokeStyle = Stroke(width = strokePx)
     val rimBright = accentOverride?.copy(alpha = 0.80f) ?: tokens.rimBrightColor
     val rimSoft = accentOverride?.copy(alpha = 0.16f) ?: tokens.rimSoftColor
-    drawRoundRect(
-        brush = Brush.linearGradient(
-            colors = listOf(
-                rimBright,
-                rimSoft,
-                rimSoft,
-                rimBright.copy(alpha = rimBright.alpha * 0.72f)
-            ),
-            start = Offset.Zero,
-            end = Offset(w, h)
+    val rimBrush = Brush.linearGradient(
+        colors = listOf(
+            rimBright,
+            rimSoft,
+            rimSoft,
+            rimBright.copy(alpha = rimBright.alpha * 0.72f)
         ),
-        topLeft = Offset(stroke / 2f, stroke / 2f),
-        size = Size(w - stroke, h - stroke),
-        cornerRadius = CornerRadius(max(r - stroke / 2f, 0f)),
-        style = Stroke(width = stroke)
+        start = Offset.Zero,
+        end = Offset(w, h)
     )
+    val strokeTopLeft = Offset(strokePx / 2f, strokePx / 2f)
+    val strokeSize = Size(w - strokePx, h - strokePx)
+    val strokeRadius = CornerRadius(max(r - strokePx / 2f, 0f))
+
+    onDrawBehind {
+        drawRoundRect(color = tokens.frostBaseColor, cornerRadius = radius)
+        drawRoundRect(color = activeTint, cornerRadius = radius)
+        drawRoundRect(brush = topSheenBrush, cornerRadius = radius)
+        drawRoundRect(brush = diagSheenBrush, cornerRadius = radius)
+        drawRoundRect(brush = bottomShadeBrush, cornerRadius = radius)
+        drawRoundRect(
+            brush = rimBrush,
+            topLeft = strokeTopLeft,
+            size = strokeSize,
+            cornerRadius = strokeRadius,
+            style = strokeStyle
+        )
+    }
 }
 
 /**
@@ -217,70 +209,62 @@ fun Modifier.transparentPlayerGlass(
     cornerRadius: Dp = 50.dp,
     elevated: Boolean = false,
     tintOverride: Color? = null
-): Modifier = this.drawBehind {
+): Modifier = this.drawWithCache {
     val w = size.width
     val h = size.height
-    if (w <= 0f || h <= 0f) return@drawBehind
+    if (w <= 0f || h <= 0f) {
+        return@drawWithCache onDrawBehind {}
+    }
     val r = min(cornerRadius.toPx(), min(w, h) / 2f)
     val radius = CornerRadius(r, r)
-
-    // Ultra-transparent clear smoked glass base so video shines cleanly through
-    drawRoundRect(
-        color = Color(0xFF0A0C12).copy(alpha = if (elevated) 0.34f else 0.24f),
-        cornerRadius = radius
-    )
-
-    // Subtle frosted crystal wash
-    drawRoundRect(
-        color = (tintOverride ?: Color.White).copy(alpha = if (elevated) 0.12f else 0.08f),
-        cornerRadius = radius
-    )
-
-    // Top convex liquid lens sheen
-    drawRoundRect(
-        brush = Brush.verticalGradient(
-            colors = listOf(
-                Color.White.copy(alpha = if (elevated) 0.30f else 0.22f),
-                Color.White.copy(alpha = 0.06f),
-                Color.Transparent
-            ),
-            startY = 0f,
-            endY = h * 0.48f
+    val baseColor = Color(0xFF0A0C12).copy(alpha = if (elevated) 0.34f else 0.24f)
+    val washColor = (tintOverride ?: Color.White).copy(alpha = if (elevated) 0.12f else 0.08f)
+    val topLensBrush = Brush.verticalGradient(
+        colors = listOf(
+            Color.White.copy(alpha = if (elevated) 0.30f else 0.22f),
+            Color.White.copy(alpha = 0.06f),
+            Color.Transparent
         ),
-        cornerRadius = radius
+        startY = 0f,
+        endY = h * 0.48f
     )
-
-    // Lower refractive edge bounce (gives true 3D glass orb / capsule thickness)
-    drawRoundRect(
-        brush = Brush.verticalGradient(
-            colors = listOf(
-                Color.Transparent,
-                Color.White.copy(alpha = if (elevated) 0.16f else 0.11f)
-            ),
-            startY = h * 0.72f,
-            endY = h
+    val lowerBounceBrush = Brush.verticalGradient(
+        colors = listOf(
+            Color.Transparent,
+            Color.White.copy(alpha = if (elevated) 0.16f else 0.11f)
         ),
-        cornerRadius = radius
+        startY = h * 0.72f,
+        endY = h
     )
-
-    // Crisp luminous dual-stop specular hairline rim
-    val stroke = 1.15.dp.toPx()
-    drawRoundRect(
-        brush = Brush.linearGradient(
-            colors = listOf(
-                Color.White.copy(alpha = if (elevated) 0.72f else 0.56f),
-                Color.White.copy(alpha = 0.18f),
-                Color.White.copy(alpha = 0.14f),
-                Color.White.copy(alpha = if (elevated) 0.62f else 0.46f)
-            ),
-            start = Offset(w * 0.15f, 0f),
-            end = Offset(w * 0.85f, h)
+    val strokePx = 1.15.dp.toPx()
+    val strokeStyle = Stroke(width = strokePx)
+    val rimBrush = Brush.linearGradient(
+        colors = listOf(
+            Color.White.copy(alpha = if (elevated) 0.72f else 0.56f),
+            Color.White.copy(alpha = 0.18f),
+            Color.White.copy(alpha = 0.14f),
+            Color.White.copy(alpha = if (elevated) 0.62f else 0.46f)
         ),
-        topLeft = Offset(stroke / 2f, stroke / 2f),
-        size = Size(w - stroke, h - stroke),
-        cornerRadius = CornerRadius(max(r - stroke / 2f, 0f)),
-        style = Stroke(width = stroke)
+        start = Offset(w * 0.15f, 0f),
+        end = Offset(w * 0.85f, h)
     )
+    val strokeTopLeft = Offset(strokePx / 2f, strokePx / 2f)
+    val strokeSize = Size(w - strokePx, h - strokePx)
+    val strokeRadius = CornerRadius(max(r - strokePx / 2f, 0f))
+
+    onDrawBehind {
+        drawRoundRect(color = baseColor, cornerRadius = radius)
+        drawRoundRect(color = washColor, cornerRadius = radius)
+        drawRoundRect(brush = topLensBrush, cornerRadius = radius)
+        drawRoundRect(brush = lowerBounceBrush, cornerRadius = radius)
+        drawRoundRect(
+            brush = rimBrush,
+            topLeft = strokeTopLeft,
+            size = strokeSize,
+            cornerRadius = strokeRadius,
+            style = strokeStyle
+        )
+    }
 }
 
 /**
@@ -289,46 +273,49 @@ fun Modifier.transparentPlayerGlass(
 fun Modifier.auraVioletGlass(
     cornerRadius: Dp = 50.dp,
     elevated: Boolean = false
-): Modifier = this.drawBehind {
+): Modifier = this.drawWithCache {
     val w = size.width
     val h = size.height
-    if (w <= 0f || h <= 0f) return@drawBehind
+    if (w <= 0f || h <= 0f) {
+        return@drawWithCache onDrawBehind {}
+    }
     val r = min(cornerRadius.toPx(), min(w, h) / 2f)
     val radius = CornerRadius(r, r)
-
-    drawRoundRect(
-        color = Color(0xFF0E0B1F).copy(alpha = if (elevated) 0.56f else 0.46f),
-        cornerRadius = radius
+    val baseColor = Color(0xFF0E0B1F).copy(alpha = if (elevated) 0.56f else 0.46f)
+    val sheenBrush = Brush.verticalGradient(
+        colors = listOf(
+            Color(0xFFC4B5FD).copy(alpha = if (elevated) 0.28f else 0.18f),
+            Color(0xFF6D28D9).copy(alpha = 0.08f),
+            Color(0xFF312E81).copy(alpha = 0.18f)
+        )
     )
-
-    drawRoundRect(
-        brush = Brush.verticalGradient(
-            colors = listOf(
-                Color(0xFFC4B5FD).copy(alpha = if (elevated) 0.28f else 0.18f),
-                Color(0xFF6D28D9).copy(alpha = 0.08f),
-                Color(0xFF312E81).copy(alpha = 0.18f)
-            )
+    val strokePx = 1.2.dp.toPx()
+    val strokeStyle = Stroke(width = strokePx)
+    val rimBrush = Brush.linearGradient(
+        colors = listOf(
+            Color(0xFFE9D5FF).copy(alpha = if (elevated) 0.78f else 0.52f),
+            Color(0xFF8B5CF6).copy(alpha = 0.24f),
+            Color(0xFF6366F1).copy(alpha = 0.20f),
+            Color(0xFFD8B4FE).copy(alpha = if (elevated) 0.68f else 0.45f)
         ),
-        cornerRadius = radius
+        start = Offset(0f, 0f),
+        end = Offset(w, h)
     )
+    val strokeTopLeft = Offset(strokePx / 2f, strokePx / 2f)
+    val strokeSize = Size(w - strokePx, h - strokePx)
+    val strokeRadius = CornerRadius(max(r - strokePx / 2f, 0f))
 
-    val stroke = 1.2.dp.toPx()
-    drawRoundRect(
-        brush = Brush.linearGradient(
-            colors = listOf(
-                Color(0xFFE9D5FF).copy(alpha = if (elevated) 0.78f else 0.52f),
-                Color(0xFF8B5CF6).copy(alpha = 0.24f),
-                Color(0xFF6366F1).copy(alpha = 0.20f),
-                Color(0xFFD8B4FE).copy(alpha = if (elevated) 0.68f else 0.45f)
-            ),
-            start = Offset(0f, 0f),
-            end = Offset(w, h)
-        ),
-        topLeft = Offset(stroke / 2f, stroke / 2f),
-        size = Size(w - stroke, h - stroke),
-        cornerRadius = CornerRadius(max(r - stroke / 2f, 0f)),
-        style = Stroke(width = stroke)
-    )
+    onDrawBehind {
+        drawRoundRect(color = baseColor, cornerRadius = radius)
+        drawRoundRect(brush = sheenBrush, cornerRadius = radius)
+        drawRoundRect(
+            brush = rimBrush,
+            topLeft = strokeTopLeft,
+            size = strokeSize,
+            cornerRadius = strokeRadius,
+            style = strokeStyle
+        )
+    }
 }
 
 /**
@@ -344,31 +331,30 @@ fun KestrelPlugAmbientBackground(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .drawBehind {
+            .drawWithCache {
                 val w = size.width
                 val h = size.height
-                drawRect(color = canvas)
-                drawRect(
-                    brush = Brush.radialGradient(
-                        colors = listOf(glowColor.copy(alpha = 0.34f), Color.Transparent),
-                        center = Offset(w * 0.85f, h * 0.12f),
-                        radius = w * 0.95f
-                    )
+                val topGlow = Brush.radialGradient(
+                    colors = listOf(glowColor.copy(alpha = 0.34f), Color.Transparent),
+                    center = Offset(w * 0.85f, h * 0.12f),
+                    radius = max(w * 0.95f, 1f)
                 )
-                drawRect(
-                    brush = Brush.radialGradient(
-                        colors = listOf(glowColor.copy(alpha = 0.26f), Color.Transparent),
-                        center = Offset(w * 0.15f, h * 0.62f),
-                        radius = w * 0.90f
-                    )
+                val midGlow = Brush.radialGradient(
+                    colors = listOf(glowColor.copy(alpha = 0.26f), Color.Transparent),
+                    center = Offset(w * 0.15f, h * 0.62f),
+                    radius = max(w * 0.90f, 1f)
                 )
-                drawRect(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color.White.copy(alpha = 0.08f), Color.Transparent),
-                        center = Offset(w * 0.50f, h * 0.95f),
-                        radius = w * 0.85f
-                    )
+                val bottomGlow = Brush.radialGradient(
+                    colors = listOf(Color.White.copy(alpha = 0.08f), Color.Transparent),
+                    center = Offset(w * 0.50f, h * 0.95f),
+                    radius = max(w * 0.85f, 1f)
                 )
+                onDrawBehind {
+                    drawRect(color = canvas)
+                    drawRect(brush = topGlow)
+                    drawRect(brush = midGlow)
+                    drawRect(brush = bottomGlow)
+                }
             },
         content = content
     )

@@ -111,8 +111,9 @@ import javax.inject.Inject
 @HiltViewModel
 class AppShellPreferencesViewModel @Inject constructor(
     private val settingsRepository: SettingsRepository,
-    val okHttpClient: OkHttpClient
+    private val okHttpClientLazy: dagger.Lazy<OkHttpClient>
 ) : ViewModel() {
+    val okHttpClient: OkHttpClient get() = okHttpClientLazy.get()
     val customize = settingsRepository.appCustomizeSettings
     val profiles = settingsRepository.profilesState
     val kestrelPlug = settingsRepository.kestrelPlugState

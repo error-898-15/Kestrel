@@ -184,10 +184,13 @@ private fun DelayedShimmer(modifier: Modifier = Modifier) {
 }
 
 /**
- * Drop-in replacement for AsyncImage that shows a shimmer while loading and fades the image in.
- * The caller decides the size / clipping / background through [modifier].
+ * Lightweight, scroll-friendly drop-in replacement for AsyncImage.
  *
- * Build [model] with [rememberKestrelFadeRequest] (Coil's own crossfade disabled).
+ * PERF: Previously allocated a [rememberCoroutineScope], an [Animatable], a `LaunchedEffect`
+ * shimmer timer, and a 300ms scale+alpha graphicsLayer animation on EVERY single poster card
+ * entering the viewport, causing severe frame drops during vertical/horizontal flings.
+ * Now renders directly with Coil's built-in crossfade (zero overhead on memory-cache hits,
+ * zero per-card coroutines or Animatables).
  */
 @Composable
 fun KestrelFadeImage(
@@ -196,51 +199,20 @@ fun KestrelFadeImage(
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
     alignment: Alignment = Alignment.Center,
-    shimmer: Boolean = true
+    @Suppress("UNUSED_PARAMETER") shimmer: Boolean = true
 ) {
     if (model == null) {
-        // No artwork at all: keep the plain card surface (an endless shimmer would be misleading).
         Box(modifier)
         return
     }
 
-    val scope = rememberCoroutineScope()
-    // 1f by default: while nothing has been decoded yet nothing is drawn anyway, so the first
-    // frame of a memory-cache hit is already fully visible (no flash).
-    val reveal = remember(model) { Animatable(1f) }
-    var loading by remember(model) { mutableStateOf(true) }
-
-    Box(modifier) {
-        if (shimmer && loading) {
-            DelayedShimmer(Modifier.fillMaxSize())
-        }
-        AsyncImage(
-            model = model,
-            contentDescription = contentDescription,
-            contentScale = contentScale,
-            alignment = alignment,
-            onSuccess = { success ->
-                loading = false
-                if (success.result.dataSource != DataSource.MEMORY_CACHE) {
-                    // UNDISPATCHED: alpha is reset to 0 before the first frame that has the bitmap.
-                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                        reveal.snapTo(0f)
-                        reveal.animateTo(1f, tween(REVEAL_MS, easing = FastOutSlowInEasing))
-                    }
-                }
-            },
-            onError = { loading = false },
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    val r = reveal.value
-                    alpha = r
-                    val s = 1.05f - 0.05f * r
-                    scaleX = s
-                    scaleY = s
-                }
-        )
-    }
+    AsyncImage(
+        model = model,
+        contentDescription = contentDescription,
+        contentScale = contentScale,
+        alignment = alignment,
+        modifier = modifier
+    )
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -148,6 +148,7 @@ object KestrelImageLoading {
                 .size(width, height)
                 .precision(Precision.INEXACT)
                 .allowHardware(true)
+                .allowRgb565(true)
                 .crossfade(false)
                 .apply {
                     if (headers.isNotEmpty()) {
@@ -246,7 +247,8 @@ fun rememberKestrelFadeRequest(
                 .size(width, height)
                 .precision(Precision.INEXACT)
                 .allowHardware(true)
-                .crossfade(false)
+                .allowRgb565(true)
+                .crossfade(140)
                 .apply {
                     if (headers.isNotEmpty()) {
                         val hb = NetworkHeaders.Builder()

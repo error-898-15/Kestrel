@@ -262,9 +262,18 @@ fun SectionHeader(
     }
 }
 
+private val PosterRatingBadgeShape = RoundedCornerShape(8.dp)
+private val PosterBottomGradientBrush = Brush.verticalGradient(
+    colors = listOf(Color.Transparent, Color(0xAA06070A)),
+    startY = 180f
+)
+
 /**
- * Poster card displaying clean artwork, smooth press spring scale, and a crisp ★ Rating badge
+ * Poster card displaying clean artwork and a crisp ★ Rating badge
  * (suppressing raw MOVIE / TV_SERIES / ANIME type badges so ratings are clearly visible).
+ *
+ * PERF: Zero per-card coroutines, Animatables, or InteractionSource collectors so vertical
+ * and horizontal LazyColumn/LazyRow flings compose cleanly at 60-120fps.
  */
 @Composable
 fun MediaPosterCard(
@@ -280,21 +289,6 @@ fun MediaPosterCard(
     val colors = KestrelTheme.colors
     val spacing = KestrelTheme.spacing
 
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val pressScale by animateFloatAsState(
-        targetValue = if (pressed) 0.955f else 1f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f),
-        label = "posterPressScale"
-    )
-
-    val gradientBrush = remember {
-        Brush.verticalGradient(
-            colors = listOf(Color.Transparent, Color(0xAA06070A)),
-            startY = 180f
-        )
-    }
-    // PERF: one shared request shape (same size as the row prefetch) + our own fade-in / shimmer.
     val imageRequest = rememberKestrelFadeRequest(
         url = posterUrl,
         headers = posterHeaders,
@@ -302,7 +296,6 @@ fun MediaPosterCard(
         height = POSTER_REQUEST_HEIGHT
     )
     val posterShape = remember(spacing.posterCorner) { RoundedCornerShape(spacing.posterCorner) }
-    // PERF: formatted once per rating instead of on every recomposition.
     val ratingText = remember(rating) {
         rating?.takeIf { it > 0.0 }?.let { String.format(Locale.US, "%.1f", it) }
     }
@@ -312,20 +305,10 @@ fun MediaPosterCard(
         cleanTag.uppercase(Locale.US) !in MediaTypeBadgeBlacklist &&
         !cleanTag.replace('_', ' ').uppercase(Locale.US).let { it in MediaTypeBadgeBlacklist }
 
-    // PERF: the extra rounded clip on the whole column was removed (it only cost a clip layer per
-    // card; the artwork box below already clips itself and nothing else needs rounding).
     Column(
         modifier = modifier
             .width(spacing.posterWidth)
-            .graphicsLayer {
-                scaleX = pressScale
-                scaleY = pressScale
-            }
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick
-            )
+            .clickable(onClick = onClick)
     ) {
         Box(
             modifier = Modifier
@@ -334,11 +317,9 @@ fun MediaPosterCard(
                 .clip(posterShape)
                 .background(colors.surface)
                 .border(1.dp, Color.White.copy(alpha = 0.14f), posterShape)
-                // PERF: the bottom gradient is drawn on top of the artwork instead of being a
-                // separate full-size Box (one layout node less per card).
                 .drawWithContent {
                     drawContent()
-                    drawRect(gradientBrush)
+                    drawRect(PosterBottomGradientBrush)
                 }
         ) {
             KestrelFadeImage(
@@ -352,9 +333,9 @@ fun MediaPosterCard(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(6.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(PosterRatingBadgeShape)
                         .background(Color.Black.copy(alpha = 0.78f))
-                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(8.dp))
+                        .border(1.dp, Color.White.copy(alpha = 0.14f), PosterRatingBadgeShape)
                         .padding(horizontal = 6.dp, vertical = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(3.dp)

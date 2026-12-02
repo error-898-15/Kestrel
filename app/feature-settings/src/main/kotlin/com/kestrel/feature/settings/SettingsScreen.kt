@@ -15,6 +15,7 @@ import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -147,6 +148,7 @@ import com.kestrel.domain.model.PluginMetadata
 import com.kestrel.domain.model.ProviderSettingField
 import com.kestrel.domain.model.ProviderSettingType
 import com.kestrel.domain.model.ProviderSettingsUiTarget
+import com.kestrel.domain.model.RepoConfig
 import com.kestrel.domain.model.RepoType
 import com.kestrel.domain.model.ServerSearchSettings
 import com.kestrel.domain.model.UiLayoutMode
@@ -205,11 +207,9 @@ fun SettingsScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val isTvLayout = rememberIsTvLayout(state.appCustomize.appDeviceMode)
     val mangaViewModel: MangaSourceViewModel = hiltViewModel()
-    val mangaState by mangaViewModel.uiState.collectAsStateWithLifecycle()
-    // PERF: was recounted (1000+ extensions) on every recomposition, including during page transitions.
-    val mangaInstalledCount = remember(mangaState.extensions) {
-        mangaState.extensions.count { it.installState == MangaExtensionInstallState.INSTALLED }
-    }
+    val mangaSummaryCounts by mangaViewModel.summaryCounts.collectAsStateWithLifecycle()
+    val mangaRepoCount = mangaSummaryCounts.first
+    val mangaInstalledCount = mangaSummaryCounts.second
     val backStack = remember { mutableStateListOf(SettingsDestination.HUB) }
     var activePickerFamily by remember { mutableStateOf<RepoType?>(null) }
 
@@ -249,11 +249,11 @@ fun SettingsScreen(
             targetState = currentPage,
             transitionSpec = {
                 if (targetState == SettingsDestination.HUB) {
-                    (slideInHorizontally { -it / 5 } + fadeIn()) togetherWith
-                        (slideOutHorizontally { it / 5 } + fadeOut())
+                    (slideInHorizontally(animationSpec = tween(150)) { -it / 6 } + fadeIn(tween(150))) togetherWith
+                        (slideOutHorizontally(animationSpec = tween(130)) { it / 6 } + fadeOut(tween(130)))
                 } else {
-                    (slideInHorizontally { it / 5 } + fadeIn()) togetherWith
-                        (slideOutHorizontally { -it / 5 } + fadeOut())
+                    (slideInHorizontally(animationSpec = tween(150)) { it / 6 } + fadeIn(tween(150))) togetherWith
+                        (slideOutHorizontally(animationSpec = tween(130)) { -it / 6 } + fadeOut(tween(130)))
                 }
             },
             label = "settingsPageTransition"
@@ -263,7 +263,7 @@ fun SettingsScreen(
                     if (isTvLayout) {
                         TvSettingsScreen(
                             state = state,
-                            mangaRepoCount = mangaState.repos.size,
+                            mangaRepoCount = mangaRepoCount,
                             mangaInstalledCount = mangaInstalledCount,
                             activeProfile = activeProfile,
                             onSwitchProfile = onSwitchProfile,
@@ -274,7 +274,7 @@ fun SettingsScreen(
                     } else {
                         SettingsHubPage(
                             state = state,
-                            mangaRepoCount = mangaState.repos.size,
+                            mangaRepoCount = mangaRepoCount,
                             mangaInstalledCount = mangaInstalledCount,
                             onSearchChanged = viewModel::onSettingsSearchChanged,
                             onNavigate = navigateTo,
@@ -343,6 +343,7 @@ fun SettingsScreen(
                 }
 
                 SettingsDestination.MANGA_SOURCE -> {
+                    val mangaState by mangaViewModel.uiState.collectAsStateWithLifecycle()
                     if (isTvLayout) {
                         TvMangaSourcesScreen(
                             state = mangaState,
@@ -379,6 +380,7 @@ fun SettingsScreen(
                 }
 
                 SettingsDestination.MANGA_REPO_DETAIL -> {
+                    val mangaState by mangaViewModel.uiState.collectAsStateWithLifecycle()
                     if (isTvLayout) {
                         TvMangaSourcesScreen(
                             state = mangaState,
@@ -1458,102 +1460,15 @@ private fun PluginsPage(
                 val isRefreshing = repo.id in state.actions.refreshingRepoIds
                 val isInstallingAll = repo.id in state.actions.installingRepoIds
 
-                OledGroupCard {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = repo.name,
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = InkPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(
-                                    onClick = { onInstallAllRepo(repo.id) },
-                                    enabled = !isInstallingAll
-                                ) {
-                                    if (isInstallingAll) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(18.dp),
-                                            strokeWidth = 2.dp,
-                                            color = CrimsonAccent
-                                        )
-                                    } else {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Download,
-                                            contentDescription = "Install all plugins in repo",
-                                            tint = InkSecondary
-                                        )
-                                    }
-                                }
-                                IconButton(
-                                    onClick = { onRefreshRepo(repo.id) },
-                                    enabled = !isRefreshing
-                                ) {
-                                    if (isRefreshing) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(18.dp),
-                                            strokeWidth = 2.dp,
-                                            color = CrimsonAccent
-                                        )
-                                    } else {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Refresh,
-                                            contentDescription = "Refresh repository",
-                                            tint = CrimsonAccent
-                                        )
-                                    }
-                                }
-                                IconButton(onClick = { onDeleteRepo(repo.id) }) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.DeleteOutline,
-                                        contentDescription = "Remove repository",
-                                        tint = Color(0xFFFB7185)
-                                    )
-                                }
-                            }
-                        }
-
-                        Text(
-                            text = "Version ${repo.manifestVersion}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = InkSecondary
-                        )
-                        Text(
-                            text = repo.url,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = InkMuted,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (!repo.lastError.isNullOrBlank()) {
-                            Text(
-                                text = repo.lastError.orEmpty(),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = CrimsonAccent
-                            )
-                        }
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            MetadataPill("$count providers")
-                            MetadataPill(repoTypeLabel(repo.type))
-                        }
-                    }
-                }
+                PluginRepoCard(
+                    repo = repo,
+                    pluginCount = count,
+                    isRefreshing = isRefreshing,
+                    isInstallingAll = isInstallingAll,
+                    onInstallAllRepo = onInstallAllRepo,
+                    onRefreshRepo = onRefreshRepo,
+                    onDeleteRepo = onDeleteRepo
+                )
             }
         }
 
@@ -1619,212 +1534,362 @@ private fun PluginsPage(
                 }
             }
         } else {
-            // PERF: key by plugin id only. With the list index in the key, one install moved a plugin in
-            // the sorted list, changed the key of every card in between and re-created all of them.
+            // PERF: key by plugin id only and delegate each row to a skippable PluginItemCard
+            // with primitive flags so downloading/installing 1 provider only recomposes that 1 card.
             items(visiblePlugins, key = { "plugin_${it.id}" }, contentType = { "plugin_card" }) { plugin ->
                 val repoName = state.repoNameById[plugin.repoId] ?: plugin.repoType.name
                 val isBusy = plugin.id in state.actions.busyPluginIds || plugin.installState == PluginInstallState.INSTALLING
                 val isConfigurable = plugin.id in state.configurablePluginIds
                 val isSettingsLoading = plugin.id in state.actions.loadingSettingsPluginIds
-                val isInstalled = plugin.installState == PluginInstallState.INSTALLED ||
-                    plugin.installState == PluginInstallState.UPDATE_AVAILABLE
 
-                OledGroupCard {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                PluginItemCard(
+                    plugin = plugin,
+                    repoName = repoName,
+                    isBusy = isBusy,
+                    isConfigurable = isConfigurable,
+                    isSettingsLoading = isSettingsLoading,
+                    onToggleEnabled = onToggleEnabled,
+                    onInstallOrUpdatePlugin = onInstallOrUpdatePlugin,
+                    onUninstallPlugin = onUninstallPlugin,
+                    onOpenSettings = onOpenSettings
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PluginRepoCard(
+    repo: RepoConfig,
+    pluginCount: Int,
+    isRefreshing: Boolean,
+    isInstallingAll: Boolean,
+    onInstallAllRepo: (String) -> Unit,
+    onRefreshRepo: (String) -> Unit,
+    onDeleteRepo: (String) -> Unit
+) {
+    val installAllClick = remember(repo.id, onInstallAllRepo) { { onInstallAllRepo(repo.id) } }
+    val refreshClick = remember(repo.id, onRefreshRepo) { { onRefreshRepo(repo.id) } }
+    val deleteClick = remember(repo.id, onDeleteRepo) { { onDeleteRepo(repo.id) } }
+
+    OledGroupCard {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = repo.name,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = InkPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = installAllClick,
+                        enabled = !isInstallingAll
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.Top,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            ExtensionPuzzleIcon(
-                                iconUrl = plugin.iconUrl,
-                                fallbackTint = PluginGreen,
-                                modifier = Modifier.padding(top = 4.dp)
-                            )
-
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                Text(
-                                    text = repoName,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = CrimsonAccent,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = plugin.displayName.ifBlank { plugin.internalName },
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = InkPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (plugin.description.isNotBlank()) {
-                                    Text(
-                                        text = plugin.description,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = InkSecondary,
-                                        maxLines = 3,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-
-                            OledSwitch(
-                                checked = plugin.isEnabled,
-                                enabled = isInstalled && !isBusy,
-                                onCheckedChange = { enabled -> onToggleEnabled(plugin.id, enabled) }
-                            )
-                        }
-
-                        // Single lightweight metadata pill (avoids per-card FlowRow intrinsic passes across 300+ plugins)
-                        val repoTypeBadge = repoTypeLabel(plugin.repoType)
-                        val metaSummary = remember(plugin.id, plugin.version, plugin.fileSizeBytes, repoTypeBadge) {
-                            buildList {
-                                if (plugin.tvTypes.isNotEmpty()) add(plugin.tvTypes.joinToString(" | "))
-                                add("v${plugin.version}")
-                                if (plugin.language.isNotBlank()) add(plugin.language.uppercase(Locale.US))
-                                add(repoTypeBadge)
-                                plugin.fileSizeBytes?.takeIf { it > 0L }?.let { add(formatFileSize(it)) }
-                            }.joinToString(" · ")
-                        }
-                        if (metaSummary.isNotBlank()) {
-                            MetadataPill(metaSummary)
-                        }
-
-                        if (plugin.authors.isNotEmpty()) {
-                            Text(
-                                text = "By ${plugin.authors.joinToString(", ")}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = InkMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        if (!plugin.lastError.isNullOrBlank()) {
-                            Text(
-                                text = plugin.lastError.orEmpty(),
-                                style = MaterialTheme.typography.bodySmall,
+                        if (isInstallingAll) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
                                 color = CrimsonAccent
                             )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Outlined.Download,
+                                contentDescription = "Install all plugins in repo",
+                                tint = InkSecondary
+                            )
                         }
-
-                        // Install / Update / Uninstall + Settings action row (replacing "Test Provider")
-                        when (plugin.installState) {
-                            PluginInstallState.NOT_INSTALLED,
-                            PluginInstallState.ERROR -> {
-                                OledCrimsonButton(
-                                    text = if (plugin.installState == PluginInstallState.ERROR) "Retry Install" else "Install",
-                                    enabled = !isBusy,
-                                    busy = isBusy,
-                                    onClick = { onInstallOrUpdatePlugin(plugin) }
-                                )
-                            }
-
-                            PluginInstallState.INSTALLING -> {
-                                OledCrimsonButton(
-                                    text = "Installing...",
-                                    enabled = false,
-                                    busy = true,
-                                    onClick = {}
-                                )
-                            }
-
-                            PluginInstallState.UPDATE_AVAILABLE -> {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    OledCrimsonButton(
-                                        text = "Update",
-                                        enabled = !isBusy,
-                                        busy = isBusy,
-                                        onClick = { onInstallOrUpdatePlugin(plugin) },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    if (isConfigurable) {
-                                        OledSquareIconAction(
-                                            icon = Icons.Outlined.Settings,
-                                            contentDescription = "Plugin settings",
-                                            busy = isSettingsLoading,
-                                            onClick = { onOpenSettings(plugin) }
-                                        )
-                                    }
-                                    OledSquareIconAction(
-                                        icon = Icons.Outlined.DeleteOutline,
-                                        contentDescription = "Uninstall",
-                                        tint = Color(0xFFFB7185),
-                                        onClick = { onUninstallPlugin(plugin.id) }
-                                    )
-                                }
-                            }
-
-                            PluginInstallState.INSTALLED -> {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Button(
-                                        onClick = { onUninstallPlugin(plugin.id) },
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(48.dp),
-                                        shape = RoundedCornerShape(14.dp),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = CrimsonIconBg,
-                                            contentColor = CrimsonAccent
-                                        )
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.DeleteOutline,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(
-                                            text = "Uninstall",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                    }
-                                    if (isConfigurable) {
-                                        OledSquareIconAction(
-                                            icon = Icons.Outlined.Settings,
-                                            contentDescription = "Plugin settings",
-                                            busy = isSettingsLoading,
-                                            onClick = { onOpenSettings(plugin) }
-                                        )
-                                    }
-                                }
-                            }
-
-                            PluginInstallState.UNSUPPORTED_API -> {
-                                Button(
-                                    onClick = {},
-                                    enabled = false,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(46.dp),
-                                    shape = RoundedCornerShape(14.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        disabledContainerColor = PillSurface,
-                                        disabledContentColor = InkMuted
-                                    )
-                                ) {
-                                    Text("Unsupported API v${plugin.apiVersion}")
-                                }
-                            }
+                    }
+                    IconButton(
+                        onClick = refreshClick,
+                        enabled = !isRefreshing
+                    ) {
+                        if (isRefreshing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = CrimsonAccent
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Outlined.Refresh,
+                                contentDescription = "Refresh repository",
+                                tint = CrimsonAccent
+                            )
                         }
+                    }
+                    IconButton(onClick = deleteClick) {
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteOutline,
+                            contentDescription = "Remove repository",
+                            tint = Color(0xFFFB7185)
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = "Version ${repo.manifestVersion}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = InkSecondary
+            )
+            Text(
+                text = repo.url,
+                style = MaterialTheme.typography.bodySmall,
+                color = InkMuted,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!repo.lastError.isNullOrBlank()) {
+                Text(
+                    text = repo.lastError.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = CrimsonAccent
+                )
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                MetadataPill("$pluginCount providers")
+                MetadataPill(repoTypeLabel(repo.type))
+            }
+        }
+    }
+}
+
+@Composable
+private fun PluginItemCard(
+    plugin: PluginMetadata,
+    repoName: String,
+    isBusy: Boolean,
+    isConfigurable: Boolean,
+    isSettingsLoading: Boolean,
+    onToggleEnabled: (String, Boolean) -> Unit,
+    onInstallOrUpdatePlugin: (PluginMetadata) -> Unit,
+    onUninstallPlugin: (String) -> Unit,
+    onOpenSettings: (PluginMetadata) -> Unit
+) {
+    val isInstalled = plugin.installState == PluginInstallState.INSTALLED ||
+        plugin.installState == PluginInstallState.UPDATE_AVAILABLE
+    val toggleChecked = remember(plugin.id, onToggleEnabled) {
+        { enabled: Boolean -> onToggleEnabled(plugin.id, enabled) }
+    }
+    val installClick = remember(plugin, onInstallOrUpdatePlugin) {
+        { onInstallOrUpdatePlugin(plugin) }
+    }
+    val uninstallClick = remember(plugin.id, onUninstallPlugin) {
+        { onUninstallPlugin(plugin.id) }
+    }
+    val openSettingsClick = remember(plugin, onOpenSettings) {
+        { onOpenSettings(plugin) }
+    }
+
+    OledGroupCard {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                ExtensionPuzzleIcon(
+                    iconUrl = plugin.iconUrl,
+                    fallbackTint = PluginGreen,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text(
+                        text = repoName,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = CrimsonAccent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = plugin.displayName.ifBlank { plugin.internalName },
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = InkPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (plugin.description.isNotBlank()) {
+                        Text(
+                            text = plugin.description,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = InkSecondary,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                OledSwitch(
+                    checked = plugin.isEnabled,
+                    enabled = isInstalled && !isBusy,
+                    onCheckedChange = toggleChecked
+                )
+            }
+
+            // Single lightweight metadata pill (avoids per-card FlowRow intrinsic passes across 300+ plugins)
+            val repoTypeBadge = repoTypeLabel(plugin.repoType)
+            val metaSummary = remember(plugin.id, plugin.version, plugin.fileSizeBytes, repoTypeBadge) {
+                buildList {
+                    if (plugin.tvTypes.isNotEmpty()) add(plugin.tvTypes.joinToString(" | "))
+                    add("v${plugin.version}")
+                    if (plugin.language.isNotBlank()) add(plugin.language.uppercase(Locale.US))
+                    add(repoTypeBadge)
+                    plugin.fileSizeBytes?.takeIf { it > 0L }?.let { add(formatFileSize(it)) }
+                }.joinToString(" · ")
+            }
+            if (metaSummary.isNotBlank()) {
+                MetadataPill(metaSummary)
+            }
+
+            if (plugin.authors.isNotEmpty()) {
+                Text(
+                    text = "By ${plugin.authors.joinToString(", ")}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = InkMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            if (!plugin.lastError.isNullOrBlank()) {
+                Text(
+                    text = plugin.lastError.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = CrimsonAccent
+                )
+            }
+
+            when (plugin.installState) {
+                PluginInstallState.NOT_INSTALLED,
+                PluginInstallState.ERROR -> {
+                    OledCrimsonButton(
+                        text = if (plugin.installState == PluginInstallState.ERROR) "Retry Install" else "Install",
+                        enabled = !isBusy,
+                        busy = isBusy,
+                        onClick = installClick
+                    )
+                }
+
+                PluginInstallState.INSTALLING -> {
+                    OledCrimsonButton(
+                        text = "Installing...",
+                        enabled = false,
+                        busy = true,
+                        onClick = {}
+                    )
+                }
+
+                PluginInstallState.UPDATE_AVAILABLE -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OledCrimsonButton(
+                            text = "Update",
+                            enabled = !isBusy,
+                            busy = isBusy,
+                            onClick = installClick,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (isConfigurable) {
+                            OledSquareIconAction(
+                                icon = Icons.Outlined.Settings,
+                                contentDescription = "Plugin settings",
+                                busy = isSettingsLoading,
+                                onClick = openSettingsClick
+                            )
+                        }
+                        OledSquareIconAction(
+                            icon = Icons.Outlined.DeleteOutline,
+                            contentDescription = "Uninstall",
+                            tint = Color(0xFFFB7185),
+                            onClick = uninstallClick
+                        )
+                    }
+                }
+
+                PluginInstallState.INSTALLED -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Button(
+                            onClick = uninstallClick,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = CrimsonIconBg,
+                                contentColor = CrimsonAccent
+                            )
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.DeleteOutline,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Uninstall",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        if (isConfigurable) {
+                            OledSquareIconAction(
+                                icon = Icons.Outlined.Settings,
+                                contentDescription = "Plugin settings",
+                                busy = isSettingsLoading,
+                                onClick = openSettingsClick
+                            )
+                        }
+                    }
+                }
+
+                PluginInstallState.UNSUPPORTED_API -> {
+                    Button(
+                        onClick = {},
+                        enabled = false,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(46.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            disabledContainerColor = PillSurface,
+                            disabledContentColor = InkMuted
+                        )
+                    ) {
+                        Text("Unsupported API v${plugin.apiVersion}")
                     }
                 }
             }

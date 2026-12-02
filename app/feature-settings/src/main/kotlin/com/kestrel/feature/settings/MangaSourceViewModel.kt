@@ -3,18 +3,25 @@ package com.kestrel.feature.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.kestrel.domain.model.MangaExtensionInstallState
 import com.kestrel.domain.model.MangaExtensionMetadata
 import com.kestrel.domain.model.MangaExtensionTestResult
 import com.kestrel.domain.model.MangaRepoConfig
 import com.kestrel.domain.repository.MangaRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -49,22 +56,39 @@ class MangaSourceViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(MangaSourceUiState())
     val uiState: StateFlow<MangaSourceUiState> = _uiState.asStateFlow()
 
+    /**
+     * Lightweight (repoCount, installedCount) summary for the Settings Hub so navigating into
+     * Settings does not observe or re-iterate 1,000+ manga extensions on every frame/update.
+     */
+    val summaryCounts: StateFlow<Pair<Int, Int>> = combine(
+        mangaRepository.repositories,
+        mangaRepository.extensions
+    ) { repos, exts ->
+        repos.size to exts.count { it.installState == MangaExtensionInstallState.INSTALLED }
+    }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), 0 to 0)
+
     init {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
+            delay(450L)
             runCatching { mangaRepository.ensureDefaultMangaRepositoriesSeeded() }
         }
         viewModelScope.launch {
             combine(mangaRepository.repositories, mangaRepository.extensions) { repos, exts ->
                 repos to exts
-            }.collect { (repos, exts) ->
-                _uiState.update { s ->
-                    s.copy(
-                        repos = repos,
-                        extensions = exts,
-                        selectedRepoId = s.selectedRepoId?.takeIf { id -> repos.any { it.id == id } }
-                    )
-                }
             }
+                .flowOn(Dispatchers.Default)
+                .collect { (repos, exts) ->
+                    _uiState.update { s ->
+                        s.copy(
+                            repos = repos,
+                            extensions = exts,
+                            selectedRepoId = s.selectedRepoId?.takeIf { id -> repos.any { it.id == id } }
+                        )
+                    }
+                }
         }
     }
 
