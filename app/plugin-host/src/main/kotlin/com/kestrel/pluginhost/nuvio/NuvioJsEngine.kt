@@ -65,7 +65,14 @@ class NuvioJsEngine @Inject constructor(
     private val workerDispatchers = ArrayBlockingQueue<ExecutorCoroutineDispatcher>(MAX_CONCURRENT_VMS).apply {
         repeat(MAX_CONCURRENT_VMS) { idx ->
             val executor = Executors.newSingleThreadExecutor { runnable ->
-                Thread(runnable, "kestrel-qjs-$idx").apply { isDaemon = true }
+                Thread(
+                    {
+                        // PERF: JS scrapers are CPU heavy; they must not slow down scrolling.
+                        com.kestrel.core.perf.BackgroundThreadPriority.lowerCurrentThread()
+                        runnable.run()
+                    },
+                    "kestrel-qjs-$idx"
+                ).apply { isDaemon = true }
             }
             add(executor.asCoroutineDispatcher())
         }
@@ -1176,7 +1183,7 @@ class NuvioJsEngine @Inject constructor(
         private const val DEFAULT_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
         private const val MAX_BODY_CHARS = 2_000_000
-        private const val MAX_CONCURRENT_VMS = 3
+        private const val MAX_CONCURRENT_VMS = 6
         private const val MAX_NODES = 12_000
         private const val MAX_SERIALIZED_NODES = 600
         private val HEX_CHARS = "0123456789abcdef".toCharArray()

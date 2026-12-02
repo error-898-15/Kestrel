@@ -59,7 +59,7 @@ class CloudStreamAdapter(
                 .ifEmpty { listOf(MainPageData("", "", false)) }
 
             val sectionErrors = Collections.synchronizedList(mutableListOf<Throwable>())
-            val sectionSemaphore = Semaphore(4)
+            val sectionSemaphore = Semaphore(8)
             val rows = coroutineScope {
                 sections.map { section ->
                     async {

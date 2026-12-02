@@ -2,6 +2,15 @@
 
 All notable changes to **Kestrel** are listed here. Newest version on top.
 
+## [0.2.1] - 2026-12-02
+
+### Improved — Smooth scrolling while a provider is loading (lag fix 2)
+- **No more freezing while browsing titles with a provider active:** all provider / plugin background threads (Dispatchers.IO / Default workers, Rx, plain thread pools, QuickJS scrapers, provider HTTP calls) now run at a lower CPU priority than the UI thread, so scrolling always wins.
+- **New rows no longer interrupt scrolling:** catalog rows and feed pages that arrive from providers are held back while you swipe the page or a poster row, and appear the moment the scrolling stops.
+- **One shared shimmer animation** for every poster placeholder (it only runs while a placeholder is on screen) instead of one animation per loading poster, and the shimmer no longer allocates a new gradient every frame.
+- **Hero trailer pauses when scrolled away:** the trailer player is torn down once the hero banner scrolls off the top.
+- **Doubled provider throughput without hurting the UI:** providers loading at once 4 → 8, CloudStream sections per provider 4 → 8, QuickJS scraper VMs 3 → 6, provider HTTP limit 64 → 128 calls (5 → 12 per host) on a separate low-priority pool. Posters keep their own normal-priority downloader.
+
 ## [0.2.0] - 2026-12-02
 
 - Added New Dynamic Header for TV Home (Play/Add/Info, pagination dots, 7s auto-trailer); switch via Settings → Customize → TV Home Header Style, with Existing Header kept.

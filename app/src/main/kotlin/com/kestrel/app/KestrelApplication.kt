@@ -4,6 +4,7 @@ package com.kestrel.app
 import com.hikari.app.HikariApp
 import com.hikari.app.net.Http
 import com.kestrel.core.designsystem.KestrelImageLoading
+import com.kestrel.core.perf.BackgroundThreadPriority
 import com.kestrel.domain.repository.ExtensionRepository
 import com.kestrel.domain.repository.MangaRepository
 import dagger.hilt.android.HiltAndroidApp
@@ -35,6 +36,8 @@ class KestrelApplication : HikariApp() {
         Http.init(this, okHttpClient)
         InjektRegistry.ensureInitialized(this, okHttpClient)
         KestrelImageLoading.install(this, okHttpClient)
+        // PERF: plugin / provider threads must never compete with the UI thread for the CPU.
+        BackgroundThreadPriority.install(this)
         appScope.launch {
             extensionRepository.ensureDefaultRepositoriesSeeded()
         }

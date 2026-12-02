@@ -19,10 +19,15 @@ import coil3.request.allowRgb565
 import coil3.request.crossfade
 import coil3.size.Precision
 import coil3.size.Size
+import com.kestrel.core.perf.BackgroundThreadPriority
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import java.io.File
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 object KestrelImageLoading {
 
@@ -43,9 +48,24 @@ object KestrelImageLoading {
         // its catalog, poster downloads (almost all from one CDN host) waited in that queue and
         // popped in late while browsing. Posters now get their own dispatcher (same connection
         // pool, DNS and cookies, but separate and much higher concurrency limits).
+        val imageThreadCounter = AtomicInteger(0)
+        // Poster downloads keep normal priority (they are what the user is waiting for) and are
+        // protected from BackgroundThreadPriority, which lowers every other background thread.
+        val imageExecutor = ThreadPoolExecutor(
+            0, Int.MAX_VALUE, 60L, TimeUnit.SECONDS, SynchronousQueue(),
+            ThreadFactory { task ->
+                Thread(
+                    {
+                        BackgroundThreadPriority.protectCurrentThread()
+                        task.run()
+                    },
+                    "kestrel-img-${imageThreadCounter.incrementAndGet()}"
+                ).apply { isDaemon = true }
+            }
+        )
         val imageHttpClient = okHttpClient.newBuilder()
             .dispatcher(
-                Dispatcher().apply {
+                Dispatcher(imageExecutor).apply {
                     maxRequests = 96
                     maxRequestsPerHost = 24
                 }

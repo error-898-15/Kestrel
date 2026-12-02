@@ -31,6 +31,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
@@ -58,6 +59,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,6 +67,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
@@ -186,6 +189,21 @@ fun HomeScreen(
 
     val colors = KestrelTheme.colors
     val plugState = KestrelTheme.plugState
+
+    // PERF: providers answer one by one, so new rows / feed pages keep arriving while the user is
+    // already scrolling. Changing the lazy list in the middle of a fling made the screen stutter and
+    // stick. New data is now held back while the page or a row is moving and applied the moment the
+    // scrolling stops (see ScrollSettle.kt).
+    val listState = rememberLazyListState()
+    val scrollGate = remember { ScrollActivityGate() }
+    val homeRows = rememberSettledValue(state.rows, scrollGate, listState)
+    val homeServiceFeeds = rememberSettledValue(state.serviceFeeds, scrollGate, listState)
+    // The trailer WebView only runs while the hero banner is (mostly) on screen.
+    val heroNearTop by remember(listState) {
+        derivedStateOf {
+            listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < HERO_TRAILER_MAX_SCROLL_PX
+        }
+    }
     val homeWatchlistKeys = remember(watchlist) {
         watchlist.map { "${it.providerId}:${it.mediaId}" }.toSet()
     }
@@ -212,7 +230,7 @@ fun HomeScreen(
     // without genre / category rows. Only the Anime chip keeps its catalog rows.
     val isFeedService = selectedService != StreamingServiceFilter.ALL &&
         selectedService != StreamingServiceFilter.ANIME
-    val serviceFeed = if (isFeedService) state.serviceFeeds[selectedService] else null
+    val serviceFeed = if (isFeedService) homeServiceFeeds[selectedService] else null
     val feedItems = serviceFeed?.items.orEmpty()
 
     // Poster grid of the feed: the same poster cards, as many columns as fit (at least three).
@@ -223,9 +241,9 @@ fun HomeScreen(
     val feedCardWidth = ((feedScreenDp - 32 - feedGapDp * (feedColumns - 1)) / feedColumns).dp
 
     val providerFilteredRows = remember(
-        state.rows, feedFilter, selectedService, state.selectedProviderId, providersById, serviceAddonRows
+        homeRows, feedFilter, selectedService, state.selectedProviderId, providersById, serviceAddonRows
     ) {
-        val sourceRows = if (useServiceRows) serviceAddonRows else state.rows
+        val sourceRows = if (useServiceRows) serviceAddonRows else homeRows
         if (feedFilter == HomeFeedFilter.ALL && (selectedService == StreamingServiceFilter.ALL || useServiceRows)) {
             sourceRows
         } else {
@@ -260,10 +278,10 @@ fun HomeScreen(
                 }
                 if (items.isEmpty()) null else row.copy(items = items)
             }
-            if (matched.isEmpty() && state.selectedProviderId != null && state.rows.isNotEmpty() &&
+            if (matched.isEmpty() && state.selectedProviderId != null && homeRows.isNotEmpty() &&
                 selectedService == StreamingServiceFilter.ALL
             ) {
-                state.rows
+                homeRows
             } else {
                 matched
             }
@@ -361,7 +379,10 @@ fun HomeScreen(
         }
 
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .nestedScroll(scrollGate.connection),
             contentPadding = PaddingValues(bottom = 148.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
@@ -423,7 +444,7 @@ fun HomeScreen(
                                 val trailerKey = heroKey(item)
                                 TrailerVideoLayer(
                                     trailerUrls = listOfNotNull(state.heroTrailers[trailerKey]),
-                                    active = pagerState.currentPage == page,
+                                    active = pagerState.currentPage == page && heroNearTop,
                                     muted = heroMuted,
                                     modifier = Modifier.fillMaxSize(),
                                     finished = trailerKey in heroFinished,
@@ -798,6 +819,9 @@ fun HomeScreen(
         }
     }
 }
+
+/** The hero trailer (a WebView) is torn down once the page is scrolled this far (px) past the top. */
+private const val HERO_TRAILER_MAX_SCROLL_PX = 420
 
 private const val LANDSCAPE_REQUEST_WIDTH = 640
 private const val LANDSCAPE_REQUEST_HEIGHT = 360

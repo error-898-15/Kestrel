@@ -22,20 +22,29 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
@@ -44,6 +53,7 @@ import coil3.decode.DataSource
 import coil3.request.ImageRequest
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 // ---------------------------------------------------------------------------------------------
@@ -74,6 +84,53 @@ fun rememberShimmerPhase(): State<Float> {
     )
 }
 
+/**
+ * PERF: ONE shimmer clock shared by every poster placeholder on the screen.
+ *
+ * Before, every poster that was still loading started its own infinite animation. While a provider
+ * is loading, dozens of cards wait for their artwork at the same time, which meant dozens of
+ * animations (and dozens of gradient allocations per frame) competing with scrolling. Now there is
+ * a single clock, and it only ticks while at least one placeholder is actually on screen (so an
+ * idle screen costs nothing and the display can drop to a low refresh rate).
+ */
+@Stable
+class ShimmerClock {
+    internal val phaseState = mutableFloatStateOf(0f)
+    internal val users = mutableIntStateOf(0)
+
+    val phase: State<Float> get() = phaseState
+
+    fun acquire() {
+        users.intValue = users.intValue + 1
+    }
+
+    fun release() {
+        users.intValue = (users.intValue - 1).coerceAtLeast(0)
+    }
+}
+
+val LocalShimmerClock = staticCompositionLocalOf<ShimmerClock?> { null }
+
+@Composable
+fun rememberShimmerClock(): ShimmerClock {
+    val clock = remember { ShimmerClock() }
+    LaunchedEffect(clock) {
+        snapshotFlow { clock.users.intValue > 0 }.collectLatest { active ->
+            if (active) {
+                val start = withFrameNanos { it }
+                while (true) {
+                    withFrameNanos { now ->
+                        val elapsedMs = (now - start) / 1_000_000L
+                        clock.phaseState.floatValue =
+                            (elapsedMs % SHIMMER_PERIOD_MS).toFloat() / SHIMMER_PERIOD_MS.toFloat()
+                    }
+                }
+            }
+        }
+    }
+    return clock
+}
+
 /** Flat surface colour with a light band sweeping across it. */
 @Composable
 fun ShimmerSurface(
@@ -83,20 +140,23 @@ fun ShimmerSurface(
     val base = KestrelTheme.colors.surface
     Box(
         modifier = modifier.drawWithCache {
-            val bandColors = listOf(Color.Transparent, Color.White.copy(alpha = 0.10f), Color.Transparent)
+            val w = size.width
+            val band = w * 0.85f
+            // PERF: the gradient is built once per size and only translated every frame
+            // (it used to allocate a new gradient shader on every single frame).
+            val bandBrush = Brush.linearGradient(
+                colors = listOf(Color.Transparent, Color.White.copy(alpha = 0.10f), Color.Transparent),
+                start = Offset.Zero,
+                end = Offset(band, size.height * 0.4f)
+            )
+            val bandSize = Size(band, size.height)
             onDrawBehind {
                 drawRect(base)
-                val w = size.width
-                val band = w * 0.85f
                 // the band travels from fully left of the card to fully right of it
                 val x = -band + (w + band) * phase.value
-                drawRect(
-                    brush = Brush.linearGradient(
-                        colors = bandColors,
-                        start = Offset(x, 0f),
-                        end = Offset(x + band, size.height * 0.4f)
-                    )
-                )
+                translate(left = x) {
+                    drawRect(brush = bandBrush, size = bandSize)
+                }
             }
         }
     )
@@ -110,7 +170,16 @@ private fun DelayedShimmer(modifier: Modifier = Modifier) {
         visible = true
     }
     if (visible) {
-        ShimmerSurface(phase = rememberShimmerPhase(), modifier = modifier)
+        val clock = LocalShimmerClock.current
+        if (clock != null) {
+            DisposableEffect(clock) {
+                clock.acquire()
+                onDispose { clock.release() }
+            }
+            ShimmerSurface(phase = clock.phase, modifier = modifier)
+        } else {
+            ShimmerSurface(phase = rememberShimmerPhase(), modifier = modifier)
+        }
     }
 }
 

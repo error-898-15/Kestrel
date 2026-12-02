@@ -721,7 +721,7 @@ class HomeViewModel @Inject constructor(
     }
 
     private companion object {
-        const val PUBLISH_INTERVAL_MS = 350L
+        const val PUBLISH_INTERVAL_MS = 450L
     }
 
     private fun filterRows(rows: List<CatalogRow>, providerId: String?): List<CatalogRow> =

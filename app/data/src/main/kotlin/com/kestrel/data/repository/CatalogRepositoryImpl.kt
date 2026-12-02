@@ -641,7 +641,7 @@ class CatalogRepositoryImpl @Inject constructor(
     }
 
     companion object {
-        private const val MAX_CONCURRENT_PROVIDERS = 4
+        private const val MAX_CONCURRENT_PROVIDERS = 8
         private const val MAX_CONCURRENT_SERVER_SEARCH = 6
     }
 }

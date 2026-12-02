@@ -12,8 +12,12 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.serialization.json.Json
+import com.kestrel.core.perf.BackgroundThreadPriority
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -44,6 +48,16 @@ object CoreModule {
     @Provides
     @Singleton
     fun provideOkHttpClient(): OkHttpClient = OkHttpClient.Builder()
+        // PERF: the default OkHttp dispatcher allows only 64 calls / 5 per host for EVERY provider,
+        // catalog and addon call together, and runs them at UI-thread priority. Providers now get
+        // a doubled limit (128 / 12) on their own low-priority threads. Posters have a separate
+        // client + dispatcher (see KestrelImageLoading), so they never wait behind providers.
+        .dispatcher(
+            Dispatcher(lowPriorityHttpExecutor()).apply {
+                maxRequests = 128
+                maxRequestsPerHost = 12
+            }
+        )
         .dns(KestrelDohDns)
         .cookieJar(KestrelCookieJar)
         .connectTimeout(25, TimeUnit.SECONDS)
@@ -89,4 +103,21 @@ object CoreModule {
     @Provides
     @DefaultDispatcher
     fun provideDefaultDispatcher(): CoroutineDispatcher = Dispatchers.Default
+
+    /** Same shape as OkHttp's own executor (grows on demand, idle threads die), but low priority. */
+    private fun lowPriorityHttpExecutor(): ExecutorService {
+        val counter = AtomicInteger(0)
+        return ThreadPoolExecutor(
+            0, Int.MAX_VALUE, 60L, TimeUnit.SECONDS, SynchronousQueue(),
+            ThreadFactory { task ->
+                Thread(
+                    {
+                        BackgroundThreadPriority.lowerCurrentThread()
+                        task.run()
+                    },
+                    "kestrel-http-${counter.incrementAndGet()}"
+                ).apply { isDaemon = true }
+            }
+        )
+    }
 }

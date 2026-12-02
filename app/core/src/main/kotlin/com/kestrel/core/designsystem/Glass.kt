@@ -36,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
@@ -177,6 +178,7 @@ fun KestrelBackground(
     content: @Composable BoxScope.() -> Unit
 ) {
     val colors = KestrelTheme.colors
+    val shimmerClock = rememberShimmerClock()
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -211,9 +213,13 @@ fun KestrelBackground(
                         )
                     }
                 }
-            },
-        content = content
-    )
+            }
+    ) {
+        // PERF: every screen built on KestrelBackground shares ONE shimmer clock (see PosterLoading).
+        CompositionLocalProvider(LocalShimmerClock provides shimmerClock) {
+            content()
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
