@@ -2,11 +2,6 @@ name: Android CI
 
 on:
   workflow_dispatch:
-    inputs:
-      build_debug:
-        description: "Also build the (slower, laggy) debug APK"
-        type: boolean
-        default: false
   push:
     branches: [ main, master ]
   pull_request:
@@ -83,15 +78,12 @@ jobs:
             echo "No signing secrets found - using the fallback debug.keystore."
           fi
 
-      # PERF: the release build (R8 + baseline profile) is the one to install for real use.
-      # SPEED: ONE gradle run (no repeated JVM start / configuration), release only by default.
-      # The debug APK is built only when you tick "build_debug" in Run workflow.
-      - name: Build Release APK
+      # ONE gradle run builds BOTH release and debug APKs on every run.
+      # --continue: if one variant fails, the other is still built so you still get an APK.
+      - name: Build Release + Debug APK
         shell: bash
         run: |
-          TASKS="assembleRelease"
-          if [ "${{ github.event.inputs.build_debug }}" = "true" ]; then TASKS="$TASKS assembleDebug"; fi
-          gradle $TASKS --no-daemon --parallel --build-cache --stacktrace 2>&1 | tee build.log
+          gradle assembleRelease assembleDebug --no-daemon --parallel --build-cache --continue --stacktrace 2>&1 | tee build.log
 
       - name: Build error summary
         if: failure()
@@ -126,14 +118,16 @@ jobs:
           path: app/build/outputs/apk/release/*arm64-v8a*.apk
           if-no-files-found: error
 
-      - name: Upload debug APK (armeabi-v7a / 32-bit)
+      - name: Upload DEBUG APK (armeabi-v7a / 32-bit)
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: kestrel-debug-armeabi-v7a
           path: app/build/outputs/apk/debug/*armeabi-v7a*.apk
           if-no-files-found: ignore
 
-      - name: Upload debug APK (arm64-v8a / 64-bit)
+      - name: Upload DEBUG APK (arm64-v8a / 64-bit)
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: kestrel-debug-arm64-v8a
