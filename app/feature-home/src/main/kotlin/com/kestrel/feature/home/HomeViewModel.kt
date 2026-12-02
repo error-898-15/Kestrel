@@ -16,6 +16,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -311,22 +312,32 @@ class HomeViewModel @Inject constructor(
     }
 
     /**
-     * Resolves real metadata for a focused TV Hero title using the exact same two-step pipeline as
-     * `DetailsViewModel.load()`:
-     * 1. Calls `catalogRepository.loadDetails(item.providerId, item.url)` first to obtain the
-     *    provider's authentic details (synopsis, rating, release year, genres, backdrop, episodes,
-     *    playDataUrl, and canonical title). This immediately populates the hero and serves as the
-     *    full fallback whenever API keys or Stremio metadata addons are unavailable.
-     * 2. Streams `catalogRepository.enrichDetailsProgressive(base)` over that loaded object so
-     *    TMDB API keys & Stremio metadata addons progressively upgrade Title Logo, Backdrop,
-     *    IMDb Rating, Content Rating, Runtime, Year, Genres, Status & Synopsis, while preserving
-     *    any provider field that metadata addons do not supply.
+     * Quietly pre-fetches full metadata (provider + metadata addons in parallel) for upcoming
+     * TV spotlight items without cancelling the currently focused TV hero job.
      */
+    fun prefetchTvHeroDetails(items: List<MediaSummary>) {
+        items.take(3).forEach { item ->
+            val key = heroKey(item)
+            if (!heroDetailsCompleted.contains(key) &&
+                activeTvHeroKey != key &&
+                heroDetailsJobs[key]?.isActive != true
+            ) {
+                requestHeroDetails(item)
+            }
+        }
+    }
+
     /**
      * TV-optimized single-flight hero details resolver invoked by [TvHomeScreenManager].
-     * Cancels any stale previous TV hero scrape so rapid D-Pad scrolling never spawns
-     * 10-20 concurrent HTML scrapers / metadata requests or floods Compose with outdated
-     * state updates. Phone and non-TV callers continue using [requestHeroDetails] unchanged.
+     *
+     * Runs BOTH provider `loadDetails(providerId, url)` AND metadata add-on enrichment
+     * (`enrichDetailsProgressive`: TMDB, Kitsu, Cinemeta, Ratings, Stremio meta addons)
+     * **CONCURRENTLY IN PARALLEL** from T=0ms:
+     * - Whichever finishes first immediately updates the header (~0.8–2.0s for full metadata).
+     * - Every arriving piece merges non-empty fields from both provider data and metadata addons
+     *   (clearlogo, backdrop, synopsis, genres, year, runtime, status, content rating, IMDb score,
+     *   seasons, and trailers).
+     * - Cancels any stale previous TV hero job so rapid D-pad navigation stays silky-smooth.
      */
     fun requestHeroDetailsForTv(item: MediaSummary) {
         val key = heroKey(item)
@@ -336,58 +347,8 @@ class HomeViewModel @Inject constructor(
         activeTvHeroJob?.cancel()
         activeTvHeroKey = key
         activeTvHeroJob = viewModelScope.launch {
-            var gotRealData = false
-            val summaryBase = MediaDetails(
-                id = item.id,
-                providerId = item.providerId,
-                providerName = item.providerName,
-                title = item.title,
-                url = item.url,
-                type = item.type,
-                posterUrl = item.posterUrl,
-                backdropUrl = item.backdropUrl,
-                posterHeaders = item.posterHeaders,
-                year = item.year,
-                rating = item.rating,
-                tags = item.genres
-            )
-            var latest: MediaDetails = summaryBase
-            var lastEmitted: MediaDetails? = _uiState.value.heroDetails[key]
-
             try {
-                var enrichBase: MediaDetails = summaryBase
-                if (item.url.isNotBlank()) {
-                    val providerLoaded = withTimeoutOrNull(6_000L) {
-                        catalogRepository.loadDetails(item.providerId, item.url).getOrNull()
-                    }
-                    if (providerLoaded != null) {
-                        enrichBase = mergeHeroDetails(primary = providerLoaded, fallback = summaryBase)
-                        latest = enrichBase
-                        gotRealData = true
-                        if (latest != lastEmitted) {
-                            lastEmitted = latest
-                            putHeroDetails(key, latest)
-                        }
-                    }
-                }
-
-                withTimeoutOrNull(8_000L) {
-                    catalogRepository.enrichDetailsProgressive(enrichBase)
-                        .catch { }
-                        .collect { enriched ->
-                            val merged = mergeHeroDetails(primary = enriched, fallback = latest)
-                            latest = merged
-                            gotRealData = true
-                            if (merged != lastEmitted) {
-                                lastEmitted = merged
-                                putHeroDetails(key, merged)
-                            }
-                        }
-                }
-
-                if (gotRealData) {
-                    heroDetailsCompleted.add(key)
-                }
+                loadAndEnrichHeroParallel(item = item, key = key, providerTimeoutMs = 5_000L, addonTimeoutMs = 7_500L)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -406,53 +367,8 @@ class HomeViewModel @Inject constructor(
         if (heroDetailsJobs[key]?.isActive == true) return
 
         heroDetailsJobs[key] = viewModelScope.launch {
-            var gotRealData = false
-            val summaryBase = MediaDetails(
-                id = item.id,
-                providerId = item.providerId,
-                providerName = item.providerName,
-                title = item.title,
-                url = item.url,
-                type = item.type,
-                posterUrl = item.posterUrl,
-                backdropUrl = item.backdropUrl,
-                posterHeaders = item.posterHeaders,
-                year = item.year,
-                rating = item.rating,
-                tags = item.genres
-            )
-            var latest: MediaDetails = summaryBase
-
             try {
-                // Step 1: Load real provider details first (matches DetailsViewModel.load())
-                var enrichBase: MediaDetails = summaryBase
-                if (item.url.isNotBlank()) {
-                    val providerLoaded = withTimeoutOrNull(8_000L) {
-                        catalogRepository.loadDetails(item.providerId, item.url).getOrNull()
-                    }
-                    if (providerLoaded != null) {
-                        enrichBase = mergeHeroDetails(primary = providerLoaded, fallback = summaryBase)
-                        latest = enrichBase
-                        gotRealData = true
-                        putHeroDetails(key, latest)
-                    }
-                }
-
-                // Step 2: Enrich progressively via TMDB API keys & Stremio metadata addons
-                // (matches DetailsViewModel.enrichInBackground()), keeping provider metadata as fallback
-                withTimeoutOrNull(10_000L) {
-                    catalogRepository.enrichDetailsProgressive(enrichBase)
-                        .catch { }
-                        .collect { enriched ->
-                            latest = mergeHeroDetails(primary = enriched, fallback = latest)
-                            gotRealData = true
-                            putHeroDetails(key, latest)
-                        }
-                }
-
-                if (gotRealData) {
-                    heroDetailsCompleted.add(key)
-                }
+                loadAndEnrichHeroParallel(item = item, key = key, providerTimeoutMs = 6_000L, addonTimeoutMs = 8_500L)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -460,6 +376,148 @@ class HomeViewModel @Inject constructor(
             } finally {
                 heroDetailsJobs.remove(key)
             }
+        }
+    }
+
+    /**
+     * Core parallel metadata pipeline shared by focused TV hero loads and background spotlight prefetch.
+     * Starts provider scraping AND Stremio/TMDB/Kitsu metadata addons simultaneously so the header
+     * displays full metadata (logo, synopsis, genres, year, rating, status, runtime) in ~1–2 seconds.
+     */
+    private suspend fun loadAndEnrichHeroParallel(
+        item: MediaSummary,
+        key: String,
+        providerTimeoutMs: Long,
+        addonTimeoutMs: Long
+    ) {
+        val summaryBase = MediaDetails(
+            id = item.id,
+            providerId = item.providerId,
+            providerName = item.providerName,
+            title = item.title,
+            url = item.url,
+            type = item.type,
+            posterUrl = item.posterUrl,
+            backdropUrl = item.backdropUrl,
+            posterHeaders = item.posterHeaders,
+            year = item.year,
+            rating = item.rating,
+            tags = item.genres
+        )
+
+        val mergeLock = Any()
+        var providerDetails: MediaDetails? = null
+        var addonDetails: MediaDetails? = null
+        var lastEmitted: MediaDetails? = _uiState.value.heroDetails[key]
+        var gotRealData = false
+
+        fun publishMerged() {
+            val combined = synchronized(mergeLock) {
+                val baseWithProvider = if (providerDetails != null) {
+                    mergeHeroDetails(primary = providerDetails!!, fallback = summaryBase)
+                } else {
+                    summaryBase
+                }
+                val result = if (addonDetails != null) {
+                    mergeHeroDetails(primary = addonDetails!!, fallback = baseWithProvider)
+                } else {
+                    baseWithProvider
+                }
+                if (result == lastEmitted) {
+                    null
+                } else {
+                    lastEmitted = result
+                    gotRealData = true
+                    result
+                }
+            }
+            if (combined != null) {
+                putHeroDetails(key, combined)
+                if (combined.trailers.isNotEmpty()) {
+                    val urls = combined.trailers.map { it.url.trim() }.filter { it.isNotEmpty() }.distinct()
+                    if (urls.isNotEmpty()) {
+                        _uiState.update { current ->
+                            if (current.tvHeroTrailers[key]?.isNotEmpty() == true) {
+                                current
+                            } else {
+                                current.copy(
+                                    tvHeroTrailers = current.tvHeroTrailers + (key to urls),
+                                    heroTrailers = current.heroTrailers + (key to urls.first())
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        coroutineScope {
+            // Branch A: Load authentic provider details immediately in parallel
+            val providerJob = if (item.url.isNotBlank()) {
+                launch {
+                    val loaded = withTimeoutOrNull(providerTimeoutMs) {
+                        catalogRepository.loadDetails(item.providerId, item.url).getOrNull()
+                    }
+                    if (loaded != null) {
+                        synchronized(mergeLock) { providerDetails = loaded }
+                        publishMerged()
+                    }
+                }
+            } else {
+                null
+            }
+
+            // Branch B: Start TMDB / Kitsu / Cinemeta / Stremio metadata addons immediately at T=0ms
+            val addonJob = launch {
+                withTimeoutOrNull(addonTimeoutMs) {
+                    catalogRepository.enrichDetailsProgressive(summaryBase)
+                        .catch { }
+                        .collect { enriched ->
+                            synchronized(mergeLock) {
+                                addonDetails = if (addonDetails != null) {
+                                    mergeHeroDetails(primary = enriched, fallback = addonDetails!!)
+                                } else {
+                                    enriched
+                                }
+                            }
+                            publishMerged()
+                        }
+                }
+            }
+
+            providerJob?.join()
+            addonJob.join()
+
+            // Follow-up pass ONLY if provider returned a richer canonical title/year/playDataUrl
+            // and the initial addon pass still missed logo or plot.
+            val currentMerged = synchronized(mergeLock) { lastEmitted }
+            val prov = synchronized(mergeLock) { providerDetails }
+            val needsFollowUp = prov != null &&
+                (currentMerged?.logoUrl.isNullOrBlank() || currentMerged?.plot.isNullOrBlank()) &&
+                (prov.title.trim() != summaryBase.title.trim() ||
+                    !prov.playDataUrl.isNullOrBlank() ||
+                    (prov.year != null && prov.year != summaryBase.year))
+            if (needsFollowUp && prov != null) {
+                val followUpBase = mergeHeroDetails(primary = prov, fallback = summaryBase)
+                withTimeoutOrNull(4_500L) {
+                    catalogRepository.enrichDetailsProgressive(followUpBase)
+                        .catch { }
+                        .collect { enriched ->
+                            synchronized(mergeLock) {
+                                addonDetails = if (addonDetails != null) {
+                                    mergeHeroDetails(primary = enriched, fallback = addonDetails!!)
+                                } else {
+                                    enriched
+                                }
+                            }
+                            publishMerged()
+                        }
+                }
+            }
+        }
+
+        if (gotRealData) {
+            heroDetailsCompleted.add(key)
         }
     }
 

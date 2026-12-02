@@ -255,7 +255,9 @@ class CatalogRepositoryImpl @Inject constructor(
                     title = item.title,
                     year = item.year,
                     isMovie = item.type == MediaType.MOVIE,
-                    url = item.url
+                    url = item.url,
+                    mediaId = item.id,
+                    mediaType = item.type
                 )
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e

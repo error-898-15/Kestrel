@@ -311,7 +311,14 @@ class MetaAddonHub @Inject constructor(
      * (common for anime & upcoming releases), and only caches a miss when addons actually completed
      * without timing out.
      */
-    suspend fun heroTrailers(title: String, year: Int?, isMovie: Boolean, url: String): List<TrailerInfo> =
+    suspend fun heroTrailers(
+        title: String,
+        year: Int?,
+        isMovie: Boolean,
+        url: String,
+        mediaId: String? = null,
+        mediaType: MediaType? = null
+    ): List<TrailerInfo> =
         withContext(Dispatchers.IO) {
             if (title.isBlank()) return@withContext emptyList()
             val split = splitSeasonTitle(title)
@@ -342,11 +349,32 @@ class MetaAddonHub @Inject constructor(
                 list = ytUnscoped.orEmpty()
             }
 
-            // Fallback to Streailer addon whenever an IMDb, TMDB, or Kitsu id is available
+            // Fallback to Streailer addon for ALL providers (uses cached/URL IDs or resolves IMDb/TMDB via Cinemeta)
             if (list.isEmpty()) {
-                val ids = idsFromStremioId(url)
+                var ids = mediaId?.let { idCache[it] } ?: idsFromStremioId(url)
+                if (ids.imdb == null && ids.tmdb == null && ids.kitsu == null) {
+                    val resolved = withTimeoutOrNull(ID_RESOLVE_BUDGET_MS) {
+                        runCatching {
+                            cinemeta.resolveExternalIds(
+                                title = split.base,
+                                year = trailerYear,
+                                mediaType = mediaType ?: if (isMovie) MediaType.MOVIE else MediaType.TV_SERIES,
+                                rawMediaUrl = url,
+                                originDataUrl = url
+                            )
+                        }.getOrNull()
+                    }
+                    if (resolved != null) {
+                        val imdb = resolved.imdbId?.takeIf { it.isNotBlank() }?.lowercase(Locale.US)
+                        val tmdb = resolved.tmdbId?.takeIf { it.isNotBlank() && it.all(Char::isDigit) }
+                        if (imdb != null || tmdb != null) {
+                            ids = ExtIds(imdb, tmdb, ids.kitsu)
+                            if (!mediaId.isNullOrBlank()) idCache[mediaId] = ids
+                        }
+                    }
+                }
                 if (ids.imdb != null || ids.tmdb != null || ids.kitsu != null) {
-                    val streailer = withTimeoutOrNull(TRAILER_BUDGET_MS) {
+                    val streailer = withTimeoutOrNull(TV_TRAILER_BUDGET_MS) {
                         streailerTrailers(type, ids)
                     }
                     if (streailer == null) timedOut = true
@@ -659,7 +687,8 @@ class MetaAddonHub @Inject constructor(
 
     private fun typeOrder(d: MediaDetails): List<String> = when {
         d.type == MediaType.MOVIE -> listOf("movie", "series")
-        d.episodes.isEmpty() && d.type != MediaType.TV_SERIES -> listOf("movie", "series")
+        d.type == MediaType.TV_SERIES || d.type == MediaType.ANIME || d.type == MediaType.OVA -> listOf("series", "movie")
+        d.episodes.isEmpty() -> listOf("movie", "series")
         else -> listOf("series", "movie")
     }
 
@@ -1552,8 +1581,14 @@ class MetaAddonHub @Inject constructor(
             val key = youtubeKey(rawId.removePrefix("yt_id:")) ?: continue
             val name = jStr(o, "name") ?: continue
             val n = normTitle(name)
-            val isTrailer = n.contains("trailer") || n.contains("teaser") || n.contains("official preview")
-            if (!isTrailer || !n.contains(wanted)) continue
+            val isTrailer = n.contains("trailer") ||
+                n.contains("teaser") ||
+                n.contains("official preview") ||
+                n.contains("official pv") ||
+                Regex("\\bpv\\b").containsMatchIn(n) ||
+                n.contains("promo")
+            val matchesTitle = n.contains(wanted) || titleSimilarity(n, wanted) >= 0.45
+            if (!isTrailer || !matchesTitle) continue
             if (TRAILER_NOISE_REGEX.containsMatchIn(n)) continue
             out.add(
                 TrailerInfo(

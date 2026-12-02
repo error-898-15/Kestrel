@@ -153,7 +153,8 @@ fun HomeScreen(
             onSelectProvider = viewModel::chooseProvider,
             onRefresh = viewModel::refreshCatalogs,
             modifier = modifier,
-            onLoadMoreService = viewModel::loadMoreServiceFeed
+            onLoadMoreService = viewModel::loadMoreServiceFeed,
+            homeViewModel = viewModel
         )
         return
     }

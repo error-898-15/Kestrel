@@ -92,6 +92,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -100,6 +101,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.LocalTvOpenSidebar
@@ -206,6 +208,20 @@ fun TvHomeScreen(
     homeViewModel: HomeViewModel = hiltViewModel()
 ) {
     val colors = KestrelTheme.colors
+    // Always merge live hero metadata & trailer maps from homeViewModel as a failsafe against split ViewModel scopes.
+    val vmState by homeViewModel.uiState.collectAsStateWithLifecycle()
+    val effectiveState = remember(state, vmState) {
+        if (vmState === state) {
+            state
+        } else {
+            state.copy(
+                heroDetails = if (vmState.heroDetails.isNotEmpty()) state.heroDetails + vmState.heroDetails else state.heroDetails,
+                tvHeroTrailers = if (vmState.tvHeroTrailers.isNotEmpty()) state.tvHeroTrailers + vmState.tvHeroTrailers else state.tvHeroTrailers,
+                heroTrailers = if (vmState.heroTrailers.isNotEmpty()) state.heroTrailers + vmState.heroTrailers else state.heroTrailers,
+                tvHeroTrailerLoadingKey = vmState.tvHeroTrailerLoadingKey ?: state.tvHeroTrailerLoadingKey
+            )
+        }
+    }
     // ALL = the home page; any other value = the separate page of that streaming service.
     var selectedService by remember { mutableStateOf(StreamingServiceFilter.ALL) }
     var lastOpenedService by remember { mutableStateOf<StreamingServiceFilter?>(null) }
@@ -352,6 +368,9 @@ fun TvHomeScreen(
         homeManager.syncSpotlightSize(spotlightItems.size)
         spotlightItems.firstOrNull()?.let { firstItem ->
             requestHeroMetadataOnly(firstItem)
+        }
+        if (spotlightItems.size > 1) {
+            homeViewModel.prefetchTvHeroDetails(spotlightItems.drop(1).take(3))
         }
     }
 
@@ -502,7 +521,7 @@ fun TvHomeScreen(
         CompositionLocalProvider(LocalTvHomeCustomize provides customizeSettings) {
             TvServicePage(
                 service = selectedService,
-                state = state,
+                state = effectiveState,
                 cardStyle = customizeSettings.tvCardStyle,
                 posterScale = customizeSettings.tvPosterScale,
                 tvHeaderScale = customizeSettings.tvHeaderScale,
@@ -549,7 +568,7 @@ fun TvHomeScreen(
 
                 TvUiLayout.CLASSIC_TOP_BAR -> {
                     TvHomeClassicBillboardLayout(
-                        state = state,
+                        state = effectiveState,
                         activeProvider = activeProvider,
                         customizeSettings = customizeSettings,
                         rows = filteredRows,
@@ -574,7 +593,7 @@ fun TvHomeScreen(
 
                 TvUiLayout.MODERN_SIDEBAR -> {
                     TvHomeModernSidebarLayout(
-                        state = state,
+                        state = effectiveState,
                         activeProvider = activeProvider,
                         customizeSettings = customizeSettings,
                         rows = filteredRows,
@@ -1163,8 +1182,13 @@ private fun TvHomeModernSidebarLayout(
             val useCinematicHeader = customizeSettings.tvHomeHeaderStyle == TvHomeHeaderStyle.CINEMATIC_HERO
 
             if (useCinematicHeader && focusedServiceBrand == null && activeHeroMedia != null) {
-                val cinematicHeight = (if (customizeSettings.tvFullscreenHero) 354.dp else 320.dp) *
-                    headerScale.coerceIn(0.75f, 1.30f)
+                val screenHeightDp = LocalConfiguration.current.screenHeightDp.dp
+                val baseCinematicHeight = if (customizeSettings.tvFullscreenHero) {
+                    (screenHeightDp * 0.72f).coerceIn(390.dp, 680.dp)
+                } else {
+                    (screenHeightDp * 0.65f).coerceIn(350.dp, 620.dp)
+                }
+                val cinematicHeight = baseCinematicHeight * headerScale.coerceIn(0.75f, 1.30f)
                 val inWatchlist = watchlist.any {
                     it.mediaId == activeHeroMedia.id && it.providerId == activeHeroMedia.providerId
                 }
@@ -1991,7 +2015,8 @@ private fun TvHomeClassicBillboardLayout(
                         media = activeHeroMedia,
                         enrichedDetails = focusedDetails,
                         tvTrailerUrls = tvTrailerUrls,
-                        headerHeight = 354.dp * headerScale.coerceIn(0.75f, 1.30f),
+                        headerHeight = ((LocalConfiguration.current.screenHeightDp.dp - 56.dp) * 0.70f)
+                            .coerceIn(370.dp, 640.dp) * headerScale.coerceIn(0.75f, 1.30f),
                         headerScale = headerScale,
                         rootBg = rootBg,
                         remainingMs = focusedRemainingMs,

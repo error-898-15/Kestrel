@@ -10,11 +10,14 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -29,7 +32,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Home
@@ -57,6 +59,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -85,23 +88,28 @@ import kotlinx.coroutines.delay
  * Redesigned Full-Bleed Dynamic TV Home Header (Option 2: "New Dynamic Header").
  *
  * Visual & functional specification:
- * - Full-bleed edge-to-edge widescreen hero artwork weighted cleanly to the right with deep
- *   layered left & bottom scrims that blend seamlessly into the content rows below.
+ * - Full-bleed edge-to-edge widescreen hero artwork (~72% viewport height by default, matching
+ *   the reference proportions) weighted cleanly to the right with deep layered left & bottom
+ *   scrims that blend seamlessly into the content rows below.
  * - Dynamic D-pad synchronization: focusing any movie, TV series, anime, or continue-watching
  *   card smoothly updates backdrop, title/logo, metadata, synopsis, and action buttons.
- * - Complete metadata stack from Kestrel's existing providers + TMDB + Stremio metadata addons:
- *   eyebrow, clearlogo (or display title fallback), source icon, content type, genres, release
- *   year, content rating badge, IMDb/TMDB star score, authentic quality badge (only when
- *   available), and 2-line synopsis.
+ * - Complete metadata stack loaded in parallel from Kestrel's providers + TMDB + Kitsu + Stremio
+ *   metadata addons (~1-2s): eyebrow + source name, clearlogo (or bold display title fallback),
+ *   source icon, content type, genres, release year, runtime/seasons, show status badge, content
+ *   rating badge, IMDb & TMDB rating badges, authentic quality badge (only when available), and
+ *   3-line synopsis.
  * - Primary solid white Play pill, translucent dark glass "+ Add" / "In List" pill, and circular
  *   Info button with predictable D-pad focus navigation down to Row 0 and left to the sidebar.
  * - Automatic 7-second focus dwell trailer playback directly inside the header backdrop:
  *   - Starts a 7s timer (configurable via Settings -> Customize) on D-pad focus.
  *   - Resets timer and immediately stops any playing trailer / pending lookup when focus moves.
- *   - Waits gracefully for slow trailer add-ons without failing or interrupting the backdrop.
- *   - Keeps all title, metadata, synopsis, and button overlays legible above the playing video.
+ *   - Waits patiently for slow trailer add-ons without failing or interrupting the backdrop.
+ *   - Renders the live video cleanly beneath a smoothly fading static backdrop cover (zero
+ *     offscreen WebView graphicsLayer crash on Android TV GPUs).
+ *   - Keeps all title, metadata, synopsis, and button overlays sharp above the playing video.
  * - Interactive frosted bottom pagination indicator pill (`━━ • • • • • • • • •`).
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun TvDynamicHeroHeader(
     media: MediaSummary,
@@ -148,7 +156,7 @@ internal fun TvDynamicHeroHeader(
     val latestCancelTrailer by rememberUpdatedState(onCancelTrailerRequest)
     val latestTrailerPlayingChanged by rememberUpdatedState(onTrailerPlayingChanged)
 
-    // Enrich metadata immediately when the focused title changes (single-flight in HomeViewModel).
+    // Enrich metadata immediately when the focused title changes (parallel provider + addons).
     LaunchedEffect(mediaKey) {
         latestRequestMetadata()
     }
@@ -172,14 +180,16 @@ internal fun TvDynamicHeroHeader(
     }
 
     // 7-second D-pad dwell timer: resets completely on every focus change or rapid scroll.
-    // Once 7 seconds of uninterrupted focus elapse, fetches the trailer (if not already present)
-    // and waits patiently until the trailer add-on responds without interrupting the backdrop.
+    // Once 7 seconds of uninterrupted focus elapse, plays available trailers or fetches from
+    // trailer add-ons and waits patiently without interrupting the backdrop.
     LaunchedEffect(mediaKey, isScrolling, trailerDelaySec, trailerFinished) {
         if (isScrolling || trailerFinished) {
             trailerDwellReady = false
+            trailerPlaying = false
             return@LaunchedEffect
         }
         trailerDwellReady = false
+        trailerPlaying = false
         delay(trailerDelaySec.coerceIn(2, 20) * 1000L)
         trailerDwellReady = true
     }
@@ -207,9 +217,18 @@ internal fun TvDynamicHeroHeader(
     val headers = enrichedDetails?.posterHeaders?.takeIf { it.isNotEmpty() } ?: media.posterHeaders
     val backdropUrl = enrichedDetails?.backdropUrl?.takeIf { it.isNotBlank() }
         ?: media.backdropUrl?.takeIf { it.isNotBlank() }
+        ?: enrichedDetails?.posterUrl?.takeIf { it.isNotBlank() }
         ?: media.posterUrl
     val resolvedTitle = enrichedDetails?.title?.takeIf { it.isNotBlank() } ?: media.title
     val badgeIconUrl = activeProvider?.takeIf { it.providerId == media.providerId }?.iconUrl
+
+    // Fade the static backdrop cover ABOVE the WebView (instead of fading the WebView itself)
+    // so Android TV GPUs never allocate a nested hardware alpha FBO over Chromium's surface.
+    val backdropCoverAlpha by animateFloatAsState(
+        targetValue = if (trailerPlaying) 0f else 1f,
+        animationSpec = tween(durationMillis = 450),
+        label = "tvDynamicHeroBackdropCoverAlpha"
+    )
 
     // Smoothly deepen the left scrim slightly while video is playing so text stays razor-sharp.
     val scrimBoost by animateFloatAsState(
@@ -220,7 +239,7 @@ internal fun TvDynamicHeroHeader(
 
     val textShadow = remember {
         Shadow(
-            color = Color.Black.copy(alpha = 0.82f),
+            color = Color.Black.copy(alpha = 0.85f),
             offset = Offset(0f, 2f),
             blurRadius = 12f
         )
@@ -238,39 +257,15 @@ internal fun TvDynamicHeroHeader(
             .height(headerHeight)
             .background(rootBg)
     ) {
-        // 1. Full-bleed static backdrop with smooth crossfade
-        Crossfade(
-            targetState = backdropUrl,
-            animationSpec = tween(durationMillis = 260),
-            label = "tvDynamicHeroBackdrop",
-            modifier = Modifier.fillMaxSize()
-        ) { targetUrl ->
-            val req = rememberKestrelTvImageRequest(
-                url = targetUrl,
-                headers = headers,
-                width = TvHomeScreenManager.TV_HERO_BACKDROP_W,
-                height = TvHomeScreenManager.TV_HERO_BACKDROP_H,
-                fastScroll = false
-            )
-            if (req != null) {
-                AsyncImage(
-                    model = req,
-                    contentDescription = resolvedTitle,
-                    contentScale = ContentScale.Crop,
-                    alignment = Alignment.TopEnd,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-        }
-
-        // 2. Background trailer video layer (fades smoothly over backdrop only once playing)
-        if (trailerDwellReady && candidateTrailerUrls.isNotEmpty() && !trailerFinished) {
+        // 1. Background trailer video layer (mounts cleanly behind the static backdrop cover after 7s dwell)
+        if (trailerDwellReady && candidateTrailerUrls.isNotEmpty() && !trailerFinished && !isScrolling) {
             key(mediaKey) {
                 TrailerVideoLayer(
                     trailerUrls = candidateTrailerUrls,
-                    active = !isScrolling,
+                    active = true,
                     muted = trailerMuted,
                     startDelayMs = 0L,
+                    fadeViewAlpha = false,
                     onPlayingChanged = { playing -> trailerPlaying = playing },
                     onFinished = {
                         trailerPlaying = false
@@ -281,10 +276,44 @@ internal fun TvDynamicHeroHeader(
             }
         }
 
+        // 2. Full-bleed static backdrop cover (100% opaque while loading/idle, dissolves cleanly when trailer plays)
+        if (backdropCoverAlpha > 0.01f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = backdropCoverAlpha }
+                    .background(rootBg)
+            ) {
+                Crossfade(
+                    targetState = backdropUrl,
+                    animationSpec = tween(durationMillis = 260),
+                    label = "tvDynamicHeroBackdrop",
+                    modifier = Modifier.fillMaxSize()
+                ) { targetUrl ->
+                    val req = rememberKestrelTvImageRequest(
+                        url = targetUrl,
+                        headers = headers,
+                        width = 1280,
+                        height = 720,
+                        fastScroll = false
+                    )
+                    if (req != null) {
+                        AsyncImage(
+                            model = req,
+                            contentDescription = resolvedTitle,
+                            contentScale = ContentScale.Crop,
+                            alignment = Alignment.TopEnd,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
+            }
+        }
+
         // 3. Left-to-right cinematic scrim: protects metadata legibility while leaving right artwork vivid
         val leftBaseAlpha = 0.94f + (0.04f * scrimBoost)
         val midLeftAlpha = 0.78f + (0.08f * scrimBoost)
-        val centerAlpha = 0.36f + (0.12f * scrimBoost)
+        val centerAlpha = 0.34f + (0.12f * scrimBoost)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -294,24 +323,24 @@ internal fun TvDynamicHeroHeader(
                             0.0f to Color(0xFF06070B).copy(alpha = leftBaseAlpha),
                             0.30f to Color(0xFF06070B).copy(alpha = midLeftAlpha),
                             0.52f to Color(0xFF06070B).copy(alpha = centerAlpha),
-                            0.76f to Color(0xFF06070B).copy(alpha = 0.10f),
+                            0.76f to Color(0xFF06070B).copy(alpha = 0.08f),
                             1.0f to Color.Transparent
                         )
                     )
                 )
         )
 
-        // 4. Vertical scrim: soft top vignette + seamless fade into the Latest Release row below
+        // 4. Vertical scrim: soft top vignette + seamless fade into the first content row below
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
                         colorStops = arrayOf(
-                            0.0f to Color(0x5E000000),
-                            0.20f to Color.Transparent,
-                            0.58f to Color(0x2806070B),
-                            0.82f to Color(0xBD06070B),
+                            0.0f to Color(0x66000000),
+                            0.18f to Color.Transparent,
+                            0.56f to Color(0x2606070B),
+                            0.84f to Color(0xC206070B),
                             1.0f to rootBg
                         )
                     )
@@ -393,17 +422,17 @@ internal fun TvDynamicHeroHeader(
             }
         }
 
-        // 6. Left-aligned Hero Content Block (Eyebrow -> Logo/Title -> Metadata -> Synopsis -> Actions)
+        // 6. Left-aligned Hero Content Block (Eyebrow -> Logo/Title -> Metadata -> Ratings -> Synopsis -> Actions)
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .fillMaxWidth(0.56f)
+                .fillMaxWidth(0.58f)
                 .padding(
                     start = 36.dp,
                     end = 16.dp,
-                    bottom = if (spotlightCount > 1) 42.dp else 24.dp
+                    bottom = if (spotlightCount > 1) 44.dp else 26.dp
                 ),
-            verticalArrangement = Arrangement.spacedBy((8.5f * textMetaScale).dp)
+            verticalArrangement = Arrangement.spacedBy((10f * textMetaScale).dp)
         ) {
             // Crossfade ONLY the dynamic metadata content so hero action buttons never lose D-pad focus
             Crossfade(
@@ -418,8 +447,8 @@ internal fun TvDynamicHeroHeader(
                 val rawLogoReq = rememberKestrelImageRequest(
                     logoUrl,
                     itemHeaders,
-                    TvHomeScreenManager.TV_HERO_LOGO_W,
-                    TvHomeScreenManager.TV_HERO_LOGO_H
+                    600,
+                    220
                 )
                 val logoReq = if (!logoFailed) rawLogoReq else null
 
@@ -430,6 +459,8 @@ internal fun TvDynamicHeroHeader(
                     heroItem.type == MediaType.LIVE -> "LIVE NOW"
                     else -> "NOW STREAMING"
                 }
+                val providerLabel = heroDet?.providerName?.takeIf { it.isNotBlank() }
+                    ?: heroItem.providerName.takeIf { it.isNotBlank() }
 
                 val typeLabel = heroItem.tvTypeLabel()
                 val genreNames = (heroDet?.tags?.takeIf { it.isNotEmpty() } ?: heroItem.genres)
@@ -439,17 +470,20 @@ internal fun TvDynamicHeroHeader(
                     .take(3)
                 val yearText = (heroDet?.year ?: heroItem.year)?.toString()
                 val seasonCount = heroDet?.seasons?.size ?: 0
+                val runtimeText = heroDet?.durationMinutes
+                    ?.takeIf { it > 0 }
+                    ?.let { mins -> if (mins >= 60) "${mins / 60}h ${mins % 60}m" else "${mins}m" }
                 val durationOrSeasons = when {
                     remainingMs != null && remainingMs > 60_000L -> formatTvRemainingTime(remainingMs)
+                    runtimeText != null -> runtimeText
                     seasonCount > 1 -> "$seasonCount Seasons"
                     seasonCount == 1 -> "1 Season"
-                    else -> heroDet?.durationMinutes
-                        ?.takeIf { it > 0 }
-                        ?.let { mins -> if (mins >= 60) "${mins / 60}h ${mins % 60}m" else "${mins}m" }
+                    else -> null
                 }
 
-                // Content rating badge (e.g. A, PG-13, TV-MA, R) — strictly from real contentRating
+                // Authentic content rating (e.g. A, PG-13, TV-14, TV-MA, R) & show status (FINISHED / ONGOING)
                 val certBadge = heroDet?.contentRating?.trim()?.takeIf { it.isNotEmpty() }?.uppercase(Locale.US)
+                val statusBadge = heroDet?.showStatus?.trim()?.takeIf { it.isNotEmpty() }?.uppercase(Locale.US)
                 val displayRating = heroDet?.rating?.takeIf { it > 0.0 } ?: heroItem.rating?.takeIf { it > 0.0 }
 
                 // Quality info strictly when actually available (never fabricated)
@@ -463,20 +497,42 @@ internal fun TvDynamicHeroHeader(
                 }
 
                 Column(
-                    verticalArrangement = Arrangement.spacedBy((8f * textMetaScale).dp)
+                    verticalArrangement = Arrangement.spacedBy((9f * textMetaScale).dp)
                 ) {
-                    // Eyebrow label (matches "NOW STREAMING" in reference)
-                    Text(
-                        text = eyebrowText,
-                        fontSize = (11f * textMetaScale).sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 1.9.sp,
-                        color = Color.White.copy(alpha = 0.86f),
-                        maxLines = 1,
-                        style = TextStyle(shadow = textShadow)
-                    )
+                    // Eyebrow label + source accent (matches "NOW STREAMING" in reference + provider info)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = eyebrowText,
+                            fontSize = (11.5f * textMetaScale).sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 1.9.sp,
+                            color = Color.White.copy(alpha = 0.88f),
+                            maxLines = 1,
+                            style = TextStyle(shadow = textShadow)
+                        )
+                        if (providerLabel != null) {
+                            Text(
+                                text = "•",
+                                fontSize = (11.5f * textMetaScale).sp,
+                                color = Color.White.copy(alpha = 0.48f),
+                                maxLines = 1
+                            )
+                            Text(
+                                text = providerLabel,
+                                fontSize = (11.5f * textMetaScale).sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF38BDF8),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = TextStyle(shadow = textShadow)
+                            )
+                        }
+                    }
 
-                    // Clearlogo artwork or crisp bold display title fallback
+                    // Bold Clearlogo artwork or crisp ExtraBold display title fallback
                     if (logoReq != null) {
                         AsyncImage(
                             model = logoReq,
@@ -485,14 +541,14 @@ internal fun TvDynamicHeroHeader(
                             alignment = Alignment.CenterStart,
                             onError = { logoFailed = true },
                             modifier = Modifier
-                                .widthIn(max = 310.dp * uiScale)
-                                .heightIn(min = 38.dp * uiScale, max = 68.dp * uiScale)
+                                .widthIn(max = 360.dp * uiScale)
+                                .heightIn(min = 44.dp * uiScale, max = 88.dp * uiScale)
                         )
                     } else {
                         Text(
                             text = displayTitle,
-                            fontSize = (32f * uiScale).sp,
-                            lineHeight = (36f * uiScale).sp,
+                            fontSize = (36f * uiScale).sp,
+                            lineHeight = (40f * uiScale).sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = Color.White,
                             maxLines = 2,
@@ -501,44 +557,48 @@ internal fun TvDynamicHeroHeader(
                         )
                     }
 
-                    // Single-line Metadata Bar: [Icon] Movie • Action • Fantasy • 2026  [A]  ★ 8.2  [4K HDR]
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    // Metadata Bar: [Icon] Type • Genre • Year • Runtime  [A]  [FINISHED]  [IMDb 8.5] [TMDB 85%]  [4K HDR]
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        val iconReq = rememberKestrelImageRequest(badgeIconUrl, emptyMap(), 48, 48)
-                        if (iconReq != null) {
-                            AsyncImage(
-                                model = iconReq,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(16.dp)
-                                    .clip(CircleShape)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            val iconReq = rememberKestrelImageRequest(badgeIconUrl, emptyMap(), 48, 48)
+                            if (iconReq != null) {
+                                AsyncImage(
+                                    model = iconReq,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(17.dp)
+                                        .clip(CircleShape)
+                                )
+                            }
+
+                            Text(
+                                text = metaParts.joinToString(" • "),
+                                fontSize = (13.5f * textMetaScale).sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White.copy(alpha = 0.95f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = TextStyle(shadow = textShadow)
                             )
                         }
-
-                        Text(
-                            text = metaParts.joinToString(" • "),
-                            fontSize = (13f * textMetaScale).sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White.copy(alpha = 0.94f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                            style = TextStyle(shadow = textShadow)
-                        )
 
                         if (certBadge != null) {
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(4.dp))
                                     .background(Color.White.copy(alpha = 0.92f))
-                                    .padding(horizontal = 5.dp, vertical = 1.dp)
+                                    .padding(horizontal = 5.5.dp, vertical = 1.5.dp)
                             ) {
                                 Text(
                                     text = certBadge,
-                                    fontSize = (9.5f * textMetaScale).sp,
+                                    fontSize = (10f * textMetaScale).sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = Color(0xFF111216),
                                     maxLines = 1
@@ -546,19 +606,74 @@ internal fun TvDynamicHeroHeader(
                             }
                         }
 
+                        if (statusBadge != null) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .border(1.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(4.dp))
+                                    .background(Color.Black.copy(alpha = 0.36f))
+                                    .padding(horizontal = 6.dp, vertical = 1.5.dp)
+                            ) {
+                                Text(
+                                    text = statusBadge,
+                                    fontSize = (9.5f * textMetaScale).sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White.copy(alpha = 0.92f),
+                                    maxLines = 1
+                                )
+                            }
+                        }
+
                         if (LocalTvHomeCustomize.current.tvShowOverallRatings && displayRating != null) {
+                            val tmdbPercent = (displayRating * 10.0).toInt().coerceIn(0, 100)
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Star,
-                                    contentDescription = null,
-                                    tint = Color(0xFFF5C518),
-                                    modifier = Modifier.size(13.5.dp)
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(3.5.dp))
+                                        .background(Color(0xFFF5C518))
+                                        .padding(horizontal = 5.5.dp, vertical = 1.5.dp)
+                                ) {
+                                    Text(
+                                        text = "IMDb",
+                                        fontSize = (10f * textMetaScale).sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color.Black,
+                                        maxLines = 1
+                                    )
+                                }
                                 Text(
                                     text = String.format(Locale.US, "%.1f", displayRating),
+                                    fontSize = (12.5f * textMetaScale).sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    style = TextStyle(shadow = textShadow)
+                                )
+                            }
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(3.5.dp))
+                                        .background(Color(0xFF01B4E4))
+                                        .padding(horizontal = 5.5.dp, vertical = 1.5.dp)
+                                ) {
+                                    Text(
+                                        text = "TMDB",
+                                        fontSize = (10f * textMetaScale).sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color.Black,
+                                        maxLines = 1
+                                    )
+                                }
+                                Text(
+                                    text = "$tmdbPercent%",
                                     fontSize = (12.5f * textMetaScale).sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Color.White,
@@ -575,7 +690,7 @@ internal fun TvDynamicHeroHeader(
                             ) {
                                 Text(
                                     text = parsedQuality.primary,
-                                    fontSize = (10.5f * textMetaScale).sp,
+                                    fontSize = (11f * textMetaScale).sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = Color.White,
                                     maxLines = 1,
@@ -584,7 +699,7 @@ internal fun TvDynamicHeroHeader(
                                 if (parsedQuality.accentTag != null) {
                                     Text(
                                         text = parsedQuality.accentTag,
-                                        fontSize = (10.5f * textMetaScale).sp,
+                                        fontSize = (11f * textMetaScale).sp,
                                         fontWeight = FontWeight.ExtraBold,
                                         color = colors.accent,
                                         maxLines = 1,
@@ -595,20 +710,20 @@ internal fun TvDynamicHeroHeader(
                         }
                     }
 
-                    // 2-line Synopsis (matching reference proportions & comfortable reading measure)
+                    // 3-line Synopsis (matching reference proportions & full details richness)
                     val plotText = heroDet?.plot?.trim()?.takeIf { it.isNotEmpty() }
                     if (plotText != null) {
                         Text(
                             text = plotText,
-                            fontSize = (13.5f * textMetaScale).sp,
-                            lineHeight = (19.5f * textMetaScale).sp,
+                            fontSize = (14f * textMetaScale).sp,
+                            lineHeight = (20f * textMetaScale).sp,
                             fontWeight = FontWeight.Normal,
-                            color = Color.White.copy(alpha = 0.86f),
-                            maxLines = 2,
+                            color = Color.White.copy(alpha = 0.88f),
+                            maxLines = 3,
                             overflow = TextOverflow.Ellipsis,
                             style = TextStyle(
                                 shadow = Shadow(
-                                    color = Color.Black.copy(alpha = 0.72f),
+                                    color = Color.Black.copy(alpha = 0.78f),
                                     offset = Offset(0f, 1.5f),
                                     blurRadius = 6f
                                 )
@@ -657,7 +772,7 @@ internal fun TvDynamicHeroHeader(
                             focusRequester = playFocusRequester,
                             onClick = onPlayClick
                         )
-                        .padding(horizontal = 26.dp, vertical = 11.dp),
+                        .padding(horizontal = 28.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -665,11 +780,11 @@ internal fun TvDynamicHeroHeader(
                         imageVector = Icons.Filled.PlayArrow,
                         contentDescription = null,
                         tint = Color(0xFF111216),
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(21.dp)
                     )
                     Text(
                         text = playLabel,
-                        fontSize = 14.sp,
+                        fontSize = 14.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFF111216),
                         maxLines = 1
@@ -691,7 +806,7 @@ internal fun TvDynamicHeroHeader(
                             unfocusedBackground = Color(0x8A2B181E),
                             onClick = onToggleWatchlist
                         )
-                        .padding(horizontal = 22.dp, vertical = 11.dp),
+                        .padding(horizontal = 24.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
@@ -700,11 +815,11 @@ internal fun TvDynamicHeroHeader(
                         imageVector = if (inWatchlist) Icons.Outlined.Check else Icons.Outlined.Add,
                         contentDescription = null,
                         tint = if (inWatchlist && !addFocused) colors.accent else addTint,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                     Text(
                         text = if (inWatchlist) "In List" else "Add",
-                        fontSize = 14.sp,
+                        fontSize = 14.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = addTint,
                         maxLines = 1
@@ -715,7 +830,7 @@ internal fun TvDynamicHeroHeader(
                 var infoFocused by remember { mutableStateOf(false) }
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(46.dp)
                         .then(heroDownModifier)
                         .onFocusChanged { infoFocused = it.isFocused || it.hasFocus }
                         .tvFocusable(
@@ -733,7 +848,7 @@ internal fun TvDynamicHeroHeader(
                         imageVector = Icons.Outlined.Info,
                         contentDescription = "Info",
                         tint = if (infoFocused) Color(0xFF111216) else Color.White,
-                        modifier = Modifier.size(19.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
@@ -745,7 +860,7 @@ internal fun TvDynamicHeroHeader(
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 12.dp)
+                    .padding(bottom = 14.dp)
                     .then(heroDownModifier)
                     .onFocusChanged { dotsFocused = it.isFocused || it.hasFocus }
                     .onPreviewKeyEvent { ev ->
