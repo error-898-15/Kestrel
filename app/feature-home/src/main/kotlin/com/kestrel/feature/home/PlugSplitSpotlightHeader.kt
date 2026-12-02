@@ -137,7 +137,7 @@ internal fun PlugSplitSpotlightHeader(
                 else -> "TV"
             }
             val yearText = (details?.year ?: item.year)?.toString()
-            val genres = (details?.genres?.takeIf { it.isNotEmpty() } ?: item.genres)
+            val genres = (details?.tags?.takeIf { it.isNotEmpty() } ?: item.genres)
                 .take(3)
                 .ifEmpty {
                     listOf(
