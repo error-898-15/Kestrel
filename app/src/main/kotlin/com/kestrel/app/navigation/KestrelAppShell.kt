@@ -734,10 +734,18 @@ fun KestrelAppShell(
     }
 
     if (showProviderSheet) {
-        val homeState by homeViewModel.uiState.collectAsStateWithLifecycle()
+        // PERF: only the provider list + selection, not the whole HomeUiState. While the sheet was
+        // open every catalog row / trailer / hero update recomposed the full provider grid.
+        val sheetSelection by remember(homeViewModel) {
+            homeViewModel.uiState
+                .map { it.providers to it.selectedProviderId }
+                .distinctUntilChanged()
+        }.collectAsStateWithLifecycle(
+            initialValue = homeViewModel.uiState.value.let { it.providers to it.selectedProviderId }
+        )
         ProviderSelectorSheet(
-            providers = homeState.providers,
-            selectedProviderId = homeState.selectedProviderId,
+            providers = sheetSelection.first,
+            selectedProviderId = sheetSelection.second,
             onSelectProvider = { providerId ->
                 homeViewModel.chooseProvider(providerId)
                 showProviderSheet = false

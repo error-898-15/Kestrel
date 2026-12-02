@@ -41,21 +41,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil3.compose.AsyncImage
-import coil3.network.NetworkHeaders
-import coil3.network.httpHeaders
-import coil3.request.ImageRequest
 import java.util.Locale
 
 private val MediaTypeBadgeBlacklist = setOf(
@@ -283,7 +279,6 @@ fun MediaPosterCard(
 ) {
     val colors = KestrelTheme.colors
     val spacing = KestrelTheme.spacing
-    val context = LocalContext.current
 
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
@@ -299,22 +294,17 @@ fun MediaPosterCard(
             startY = 180f
         )
     }
-    val imageRequest = remember(posterUrl, posterHeaders) {
-        if (posterUrl.isNullOrBlank()) {
-            null
-        } else {
-            ImageRequest.Builder(context)
-                .data(posterUrl)
-                .size(280, 420)
-                .apply {
-                    if (posterHeaders.isNotEmpty()) {
-                        val hb = NetworkHeaders.Builder()
-                        posterHeaders.forEach { (k, v) -> hb[k] = v }
-                        httpHeaders(hb.build())
-                    }
-                }
-                .build()
-        }
+    // PERF: one shared request shape (same size as the row prefetch) + our own fade-in / shimmer.
+    val imageRequest = rememberKestrelFadeRequest(
+        url = posterUrl,
+        headers = posterHeaders,
+        width = POSTER_REQUEST_WIDTH,
+        height = POSTER_REQUEST_HEIGHT
+    )
+    val posterShape = remember(spacing.posterCorner) { RoundedCornerShape(spacing.posterCorner) }
+    // PERF: formatted once per rating instead of on every recomposition.
+    val ratingText = remember(rating) {
+        rating?.takeIf { it > 0.0 }?.let { String.format(Locale.US, "%.1f", it) }
     }
 
     val cleanTag = sourceTag.trim()
@@ -322,6 +312,8 @@ fun MediaPosterCard(
         cleanTag.uppercase(Locale.US) !in MediaTypeBadgeBlacklist &&
         !cleanTag.replace('_', ' ').uppercase(Locale.US).let { it in MediaTypeBadgeBlacklist }
 
+    // PERF: the extra rounded clip on the whole column was removed (it only cost a clip layer per
+    // card; the artwork box below already clips itself and nothing else needs rounding).
     Column(
         modifier = modifier
             .width(spacing.posterWidth)
@@ -329,7 +321,6 @@ fun MediaPosterCard(
                 scaleX = pressScale
                 scaleY = pressScale
             }
-            .clip(RoundedCornerShape(spacing.posterCorner))
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -340,24 +331,23 @@ fun MediaPosterCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
-                .clip(RoundedCornerShape(spacing.posterCorner))
+                .clip(posterShape)
                 .background(colors.surface)
-                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(spacing.posterCorner))
+                .border(1.dp, Color.White.copy(alpha = 0.14f), posterShape)
+                // PERF: the bottom gradient is drawn on top of the artwork instead of being a
+                // separate full-size Box (one layout node less per card).
+                .drawWithContent {
+                    drawContent()
+                    drawRect(gradientBrush)
+                }
         ) {
-            if (imageRequest != null) {
-                AsyncImage(
-                    model = imageRequest,
-                    contentDescription = title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(gradientBrush)
+            KestrelFadeImage(
+                model = imageRequest,
+                contentDescription = title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
             )
-            if (rating != null && rating > 0.0) {
+            if (ratingText != null) {
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -376,7 +366,7 @@ fun MediaPosterCard(
                         modifier = Modifier.size(11.dp)
                     )
                     Text(
-                        text = String.format(Locale.US, "%.1f", rating),
+                        text = ratingText,
                         color = Color.White,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,

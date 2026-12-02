@@ -72,6 +72,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -81,23 +82,28 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil3.compose.AsyncImage
 import com.kestrel.core.designsystem.EmptyStateView
 import com.kestrel.core.designsystem.GlassChip
 import com.kestrel.core.designsystem.GlassCircleButton
 import com.kestrel.core.designsystem.KestrelBackdrop
 import com.kestrel.core.designsystem.KestrelBackground
 import com.kestrel.core.designsystem.KestrelCard
+import com.kestrel.core.designsystem.KestrelFadeImage
+import com.kestrel.core.designsystem.KestrelImageLoading
 import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.MediaPosterCard
+import com.kestrel.core.designsystem.POSTER_REQUEST_HEIGHT
+import com.kestrel.core.designsystem.POSTER_REQUEST_WIDTH
+import com.kestrel.core.designsystem.PosterSkeletonRows
 import com.kestrel.core.designsystem.ProviderLogoBadge
 import com.kestrel.core.designsystem.SectionHeader
 import com.kestrel.core.designsystem.StreamingServicesGlassBar
 import com.kestrel.core.designsystem.TrailerVideoLayer
 import com.kestrel.core.designsystem.rememberDynamicBackdropColor
 import com.kestrel.core.designsystem.rememberIsTvLayout
-import com.kestrel.core.designsystem.rememberKestrelImageRequest
+import com.kestrel.core.designsystem.rememberKestrelFadeRequest
 import com.kestrel.domain.model.AppCustomizeSettings
+import com.kestrel.domain.model.CatalogRow
 import com.kestrel.domain.model.LibraryEntry
 import com.kestrel.domain.model.MediaSummary
 import com.kestrel.domain.model.MediaType
@@ -184,6 +190,7 @@ fun HomeScreen(
         watchlist.map { "${it.providerId}:${it.mediaId}" }.toSet()
     }
     var selectedService by remember { mutableStateOf(StreamingServiceFilter.ALL) }
+    val onOpenProvider = remember(viewModel) { { providerId: String -> viewModel.chooseProvider(providerId) } }
 
     val providersById = remember(state.providers) {
         state.providers.associateBy { it.providerId }
@@ -395,14 +402,15 @@ fun HomeScreen(
                             val item = heroItems[page]
                             // PERF: the swipe offset is read inside graphicsLayer {} only. Reading it here
                             // recomposed the whole hero page (texts, buttons, trailer) on every frame.
-                            val req = rememberKestrelImageRequest(item.posterUrl, item.posterHeaders, 1080, 1440)
+                            val req = rememberKestrelFadeRequest(item.posterUrl, item.posterHeaders, 1080, 1440)
                             Box(modifier = Modifier.fillMaxSize()) {
                                 if (req != null) {
-                                    AsyncImage(
+                                    KestrelFadeImage(
                                         model = req,
                                         contentDescription = item.title,
                                         contentScale = ContentScale.Crop,
                                         alignment = Alignment.TopCenter,
+                                        shimmer = false,
                                         modifier = Modifier
                                             .fillMaxSize()
                                             .graphicsLayer {
@@ -638,9 +646,7 @@ fun HomeScreen(
                 if (feedItems.isEmpty()) {
                     if (serviceLoading) {
                         item(key = "loading") {
-                            Box(modifier = Modifier.fillMaxWidth().height(260.dp), contentAlignment = Alignment.Center) {
-                                CircularProgressIndicator(color = colors.accent)
-                            }
+                            PosterSkeletonRows(rowCount = 3)
                         }
                     } else {
                         item(key = "empty_rows") {
@@ -703,9 +709,7 @@ fun HomeScreen(
                 }
             } else if ((state.isLoading || serviceLoading) && filteredRows.isEmpty()) {
                 item(key = "loading") {
-                    Box(modifier = Modifier.fillMaxWidth().height(260.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = colors.accent)
-                    }
+                    PosterSkeletonRows(rowCount = 3)
                 }
             } else if (filteredRows.isEmpty()) {
                 item(key = "empty_rows") {
@@ -741,51 +745,15 @@ fun HomeScreen(
                     key = { idx, _ -> rowKeys.getOrElse(idx) { "row_$idx" } },
                     contentType = { idx, _ -> if (isModern && idx % 2 == 0) "landscape_row" else "poster_row" }
                 ) { idx, row ->
-                    val useLandscapeCards = isModern && idx % 2 == 0
-                    val itemKeys = remember(row.items) { uniqueKeys(row.items) { it.id } }
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        SectionHeader(
-                            title = row.title,
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                            trailing = {
-                                GlassCircleButton(
-                                    icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                    contentDescription = "Only ${row.providerName}",
-                                    onClick = { viewModel.chooseProvider(row.providerId) },
-                                    diameter = 34.dp
-                                )
-                            }
-                        )
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            itemsIndexed(
-                                items = row.items,
-                                key = { i, _ -> itemKeys.getOrElse(i) { "item_$i" } },
-                                contentType = { _, _ -> if (useLandscapeCards) "landscape_card" else "poster_card" }
-                            ) { _, item ->
-                                if (useLandscapeCards) {
-                                    LandscapeCatalogCard(
-                                        item = item,
-                                        onClick = { onOpenMedia(item) }
-                                    )
-                                } else {
-                                    MediaPosterCard(
-                                        title = item.title,
-                                        posterUrl = item.posterUrl,
-                                        sourceTag = "",
-                                        rating = item.rating,
-                                        subtitle = item.year?.toString(),
-                                        posterHeaders = item.posterHeaders,
-                                        onClick = { onOpenMedia(item) }
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    // PERF: a separate composable with stable parameters. When unrelated Home state
+                    // changes (trailers, hero details, ...) every visible row is skipped instead of
+                    // being re-run together with its LazyRow and all of its cards.
+                    CatalogRowSection(
+                        row = row,
+                        useLandscapeCards = isModern && idx % 2 == 0,
+                        onOpenMedia = onOpenMedia,
+                        onOpenProvider = onOpenProvider
+                    )
                 }
             }
         }
@@ -831,6 +799,86 @@ fun HomeScreen(
     }
 }
 
+private const val LANDSCAPE_REQUEST_WIDTH = 640
+private const val LANDSCAPE_REQUEST_HEIGHT = 360
+
+/** How many cards of a row are loaded in the background before they scroll into view. */
+private const val ROW_PREFETCH_FROM = 3
+private const val ROW_PREFETCH_COUNT = 6
+
+/**
+ * One catalog row (title + horizontally scrolling cards).
+ *
+ * Parameters are all stable / equal-comparable, so Compose skips this whole row whenever the Home
+ * state changes for a reason that does not touch this row.
+ */
+@Composable
+private fun CatalogRowSection(
+    row: CatalogRow,
+    useLandscapeCards: Boolean,
+    onOpenMedia: (MediaSummary) -> Unit,
+    onOpenProvider: (String) -> Unit
+) {
+    val itemKeys = remember(row.items) { uniqueKeys(row.items) { it.id } }
+    val context = LocalContext.current
+
+    // PERF: the first posters of the row load with the visible ones; the next few are fetched and
+    // decoded in the background so a horizontal swipe finds them in memory instead of waiting
+    // for the network (this is what made browsing titles feel laggy / pop in late).
+    LaunchedEffect(row.items, useLandscapeCards) {
+        val width = if (useLandscapeCards) LANDSCAPE_REQUEST_WIDTH else POSTER_REQUEST_WIDTH
+        val height = if (useLandscapeCards) LANDSCAPE_REQUEST_HEIGHT else POSTER_REQUEST_HEIGHT
+        val from = if (useLandscapeCards) 2 else ROW_PREFETCH_FROM
+        row.items.drop(from).take(ROW_PREFETCH_COUNT).forEach { item ->
+            KestrelImageLoading.prefetchImage(context, item.posterUrl, item.posterHeaders, width, height)
+        }
+    }
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        SectionHeader(
+            title = row.title,
+            modifier = Modifier.padding(horizontal = 16.dp),
+            trailing = {
+                GlassCircleButton(
+                    icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = "Only ${row.providerName}",
+                    onClick = { onOpenProvider(row.providerId) },
+                    diameter = 34.dp
+                )
+            }
+        )
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            itemsIndexed(
+                items = row.items,
+                key = { i, _ -> itemKeys.getOrElse(i) { "item_$i" } },
+                contentType = { _, _ -> if (useLandscapeCards) "landscape_card" else "poster_card" }
+            ) { _, item ->
+                if (useLandscapeCards) {
+                    LandscapeCatalogCard(
+                        item = item,
+                        onClick = { onOpenMedia(item) }
+                    )
+                } else {
+                    MediaPosterCard(
+                        title = item.title,
+                        posterUrl = item.posterUrl,
+                        sourceTag = "",
+                        rating = item.rating,
+                        subtitle = item.year?.toString(),
+                        posterHeaders = item.posterHeaders,
+                        onClick = { onOpenMedia(item) }
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun LandscapeCatalogCard(
     item: MediaSummary,
@@ -845,7 +893,7 @@ private fun LandscapeCatalogCard(
         animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f),
         label = "landscapePressScale"
     )
-    val req = rememberKestrelImageRequest(item.posterUrl, item.posterHeaders, 640, 360)
+    val req = rememberKestrelFadeRequest(item.posterUrl, item.posterHeaders, LANDSCAPE_REQUEST_WIDTH, LANDSCAPE_REQUEST_HEIGHT)
 
     Column(
         modifier = modifier
@@ -868,15 +916,13 @@ private fun LandscapeCatalogCard(
                 .background(colors.surface)
                 .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(14.dp))
         ) {
-            if (req != null) {
-                AsyncImage(
-                    model = req,
-                    contentDescription = item.title,
-                    contentScale = ContentScale.Crop,
-                    alignment = Alignment.TopCenter,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
+            KestrelFadeImage(
+                model = req,
+                contentDescription = item.title,
+                contentScale = ContentScale.Crop,
+                alignment = Alignment.TopCenter,
+                modifier = Modifier.fillMaxSize()
+            )
             item.rating?.takeIf { it > 0 }?.let { r ->
                 Row(
                     modifier = Modifier

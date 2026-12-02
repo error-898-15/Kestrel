@@ -19,8 +19,10 @@ import coil3.request.allowRgb565
 import coil3.request.crossfade
 import coil3.size.Precision
 import coil3.size.Size
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 object KestrelImageLoading {
 
@@ -34,11 +36,27 @@ object KestrelImageLoading {
     fun install(context: Context, okHttpClient: OkHttpClient) {
         val appCtx = context.applicationContext
         val tvLowRam = TvDisplayPerformanceController.isLowRamTv(appCtx)
-        val memPercent = if (tvLowRam) 0.14 else 0.20
+        // PERF: bigger in-memory poster cache -> scrolling back over rows never re-decodes posters.
+        val memPercent = if (tvLowRam) 0.14 else 0.25
+        // PERF: posters used the SAME OkHttp client as the plugin scrapers / catalog / trailer calls.
+        // OkHttp allows only 5 parallel calls per host by default, so while a provider was loading
+        // its catalog, poster downloads (almost all from one CDN host) waited in that queue and
+        // popped in late while browsing. Posters now get their own dispatcher (same connection
+        // pool, DNS and cookies, but separate and much higher concurrency limits).
+        val imageHttpClient = okHttpClient.newBuilder()
+            .dispatcher(
+                Dispatcher().apply {
+                    maxRequests = 96
+                    maxRequestsPerHost = 24
+                }
+            )
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .build()
         SingletonImageLoader.setSafe {
             ImageLoader.Builder(appCtx)
                 .components {
-                    add(OkHttpNetworkFetcherFactory(callFactory = { okHttpClient }))
+                    add(OkHttpNetworkFetcherFactory(callFactory = { imageHttpClient }))
                 }
                 .memoryCache {
                     MemoryCache.Builder()
@@ -89,6 +107,38 @@ object KestrelImageLoading {
         return freedBytes
     }
 
+    /**
+     * Warms the memory + disk cache for a poster that is just off-screen, using the exact same
+     * request shape as [rememberKestrelFadeRequest] so the real request is a memory-cache hit.
+     */
+    fun prefetchImage(
+        context: Context,
+        url: String?,
+        headers: Map<String, String>,
+        width: Int,
+        height: Int
+    ) {
+        if (url.isNullOrBlank()) return
+        val appCtx = context.applicationContext
+        runCatching {
+            val req = ImageRequest.Builder(appCtx)
+                .data(url)
+                .size(width, height)
+                .precision(Precision.INEXACT)
+                .allowHardware(true)
+                .crossfade(false)
+                .apply {
+                    if (headers.isNotEmpty()) {
+                        val hb = NetworkHeaders.Builder()
+                        headers.forEach { (k, v) -> hb[k] = v }
+                        httpHeaders(hb.build())
+                    }
+                }
+                .build()
+            SingletonImageLoader.get(appCtx).enqueue(req)
+        }
+    }
+
     fun prefetchTvImage(
         context: Context,
         url: String?,
@@ -136,6 +186,45 @@ fun rememberKestrelImageRequest(
                 .size(width, height)
                 // PERF: INEXACT lets Coil reuse an already cached bigger bitmap instead of re-decoding.
                 .precision(Precision.INEXACT)
+                .apply {
+                    if (headers.isNotEmpty()) {
+                        val hb = NetworkHeaders.Builder()
+                        headers.forEach { (k, v) -> hb[k] = v }
+                        httpHeaders(hb.build())
+                    }
+                }
+                .build()
+        }
+    }
+}
+
+/** Poster / thumbnail size used by [MediaPosterCard] (2:3). */
+const val POSTER_REQUEST_WIDTH = 280
+const val POSTER_REQUEST_HEIGHT = 420
+
+/**
+ * Request for images that are shown through [KestrelFadeImage]: the card does its own (cheaper,
+ * memory-cache aware) fade-in, so Coil's built-in crossfade is switched off to avoid two
+ * animations fighting each other.
+ */
+@Composable
+fun rememberKestrelFadeRequest(
+    url: String?,
+    headers: Map<String, String>,
+    width: Int,
+    height: Int
+): ImageRequest? {
+    val context = LocalContext.current
+    return remember(url, headers, width, height) {
+        if (url.isNullOrBlank()) {
+            null
+        } else {
+            ImageRequest.Builder(context)
+                .data(url)
+                .size(width, height)
+                .precision(Precision.INEXACT)
+                .allowHardware(true)
+                .crossfade(false)
                 .apply {
                     if (headers.isNotEmpty()) {
                         val hb = NetworkHeaders.Builder()

@@ -20,18 +20,14 @@ All notable changes to **Kestrel** are listed here. Newest version on top.
 - **RGB565 image decoding** option (uses about half the RAM for posters on weak TVs).
 
 ### Improved — Performance (lag fix)
+- **Browse lag fix (phone Home):** posters now load through their own network dispatcher (they no longer queue behind provider / catalog requests), provider scraping runs at a lower thread priority than the UI, rows are separate skipping composables, and the next posters of each row are pre-loaded just before they scroll into view.
+- **Poster load animation:** shimmer placeholder while a poster loads, smooth fade-in with a small settle zoom when it arrives (already-cached posters appear instantly), and shimmering skeleton rows instead of a spinner while the first rows load.
 - Release build now uses **R8 + resource shrinking + a baseline profile**, so the app feels much smoother than the old debug-like build.
 - Home screen: catalog rows load in small batches, stable list keys, no per-card animation overhead, smoother hero parallax.
 - Plugin/extension lists are throttled and decoded off the main thread (no more freezes while installing plugins).
 - Settings screen: stable plugin keys and fewer recompositions.
 - Image cache increased to **250 MB** and Coil can reuse already cached bitmaps.
 
-### Changed — Builds & updates
-- Updates now install **over the old app** (no uninstall needed). A private signing key is read from GitHub Secrets, and the version number goes up automatically on every GitHub build.
-- Repository layout: all modules (`core`, `domain`, `data`, `plugin-host`, `feature-*`) now live inside the `app/` folder. Gradle files stay in the repo root.
-- CI now builds both **Release** (recommended) and Debug APKs for 32-bit (armeabi-v7a) and 64-bit (arm64-v8a).
-
-> **Note for users:** if your current install was signed with the old key, uninstall once, install this version, and every later update will install normally over it.
 
 ## [0.1.0] - Initial version
 - First Kestrel release (phone + TV, Manga, plugins, providers).
