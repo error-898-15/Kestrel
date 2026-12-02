@@ -79,6 +79,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -124,7 +125,7 @@ import java.util.Calendar
 import kotlinx.coroutines.delay
 import java.util.Locale
 
-private val LocalTvHomeCustomize = staticCompositionLocalOf { AppCustomizeSettings() }
+internal val LocalTvHomeCustomize = staticCompositionLocalOf { AppCustomizeSettings() }
 
 /**
  * One streaming service of the TV "Network & Streaming" row.
@@ -218,6 +219,7 @@ fun TvHomeScreen(
         TvServiceBrands.associate { brand -> brand.filter to FocusRequester() }
     }
     val heroPlayFocusRequester = remember { FocusRequester() }
+    val firstRowFocusRequester = remember { FocusRequester() }
     val providerButtonFocusRequester = remember { FocusRequester() }
 
     val serviceLoading = selectedService in state.loadingServices
@@ -315,12 +317,18 @@ fun TvHomeScreen(
     // Dedicated TV Home Screen Manager: isolates focus & hero state so D-Pad browsing
     // never recomposes the entire Home tree or sibling catalog rows, throttles rapid
     // scrolling, cancels stale scrapes, and prefetches upcoming row posters.
-    val requestHeroEnrichmentAndTrailer: (MediaSummary) -> Unit = { item ->
+    // Enrich metadata immediately on focus; trailer lookup runs ONLY after 7s dwell inside TvDynamicHeroHeader
+    val requestHeroMetadataOnly: (MediaSummary) -> Unit = { item ->
         homeViewModel.requestHeroDetailsForTv(item)
-        homeViewModel.requestHeroTrailer(item)
+    }
+    val requestHeroTrailerOnDwell: (MediaSummary) -> Unit = { item ->
+        homeViewModel.requestTvHeroTrailer(item)
+    }
+    val cancelHeroTrailerRequest: () -> Unit = {
+        homeViewModel.cancelTvHeroTrailerRequest()
     }
     val homeManager = rememberTvHomeScreenManager(
-        onRequestHeroDetails = requestHeroEnrichmentAndTrailer
+        onRequestHeroDetails = requestHeroMetadataOnly
     )
     val isAtTop by remember(homeListState) {
         derivedStateOf { homeListState.firstVisibleItemIndex == 0 }
@@ -328,14 +336,22 @@ fun TvHomeScreen(
 
     val chooseCatalogProvider: (String?) -> Unit = { providerId ->
         providerPickerOpen = false
+        homeViewModel.cancelTvHeroTrailerRequest()
         homeManager.resetForProviderSwitch()
         onSelectProvider(providerId)
+    }
+
+    LaunchedEffect(customizeSettings.tvHomeHeaderStyle) {
+        if (customizeSettings.tvHomeHeaderStyle != TvHomeHeaderStyle.CINEMATIC_HERO) {
+            isHeroTrailerPlaying = false
+            homeViewModel.cancelTvHeroTrailerRequest()
+        }
     }
 
     LaunchedEffect(spotlightItems) {
         homeManager.syncSpotlightSize(spotlightItems.size)
         spotlightItems.firstOrNull()?.let { firstItem ->
-            requestHeroEnrichmentAndTrailer(firstItem)
+            requestHeroMetadataOnly(firstItem)
         }
     }
 
@@ -361,7 +377,7 @@ fun TvHomeScreen(
             delay(9000L)
             homeManager.advanceSpotlight(spotlightItems.size)
             spotlightItems.getOrNull(homeManager.spotlightIndex)?.let { nextSpot ->
-                requestHeroEnrichmentAndTrailer(nextSpot)
+                requestHeroMetadataOnly(nextSpot)
             }
         }
     }
@@ -547,7 +563,9 @@ fun TvHomeScreen(
                         heroTrailerMuted = heroTrailerMuted,
                         onToggleHeroTrailerMute = { heroTrailerMuted = !heroTrailerMuted },
                         onHeroTrailerPlayingChanged = { isHeroTrailerPlaying = it },
-                        onRequestHeroMetadata = requestHeroEnrichmentAndTrailer,
+                        onRequestHeroMetadata = requestHeroMetadataOnly,
+                        onRequestHeroTrailer = requestHeroTrailerOnDwell,
+                        onCancelHeroTrailer = cancelHeroTrailerRequest,
                         onToggleWatchlist = { media, det -> homeViewModel.toggleWatchlist(media, det) },
                         onOpenProviderPicker = { providerPickerOpen = true },
                         onOpenMedia = onOpenMedia
@@ -571,11 +589,14 @@ fun TvHomeScreen(
                         listState = homeListState,
                         brandFocusRequesters = brandFocusRequesters,
                         heroPlayFocusRequester = heroPlayFocusRequester,
+                        firstRowFocusRequester = firstRowFocusRequester,
                         providerButtonFocusRequester = providerButtonFocusRequester,
                         heroTrailerMuted = heroTrailerMuted,
                         onToggleHeroTrailerMute = { heroTrailerMuted = !heroTrailerMuted },
                         onHeroTrailerPlayingChanged = { isHeroTrailerPlaying = it },
-                        onRequestHeroMetadata = requestHeroEnrichmentAndTrailer,
+                        onRequestHeroMetadata = requestHeroMetadataOnly,
+                        onRequestHeroTrailer = requestHeroTrailerOnDwell,
+                        onCancelHeroTrailer = cancelHeroTrailerRequest,
                         onToggleWatchlist = { media, det -> homeViewModel.toggleWatchlist(media, det) },
                         onOpenProviderPicker = { providerPickerOpen = true },
                         onLoadMoreService = { if (selectedService.usesFeed()) onLoadMoreService(selectedService) },
@@ -612,7 +633,7 @@ fun TvHomeScreen(
  * Top-left floating breadcrumb pill (`< 🏠 Home` / `< Service`) matching the full-screen TV header.
  */
 @Composable
-private fun TvTopBreadcrumbPill(
+internal fun TvTopBreadcrumbPill(
     label: String,
     icon: ImageVector,
     onClick: () -> Unit,
@@ -663,7 +684,7 @@ private fun TvTopBreadcrumbPill(
  * Displays the active provider (or "All Providers" + count) and opens [TvProviderPickerModal] on OK.
  */
 @Composable
-private fun TvTopProviderSelectorPill(
+internal fun TvTopProviderSelectorPill(
     activeProvider: ProviderOption?,
     providerCount: Int,
     isLoading: Boolean,
@@ -1091,11 +1112,14 @@ private fun TvHomeModernSidebarLayout(
     listState: LazyListState,
     brandFocusRequesters: Map<StreamingServiceFilter, FocusRequester>,
     heroPlayFocusRequester: FocusRequester,
+    firstRowFocusRequester: FocusRequester,
     providerButtonFocusRequester: FocusRequester,
     heroTrailerMuted: Boolean,
     onToggleHeroTrailerMute: () -> Unit,
     onHeroTrailerPlayingChanged: (Boolean) -> Unit,
     onRequestHeroMetadata: (MediaSummary) -> Unit,
+    onRequestHeroTrailer: (MediaSummary) -> Unit,
+    onCancelHeroTrailer: () -> Unit,
     onToggleWatchlist: (MediaSummary, MediaDetails?) -> Unit,
     onOpenProviderPicker: () -> Unit,
     onLoadMoreService: () -> Unit,
@@ -1128,7 +1152,10 @@ private fun TvHomeModernSidebarLayout(
                 filteredRows = rows
             )
             val focusedDetails = activeHeroMedia?.let { state.heroDetails[heroKey(it)] }
-            val directTrailerUrl = activeHeroMedia?.let { state.heroTrailers[heroKey(it)] }
+            val tvTrailerUrls = activeHeroMedia?.let { mediaItem ->
+                val k = heroKey(mediaItem)
+                state.tvHeroTrailers[k] ?: state.heroTrailers[k]?.let { listOf(it) }
+            }.orEmpty()
             val focusedRemainingMs = homeManager.resolveEffectiveRemainingMs(
                 activeHeroMedia = activeHeroMedia,
                 defaultContinueEntry = defaultContinueEntry
@@ -1136,15 +1163,19 @@ private fun TvHomeModernSidebarLayout(
             val useCinematicHeader = customizeSettings.tvHomeHeaderStyle == TvHomeHeaderStyle.CINEMATIC_HERO
 
             if (useCinematicHeader && focusedServiceBrand == null && activeHeroMedia != null) {
-                val cinematicHeight = (if (customizeSettings.tvFullscreenHero) 376.dp else 334.dp) *
+                val cinematicHeight = (if (customizeSettings.tvFullscreenHero) 354.dp else 320.dp) *
                     headerScale.coerceIn(0.75f, 1.30f)
                 val inWatchlist = watchlist.any {
                     it.mediaId == activeHeroMedia.id && it.providerId == activeHeroMedia.providerId
                 }
-                TvCinematicSpotlightHero(
+                val activeDotIndex = spotlightItems.indexOfFirst {
+                    it.id == activeHeroMedia.id && it.providerId == activeHeroMedia.providerId
+                }.let { found -> if (found >= 0) found else homeManager.spotlightIndex }
+
+                TvDynamicHeroHeader(
                     media = activeHeroMedia,
                     enrichedDetails = focusedDetails,
-                    directTrailerUrl = directTrailerUrl,
+                    tvTrailerUrls = tvTrailerUrls,
                     headerHeight = cinematicHeight,
                     headerScale = headerScale,
                     rootBg = rootBg,
@@ -1157,15 +1188,18 @@ private fun TvHomeModernSidebarLayout(
                     onOpenProviderPicker = onOpenProviderPicker,
                     providerButtonFocusRequester = providerButtonFocusRequester,
                     playFocusRequester = heroPlayFocusRequester,
+                    firstRowFocusRequester = if (rows.isNotEmpty()) firstRowFocusRequester else null,
                     inWatchlist = inWatchlist,
                     spotlightCount = spotlightItems.size,
-                    activeSpotlightIndex = homeManager.spotlightIndex,
+                    activeSpotlightIndex = activeDotIndex,
                     trailerDelaySec = customizeSettings.tvTrailerDelaySec,
                     isScrolling = homeManager.isRapidScrolling,
                     trailerMuted = heroTrailerMuted,
                     onToggleTrailerMute = onToggleHeroTrailerMute,
                     onTrailerPlayingChanged = onHeroTrailerPlayingChanged,
                     onRequestMetadata = { onRequestHeroMetadata(activeHeroMedia) },
+                    onRequestTrailer = { onRequestHeroTrailer(activeHeroMedia) },
+                    onCancelTrailerRequest = onCancelHeroTrailer,
                     onStepSpotlight = { delta ->
                         homeManager.stepSpotlight(delta, spotlightItems.size)
                         spotlightItems.getOrNull(homeManager.spotlightIndex)?.let { nextItem ->
@@ -1338,7 +1372,9 @@ private fun TvHomeModernSidebarLayout(
                     homeManager = homeManager,
                     onFocusItem = {},
                     onOpenMedia = onOpenMedia,
-                    onNearEnd = onLoadMoreService
+                    onNearEnd = onLoadMoreService,
+                    firstItemFocus = firstRowFocusRequester,
+                    upFocusRequester = heroPlayFocusRequester
                 )
             }
         }
@@ -1496,642 +1532,6 @@ private fun TvHomeModernSidebarLayout(
                 onOpenMedia = onOpenMedia,
                 onNearEnd = onLoadMoreService
             )
-        }
-    }
-}
-
-/**
- * New Full-Bleed Cinematic Spotlight TV Hero Header:
- * - Edge-to-edge tall widescreen hero backdrop with smooth Crossfade & subtle left/bottom gradients
- * - Integrated top `< Home` breadcrumb & Provider / Trailer Mute pills
- * - Uppercase eyebrow (`NOW STREAMING` / `FEATURED SERIES` / `FEATURED ANIME`)
- * - Title artwork logo or bold white display title
- * - Single-line metadata row: provider pill • type • genres • year • content rating • rating • runtime/seasons • `4K HDR`
- * - 3-line synopsis populated from provider + TMDB + Stremio addons
- * - Action row: `[ ▶ Play Movie / Play Episode / Resume ]`  `[ + Add / ✓ Added ]`  `( ⓘ )`
- * - Interactive D-pad frosted carousel dot bar (`━━ • • • • •`) to switch featured hero suggestions
- * - Automatic 7-second cursor dwell trailer playback directly inside the hero backdrop
- */
-@Composable
-private fun TvCinematicSpotlightHero(
-    media: MediaSummary,
-    enrichedDetails: MediaDetails?,
-    directTrailerUrl: String?,
-    headerHeight: Dp,
-    headerScale: Float,
-    rootBg: Color,
-    remainingMs: Long? = null,
-    activeProvider: ProviderOption? = null,
-    providerCount: Int = 0,
-    providerLoading: Boolean = false,
-    showTopProvider: Boolean = false,
-    onOpenSidebar: (() -> Unit)? = null,
-    onOpenProviderPicker: () -> Unit = {},
-    providerButtonFocusRequester: FocusRequester? = null,
-    playFocusRequester: FocusRequester? = null,
-    inWatchlist: Boolean = false,
-    spotlightCount: Int = 0,
-    activeSpotlightIndex: Int = 0,
-    trailerDelaySec: Int = 7,
-    isScrolling: Boolean = false,
-    trailerMuted: Boolean = false,
-    onToggleTrailerMute: () -> Unit = {},
-    onTrailerPlayingChanged: (Boolean) -> Unit = {},
-    onRequestMetadata: () -> Unit = {},
-    onStepSpotlight: (Int) -> Unit = {},
-    onSelectSpotlight: (Int) -> Unit = {},
-    onPlayClick: () -> Unit,
-    onToggleWatchlist: () -> Unit,
-    onInfoClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val colors = KestrelTheme.colors
-    val uiScale = headerScale.coerceIn(0.80f, 1.24f)
-    val textMetaScale = uiScale.coerceAtMost(1.12f)
-    val mediaKey = "${media.providerId}:${media.id}"
-
-    LaunchedEffect(mediaKey) {
-        onRequestMetadata()
-    }
-
-    var trailerDwellReady by remember(mediaKey) { mutableStateOf(false) }
-    var trailerPlaying by remember(mediaKey) { mutableStateOf(false) }
-    var trailerFinished by remember(mediaKey) { mutableStateOf(false) }
-
-    LaunchedEffect(mediaKey, isScrolling, trailerDelaySec, trailerFinished) {
-        if (isScrolling || trailerFinished) {
-            trailerDwellReady = false
-            return@LaunchedEffect
-        }
-        trailerDwellReady = false
-        delay(trailerDelaySec.coerceIn(2, 20) * 1000L)
-        trailerDwellReady = true
-    }
-
-    LaunchedEffect(trailerPlaying, mediaKey) {
-        onTrailerPlayingChanged(trailerPlaying)
-    }
-
-    val headers = enrichedDetails?.posterHeaders?.takeIf { it.isNotEmpty() } ?: media.posterHeaders
-    val backdropUrl = enrichedDetails?.backdropUrl?.takeIf { it.isNotBlank() }
-        ?: media.backdropUrl?.takeIf { it.isNotBlank() }
-        ?: media.posterUrl
-    val resolvedTitle = enrichedDetails?.title?.takeIf { it.isNotBlank() } ?: media.title
-    val badgeIconUrl = activeProvider?.takeIf { it.providerId == media.providerId }?.iconUrl
-
-    val candidateTrailerUrls = remember(enrichedDetails?.trailers, directTrailerUrl) {
-        buildList {
-            enrichedDetails?.trailers?.forEach { t ->
-                if (t.url.isNotBlank()) add(t.url)
-            }
-            directTrailerUrl?.takeIf { it.isNotBlank() }?.let { add(it) }
-        }.distinct()
-    }
-
-    val textShadow = Shadow(
-        color = Color.Black.copy(alpha = 0.78f),
-        offset = Offset(0f, 2f),
-        blurRadius = 10f
-    )
-
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(headerHeight)
-            .background(rootBg)
-    ) {
-        Crossfade(
-            targetState = backdropUrl,
-            animationSpec = tween(durationMillis = 240),
-            label = "tvCinematicHeroBackdrop",
-            modifier = Modifier.fillMaxSize()
-        ) { targetUrl ->
-            val req = rememberKestrelTvImageRequest(
-                url = targetUrl,
-                headers = headers,
-                width = TvHomeScreenManager.TV_HERO_BACKDROP_W,
-                height = TvHomeScreenManager.TV_HERO_BACKDROP_H,
-                fastScroll = false
-            )
-            if (req != null) {
-                AsyncImage(
-                    model = req,
-                    contentDescription = resolvedTitle,
-                    contentScale = ContentScale.Crop,
-                    alignment = Alignment.TopCenter,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-        }
-
-        if (trailerDwellReady && candidateTrailerUrls.isNotEmpty() && !trailerFinished) {
-            key(mediaKey) {
-                TrailerVideoLayer(
-                    trailerUrls = candidateTrailerUrls,
-                    active = !isScrolling,
-                    muted = trailerMuted,
-                    startDelayMs = 0L,
-                    onPlayingChanged = { playing -> trailerPlaying = playing },
-                    onFinished = {
-                        trailerPlaying = false
-                        trailerFinished = true
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-        }
-
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.horizontalGradient(
-                        colorStops = arrayOf(
-                            0.0f to Color(0xEC06080C),
-                            0.28f to Color(0xBF06080C),
-                            0.52f to Color(0x5806080C),
-                            0.78f to Color(0x1606080C),
-                            1.0f to Color.Transparent
-                        )
-                    )
-                )
-        )
-
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colorStops = arrayOf(
-                            0.0f to Color(0x52000000),
-                            0.22f to Color.Transparent,
-                            0.62f to Color(0x2E06080C),
-                            0.84f to Color(0xB806080C),
-                            1.0f to rootBg
-                        )
-                    )
-                )
-        )
-
-        if (onOpenSidebar != null || showTopProvider || trailerPlaying) {
-            Row(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 14.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (onOpenSidebar != null) {
-                    TvTopBreadcrumbPill(
-                        label = "Home",
-                        icon = Icons.Outlined.Home,
-                        onClick = onOpenSidebar
-                    )
-                } else {
-                    Spacer(modifier = Modifier.width(1.dp))
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    AnimatedVisibility(
-                        visible = trailerPlaying,
-                        enter = fadeIn(),
-                        exit = fadeOut()
-                    ) {
-                        var muteFocused by remember { mutableStateOf(false) }
-                        Row(
-                            modifier = Modifier
-                                .onFocusChanged { muteFocused = it.isFocused || it.hasFocus }
-                                .tvFocusable(
-                                    shape = CircleShape,
-                                    focusedScale = 1.06f,
-                                    focusedBorderColor = Color.White,
-                                    unfocusedBorderColor = Color.White.copy(alpha = 0.24f),
-                                    focusedBackground = Color.White,
-                                    unfocusedBackground = Color.Black.copy(alpha = 0.54f),
-                                    onClick = onToggleTrailerMute
-                                )
-                                .padding(horizontal = 12.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (trailerMuted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp,
-                                contentDescription = if (trailerMuted) "Unmute trailer" else "Mute trailer",
-                                tint = if (muteFocused) Color.Black else Color.White,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = if (trailerMuted) "Muted" else "Trailer",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (muteFocused) Color.Black else Color.White
-                            )
-                        }
-                    }
-
-                    if (showTopProvider) {
-                        TvTopProviderSelectorPill(
-                            activeProvider = activeProvider,
-                            providerCount = providerCount,
-                            isLoading = providerLoading,
-                            onClick = onOpenProviderPicker,
-                            focusRequester = providerButtonFocusRequester
-                        )
-                    }
-                }
-            }
-        }
-
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .fillMaxWidth(0.64f)
-                .padding(start = 32.dp, end = 16.dp, bottom = if (spotlightCount > 1) 44.dp else 26.dp),
-            verticalArrangement = Arrangement.spacedBy((8f * textMetaScale).dp)
-        ) {
-            Crossfade(
-                targetState = media to enrichedDetails,
-                animationSpec = tween(durationMillis = 150),
-                label = "tvCinematicHeroContentFade"
-            ) { (heroItem, heroDet) ->
-                val itemHeaders = heroDet?.posterHeaders?.takeIf { it.isNotEmpty() } ?: heroItem.posterHeaders
-                val displayTitle = heroDet?.title?.takeIf { it.isNotBlank() } ?: heroItem.title
-                val logoUrl = heroDet?.logoUrl?.takeIf { it.isNotBlank() }
-                var logoFailed by remember(logoUrl) { mutableStateOf(false) }
-                val rawLogoReq = rememberKestrelImageRequest(
-                    logoUrl,
-                    itemHeaders,
-                    TvHomeScreenManager.TV_HERO_LOGO_W,
-                    TvHomeScreenManager.TV_HERO_LOGO_H
-                )
-                val logoReq = if (!logoFailed) rawLogoReq else null
-
-                val eyebrowText = when (heroItem.type) {
-                    MediaType.TV_SERIES, MediaType.OVA -> "FEATURED SERIES"
-                    MediaType.ANIME -> "FEATURED ANIME"
-                    MediaType.LIVE -> "LIVE NOW"
-                    else -> "NOW STREAMING"
-                }
-
-                val typeLabel = heroItem.tvTypeLabel()
-                val genreNames = (heroDet?.tags?.takeIf { it.isNotEmpty() } ?: heroItem.genres)
-                    .map { it.trim() }
-                    .filter { it.isNotEmpty() }
-                    .distinct()
-                    .take(2)
-                val yearText = (heroDet?.year ?: heroItem.year)?.toString()
-                val seasonCount = heroDet?.seasons?.size ?: 0
-                val durationOrSeasons = when {
-                    remainingMs != null && remainingMs > 60_000L -> formatTvRemainingTime(remainingMs)
-                    seasonCount > 1 -> "$seasonCount Seasons"
-                    seasonCount == 1 -> "1 Season"
-                    else -> heroDet?.durationMinutes
-                        ?.takeIf { it > 0 }
-                        ?.let { mins -> if (mins >= 60) "${mins / 60}h ${mins % 60}m" else "${mins}m" }
-                }
-                val certBadge = heroDet?.contentRating?.trim()?.takeIf { it.isNotEmpty() }?.uppercase(Locale.US)
-                    ?: heroItem.qualityLabel?.trim()?.takeIf { it.isNotEmpty() }?.uppercase(Locale.US)
-                val displayRating = heroDet?.rating?.takeIf { it > 0.0 } ?: heroItem.rating?.takeIf { it > 0.0 }
-
-                val metaParts = buildList {
-                    add(typeLabel)
-                    addAll(genreNames)
-                    yearText?.let { add(it) }
-                    durationOrSeasons?.let { add(it) }
-                }
-
-                Column(
-                    verticalArrangement = Arrangement.spacedBy((8f * textMetaScale).dp)
-                ) {
-                    Text(
-                        text = eyebrowText,
-                        fontSize = (11.5f * textMetaScale).sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 2.0.sp,
-                        color = Color.White.copy(alpha = 0.88f),
-                        maxLines = 1,
-                        style = TextStyle(shadow = textShadow)
-                    )
-
-                    if (logoReq != null) {
-                        AsyncImage(
-                            model = logoReq,
-                            contentDescription = displayTitle,
-                            contentScale = ContentScale.Fit,
-                            alignment = Alignment.CenterStart,
-                            onError = { logoFailed = true },
-                            modifier = Modifier
-                                .widthIn(max = 330.dp * uiScale)
-                                .heightIn(min = 38.dp * uiScale, max = 72.dp * uiScale)
-                        )
-                    } else {
-                        Text(
-                            text = displayTitle,
-                            fontSize = (34f * uiScale).sp,
-                            lineHeight = (38f * uiScale).sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color.White,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            style = TextStyle(shadow = textShadow)
-                        )
-                    }
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        val iconReq = rememberKestrelImageRequest(badgeIconUrl, emptyMap(), 48, 48)
-                        if (iconReq != null) {
-                            AsyncImage(
-                                model = iconReq,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(16.dp)
-                                    .clip(CircleShape)
-                            )
-                        }
-                        Text(
-                            text = metaParts.joinToString(" • "),
-                            fontSize = (13f * textMetaScale).sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White.copy(alpha = 0.94f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                            style = TextStyle(shadow = textShadow)
-                        )
-                        if (certBadge != null) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(Color.White.copy(alpha = 0.90f))
-                                    .padding(horizontal = 5.dp, vertical = 1.dp)
-                            ) {
-                                Text(
-                                    text = certBadge,
-                                    fontSize = (9.5f * textMetaScale).sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = Color.Black,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                        if (LocalTvHomeCustomize.current.tvShowOverallRatings && displayRating != null) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Star,
-                                    contentDescription = null,
-                                    tint = Color(0xFFF5C518),
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text(
-                                    text = String.format(Locale.US, "%.1f", displayRating),
-                                    fontSize = (13f * textMetaScale).sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White,
-                                    maxLines = 1,
-                                    style = TextStyle(shadow = textShadow)
-                                )
-                            }
-                        }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Text(
-                                text = "4K",
-                                fontSize = (10.5f * textMetaScale).sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color.White,
-                                style = TextStyle(shadow = textShadow)
-                            )
-                            Text(
-                                text = "HDR",
-                                fontSize = (10.5f * textMetaScale).sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = colors.accent,
-                                style = TextStyle(shadow = textShadow)
-                            )
-                        }
-                    }
-
-                    val plotText = heroDet?.plot?.trim()?.takeIf { it.isNotEmpty() }
-                    if (plotText != null) {
-                        Text(
-                            text = plotText,
-                            fontSize = (13f * textMetaScale).sp,
-                            lineHeight = (18.5f * textMetaScale).sp,
-                            fontWeight = FontWeight.Normal,
-                            color = Color.White.copy(alpha = 0.88f),
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
-                            style = TextStyle(
-                                shadow = Shadow(
-                                    color = Color.Black.copy(alpha = 0.70f),
-                                    offset = Offset(0f, 1.5f),
-                                    blurRadius = 6f
-                                )
-                            )
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(4.dp))
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                val playLabel = when {
-                    remainingMs != null && remainingMs > 60_000L -> "Resume"
-                    media.type == MediaType.TV_SERIES || media.type == MediaType.ANIME || media.type == MediaType.OVA ->
-                        "Play Episode"
-                    media.type == MediaType.MOVIE -> "Play Movie"
-                    else -> "Play Now"
-                }
-
-                Row(
-                    modifier = Modifier
-                        .onPreviewKeyEvent { ev ->
-                            if (spotlightCount > 1 && ev.type == KeyEventType.KeyUp && ev.key == Key.DirectionLeft) {
-                                onStepSpotlight(-1)
-                                true
-                            } else {
-                                false
-                            }
-                        }
-                        .tvFocusable(
-                            shape = CircleShape,
-                            focusedScale = 1.07f,
-                            focusedBorderColor = colors.accent,
-                            unfocusedBorderColor = Color.White,
-                            focusedBorderWidth = 2.5.dp,
-                            unfocusedBorderWidth = 1.dp,
-                            focusedBackground = Color.White,
-                            unfocusedBackground = Color.White,
-                            focusRequester = playFocusRequester,
-                            onClick = onPlayClick
-                        )
-                        .padding(horizontal = 24.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.PlayArrow,
-                        contentDescription = null,
-                        tint = Color(0xFF141519),
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Text(
-                        text = playLabel,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF141519),
-                        maxLines = 1
-                    )
-                }
-
-                var addFocused by remember { mutableStateOf(false) }
-                Row(
-                    modifier = Modifier
-                        .onFocusChanged { addFocused = it.isFocused || it.hasFocus }
-                        .tvFocusable(
-                            shape = CircleShape,
-                            focusedScale = 1.06f,
-                            focusedBorderColor = Color.White,
-                            unfocusedBorderColor = if (inWatchlist) colors.accent.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.24f),
-                            focusedBackground = Color.White,
-                            unfocusedBackground = Color(0x8A281A20),
-                            onClick = onToggleWatchlist
-                        )
-                        .padding(horizontal = 20.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)
-                ) {
-                    val addTint = if (addFocused) Color(0xFF141519) else Color.White
-                    Icon(
-                        imageVector = if (inWatchlist) Icons.Outlined.Check else Icons.Outlined.Add,
-                        contentDescription = null,
-                        tint = if (inWatchlist && !addFocused) colors.accent else addTint,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = if (inWatchlist) "Added" else "Add",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = addTint,
-                        maxLines = 1
-                    )
-                }
-
-                var infoFocused by remember { mutableStateOf(false) }
-                Box(
-                    modifier = Modifier
-                        .size(42.dp)
-                        .onFocusChanged { infoFocused = it.isFocused || it.hasFocus }
-                        .onPreviewKeyEvent { ev ->
-                            if (spotlightCount > 1 && ev.type == KeyEventType.KeyUp && ev.key == Key.DirectionRight) {
-                                onStepSpotlight(1)
-                                true
-                            } else {
-                                false
-                            }
-                        }
-                        .tvFocusable(
-                            shape = CircleShape,
-                            focusedScale = 1.08f,
-                            focusedBorderColor = Color.White,
-                            unfocusedBorderColor = Color.White.copy(alpha = 0.24f),
-                            focusedBackground = Color.White,
-                            unfocusedBackground = Color(0x8A281A20),
-                            onClick = onInfoClick
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Info,
-                        contentDescription = "Details",
-                        tint = if (infoFocused) Color(0xFF141519) else Color.White,
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
-            }
-        }
-
-        if (spotlightCount > 1) {
-            var dotsFocused by remember { mutableStateOf(false) }
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 14.dp)
-                    .onFocusChanged { dotsFocused = it.isFocused || it.hasFocus }
-                    .onPreviewKeyEvent { ev ->
-                        if (ev.type == KeyEventType.KeyUp) {
-                            when (ev.key) {
-                                Key.DirectionLeft -> {
-                                    onStepSpotlight(-1)
-                                    true
-                                }
-                                Key.DirectionRight -> {
-                                    onStepSpotlight(1)
-                                    true
-                                }
-                                else -> false
-                            }
-                        } else {
-                            false
-                        }
-                    }
-                    .tvFocusable(
-                        shape = CircleShape,
-                        focusedScale = 1.06f,
-                        focusedBorderColor = Color.White,
-                        unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
-                        focusedBackground = Color.Black.copy(alpha = 0.72f),
-                        unfocusedBackground = Color.Black.copy(alpha = 0.44f),
-                        onClick = { onStepSpotlight(1) }
-                    )
-                    .padding(horizontal = 12.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                for (i in 0 until spotlightCount) {
-                    val isActive = i == activeSpotlightIndex
-                    val dotWidth by animateDpAsState(
-                        targetValue = if (isActive) 22.dp else 6.dp,
-                        animationSpec = spring(),
-                        label = "heroDotWidth_$i"
-                    )
-                    Box(
-                        modifier = Modifier
-                            .width(dotWidth)
-                            .height(6.dp)
-                            .clip(CircleShape)
-                            .background(
-                                when {
-                                    isActive -> Color.White
-                                    dotsFocused -> Color.White.copy(alpha = 0.52f)
-                                    else -> Color.White.copy(alpha = 0.34f)
-                                }
-                            )
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = { onSelectSpotlight(i) }
-                            )
-                    )
-                }
-            }
         }
     }
 }
@@ -2546,6 +1946,8 @@ private fun TvHomeClassicBillboardLayout(
     onToggleHeroTrailerMute: () -> Unit,
     onHeroTrailerPlayingChanged: (Boolean) -> Unit,
     onRequestHeroMetadata: (MediaSummary) -> Unit,
+    onRequestHeroTrailer: (MediaSummary) -> Unit,
+    onCancelHeroTrailer: () -> Unit,
     onToggleWatchlist: (MediaSummary, MediaDetails?) -> Unit,
     onOpenProviderPicker: () -> Unit,
     onOpenMedia: (MediaSummary) -> Unit,
@@ -2570,7 +1972,10 @@ private fun TvHomeClassicBillboardLayout(
                     filteredRows = rows
                 )
                 val focusedDetails = activeHeroMedia?.let { state.heroDetails[heroKey(it)] }
-                val directTrailerUrl = activeHeroMedia?.let { state.heroTrailers[heroKey(it)] }
+                val tvTrailerUrls = activeHeroMedia?.let { mediaItem ->
+                    val k = heroKey(mediaItem)
+                    state.tvHeroTrailers[k] ?: state.heroTrailers[k]?.let { listOf(it) }
+                }.orEmpty()
                 val focusedRemainingMs = homeManager.resolveEffectiveRemainingMs(
                     activeHeroMedia = activeHeroMedia,
                     defaultContinueEntry = defaultContinueEntry
@@ -2579,11 +1984,14 @@ private fun TvHomeClassicBillboardLayout(
                     val inWatchlist = watchlist.any {
                         it.mediaId == activeHeroMedia.id && it.providerId == activeHeroMedia.providerId
                     }
-                    TvCinematicSpotlightHero(
+                    val activeDotIndex = spotlightItems.indexOfFirst {
+                        it.id == activeHeroMedia.id && it.providerId == activeHeroMedia.providerId
+                    }.let { found -> if (found >= 0) found else homeManager.spotlightIndex }
+                    TvDynamicHeroHeader(
                         media = activeHeroMedia,
                         enrichedDetails = focusedDetails,
-                        directTrailerUrl = directTrailerUrl,
-                        headerHeight = 368.dp * headerScale.coerceIn(0.75f, 1.30f),
+                        tvTrailerUrls = tvTrailerUrls,
+                        headerHeight = 354.dp * headerScale.coerceIn(0.75f, 1.30f),
                         headerScale = headerScale,
                         rootBg = rootBg,
                         remainingMs = focusedRemainingMs,
@@ -2595,15 +2003,18 @@ private fun TvHomeClassicBillboardLayout(
                         onOpenProviderPicker = onOpenProviderPicker,
                         providerButtonFocusRequester = providerButtonFocusRequester,
                         playFocusRequester = null,
+                        firstRowFocusRequester = null,
                         inWatchlist = inWatchlist,
                         spotlightCount = spotlightItems.size,
-                        activeSpotlightIndex = homeManager.spotlightIndex,
+                        activeSpotlightIndex = activeDotIndex,
                         trailerDelaySec = customizeSettings.tvTrailerDelaySec,
                         isScrolling = homeManager.isRapidScrolling,
                         trailerMuted = heroTrailerMuted,
                         onToggleTrailerMute = onToggleHeroTrailerMute,
                         onTrailerPlayingChanged = onHeroTrailerPlayingChanged,
                         onRequestMetadata = { onRequestHeroMetadata(activeHeroMedia) },
+                        onRequestTrailer = { onRequestHeroTrailer(activeHeroMedia) },
+                        onCancelTrailerRequest = onCancelHeroTrailer,
                         onStepSpotlight = { delta ->
                             homeManager.stepSpotlight(delta, spotlightItems.size)
                             spotlightItems.getOrNull(homeManager.spotlightIndex)?.let { nextItem ->
@@ -3271,7 +2682,8 @@ private fun TvCatalogCarouselRow(
     onFocusItem: (MediaSummary) -> Unit,
     onOpenMedia: (MediaSummary) -> Unit,
     onNearEnd: () -> Unit = {},
-    firstItemFocus: FocusRequester? = null
+    firstItemFocus: FocusRequester? = null,
+    upFocusRequester: FocusRequester? = null
 ) {
     val colors = KestrelTheme.colors
     val isLandscape = cardStyle == TvCardStyle.LANDSCAPE
@@ -3327,6 +2739,7 @@ private fun TvCatalogCarouselRow(
                     rankNumber = if (forcedVariant == TvHomeCardVariant.POSTER_RANKED) idx + 1 else null,
                     fastScroll = homeManager?.isRapidScrolling == true,
                     focusRequester = if (idx == 0) firstItemFocus else null,
+                    upFocusRequester = upFocusRequester,
                     onFocused = {
                         homeManager?.onMediaFocused(
                             item = item,
@@ -3355,6 +2768,7 @@ private fun TvMediaCard(
     rankNumber: Int? = null,
     fastScroll: Boolean = false,
     focusRequester: FocusRequester? = null,
+    upFocusRequester: FocusRequester? = null,
     onFocused: () -> Unit,
     onClick: () -> Unit
 ) {
@@ -3523,10 +2937,16 @@ private fun TvMediaCard(
             modifier = Modifier.width(cardWidth),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            val cardUpModifier = if (upFocusRequester != null) {
+                Modifier.focusProperties { up = upFocusRequester }
+            } else {
+                Modifier
+            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(cardHeight)
+                    .then(cardUpModifier)
                     .onFocusChanged { focused = it.isFocused || it.hasFocus }
                     .tvFocusable(
                         shape = RoundedCornerShape(cornerRadius),
@@ -4046,7 +3466,7 @@ private fun TvLibraryContinueRow(
     }
 }
 
-private fun MediaSummary.tvTypeLabel(): String = type.tvTypeLabel()
+internal fun MediaSummary.tvTypeLabel(): String = type.tvTypeLabel()
 
 private fun MediaSummary.tvTypeUpperLabel(): String = when (type) {
     MediaType.MOVIE -> "MOVIE"
@@ -4059,7 +3479,7 @@ private fun MediaSummary.tvTypeUpperLabel(): String = when (type) {
     MediaType.OTHER -> "OTHER"
 }
 
-private fun MediaType.tvTypeLabel(): String = when (this) {
+internal fun MediaType.tvTypeLabel(): String = when (this) {
     MediaType.MOVIE -> "Movie"
     MediaType.TV_SERIES -> "Series"
     MediaType.ANIME -> "Anime"
@@ -4087,7 +3507,7 @@ internal fun LibraryEntry.remainingPlaybackMs(): Long? =
         null
     }
 
-private fun formatTvRemainingTime(remainingMs: Long): String {
+internal fun formatTvRemainingTime(remainingMs: Long): String {
     val totalMinutes = (remainingMs / 60_000L).toInt().coerceAtLeast(1)
     val hours = totalMinutes / 60
     val mins = totalMinutes % 60

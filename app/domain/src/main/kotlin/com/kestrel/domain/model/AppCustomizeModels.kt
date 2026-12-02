@@ -65,12 +65,12 @@ enum class TvHomeHeaderStyle(
     val subtitle: String
 ) {
     CLASSIC(
-        "Classic Header",
-        "Existing framed hero card with Play and More Info buttons"
+        "Existing Header",
+        "Keep the original Kestrel framed TV header design unchanged"
     ),
     CINEMATIC_HERO(
-        "Cinematic Hero",
-        "Full-bleed widescreen hero with carousel dots, synopsis, ratings & 7s auto-trailer"
+        "New Dynamic Header",
+        "Full-bleed dynamic hero with D-pad sync, rich metadata & 7s auto-trailer"
     )
 }
 

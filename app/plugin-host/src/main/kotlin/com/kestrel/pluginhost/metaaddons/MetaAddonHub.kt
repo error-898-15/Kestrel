@@ -301,30 +301,68 @@ class MetaAddonHub @Inject constructor(
      * of the id lookups. Results (also misses) are cached.
      */
     suspend fun heroTrailer(title: String, year: Int?, isMovie: Boolean, url: String): TrailerInfo? =
+        heroTrailers(title = title, year = year, isMovie = isMovie, url = url).firstOrNull()
+
+    /**
+     * Ordered list of trailer candidates (up to 3) for the TV dynamic hero header.
+     *
+     * Waits patiently within [TV_TRAILER_BUDGET_MS] for slow YouTubio / Streailer responses instead
+     * of failing prematurely, falls back to title-only YouTubio search when year-scoped queries miss
+     * (common for anime & upcoming releases), and only caches a miss when addons actually completed
+     * without timing out.
+     */
+    suspend fun heroTrailers(title: String, year: Int?, isMovie: Boolean, url: String): List<TrailerInfo> =
         withContext(Dispatchers.IO) {
-            if (title.isBlank()) return@withContext null
+            if (title.isBlank()) return@withContext emptyList()
             val split = splitSeasonTitle(title)
             val type = if (isMovie) "movie" else "series"
             val trailerYear = if (split.season != null) null else year
             val key = trailerKey(type, split.base, trailerYear)
             val now = System.currentTimeMillis()
-            trailerCache[key]?.let { (at, list) -> if (now - at < TRAILER_TTL_MS) return@withContext list.firstOrNull() }
-            trailerMisses[key]?.let { at -> if (now - at < TRAILER_MISS_TTL_MS) return@withContext null }
-            var list = withTimeoutOrNull(TRAILER_BUDGET_MS) { youtubioTrailers(split.base, trailerYear) }.orEmpty()
+            trailerCache[key]?.let { (at, list) ->
+                if (now - at < TRAILER_TTL_MS && list.isNotEmpty()) return@withContext list
+            }
+            trailerMisses[key]?.let { at ->
+                if (now - at < TRAILER_MISS_TTL_MS) return@withContext emptyList()
+            }
+
+            var timedOut = false
+            val ytScoped = withTimeoutOrNull(TV_TRAILER_BUDGET_MS) {
+                youtubioTrailers(split.base, trailerYear)
+            }
+            if (ytScoped == null) timedOut = true
+            var list = ytScoped.orEmpty()
+
+            // Anime / remakes / early trailers frequently omit or differ from release year in title
+            if (list.isEmpty() && trailerYear != null) {
+                val ytUnscoped = withTimeoutOrNull(TV_TRAILER_BUDGET_MS) {
+                    youtubioTrailers(split.base, null)
+                }
+                if (ytUnscoped == null) timedOut = true
+                list = ytUnscoped.orEmpty()
+            }
+
+            // Fallback to Streailer addon whenever an IMDb, TMDB, or Kitsu id is available
             if (list.isEmpty()) {
                 val ids = idsFromStremioId(url)
                 if (ids.imdb != null || ids.tmdb != null || ids.kitsu != null) {
-                    list = withTimeoutOrNull(TRAILER_BUDGET_MS) { streailerTrailers(type, ids) }.orEmpty()
+                    val streailer = withTimeoutOrNull(TRAILER_BUDGET_MS) {
+                        streailerTrailers(type, ids)
+                    }
+                    if (streailer == null) timedOut = true
+                    list = streailer.orEmpty()
                 }
             }
-            if (list.isNotEmpty()) {
+
+            val deduped = list.distinctBy { it.url }.take(3)
+            if (deduped.isNotEmpty()) {
                 if (trailerCache.size > 200) trailerCache.clear()
-                trailerCache[key] = now to list
+                trailerCache[key] = now to deduped
                 trailerMisses.remove(key)
-            } else {
+            } else if (!timedOut) {
                 trailerMisses[key] = now
             }
-            list.firstOrNull()
+            deduped
         }
 
     /** Details of a title that came from a service catalog (url format: `movie::tt123`). */
@@ -1897,6 +1935,7 @@ class MetaAddonHub @Inject constructor(
         private const val EXTRA_PAGES = 2
         private const val PAGE_MS = 6_000L
         private const val TRAILER_BUDGET_MS = 6_000L
+        private const val TV_TRAILER_BUDGET_MS = 12_000L
         private const val SIMILAR_BUDGET_MS = 6_000L
         private const val MAX_SIMILAR = 12
         private const val MAX_RECOMMENDATIONS = 30

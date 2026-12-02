@@ -69,6 +69,9 @@ interface CatalogRepository {
     /** First trailer of a hero banner title (home carousel), or null. Cached; never throws. */
     suspend fun heroTrailer(item: MediaSummary): TrailerInfo?
 
+    /** Ordered trailer candidates for the TV dynamic hero header (fallback-ready). Cached; never throws. */
+    suspend fun heroTrailers(item: MediaSummary): List<TrailerInfo>
+
     /** Catalog rows of one streaming service (Netflix, Prime Video, ...), served by Stremio addons. */
     suspend fun fetchServiceRows(service: StreamingServiceFilter): List<CatalogRow>
 

@@ -849,19 +849,21 @@ fun TvSettingsScreen(
                                             .clip(RoundedCornerShape(16.dp))
                                             .background(rowBg)
                                             .padding(16.dp),
-                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
-                                        Text(
-                                            text = "TV Home Header Style",
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = colors.textPrimary
-                                        )
-                                        Text(
-                                            text = "Choose between the existing Classic header or the full-bleed Cinematic Hero with 7s auto-trailer",
-                                            fontSize = 12.sp,
-                                            color = colors.textSecondary
-                                        )
+                                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            Text(
+                                                text = "TV Home Header Style",
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = colors.textPrimary
+                                            )
+                                            Text(
+                                                text = "Switch between the Existing Header or the New Dynamic Header (TV only — Phone UI is never affected).",
+                                                fontSize = 12.sp,
+                                                color = colors.textSecondary
+                                            )
+                                        }
                                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                             TvHomeHeaderStyle.entries.forEach { style ->
                                                 val selected = state.appCustomize.tvHomeHeaderStyle == style
@@ -877,19 +879,125 @@ fun TvSettingsScreen(
                                                             unfocusedBackground = if (selected) colors.accentDim else colors.surfaceLow,
                                                             onClick = { viewModel.setTvHomeHeaderStyle(style) }
                                                         )
-                                                        .padding(12.dp),
-                                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                                        .padding(14.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Text(
+                                                            text = style.displayName,
+                                                            fontSize = 14.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = colors.textPrimary
+                                                        )
+                                                        if (selected) {
+                                                            Icon(
+                                                                imageVector = Icons.Outlined.Check,
+                                                                contentDescription = "Selected",
+                                                                tint = colors.accent,
+                                                                modifier = Modifier.size(16.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                    Text(
+                                                        text = style.subtitle,
+                                                        fontSize = 11.5.sp,
+                                                        lineHeight = 16.sp,
+                                                        color = colors.textSecondary
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        if (state.appCustomize.tvHomeHeaderStyle == TvHomeHeaderStyle.CINEMATIC_HERO) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(colors.surfaceLow)
+                                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier.weight(1f),
+                                                    verticalArrangement = Arrangement.spacedBy(2.dp)
                                                 ) {
                                                     Text(
-                                                        text = style.displayName,
-                                                        fontWeight = FontWeight.Bold,
+                                                        text = "Auto-Trailer Dwell Delay",
+                                                        fontSize = 13.sp,
+                                                        fontWeight = FontWeight.SemiBold,
                                                         color = colors.textPrimary
                                                     )
                                                     Text(
-                                                        text = style.subtitle,
+                                                        text = "Wait before playing background trailer while focused on a poster (default: 7s)",
                                                         fontSize = 11.sp,
                                                         color = colors.textSecondary
                                                     )
+                                                }
+                                                Row(
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(32.dp)
+                                                            .tvFocusable(
+                                                                shape = CircleShape,
+                                                                focusedScale = 1.08f,
+                                                                focusedBorderColor = Color.White,
+                                                                unfocusedBorderColor = colors.borderSubtle,
+                                                                focusedBackground = colors.surfaceHigh,
+                                                                unfocusedBackground = rowBg,
+                                                                onClick = {
+                                                                    viewModel.setTvTrailerDelaySec(
+                                                                        (state.appCustomize.tvTrailerDelaySec - 1).coerceAtLeast(2)
+                                                                    )
+                                                                }
+                                                            ),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Text(
+                                                            text = "−",
+                                                            fontSize = 16.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = colors.textPrimary
+                                                        )
+                                                    }
+                                                    Text(
+                                                        text = "${state.appCustomize.tvTrailerDelaySec}s",
+                                                        fontSize = 13.5.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = colors.accent,
+                                                        modifier = Modifier.width(34.dp)
+                                                    )
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(32.dp)
+                                                            .tvFocusable(
+                                                                shape = CircleShape,
+                                                                focusedScale = 1.08f,
+                                                                focusedBorderColor = Color.White,
+                                                                unfocusedBorderColor = colors.borderSubtle,
+                                                                focusedBackground = colors.surfaceHigh,
+                                                                unfocusedBackground = rowBg,
+                                                                onClick = {
+                                                                    viewModel.setTvTrailerDelaySec(
+                                                                        (state.appCustomize.tvTrailerDelaySec + 1).coerceAtMost(15)
+                                                                    )
+                                                                }
+                                                            ),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Text(
+                                                            text = "+",
+                                                            fontSize = 16.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = colors.textPrimary
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }

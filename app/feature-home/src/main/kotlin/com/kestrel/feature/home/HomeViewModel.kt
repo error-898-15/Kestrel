@@ -53,9 +53,13 @@ data class HomeUiState(
     val loadingServices: Set<StreamingServiceFilter> = emptySet(),
     /** Endless, genre-less feed of each streaming service (Netflix, Prime Video, ...). */
     val serviceFeeds: Map<StreamingServiceFilter, ServiceFeed> = emptyMap(),
-    /** Trailer url (YouTube) of hero banner titles, by [heroKey]; absent = not looked up yet or none. */
+    /** Trailer url (YouTube) of hero banner titles (Phone UI), by [heroKey]; absent = not looked up yet or none. */
     val heroTrailers: Map<String, String> = emptyMap(),
-    /** Enriched metadata (logo, backdrop, plot, genres, runtime, rating, status) for TV hero headers. */
+    /** Ordered candidate trailer URLs for TV dynamic hero playback, by [heroKey]. */
+    val tvHeroTrailers: Map<String, List<String>> = emptyMap(),
+    /** Key of the TV hero title currently fetching trailers after 7s dwell, or null when idle. */
+    val tvHeroTrailerLoadingKey: String? = null,
+    /** Enriched metadata (logo, backdrop, plot, genres, runtime, rating, status, trailers) for TV hero headers. */
     val heroDetails: Map<String, MediaDetails> = emptyMap()
 )
 
@@ -87,6 +91,9 @@ class HomeViewModel @Inject constructor(
     private var lastLoadedProviderIds: Set<String> = emptySet()
     private val serviceJobs = HashMap<StreamingServiceFilter, Job>()
     private val heroTrailerRequested = HashSet<String>()
+    private val tvHeroTrailerChecked = HashSet<String>()
+    private var activeTvTrailerJob: Job? = null
+    private var activeTvTrailerKey: String? = null
     private val heroDetailsJobs = HashMap<String, Job>()
     private val heroDetailsCompleted = HashSet<String>()
     private var activeTvHeroJob: Job? = null
@@ -199,7 +206,7 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    /** Looks up the trailer of a hero banner title once; the result lands in [HomeUiState.heroTrailers]. */
+    /** Looks up the trailer of a hero banner title once (Phone UI); result lands in [HomeUiState.heroTrailers]. */
     fun requestHeroTrailer(item: MediaSummary) {
         val key = heroKey(item)
         if (!heroTrailerRequested.add(key)) return
@@ -208,6 +215,72 @@ class HomeViewModel @Inject constructor(
             if (trailer != null) {
                 _uiState.update { it.copy(heroTrailers = it.heroTrailers + (key to trailer.url)) }
             }
+        }
+    }
+
+    /**
+     * Single-flight TV trailer lookup triggered ONLY after the user keeps D-pad focus on a poster
+     * for the full dwell delay (7s default). Cancels any stale request for previously focused items,
+     * avoids redundant lookups for cached items, and waits patiently for slow trailer addons.
+     */
+    fun requestTvHeroTrailer(item: MediaSummary) {
+        if (item.type == MediaType.LIVE) return
+        val key = heroKey(item)
+        if (_uiState.value.tvHeroTrailers[key]?.isNotEmpty() == true) return
+        if (tvHeroTrailerChecked.contains(key)) return
+        if (activeTvTrailerKey == key && activeTvTrailerJob?.isActive == true) return
+
+        activeTvTrailerJob?.cancel()
+        activeTvTrailerKey = key
+        activeTvTrailerJob = viewModelScope.launch {
+            _uiState.update { it.copy(tvHeroTrailerLoadingKey = key) }
+            try {
+                val trailers = catalogRepository.heroTrailers(item)
+                    .map { it.url.trim() }
+                    .filter { it.isNotEmpty() }
+                    .distinct()
+                tvHeroTrailerChecked.add(key)
+                if (trailers.isNotEmpty()) {
+                    _uiState.update { current ->
+                        val nextTvMap = if (current.tvHeroTrailers.size >= 100 && !current.tvHeroTrailers.containsKey(key)) {
+                            val evicted = current.tvHeroTrailers.keys.take(25)
+                            tvHeroTrailerChecked.removeAll(evicted.toSet())
+                            current.tvHeroTrailers.entries.drop(25).associate { it.toPair() }
+                        } else {
+                            current.tvHeroTrailers
+                        }
+                        current.copy(
+                            tvHeroTrailers = nextTvMap + (key to trailers),
+                            heroTrailers = current.heroTrailers + (key to trailers.first())
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Transient error: do not mark checked so user can retry on next focus dwell
+            } finally {
+                if (activeTvTrailerKey == key) {
+                    activeTvTrailerKey = null
+                    _uiState.update { current ->
+                        if (current.tvHeroTrailerLoadingKey == key) {
+                            current.copy(tvHeroTrailerLoadingKey = null)
+                        } else {
+                            current
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Cancels any pending TV hero trailer lookup (called when focus moves or header style switches). */
+    fun cancelTvHeroTrailerRequest() {
+        activeTvTrailerJob?.cancel()
+        activeTvTrailerJob = null
+        activeTvTrailerKey = null
+        if (_uiState.value.tvHeroTrailerLoadingKey != null) {
+            _uiState.update { it.copy(tvHeroTrailerLoadingKey = null) }
         }
     }
 
@@ -403,8 +476,12 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    private fun mergeHeroDetails(primary: MediaDetails, fallback: MediaDetails): MediaDetails =
-        primary.copy(
+    private fun mergeHeroDetails(primary: MediaDetails, fallback: MediaDetails): MediaDetails {
+        val mergedTrailers = buildList {
+            primary.trailers.forEach { if (it.url.isNotBlank()) add(it) }
+            fallback.trailers.forEach { if (it.url.isNotBlank()) add(it) }
+        }.distinctBy { it.url }.take(6)
+        return primary.copy(
             title = primary.title.ifBlank { fallback.title },
             plot = primary.plot?.takeIf { it.isNotBlank() } ?: fallback.plot?.takeIf { it.isNotBlank() },
             posterUrl = primary.posterUrl?.takeIf { it.isNotBlank() } ?: fallback.posterUrl,
@@ -418,9 +495,12 @@ class HomeViewModel @Inject constructor(
             showStatus = primary.showStatus?.takeIf { it.isNotBlank() } ?: fallback.showStatus,
             director = primary.director?.takeIf { it.isNotBlank() } ?: fallback.director,
             tags = primary.tags.ifEmpty { fallback.tags },
+            trailers = mergedTrailers,
+            seasons = primary.seasons.ifEmpty { fallback.seasons },
             episodes = primary.episodes.ifEmpty { fallback.episodes },
             playDataUrl = primary.playDataUrl?.takeIf { it.isNotBlank() } ?: fallback.playDataUrl
         )
+    }
 
     fun loadServiceRows(service: StreamingServiceFilter) {
         if (service == StreamingServiceFilter.ALL) return

@@ -247,6 +247,23 @@ class CatalogRepositoryImpl @Inject constructor(
             }
         }
 
+    override suspend fun heroTrailers(item: MediaSummary): List<TrailerInfo> =
+        withContext(ioDispatcher) {
+            if (item.type == MediaType.LIVE) return@withContext emptyList()
+            try {
+                metaAddonHub.heroTrailers(
+                    title = item.title,
+                    year = item.year,
+                    isMovie = item.type == MediaType.MOVIE,
+                    url = item.url
+                )
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                emptyList()
+            }
+        }
+
     override suspend fun fetchServiceRows(service: StreamingServiceFilter): List<CatalogRow> =
         withContext(ioDispatcher) {
             try {
