@@ -143,6 +143,7 @@ import com.kestrel.core.designsystem.KestrelImageLoading
 import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.TvDisplayPerformanceController
 import com.kestrel.core.designsystem.glassPanel
+import com.kestrel.core.designsystem.iosLiquidGlass
 import com.kestrel.core.designsystem.rememberIsTvLayout
 import com.kestrel.domain.model.AppCustomizeSettings
 import com.kestrel.domain.model.TvPlayerUiStyle
@@ -205,6 +206,7 @@ fun PlayerScreen(
     val appCustomize by viewModel.appCustomize.collectAsStateWithLifecycle()
     val isTvLayout = rememberIsTvLayout(appCustomize.appDeviceMode)
     val colors = KestrelTheme.colors
+    val liquid = KestrelTheme.liquidGlass
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
     val configuration = LocalConfiguration.current
@@ -1460,7 +1462,17 @@ fun PlayerScreen(
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .fillMaxWidth(),
+                        .fillMaxWidth()
+                        .then(
+                            if (liquid.enabled) {
+                                Modifier
+                                    .clip(CircleShape)
+                                    .iosLiquidGlass(tokens = liquid, cornerRadius = 50.dp, elevated = true)
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            } else {
+                                Modifier
+                            }
+                        ),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -1542,7 +1554,16 @@ fun PlayerScreen(
                                 exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L))
                                 interactionNonce++
                             },
-                            modifier = Modifier.size(52.dp)
+                            modifier = Modifier
+                                .size(52.dp)
+                                .clip(CircleShape)
+                                .then(
+                                    if (liquid.enabled) {
+                                        Modifier.iosLiquidGlass(tokens = liquid, cornerRadius = 36.dp, elevated = true)
+                                    } else {
+                                        Modifier
+                                    }
+                                )
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Replay10,
@@ -1556,6 +1577,13 @@ fun PlayerScreen(
                             modifier = Modifier
                                 .size(64.dp)
                                 .clip(CircleShape)
+                                .then(
+                                    if (liquid.enabled) {
+                                        Modifier.iosLiquidGlass(tokens = liquid, cornerRadius = 36.dp, elevated = true)
+                                    } else {
+                                        Modifier
+                                    }
+                                )
                                 .clickable {
                                     if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
                                     interactionNonce++
@@ -1583,7 +1611,16 @@ fun PlayerScreen(
                                 exoPlayer.seekTo(exoPlayer.currentPosition + 10_000L)
                                 interactionNonce++
                             },
-                            modifier = Modifier.size(52.dp)
+                            modifier = Modifier
+                                .size(52.dp)
+                                .clip(CircleShape)
+                                .then(
+                                    if (liquid.enabled) {
+                                        Modifier.iosLiquidGlass(tokens = liquid, cornerRadius = 36.dp, elevated = true)
+                                    } else {
+                                        Modifier
+                                    }
+                                )
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Forward10,
@@ -1600,7 +1637,16 @@ fun PlayerScreen(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .padding(horizontal = if (isLandscapeLayout) 8.dp else 2.dp),
+                        .then(
+                            if (liquid.enabled) {
+                                Modifier
+                                    .clip(RoundedCornerShape(liquid.cardCornerDp))
+                                    .iosLiquidGlass(tokens = liquid, cornerRadius = liquid.cardCornerDp, elevated = true)
+                                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                            } else {
+                                Modifier.padding(horizontal = if (isLandscapeLayout) 8.dp else 2.dp)
+                            }
+                        ),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Row(
@@ -1818,11 +1864,21 @@ fun PlayerScreen(
                         .weight(0.58f)
                         .fillMaxHeight()
                         .clip(RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp))
-                        .background(DrawerPanelBg)
-                        .border(
-                            width = 1.dp,
-                            color = Color.White.copy(alpha = 0.08f),
-                            shape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp)
+                        .then(
+                            if (liquid.enabled) {
+                                Modifier
+                                    .padding(10.dp)
+                                    .clip(RoundedCornerShape(liquid.cardCornerDp))
+                                    .iosLiquidGlass(tokens = liquid, cornerRadius = liquid.cardCornerDp, elevated = true)
+                            } else {
+                                Modifier
+                                    .background(DrawerPanelBg)
+                                    .border(
+                                        width = 1.dp,
+                                        color = Color.White.copy(alpha = 0.08f),
+                                        shape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp)
+                                    )
+                            }
                         )
                         .statusBarsPadding()
                         .navigationBarsPadding()

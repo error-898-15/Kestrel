@@ -22,9 +22,12 @@ import com.kestrel.core.designsystem.TvDisplayPerformanceController
 import com.kestrel.core.designsystem.detectAndroidTv
 import com.kestrel.core.designsystem.kestrelColorTokensFor
 import com.kestrel.core.designsystem.kestrelTypographyFor
+import com.kestrel.core.designsystem.liquidGlassTokensFor
+import com.kestrel.core.designsystem.rememberIsTvLayout
 import com.kestrel.data.preferences.AppPreferences
 import com.kestrel.domain.model.AppAppearanceSettings
 import com.kestrel.domain.model.AppCustomizeSettings
+import com.kestrel.domain.model.KestrelPlugState
 import com.lagradost.cloudstream3.CommonActivity
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
@@ -55,6 +58,13 @@ class MainActivity : com.hikari.app.MainActivity() {
             val customize by appPreferences.appCustomizeSettings.collectAsState(
                 initial = AppCustomizeSettings()
             )
+            val plugState by appPreferences.kestrelPlugState.collectAsState(
+                initial = KestrelPlugState()
+            )
+            val isTvLayout = rememberIsTvLayout(customize.appDeviceMode)
+            val liquidGlass = remember(plugState, isTvLayout) {
+                liquidGlassTokensFor(plugState = plugState, isTv = isTvLayout)
+            }
             val themeColors = remember(appearance) { kestrelColorTokensFor(appearance) }
             val themeTypography = remember(appearance.tvAppFont) {
                 kestrelTypographyFor(appearance.tvAppFont)
@@ -79,7 +89,8 @@ class MainActivity : com.hikari.app.MainActivity() {
 
             KestrelTheme(
                 colors = themeColors,
-                typography = themeTypography
+                typography = themeTypography,
+                liquidGlass = liquidGlass
             ) {
                 val disclaimerAccepted by appPreferences.disclaimerAccepted.collectAsState(initial = true)
                 val scope = rememberCoroutineScope()

@@ -3,6 +3,7 @@ package com.kestrel.domain.repository
 
 import com.kestrel.domain.model.AppAppearanceSettings
 import com.kestrel.domain.model.AppCustomizeSettings
+import com.kestrel.domain.model.KestrelPlugState
 import com.kestrel.domain.model.PlayerOrientationMode
 import com.kestrel.domain.model.ProfilesState
 import com.kestrel.domain.model.ServerSearchSettings
@@ -15,6 +16,7 @@ interface SettingsRepository {
     val appCustomizeSettings: Flow<AppCustomizeSettings>
     val appAppearanceSettings: Flow<AppAppearanceSettings>
     val profilesState: Flow<ProfilesState>
+    val kestrelPlugState: Flow<KestrelPlugState>
 
     suspend fun updateServerSearchSettings(transform: (ServerSearchSettings) -> ServerSearchSettings)
     suspend fun setDefaultPlaybackSpeed(speed: Float)
@@ -22,5 +24,6 @@ interface SettingsRepository {
     suspend fun updateAppCustomizeSettings(transform: (AppCustomizeSettings) -> AppCustomizeSettings)
     suspend fun updateAppAppearanceSettings(transform: (AppAppearanceSettings) -> AppAppearanceSettings)
     suspend fun updateProfilesState(transform: (ProfilesState) -> ProfilesState)
+    suspend fun updateKestrelPlugState(transform: (KestrelPlugState) -> KestrelPlugState)
     suspend fun resetDisclaimer()
 }

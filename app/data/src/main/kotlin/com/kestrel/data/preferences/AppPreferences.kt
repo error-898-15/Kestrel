@@ -12,6 +12,7 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.kestrel.domain.model.AppAppearanceSettings
 import com.kestrel.domain.model.AppCustomizeSettings
+import com.kestrel.domain.model.KestrelPlugState
 import com.kestrel.domain.model.MangaReaderSettings
 import com.kestrel.domain.model.PlayerOrientationMode
 import com.kestrel.domain.model.ProfilesState
@@ -44,6 +45,7 @@ class AppPreferences @Inject constructor(
         val APP_CUSTOMIZE_SETTINGS = stringPreferencesKey("app_customize_settings_json")
         val APP_APPEARANCE_SETTINGS = stringPreferencesKey("app_appearance_settings_json")
         val PROFILES_STATE = stringPreferencesKey("profiles_state_json")
+        val KESTREL_PLUG_STATE = stringPreferencesKey("kestrel_plug_state_json")
     }
 
     val disclaimerAccepted: Flow<Boolean> = context.kestrelDataStore.data.map { prefs ->
@@ -94,6 +96,17 @@ class AppPreferences @Inject constructor(
             runCatching {
                 json.decodeFromString(AppAppearanceSettings.serializer(), raw)
             }.getOrDefault(AppAppearanceSettings())
+        }
+    }
+
+    override val kestrelPlugState: Flow<KestrelPlugState> = context.kestrelDataStore.data.map { prefs ->
+        val raw = prefs[Keys.KESTREL_PLUG_STATE]
+        if (raw.isNullOrBlank()) {
+            KestrelPlugState()
+        } else {
+            runCatching {
+                json.decodeFromString(KestrelPlugState.serializer(), raw)
+            }.getOrDefault(KestrelPlugState())
         }
     }
 
@@ -252,6 +265,26 @@ class AppPreferences @Inject constructor(
                 ?: ProfilesState()
             val updated = transform(current)
             prefs[Keys.PROFILES_STATE] = json.encodeToString(ProfilesState.serializer(), updated)
+        }
+    }
+
+    override suspend fun updateKestrelPlugState(
+        transform: (KestrelPlugState) -> KestrelPlugState
+    ) {
+        context.kestrelDataStore.edit { prefs ->
+            val current = prefs[Keys.KESTREL_PLUG_STATE]
+                ?.takeIf { it.isNotBlank() }
+                ?.let { raw ->
+                    runCatching {
+                        json.decodeFromString(KestrelPlugState.serializer(), raw)
+                    }.getOrNull()
+                }
+                ?: KestrelPlugState()
+            val updated = transform(current)
+            prefs[Keys.KESTREL_PLUG_STATE] = json.encodeToString(
+                KestrelPlugState.serializer(),
+                updated
+            )
         }
     }
 }

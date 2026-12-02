@@ -74,8 +74,17 @@ fun KestrelTopBar(
     actions: @Composable () -> Unit = {}
 ) {
     val colors = KestrelTheme.colors
+    val liquid = KestrelTheme.liquidGlass
+    val barModifier = if (liquid.enabled) {
+        modifier
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(liquid.cardCornerDp))
+            .iosLiquidGlass(tokens = liquid, cornerRadius = liquid.cardCornerDp, elevated = true)
+    } else {
+        modifier
+    }
     TopAppBar(
-        modifier = modifier,
+        modifier = barModifier,
         title = {
             Column {
                 Text(
@@ -89,7 +98,7 @@ fun KestrelTopBar(
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = colors.textSecondary,
+                        color = if (liquid.enabled) liquid.secondaryOnGlass else colors.textSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -99,7 +108,7 @@ fun KestrelTopBar(
         navigationIcon = navigationIcon,
         actions = { actions() },
         colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = colors.canvas,
+            containerColor = if (liquid.enabled) Color.Transparent else colors.canvas,
             titleContentColor = colors.textPrimary
         )
     )
@@ -114,7 +123,9 @@ fun KestrelCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val colors = KestrelTheme.colors
-    val shape = RoundedCornerShape(18.dp)
+    val liquid = KestrelTheme.liquidGlass
+    val cornerDp = if (liquid.enabled) liquid.cardCornerDp else 18.dp
+    val shape = RoundedCornerShape(cornerDp)
     val tint = if (highlighted) {
         colors.accent.copy(alpha = 0.14f)
     } else {
@@ -122,12 +133,11 @@ fun KestrelCard(
     }
     val rimColor = if (highlighted) colors.accent else Color.White
     val rimAlpha = if (highlighted) 0.78f else 0.24f
-
     Box(
         modifier = modifier
             .clip(shape)
             .glassPanel(
-                cornerRadius = 18.dp,
+                cornerRadius = cornerDp,
                 tint = tint,
                 rimColor = rimColor,
                 rimAlpha = rimAlpha

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.feature.settings
 
+import com.kestrel.core.designsystem.KestrelPlugAmbientBackground
 import com.kestrel.core.designsystem.KestrelTheme
 import androidx.compose.material.icons.outlined.Palette
 import android.annotation.SuppressLint
@@ -53,6 +54,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
@@ -130,6 +132,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import com.kestrel.core.designsystem.iosLiquidGlass
 import com.kestrel.core.designsystem.kestrelNavClearance
 import com.kestrel.core.designsystem.rememberKestrelImageRequest
 import androidx.compose.material.icons.outlined.DashboardCustomize
@@ -157,6 +160,7 @@ enum class SettingsDestination {
     APP_LAYOUT,
     APP_CUSTOMIZE,
     APP_APPEARANCE,
+    KESTREL_PLUG,
     ADDONS,
     PLUGINS,
     MANGA_SOURCE,
@@ -239,11 +243,8 @@ fun SettingsScreen(
         }
     }
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(OledBlack)
-    ) {
+    val liquid = KestrelTheme.liquidGlass
+    val settingsRootContent: @Composable () -> Unit = {
         AnimatedContent(
             targetState = currentPage,
             transitionSpec = {
@@ -312,6 +313,22 @@ fun SettingsScreen(
                         onToggleVerticalEpisodes = viewModel::setVerticalEpisodeList,
                         onToggleProviderButton = viewModel::setShowProviderButton,
                         onToggleDynamicBackground = viewModel::setDynamicBackground
+                    )
+                }
+
+                SettingsDestination.KESTREL_PLUG -> {
+                    KestrelPlugPage(
+                        plugState = state.kestrelPlug,
+                        downloadingPackIds = state.actions.downloadingPlugIds,
+                        onBack = navigateBack,
+                        onOpenStreamSources = { navigateTo(SettingsDestination.PLUGINS) },
+                        onRefreshCatalog = viewModel::refreshPlugCatalog,
+                        onDownloadPack = viewModel::downloadPlugPack,
+                        onApplyPack = viewModel::applyPlugPack,
+                        onDisableGlass = viewModel::disableLiquidGlass,
+                        onUninstallPack = viewModel::uninstallPlugPack,
+                        onFrostIntensityChange = viewModel::setLiquidGlassFrostIntensity,
+                        onResetAllPacks = viewModel::resetAllPlugPacks
                     )
                 }
 
@@ -515,6 +532,20 @@ fun SettingsScreen(
         }
     }
 
+    if (!isTvLayout && liquid.enabled) {
+        KestrelPlugAmbientBackground(modifier = modifier) {
+            settingsRootContent()
+        }
+    } else {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(OledBlack)
+        ) {
+            settingsRootContent()
+        }
+    }
+
     val pickerFamily = activePickerFamily
     if (pickerFamily != null) {
         val (extensions, selectedIds) = when (pickerFamily) {
@@ -612,6 +643,13 @@ private fun SettingsHubPage(
                 keywords = "app appearance apparenc theme color accent custom amoled black oled",
                 icon = Icons.Outlined.Palette,
                 destination = SettingsDestination.APP_APPEARANCE
+            ),
+            SettingsSearchEntry(
+                title = "Kestrel Plug",
+                breadcrumb = "Appearance • Download White & Multi-Color iOS Liquid Glass Packs",
+                keywords = "kestrel plug liquid glass ios white red orange yellow green blue brown black lilac theme pack dock rounding",
+                icon = Icons.Outlined.AutoAwesome,
+                destination = SettingsDestination.KESTREL_PLUG
             ),
             SettingsSearchEntry(
                 title = "Addons",
@@ -802,6 +840,23 @@ private fun SettingsHubPage(
                         title = "App Appearance",
                         subtitle = appearanceSummary,
                         onClick = { onNavigate(SettingsDestination.APP_APPEARANCE) }
+                    )
+                    HorizontalDivider(
+                        color = DividerLine,
+                        modifier = Modifier.padding(start = 68.dp, end = 16.dp)
+                    )
+                    val plugSummary = if (state.kestrelPlug.enabled && state.kestrelPlug.activeColorPack != null) {
+                        "${state.kestrelPlug.activeColorPack!!.displayName} • ${state.kestrelPlug.downloadedPackIds.size} installed"
+                    } else if (state.kestrelPlug.downloadedPackIds.isNotEmpty()) {
+                        "${state.kestrelPlug.downloadedPackIds.size} glass packs installed • Tap to apply"
+                    } else {
+                        "Download White & Multi-Color iOS Liquid Glass packs"
+                    }
+                    SettingsMenuRow(
+                        icon = Icons.Outlined.AutoAwesome,
+                        title = "Kestrel Plug",
+                        subtitle = plugSummary,
+                        onClick = { onNavigate(SettingsDestination.KESTREL_PLUG) }
                     )
                 }
             }
@@ -2219,12 +2274,21 @@ private fun OledGroupCard(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val liquid = KestrelTheme.liquidGlass
+    val corner = if (liquid.enabled) liquid.cardCornerDp else 20.dp
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(CardSurface)
-            .border(1.dp, Color.White.copy(alpha = 0.05f), RoundedCornerShape(20.dp)),
+            .clip(RoundedCornerShape(corner))
+            .then(
+                if (liquid.enabled) {
+                    Modifier.iosLiquidGlass(tokens = liquid, cornerRadius = corner)
+                } else {
+                    Modifier
+                        .background(CardSurface)
+                        .border(1.dp, Color.White.copy(alpha = 0.05f), RoundedCornerShape(corner))
+                }
+            ),
         content = content
     )
 }
@@ -2329,14 +2393,22 @@ private fun OledSearchField(
     placeholder: String,
     onClear: () -> Unit
 ) {
-    val shape = RoundedCornerShape(16.dp)
+    val liquid = KestrelTheme.liquidGlass
+    val shape = if (liquid.enabled) CircleShape else RoundedCornerShape(16.dp)
     val borderColor = if (value.isNotEmpty()) CrimsonAccent.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.08f)
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(InputSurface)
-            .border(1.dp, borderColor, shape)
+            .then(
+                if (liquid.enabled) {
+                    Modifier.iosLiquidGlass(tokens = liquid, cornerRadius = 26.dp, elevated = value.isNotEmpty())
+                } else {
+                    Modifier
+                        .background(InputSurface)
+                        .border(1.dp, borderColor, shape)
+                }
+            )
     ) {
         TextField(
             value = value,

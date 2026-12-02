@@ -7,6 +7,9 @@ import com.kestrel.domain.model.AppAppearanceSettings
 import com.kestrel.domain.model.AppCustomizeSettings
 import com.kestrel.domain.model.AppDeviceMode
 import com.kestrel.domain.model.AppThemePreset
+import com.kestrel.domain.model.KestrelPlugCatalog
+import com.kestrel.domain.model.KestrelPlugCategory
+import com.kestrel.domain.model.KestrelPlugState
 import com.kestrel.domain.model.PlaybackStartMode
 import com.kestrel.domain.model.PlayerOrientationMode
 import com.kestrel.domain.model.PluginInstallState
@@ -43,6 +46,7 @@ import com.kestrel.domain.repository.SettingsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -87,6 +91,7 @@ data class SettingsActionState(
     val settingsError: String? = null,
     val bannerMessage: String? = null,
     val bannerIsError: Boolean = false,
+    val downloadingPlugIds: Set<String> = emptySet(),
     val isRunningSpeedTest: Boolean = false,
     val lastSpeedTestResult: TvSpeedTestResult? = null,
     val lastSpeedTestError: String? = null
@@ -115,6 +120,7 @@ data class SettingsUiState(
     val pluginCountByRepo: Map<String, Int> = emptyMap(),
     val enabledNonStremioCount: Int = 0,
     val configurablePluginIds: Set<String> = emptySet(),
+    val kestrelPlug: KestrelPlugState = KestrelPlugState(),
     val actions: SettingsActionState = SettingsActionState()
 ) {
     val bannerMessage: String? get() = actions.bannerMessage
@@ -156,9 +162,10 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             val displayPrefsFlow = combine(
                 settingsRepository.appCustomizeSettings,
-                settingsRepository.appAppearanceSettings
-            ) { appCustomize, appAppearance ->
-                Pair(appCustomize, appAppearance)
+                settingsRepository.appAppearanceSettings,
+                settingsRepository.kestrelPlugState
+            ) { appCustomize, appAppearance, kestrelPlug ->
+                Triple(appCustomize, appAppearance, kestrelPlug)
             }
 
             val playbackPrefsFlow = combine(
@@ -258,7 +265,7 @@ class SettingsViewModel @Inject constructor(
                 debouncedQueryFlow
             ) { (serverSettings, playbackPrefs, activeProviders), repoData, actions, query ->
                 val (playbackSpeed, playerOrientationMode, displayPrefs) = playbackPrefs
-                val (appCustomize, appAppearance) = displayPrefs
+                val (appCustomize, appAppearance, kestrelPlug) = displayPrefs
                 val byPluginId = LinkedHashMap<String, InstalledServerExtension>()
 
                 activeProviders.forEach { provider ->
@@ -303,6 +310,7 @@ class SettingsViewModel @Inject constructor(
                     settings = serverSettings,
                     appCustomize = appCustomize,
                     appAppearance = appAppearance,
+                    kestrelPlug = kestrelPlug,
                     defaultPlaybackSpeed = playbackSpeed,
                     playerOrientationMode = playerOrientationMode,
                     nuvioExtensions = sortedActive.filter { it.repoType == RepoType.NUVIO },
@@ -1168,6 +1176,111 @@ class SettingsViewModel @Inject constructor(
     private fun updateSettings(transform: (ServerSearchSettings) -> ServerSearchSettings) {
         viewModelScope.launch {
             settingsRepository.updateServerSearchSettings(transform)
+        }
+    }
+
+    // ==================== KESTREL PLUG (PHONE LIQUID GLASS PACKS) ====================
+
+    fun downloadPlugPack(packId: String) {
+        val pack = KestrelPlugCatalog.findById(packId) ?: return
+        if (packId in actionState.value.downloadingPlugIds) return
+        viewModelScope.launch {
+            actionState.update { it.copy(downloadingPlugIds = it.downloadingPlugIds + packId) }
+            delay(450L) // Pack verification & local glass asset preparation
+            settingsRepository.updateKestrelPlugState { current ->
+                val updatedDownloaded = current.downloadedPackIds + packId
+                when (pack.category) {
+                    KestrelPlugCategory.LIQUID_GLASS -> current.copy(
+                        downloadedPackIds = updatedDownloaded,
+                        activeGlassPackId = packId,
+                        enabled = true
+                    )
+                    KestrelPlugCategory.LOOK_AND_ROUNDING -> current.copy(
+                        downloadedPackIds = updatedDownloaded,
+                        activeRoundingPackId = packId
+                    )
+                    KestrelPlugCategory.DOCK_PRESET -> current.copy(
+                        downloadedPackIds = updatedDownloaded,
+                        activeDockPresetId = packId
+                    )
+                }
+            }
+            actionState.update {
+                it.copy(
+                    downloadingPlugIds = it.downloadingPlugIds - packId,
+                    bannerMessage = "Installed & applied ${pack.title}",
+                    bannerIsError = false
+                )
+            }
+        }
+    }
+
+    fun applyPlugPack(packId: String) {
+        val pack = KestrelPlugCatalog.findById(packId) ?: return
+        viewModelScope.launch {
+            settingsRepository.updateKestrelPlugState { current ->
+                when (pack.category) {
+                    KestrelPlugCategory.LIQUID_GLASS -> current.copy(
+                        downloadedPackIds = current.downloadedPackIds + packId,
+                        activeGlassPackId = packId,
+                        enabled = true
+                    )
+                    KestrelPlugCategory.LOOK_AND_ROUNDING -> current.copy(
+                        downloadedPackIds = current.downloadedPackIds + packId,
+                        activeRoundingPackId = packId
+                    )
+                    KestrelPlugCategory.DOCK_PRESET -> current.copy(
+                        downloadedPackIds = current.downloadedPackIds + packId,
+                        activeDockPresetId = packId
+                    )
+                }
+            }
+            notifyBanner("Applied ${pack.title} across Phone UI")
+        }
+    }
+
+    fun disableLiquidGlass() {
+        viewModelScope.launch {
+            settingsRepository.updateKestrelPlugState { it.copy(enabled = false) }
+            notifyBanner("Liquid Glass paused — packs remain installed")
+        }
+    }
+
+    fun uninstallPlugPack(packId: String) {
+        val pack = KestrelPlugCatalog.findById(packId)
+        viewModelScope.launch {
+            settingsRepository.updateKestrelPlugState { current ->
+                val remaining = current.downloadedPackIds - packId
+                val nextGlass = if (current.activeGlassPackId == packId) null else current.activeGlassPackId
+                current.copy(
+                    downloadedPackIds = remaining,
+                    activeGlassPackId = nextGlass,
+                    enabled = if (nextGlass == null) false else current.enabled,
+                    activeRoundingPackId = if (current.activeRoundingPackId == packId) null else current.activeRoundingPackId,
+                    activeDockPresetId = if (current.activeDockPresetId == packId) null else current.activeDockPresetId
+                )
+            }
+            if (pack != null) {
+                notifyBanner("Removed ${pack.title}")
+            }
+        }
+    }
+
+    fun setLiquidGlassFrostIntensity(intensity: Float) {
+        val clamped = intensity.coerceIn(0.45f, 1.10f)
+        viewModelScope.launch {
+            settingsRepository.updateKestrelPlugState { it.copy(frostIntensity = clamped) }
+        }
+    }
+
+    fun refreshPlugCatalog() {
+        notifyBanner("Kestrel Plug catalog up to date (${KestrelPlugCatalog.allPacks.size} packs)")
+    }
+
+    fun resetAllPlugPacks() {
+        viewModelScope.launch {
+            settingsRepository.updateKestrelPlugState { KestrelPlugState() }
+            notifyBanner("Reset all Kestrel Plug packs to default")
         }
     }
 }

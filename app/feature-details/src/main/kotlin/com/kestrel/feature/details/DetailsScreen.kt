@@ -96,6 +96,7 @@ import com.kestrel.core.designsystem.MediaPosterCard
 import com.kestrel.core.designsystem.SourceBadge
 import com.kestrel.core.designsystem.glassPanel
 import com.kestrel.core.designsystem.glassSource
+import com.kestrel.core.designsystem.iosLiquidGlass
 import com.kestrel.core.designsystem.rememberGlassState
 import com.kestrel.core.designsystem.TrailerVideoLayer
 import com.kestrel.core.designsystem.rememberDynamicBackdropColor
@@ -514,12 +515,26 @@ fun DetailsScreen(
                                 enter = fadeIn(),
                                 exit = fadeOut()
                             ) {
+                                val liquid = KestrelTheme.liquidGlass
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .drawBehind { drawRect(dynamicBgState.value.copy(alpha = 0.92f)) }
+                                        .then(
+                                            if (liquid.enabled) Modifier
+                                            else Modifier.drawBehind { drawRect(dynamicBgState.value.copy(alpha = 0.92f)) }
+                                        )
                                         .statusBarsPadding()
-                                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                                        .then(
+                                            if (liquid.enabled) {
+                                                Modifier
+                                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                                                    .clip(CircleShape)
+                                                    .iosLiquidGlass(tokens = liquid, cornerRadius = 50.dp, elevated = true)
+                                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                                            } else {
+                                                Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                                            }
+                                        ),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
@@ -1265,19 +1280,27 @@ private fun ModernHubHeroSection(
                     add("Dolby ATMOS")
                     add("SDH")
                 }
+                val liquid = KestrelTheme.liquidGlass
                 techBadges.forEach { label ->
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(Color.Black.copy(alpha = 0.35f))
-                            .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(5.dp))
-                            .padding(horizontal = 7.dp, vertical = 2.dp)
+                            .clip(RoundedCornerShape(if (liquid.enabled) 8.dp else 5.dp))
+                            .then(
+                                if (liquid.enabled) {
+                                    Modifier.iosLiquidGlass(tokens = liquid, cornerRadius = 8.dp)
+                                } else {
+                                    Modifier
+                                        .background(Color.Black.copy(alpha = 0.35f))
+                                        .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(5.dp))
+                                }
+                            )
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
                     ) {
                         Text(
                             text = label,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color.White.copy(alpha = 0.92f)
+                            color = Color.White.copy(alpha = 0.95f)
                         )
                     }
                 }
@@ -1298,6 +1321,7 @@ private fun ModernHubActionRow(
     modifier: Modifier = Modifier
 ) {
     val colors = KestrelTheme.colors
+    val liquid = KestrelTheme.liquidGlass
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1312,16 +1336,22 @@ private fun ModernHubActionRow(
             hasResume -> "Resume"
             else -> "Play"
         }
-
         Box(
             modifier = Modifier
                 .weight(1f)
                 .height(50.dp)
                 .clip(CircleShape)
-                .background(Color.White.copy(alpha = if (isResolving) 0.7f else 0.96f))
+                .then(
+                    if (liquid.enabled) {
+                        Modifier.iosLiquidGlass(tokens = liquid, cornerRadius = 25.dp, elevated = true)
+                    } else {
+                        Modifier.background(Color.White.copy(alpha = if (isResolving) 0.7f else 0.96f))
+                    }
+                )
                 .clickable(enabled = !isResolving, onClick = onPlay),
             contentAlignment = Alignment.Center
         ) {
+            val playFg = if (liquid.enabled) Color.White else Color.Black
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1330,13 +1360,13 @@ private fun ModernHubActionRow(
                     CircularProgressIndicator(
                         modifier = Modifier.size(18.dp),
                         strokeWidth = 2.dp,
-                        color = Color.Black
+                        color = playFg
                     )
                 } else {
                     Icon(
                         imageVector = Icons.Outlined.PlayArrow,
                         contentDescription = null,
-                        tint = Color.Black,
+                        tint = playFg,
                         modifier = Modifier.size(22.dp)
                     )
                 }
@@ -1344,18 +1374,24 @@ private fun ModernHubActionRow(
                     text = playLabel,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = Color.Black,
+                    color = playFg,
                     maxLines = 1
                 )
             }
         }
-
         Box(
             modifier = Modifier
                 .size(50.dp)
                 .clip(CircleShape)
-                .background(colors.surface)
-                .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                .then(
+                    if (liquid.enabled) {
+                        Modifier.iosLiquidGlass(tokens = liquid, cornerRadius = 25.dp, elevated = true)
+                    } else {
+                        Modifier
+                            .background(colors.surface)
+                            .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                    }
+                )
                 .clickable(onClick = onToggleFavorite),
             contentAlignment = Alignment.Center
         ) {
@@ -1365,13 +1401,19 @@ private fun ModernHubActionRow(
                 tint = if (isFavorite) Color(0xFF34D399) else Color.White
             )
         }
-
         Box(
             modifier = Modifier
                 .size(50.dp)
                 .clip(CircleShape)
-                .background(colors.surface)
-                .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                .then(
+                    if (liquid.enabled) {
+                        Modifier.iosLiquidGlass(tokens = liquid, cornerRadius = 25.dp, elevated = true)
+                    } else {
+                        Modifier
+                            .background(colors.surface)
+                            .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                    }
+                )
                 .clickable(onClick = onSelectStreams),
             contentAlignment = Alignment.Center
         ) {

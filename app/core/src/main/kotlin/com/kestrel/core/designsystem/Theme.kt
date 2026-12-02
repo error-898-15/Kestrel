@@ -22,6 +22,11 @@ object KestrelTheme {
         @Composable
         @ReadOnlyComposable
         get() = LocalKestrelSpacing.current
+
+    val liquidGlass: KestrelLiquidGlassTokens
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalKestrelLiquidGlass.current
 }
 
 @Composable
@@ -29,12 +34,14 @@ fun KestrelTheme(
     colors: KestrelColorTokens = DefaultKestrelColors,
     spacing: KestrelSpacingTokens = DefaultKestrelSpacing,
     typography: Typography = KestrelTypography,
+    liquidGlass: KestrelLiquidGlassTokens = KestrelLiquidGlassTokens.Disabled,
     content: @Composable () -> Unit
 ) {
     val colorScheme = remember(colors) { kestrelDarkColorSchemeFor(colors) }
     CompositionLocalProvider(
         LocalKestrelColors provides colors,
-        LocalKestrelSpacing provides spacing
+        LocalKestrelSpacing provides spacing,
+        LocalKestrelLiquidGlass provides liquidGlass
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

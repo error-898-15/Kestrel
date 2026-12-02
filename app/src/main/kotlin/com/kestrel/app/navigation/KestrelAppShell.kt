@@ -71,6 +71,7 @@ import com.kestrel.core.designsystem.HubNavTab
 import com.kestrel.core.designsystem.HubTopBar
 import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.ProviderLogoBadge
+import com.kestrel.core.designsystem.iosLiquidGlass
 import com.kestrel.core.designsystem.rememberIsTvLayout
 import com.kestrel.core.designsystem.tvBlockFocus
 import com.kestrel.domain.model.AppCustomizeSettings
@@ -217,6 +218,7 @@ fun KestrelAppShell(
     libraryViewModel: LibraryViewModel = hiltViewModel()
 ) {
     val colors = KestrelTheme.colors
+    val liquid = KestrelTheme.liquidGlass
     val navController = rememberNavController()
     val scope = rememberCoroutineScope()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -513,8 +515,19 @@ fun KestrelAppShell(
                     Row(
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(colors.surfaceLow.copy(alpha = 0.90f))
-                            .border(1.dp, colors.accent.copy(alpha = 0.42f), CircleShape)
+                            .then(
+                                if (liquid.enabled) {
+                                    Modifier.iosLiquidGlass(
+                                        tokens = liquid,
+                                        cornerRadius = 50.dp,
+                                        elevated = true
+                                    )
+                                } else {
+                                    Modifier
+                                        .background(colors.surfaceLow.copy(alpha = 0.90f))
+                                        .border(1.dp, colors.accent.copy(alpha = 0.42f), CircleShape)
+                                }
+                            )
                             .clickable { showProviderSheet = true }
                             .padding(start = 10.dp, end = 14.dp, top = 7.dp, bottom = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,

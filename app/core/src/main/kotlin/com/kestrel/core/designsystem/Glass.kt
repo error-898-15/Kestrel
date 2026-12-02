@@ -102,6 +102,14 @@ fun Modifier.glassPanel(
     sheen: Boolean = true,
     depth: Boolean = true
 ): Modifier {
+    val liquid = LocalKestrelLiquidGlass.current
+    if (liquid.enabled) {
+        return this.iosLiquidGlass(
+            tokens = liquid,
+            cornerRadius = cornerRadius,
+            elevated = rimAlpha >= 0.7f
+        )
+    }
     val frostedBase = remember(tint) {
         if (tint.alpha < 0.28f) Color(0xA610131A) else Color.Transparent
     }
@@ -111,12 +119,10 @@ fun Modifier.glassPanel(
         if (w <= 0f || h <= 0f) return@drawBehind
         val r = min(cornerRadius.toPx(), min(w, h) / 2f)
         val radius = CornerRadius(r, r)
-
         if (frostedBase.alpha > 0f) {
             drawRoundRect(color = frostedBase, cornerRadius = radius)
         }
         drawRoundRect(color = tint, cornerRadius = radius)
-
         if (depth) {
             drawRoundRect(
                 brush = Brush.verticalGradient(
@@ -127,7 +133,6 @@ fun Modifier.glassPanel(
                 cornerRadius = radius
             )
         }
-
         if (sheen) {
             drawRoundRect(
                 brush = Brush.verticalGradient(
@@ -138,7 +143,6 @@ fun Modifier.glassPanel(
                 cornerRadius = radius
             )
         }
-
         val stroke = 1.dp.toPx()
         drawRoundRect(
             brush = Brush.linearGradient(
@@ -540,6 +544,8 @@ fun GlassNavBar(
         label = "glassNavPosition"
     )
 
+    val liquid = LocalKestrelLiquidGlass.current
+
     BoxWithConstraints(
         modifier = modifier.fillMaxWidth(),
         contentAlignment = Alignment.BottomCenter
@@ -563,44 +569,53 @@ fun GlassNavBar(
                     transformOrigin = TransformOrigin(0.5f, 1f)
                 }
                 .clip(RoundedCornerShape(50))
-                .drawBehind {
-                    val w = size.width
-                    val h = size.height
-                    if (w <= 0f || h <= 0f) return@drawBehind
-                    val r = h / 2f
-                    val radius = CornerRadius(r, r)
-
-                    drawRoundRect(color = barTint, cornerRadius = radius)
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = 0.09f),
-                                Color.Transparent,
-                                Color.Black.copy(alpha = 0.20f)
-                            ),
-                            startY = 0f,
-                            endY = h
-                        ),
-                        cornerRadius = radius
-                    )
-                    val stroke = 1.dp.toPx()
-                    drawRoundRect(
-                        brush = Brush.linearGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = 0.24f),
-                                Color.White.copy(alpha = 0.06f),
-                                Color.White.copy(alpha = 0.06f),
-                                Color.White.copy(alpha = 0.16f)
-                            ),
-                            start = Offset.Zero,
-                            end = Offset(w, h)
-                        ),
-                        topLeft = Offset(stroke / 2f, stroke / 2f),
-                        size = Size(w - stroke, h - stroke),
-                        cornerRadius = CornerRadius(max(r - stroke / 2f, 0f)),
-                        style = Stroke(width = stroke)
-                    )
-                }
+                .then(
+                    if (liquid.enabled) {
+                        Modifier.iosLiquidGlass(
+                            tokens = liquid,
+                            cornerRadius = 50.dp,
+                            elevated = true
+                        )
+                    } else {
+                        Modifier.drawBehind {
+                            val w = size.width
+                            val h = size.height
+                            if (w <= 0f || h <= 0f) return@drawBehind
+                            val r = h / 2f
+                            val radius = CornerRadius(r, r)
+                            drawRoundRect(color = barTint, cornerRadius = radius)
+                            drawRoundRect(
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = 0.09f),
+                                        Color.Transparent,
+                                        Color.Black.copy(alpha = 0.20f)
+                                    ),
+                                    startY = 0f,
+                                    endY = h
+                                ),
+                                cornerRadius = radius
+                            )
+                            val stroke = 1.dp.toPx()
+                            drawRoundRect(
+                                brush = Brush.linearGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = 0.24f),
+                                        Color.White.copy(alpha = 0.06f),
+                                        Color.White.copy(alpha = 0.06f),
+                                        Color.White.copy(alpha = 0.16f)
+                                    ),
+                                    start = Offset.Zero,
+                                    end = Offset(w, h)
+                                ),
+                                topLeft = Offset(stroke / 2f, stroke / 2f),
+                                size = Size(w - stroke, h - stroke),
+                                cornerRadius = CornerRadius(max(r - stroke / 2f, 0f)),
+                                style = Stroke(width = stroke)
+                            )
+                        }
+                    }
+                )
         ) {
             val itemWidth = (barWidth - inset * 2) / count
             val itemWidthPx = with(density) { itemWidth.toPx() }

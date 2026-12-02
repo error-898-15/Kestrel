@@ -142,6 +142,7 @@ fun HubTopBar(
     activeProviderName: String? = null
 ) {
     val colors = KestrelTheme.colors
+    val liquid = KestrelTheme.liquidGlass
     var menuExpanded by remember { mutableStateOf(false) }
 
     val searchInteraction = remember { MutableInteractionSource() }
@@ -180,12 +181,23 @@ fun HubTopBar(
                         scaleY = searchScale
                     }
                     .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.46f))
-                    .border(
-                        1.2.dp,
-                        if (!activeProviderName.isNullOrBlank()) colors.accent.copy(alpha = 0.55f)
-                        else Color.White.copy(alpha = 0.22f),
-                        CircleShape
+                    .then(
+                        if (liquid.enabled) {
+                            Modifier.iosLiquidGlass(
+                                tokens = liquid,
+                                cornerRadius = 50.dp,
+                                elevated = true
+                            )
+                        } else {
+                            Modifier
+                                .background(Color.Black.copy(alpha = 0.46f))
+                                .border(
+                                    1.2.dp,
+                                    if (!activeProviderName.isNullOrBlank()) colors.accent.copy(alpha = 0.55f)
+                                    else Color.White.copy(alpha = 0.22f),
+                                    CircleShape
+                                )
+                        }
                     )
                     .clickable(
                         interactionSource = searchInteraction,
@@ -259,9 +271,9 @@ fun HubTopBar(
                         }
                         Box {
                             Surface(
-                                shape = RoundedCornerShape(20.dp),
-                                color = colors.surfaceLow.copy(alpha = 0.97f),
-                                shadowElevation = 18.dp,
+                                shape = RoundedCornerShape(if (liquid.enabled) liquid.cardCornerDp else 20.dp),
+                                color = if (liquid.enabled) Color.Transparent else colors.surfaceLow.copy(alpha = 0.97f),
+                                shadowElevation = if (liquid.enabled) 0.dp else 18.dp,
                                 modifier = Modifier
                                     .graphicsLayer {
                                         val p = popupProgress.value
@@ -272,7 +284,19 @@ fun HubTopBar(
                                         transformOrigin = TransformOrigin(1f, 0f)
                                     }
                                     .width(268.dp)
-                                    .border(1.dp, colors.borderSubtle, RoundedCornerShape(20.dp))
+                                    .then(
+                                        if (liquid.enabled) {
+                                            Modifier
+                                                .clip(RoundedCornerShape(liquid.cardCornerDp))
+                                                .iosLiquidGlass(
+                                                    tokens = liquid,
+                                                    cornerRadius = liquid.cardCornerDp,
+                                                    elevated = true
+                                                )
+                                        } else {
+                                            Modifier.border(1.dp, colors.borderSubtle, RoundedCornerShape(20.dp))
+                                        }
+                                    )
                             ) {
                                 Column(modifier = Modifier.padding(12.dp)) {
                                     Row(
@@ -674,6 +698,8 @@ fun HubBottomDock(
     modifier: Modifier = Modifier
 ) {
     val colors = KestrelTheme.colors
+    val liquid = KestrelTheme.liquidGlass
+    val resolvedDockHeight = if (liquid.enabled) liquid.dockHeightDp else 62.dp
     val count = tabs.size.coerceAtLeast(1)
     val selectedIndex = tabs.indexOfFirst { it.id == selectedTabId }.coerceAtLeast(0)
     val density = LocalDensity.current
@@ -706,44 +732,50 @@ fun HubBottomDock(
         BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
-                .height(62.dp)
+                .height(resolvedDockHeight)
                 .clip(CircleShape)
-                .drawBehind {
-                    val w = size.width
-                    val h = size.height
-                    if (w <= 0f || h <= 0f) return@drawBehind
-                    val r = h / 2f
-                    val radius = CornerRadius(r, r)
-
-                    drawRoundRect(
-                        color = dockBg,
-                        cornerRadius = radius
-                    )
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = 0.09f),
-                                Color.Transparent,
-                                Color.Black.copy(alpha = 0.24f)
+                .then(
+                    if (liquid.enabled) {
+                        Modifier.iosLiquidGlass(
+                            tokens = liquid,
+                            cornerRadius = 50.dp,
+                            elevated = true
+                        )
+                    } else {
+                        Modifier.drawBehind {
+                            val w = size.width
+                            val h = size.height
+                            if (w <= 0f || h <= 0f) return@drawBehind
+                            val r = h / 2f
+                            val radius = CornerRadius(r, r)
+                            drawRoundRect(color = dockBg, cornerRadius = radius)
+                            drawRoundRect(
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = 0.09f),
+                                        Color.Transparent,
+                                        Color.Black.copy(alpha = 0.24f)
+                                    )
+                                ),
+                                cornerRadius = radius
                             )
-                        ),
-                        cornerRadius = radius
-                    )
-                    val stroke = 1.dp.toPx()
-                    drawRoundRect(
-                        brush = Brush.linearGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = 0.24f),
-                                Color.White.copy(alpha = 0.06f),
-                                Color.White.copy(alpha = 0.18f)
+                            val stroke = 1.dp.toPx()
+                            drawRoundRect(
+                                brush = Brush.linearGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = 0.24f),
+                                        Color.White.copy(alpha = 0.06f),
+                                        Color.White.copy(alpha = 0.18f)
+                                    )
+                                ),
+                                topLeft = Offset(stroke / 2f, stroke / 2f),
+                                size = Size(w - stroke, h - stroke),
+                                cornerRadius = CornerRadius(max(r - stroke / 2f, 0f)),
+                                style = Stroke(width = stroke)
                             )
-                        ),
-                        topLeft = Offset(stroke / 2f, stroke / 2f),
-                        size = Size(w - stroke, h - stroke),
-                        cornerRadius = CornerRadius(max(r - stroke / 2f, 0f)),
-                        style = Stroke(width = stroke)
-                    )
-                }
+                        }
+                    }
+                )
                 .padding(5.dp)
         ) {
             val innerWidthPx = with(density) { maxWidth.toPx() }
@@ -873,17 +905,29 @@ fun HubBottomDock(
 
         Box(
             modifier = Modifier
-                .size(62.dp)
+                .size(resolvedDockHeight)
                 .graphicsLayer {
                     scaleX = orbScale
                     scaleY = orbScale
                 }
                 .clip(CircleShape)
-                .background(if (isSearchSelected) accent else dockBg)
-                .border(
-                    1.dp,
-                    if (isSearchSelected) accent.copy(alpha = 0.8f) else Color.White.copy(alpha = 0.18f),
-                    CircleShape
+                .then(
+                    if (liquid.enabled) {
+                        Modifier.iosLiquidGlass(
+                            tokens = liquid,
+                            cornerRadius = 50.dp,
+                            elevated = true,
+                            accentOverride = if (isSearchSelected) accent else null
+                        )
+                    } else {
+                        Modifier
+                            .background(if (isSearchSelected) accent else dockBg)
+                            .border(
+                                1.dp,
+                                if (isSearchSelected) accent.copy(alpha = 0.8f) else Color.White.copy(alpha = 0.18f),
+                                CircleShape
+                            )
+                    }
                 )
                 .clickable(
                     interactionSource = orbInteraction,
