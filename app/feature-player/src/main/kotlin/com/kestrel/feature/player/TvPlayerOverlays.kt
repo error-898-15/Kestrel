@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Close
@@ -819,7 +820,14 @@ fun TvPlayerEpisodesOverlay(
                 val activeIdx = remember(displayedEpisodes, currentEpisodeId) {
                     displayedEpisodes.indexOfFirst { it.id == currentEpisodeId }.coerceAtLeast(0)
                 }
+                val gridState = rememberLazyGridState()
+                LaunchedEffect(visible, selectedSeason, activeIdx) {
+                    if (visible && displayedEpisodes.isNotEmpty()) {
+                        runCatching { gridState.scrollToItem(activeIdx) }
+                    }
+                }
                 LazyVerticalGrid(
+                    state = gridState,
                     columns = GridCells.Fixed(3),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalArrangement = Arrangement.spacedBy(18.dp),
@@ -828,7 +836,8 @@ fun TvPlayerEpisodesOverlay(
                 ) {
                     itemsIndexed(
                         items = displayedEpisodes,
-                        key = { idx, ep -> "${ep.id}_$idx" }
+                        key = { idx, ep -> "${ep.id}_$idx" },
+                        contentType = { _, _ -> "tv_episode_card" }
                     ) { idx, ep ->
                         val isCurrent = ep.id == currentEpisodeId
                         var cardFocused by remember { mutableStateOf(false) }
@@ -839,20 +848,24 @@ fun TvPlayerEpisodesOverlay(
                             width = 480,
                             height = 270
                         )
-                        val epCode = when {
-                            ep.season != null && ep.episodeNumber != null ->
-                                String.format(Locale.US, "S%02d E%02d", ep.season, ep.episodeNumber)
-                            ep.episodeNumber != null ->
-                                "EP ${ep.episodeNumber}"
-                            else -> "EP ${idx + 1}"
-                        }
-                        val metaLine = buildList {
-                            add(epCode)
-                            ep.runtimeMinutes?.takeIf { it > 0 }?.let { add("${it}m") }
-                            ep.airDateEpochMs?.takeIf { it > 0L }?.let {
-                                runCatching { dateFmt.format(Date(it)) }.getOrNull()?.let(::add)
+                        val epCode = remember(ep.season, ep.episodeNumber, idx) {
+                            when {
+                                ep.season != null && ep.episodeNumber != null ->
+                                    String.format(Locale.US, "S%02d E%02d", ep.season, ep.episodeNumber)
+                                ep.episodeNumber != null ->
+                                    "EP ${ep.episodeNumber}"
+                                else -> "EP ${idx + 1}"
                             }
-                        }.joinToString(" • ")
+                        }
+                        val metaLine = remember(epCode, ep.runtimeMinutes, ep.airDateEpochMs) {
+                            buildList {
+                                add(epCode)
+                                ep.runtimeMinutes?.takeIf { it > 0 }?.let { add("${it}m") }
+                                ep.airDateEpochMs?.takeIf { it > 0L }?.let {
+                                    runCatching { dateFmt.format(Date(it)) }.getOrNull()?.let(::add)
+                                }
+                            }.joinToString(" • ")
+                        }
 
                         Column(
                             modifier = Modifier

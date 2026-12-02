@@ -56,7 +56,7 @@ class VegaAdapter(
         val path = plugin.localFilePath ?: error("Missing Vega bundle path for ${plugin.displayName}")
         val file = File(path)
         require(file.exists() && file.length() > 0L) { "Missing Vega bundle file for ${plugin.displayName}" }
-        return VegaBundle.parse(file.readText())
+        return engine.loadBundleCached(file)
     }
 
     override suspend fun getCatalog(page: Int): Result<List<CatalogRow>> =
@@ -331,7 +331,15 @@ class VegaAdapter(
             }
 
             val firstError = results.firstNotNullOfOrNull { it.optString("error").takeIf { e -> e.isNotBlank() } }
-            var iframeAttempts = 0
+            data class PendingIframe(
+                val index: Int,
+                val url: String,
+                val server: String,
+                val qualityStr: String,
+                val headers: Map<String, String>,
+                val subs: List<SubtitleTrack>
+            )
+            val pendingIframes = mutableListOf<PendingIframe>()
 
             results.forEach { obj ->
                 val arr = obj.optJSONArray("streams") ?: return@forEach
@@ -347,42 +355,16 @@ class VegaAdapter(
                     val typeStr = s.optString("type").lowercase()
 
                     if (typeStr == "iframe" || typeStr == "embed") {
-                        if (iframeAttempts < MAX_IFRAME_RESOLVES) {
-                            iframeAttempts++
-                            val captured = Http.resolveWithWebView(
+                        pendingIframes.add(
+                            PendingIframe(
+                                index = i,
                                 url = streamUrl,
-                                capture = VIDEO_CAPTURE_REGEX,
-                                additional = emptyList(),
-                                timeoutMs = 12_000L,
-                                script = null
+                                server = server,
+                                qualityStr = qualityStr,
+                                headers = headers,
+                                subs = subs
                             )
-                            captured.forEachIndexed { idx, hit ->
-                                val mergedHeaders = LinkedHashMap<String, String>().apply {
-                                    putAll(headers)
-                                    putAll(hit.headers)
-                                }
-                                val hitFormat = inferFormatFromUrl(hit.url)
-                                val hitScore = parseQualityScore("$qualityStr $server ${hit.url}")
-                                val hitLabel = if (hitScore > 0) "${hitScore}p" else qualityStr.ifBlank { "Auto" }
-                                collectedStreams.add(
-                                    StreamSource(
-                                        id = stableId("$providerId:${hit.url}:$server:$i:$idx"),
-                                        providerId = providerId,
-                                        providerName = name,
-                                        extractorName = server,
-                                        url = hit.url,
-                                        qualityLabel = hitLabel,
-                                        qualityScore = hitScore,
-                                        format = hitFormat,
-                                        headers = mergedHeaders,
-                                        referer = mergedHeaders.entries.firstOrNull {
-                                            it.key.equals("referer", ignoreCase = true)
-                                        }?.value ?: streamUrl,
-                                        subtitles = subs
-                                    )
-                                )
-                            }
-                        }
+                        )
                         continue
                     }
 
@@ -410,6 +392,47 @@ class VegaAdapter(
                             subtitles = subs
                         )
                     )
+                }
+            }
+
+            // PERF: Only spin up headless WebView for iframes when needed, capped tightly so slow embeds
+            // never block server lists when direct playable links are already available.
+            if (pendingIframes.isNotEmpty() && collectedStreams.isEmpty()) {
+                for (iframe in pendingIframes.take(MAX_IFRAME_RESOLVES)) {
+                    val captured = Http.resolveWithWebView(
+                        url = iframe.url,
+                        capture = VIDEO_CAPTURE_REGEX,
+                        additional = emptyList(),
+                        timeoutMs = 10_000L,
+                        script = null
+                    )
+                    captured.forEachIndexed { idx, hit ->
+                        val mergedHeaders = LinkedHashMap<String, String>().apply {
+                            putAll(iframe.headers)
+                            putAll(hit.headers)
+                        }
+                        val hitFormat = inferFormatFromUrl(hit.url)
+                        val hitScore = parseQualityScore("${iframe.qualityStr} ${iframe.server} ${hit.url}")
+                        val hitLabel = if (hitScore > 0) "${hitScore}p" else iframe.qualityStr.ifBlank { "Auto" }
+                        collectedStreams.add(
+                            StreamSource(
+                                id = stableId("$providerId:${hit.url}:${iframe.server}:${iframe.index}:$idx"),
+                                providerId = providerId,
+                                providerName = name,
+                                extractorName = iframe.server,
+                                url = hit.url,
+                                qualityLabel = hitLabel,
+                                qualityScore = hitScore,
+                                format = hitFormat,
+                                headers = mergedHeaders,
+                                referer = mergedHeaders.entries.firstOrNull {
+                                    it.key.equals("referer", ignoreCase = true)
+                                }?.value ?: iframe.url,
+                                subtitles = iframe.subs
+                            )
+                        )
+                    }
+                    if (collectedStreams.isNotEmpty()) break
                 }
             }
 
@@ -536,7 +559,7 @@ class VegaAdapter(
     companion object {
         private const val SINGLE_PREFIX = "vega://one/"
         private const val MULTI_PREFIX = "vega://multi/"
-        private const val MAX_IFRAME_RESOLVES = 4
+        private const val MAX_IFRAME_RESOLVES = 2
         private val VIDEO_CAPTURE_REGEX = Regex(
             """\.(m3u8|mpd|mp4|mkv|webm)(\?|$|#)|/hls/|master\.txt""",
             RegexOption.IGNORE_CASE

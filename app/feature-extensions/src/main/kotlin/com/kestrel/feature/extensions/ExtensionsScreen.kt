@@ -236,7 +236,9 @@ fun ExtensionsScreen(
                 }
 
                 page == PAGE_INSTALLED -> {
-                    val installed = state.plugins.filter { it.isInstalled() }
+                    val installed = remember(state.plugins) {
+                        state.plugins.filter { it.isInstalled() }
+                    }
                     GlassScreenHeader(
                         title = "Installed extensions",
                         subtitle = "Manage, toggle, configure & uninstall",
@@ -269,12 +271,18 @@ fun ExtensionsScreen(
 
                 page.startsWith(PAGE_REPO_PREFIX) -> {
                     val repoId = page.removePrefix(PAGE_REPO_PREFIX)
-                    val repo = state.repositories.firstOrNull { it.id == repoId }
+                    val repo = remember(state.repositories, repoId) {
+                        state.repositories.firstOrNull { it.id == repoId }
+                    }
                     if (repo == null) {
                         LaunchedEffect(repoId) { back() }
                     } else {
-                        val repoPlugins = state.plugins.filter { it.repoId == repo.id }
-                        val pending = repoPlugins.count { it.needsInstall() }
+                        val repoPlugins = remember(state.plugins, repo.id) {
+                            state.plugins.filter { it.repoId == repo.id }
+                        }
+                        val pending = remember(repoPlugins) {
+                            repoPlugins.count { it.needsInstall() }
+                        }
                         val isRefreshing = repo.id in state.refreshingRepoIds
                         val isInstallingAll = repo.id in state.installingRepoIds
                         GlassScreenHeader(
@@ -331,7 +339,20 @@ fun ExtensionsScreen(
 
                 else -> {
                     val filter = RepoFilter.fromKey(page.removePrefix(PAGE_LIST_PREFIX))
-                    val repos = state.repositories.filter { filter.type == null || it.type == filter.type }
+                    val repos = remember(state.repositories, filter.type) {
+                        state.repositories.filter { filter.type == null || it.type == filter.type }
+                    }
+                    val pluginCountsByRepo = remember(state.plugins) {
+                        val total = HashMap<String, Int>()
+                        val pendingMap = HashMap<String, Int>()
+                        for (p in state.plugins) {
+                            total[p.repoId] = (total[p.repoId] ?: 0) + 1
+                            if (p.needsInstall()) {
+                                pendingMap[p.repoId] = (pendingMap[p.repoId] ?: 0) + 1
+                            }
+                        }
+                        total to pendingMap
+                    }
                     GlassScreenHeader(
                         title = filter.title,
                         subtitle = filter.subtitle,
@@ -365,8 +386,8 @@ fun ExtensionsScreen(
                             items(repos, key = { it.id }, contentType = { "repo_card" }) { repo ->
                                 RepositoryCard(
                                     repo = repo,
-                                    pluginCount = state.plugins.count { it.repoId == repo.id },
-                                    pendingCount = state.plugins.count { it.repoId == repo.id && it.needsInstall() },
+                                    pluginCount = pluginCountsByRepo.first[repo.id] ?: 0,
+                                    pendingCount = pluginCountsByRepo.second[repo.id] ?: 0,
                                     isRefreshing = repo.id in state.refreshingRepoIds,
                                     isInstalling = repo.id in state.installingRepoIds,
                                     onOpen = { openRepo(repo.id) },
@@ -470,18 +491,21 @@ private fun HubPage(
     onNavigate: (String) -> Unit,
     onRestoreDefaults: () -> Unit
 ) {
-    val installed = state.plugins.count { it.isInstalled() }
-    val enabled = state.plugins.count { it.isInstalled() && it.isEnabled }
-    val rows = listOf(
-        Triple(RepoFilter.ALL, "${state.repositories.size} total", PAGE_LIST_PREFIX + RepoFilter.ALL.key),
-        Triple(RepoFilter.CLOUDSTREAM, "${state.repositories.count { it.type == RepoType.CLOUDSTREAM }} repos", PAGE_LIST_PREFIX + RepoFilter.CLOUDSTREAM.key),
-        Triple(RepoFilter.VEGA, "${state.repositories.count { it.type == RepoType.VEGA }} repos", PAGE_LIST_PREFIX + RepoFilter.VEGA.key),
-        Triple(RepoFilter.ZANGETSU, "${state.repositories.count { it.type == RepoType.ZANGETSU }} repos", PAGE_LIST_PREFIX + RepoFilter.ZANGETSU.key),
-        Triple(RepoFilter.SKYSTREAM, "${state.repositories.count { it.type == RepoType.SKYSTREAM }} repos", PAGE_LIST_PREFIX + RepoFilter.SKYSTREAM.key),
-        Triple(RepoFilter.HIKARI, "${state.repositories.count { it.type == RepoType.HIKARI }} repos", PAGE_LIST_PREFIX + RepoFilter.HIKARI.key),
-        Triple(RepoFilter.NUVIO, "${state.repositories.count { it.type == RepoType.NUVIO }} repos", PAGE_LIST_PREFIX + RepoFilter.NUVIO.key),
-        Triple(RepoFilter.STREMIO, "${state.repositories.count { it.type == RepoType.STREMIO }} repos", PAGE_LIST_PREFIX + RepoFilter.STREMIO.key)
-    )
+    val installed = remember(state.plugins) { state.plugins.count { it.isInstalled() } }
+    val enabled = remember(state.plugins) { state.plugins.count { it.isInstalled() && it.isEnabled } }
+    val rows = remember(state.repositories) {
+        val countsByType = state.repositories.groupingBy { it.type }.eachCount()
+        listOf(
+            Triple(RepoFilter.ALL, "${state.repositories.size} total", PAGE_LIST_PREFIX + RepoFilter.ALL.key),
+            Triple(RepoFilter.CLOUDSTREAM, "${countsByType[RepoType.CLOUDSTREAM] ?: 0} repos", PAGE_LIST_PREFIX + RepoFilter.CLOUDSTREAM.key),
+            Triple(RepoFilter.VEGA, "${countsByType[RepoType.VEGA] ?: 0} repos", PAGE_LIST_PREFIX + RepoFilter.VEGA.key),
+            Triple(RepoFilter.ZANGETSU, "${countsByType[RepoType.ZANGETSU] ?: 0} repos", PAGE_LIST_PREFIX + RepoFilter.ZANGETSU.key),
+            Triple(RepoFilter.SKYSTREAM, "${countsByType[RepoType.SKYSTREAM] ?: 0} repos", PAGE_LIST_PREFIX + RepoFilter.SKYSTREAM.key),
+            Triple(RepoFilter.HIKARI, "${countsByType[RepoType.HIKARI] ?: 0} repos", PAGE_LIST_PREFIX + RepoFilter.HIKARI.key),
+            Triple(RepoFilter.NUVIO, "${countsByType[RepoType.NUVIO] ?: 0} repos", PAGE_LIST_PREFIX + RepoFilter.NUVIO.key),
+            Triple(RepoFilter.STREMIO, "${countsByType[RepoType.STREMIO] ?: 0} repos", PAGE_LIST_PREFIX + RepoFilter.STREMIO.key)
+        )
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),

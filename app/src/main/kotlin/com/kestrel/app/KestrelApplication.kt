@@ -7,6 +7,7 @@ import com.kestrel.core.designsystem.KestrelImageLoading
 import com.kestrel.core.perf.BackgroundThreadPriority
 import com.kestrel.domain.repository.ExtensionRepository
 import com.kestrel.domain.repository.MangaRepository
+import dagger.Lazy
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -20,30 +21,40 @@ import javax.inject.Inject
 class KestrelApplication : HikariApp() {
 
     @Inject
-    lateinit var okHttpClient: OkHttpClient
+    lateinit var okHttpClient: Lazy<OkHttpClient>
 
     @Inject
-    lateinit var extensionRepository: ExtensionRepository
+    lateinit var extensionRepository: Lazy<ExtensionRepository>
 
     @Inject
-    lateinit var mangaRepository: MangaRepository
+    lateinit var mangaRepository: Lazy<MangaRepository>
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
         super.onCreate()
         HikariApp.instance = this
-        Http.init(this, okHttpClient)
-        InjektRegistry.ensureInitialized(this, okHttpClient)
-        KestrelImageLoading.install(this, okHttpClient)
-        // PERF: plugin / provider threads must never compete with the UI thread for the CPU.
+        // PERF: Register Coil's image loader factory lazily without instantiating OkHttpClient
+        // or touching disk caches on the Application main thread.
+        KestrelImageLoading.install(this) { okHttpClient.get() }
+        // Lightweight (~0.1ms): register before MainActivity starts so onActivityStarted is never missed.
         BackgroundThreadPriority.install(this)
+
+        // PERF: Defer heavy singleton construction (OkHttpClient, Room DB, InjektRegistry,
+        // plugin loaders, default repo seeding) off the cold-start critical path so MainActivity
+        // draws its first frame immediately.
         appScope.launch {
-            extensionRepository.ensureDefaultRepositoriesSeeded()
+            val client = okHttpClient.get()
+            Http.init(this@KestrelApplication, client)
+            InjektRegistry.ensureInitialized(this@KestrelApplication, client)
         }
         appScope.launch {
-            mangaRepository.ensureDefaultMangaRepositoriesSeeded()
-            mangaRepository.ensureInstalledExtensionsLoaded()
+            extensionRepository.get().ensureDefaultRepositoriesSeeded()
+        }
+        appScope.launch {
+            val mangaRepo = mangaRepository.get()
+            mangaRepo.ensureDefaultMangaRepositoriesSeeded()
+            mangaRepo.ensureInstalledExtensionsLoaded()
         }
     }
 }

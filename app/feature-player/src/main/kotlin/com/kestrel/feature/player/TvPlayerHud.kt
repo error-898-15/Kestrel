@@ -143,15 +143,26 @@ fun TvPlayerHudOverlay(
     val qualityPillFocus = remember { FocusRequester() }
     val speedPillFocus = remember { FocusRequester() }
     val resizePillFocus = remember { FocusRequester() }
+    val episodesPillFocus = remember { FocusRequester() }
     val languagePillFocus = remember { FocusRequester() }
     val popupFirstFocus = remember { FocusRequester() }
+    var previousPopup by remember { mutableStateOf(TvPlayerPopup.NONE) }
 
     LaunchedEffect(visible, activePopup) {
         if (visible && activePopup == TvPlayerPopup.NONE) {
-            runCatching { qualityPillFocus.requestFocus() }
-        } else if (activePopup != TvPlayerPopup.NONE) {
+            val targetFocus = when (previousPopup) {
+                TvPlayerPopup.EPISODES -> if (episodes.isNotEmpty()) episodesPillFocus else qualityPillFocus
+                TvPlayerPopup.SPEED -> speedPillFocus
+                TvPlayerPopup.RESIZE -> resizePillFocus
+                TvPlayerPopup.LANGUAGE -> languagePillFocus
+                else -> qualityPillFocus
+            }
+            delay(40)
+            runCatching { targetFocus.requestFocus() }
+        } else if (activePopup != TvPlayerPopup.NONE && activePopup != TvPlayerPopup.EPISODES) {
             runCatching { popupFirstFocus.requestFocus() }
         }
+        previousPopup = activePopup
     }
 
     AnimatedVisibility(
@@ -602,7 +613,7 @@ fun TvPlayerHudOverlay(
                                     .background(Color.White.copy(alpha = 0.22f))
                             )
                             Text(
-                                text = if (episodes.isNotEmpty()) "down button for episodes & settings" else "down button to change settings",
+                                text = "down button to change settings",
                                 fontSize = 12.sp,
                                 color = Color.White.copy(alpha = 0.80f)
                             )
@@ -671,6 +682,7 @@ fun TvPlayerHudOverlay(
                                 text = "Episodes",
                                 active = activePopup == TvPlayerPopup.EPISODES,
                                 scale = scale,
+                                focusRequester = episodesPillFocus,
                                 onClick = {
                                     onChangePopup(
                                         if (activePopup == TvPlayerPopup.EPISODES) TvPlayerPopup.NONE else TvPlayerPopup.EPISODES
@@ -719,12 +731,6 @@ fun TvPlayerHudOverlay(
                                         }
                                         Key.DirectionRight -> if (durationMs > 0L) {
                                             onSeekTo((positionMs + 10_000L).coerceAtMost(durationMs))
-                                            true
-                                        } else {
-                                            false
-                                        }
-                                        Key.DirectionDown -> if (episodes.isNotEmpty() && activePopup == TvPlayerPopup.NONE) {
-                                            onChangePopup(TvPlayerPopup.EPISODES)
                                             true
                                         } else {
                                             false

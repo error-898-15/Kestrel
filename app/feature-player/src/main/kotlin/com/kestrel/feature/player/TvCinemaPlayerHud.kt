@@ -138,13 +138,21 @@ fun TvCinemaPlayerHudOverlay(
 ) {
     val scale = uiScale.coerceIn(0.75f, 1.60f)
     val playPauseFocus = remember { FocusRequester() }
+    val episodesFocus = remember { FocusRequester() }
     val overlayInitialFocus = remember { FocusRequester() }
+    var previousPopup by remember { mutableStateOf(TvPlayerPopup.NONE) }
 
     LaunchedEffect(visible, activePopup) {
         if (visible && activePopup == TvPlayerPopup.NONE) {
             delay(60)
-            runCatching { playPauseFocus.requestFocus() }
+            val targetFocus = if (previousPopup == TvPlayerPopup.EPISODES && episodes.isNotEmpty()) {
+                episodesFocus
+            } else {
+                playPauseFocus
+            }
+            runCatching { targetFocus.requestFocus() }
         }
+        previousPopup = activePopup
     }
 
     AnimatedVisibility(
@@ -339,22 +347,9 @@ fun TvCinemaPlayerHudOverlay(
                         )
                     }
 
-                    // Row of Circular Action Icons + Elapsed/Total Runtime (D-Pad Down opens Episodes when available)
+                    // Row of Action Controls + Dedicated Episodes Option + Elapsed/Total Runtime
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .onPreviewKeyEvent { ev ->
-                                if (ev.type == KeyEventType.KeyUp &&
-                                    ev.key == Key.DirectionDown &&
-                                    episodes.isNotEmpty() &&
-                                    activePopup == TvPlayerPopup.NONE
-                                ) {
-                                    onChangePopup(TvPlayerPopup.EPISODES)
-                                    true
-                                } else {
-                                    false
-                                }
-                            },
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -399,10 +394,9 @@ fun TvCinemaPlayerHudOverlay(
                                 onClick = { onChangePopup(TvPlayerPopup.RESIZE) }
                             )
                             if (episodes.isNotEmpty()) {
-                                TvCinemaDockIconButton(
-                                    icon = Icons.Outlined.VideoLibrary,
-                                    contentDescription = "Episodes",
+                                TvCinemaDockEpisodesButton(
                                     scale = scale,
+                                    focusRequester = episodesFocus,
                                     onFocused = onUserInteraction,
                                     onClick = { onChangePopup(TvPlayerPopup.EPISODES) }
                                 )
@@ -1169,6 +1163,51 @@ private fun TvCinemaBackPill(
             fontSize = (13f * scale).sp,
             fontWeight = FontWeight.SemiBold,
             color = if (focused) Color.Black else Color.White
+        )
+    }
+}
+
+@Composable
+private fun TvCinemaDockEpisodesButton(
+    scale: Float = 1.0f,
+    focusRequester: FocusRequester? = null,
+    onFocused: () -> Unit,
+    onClick: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    Row(
+        modifier = Modifier
+            .height(42.dp * scale)
+            .onFocusChanged {
+                focused = it.isFocused || it.hasFocus
+                if (focused) onFocused()
+            }
+            .tvFocusable(
+                shape = CircleShape,
+                focusedScale = 1.08f,
+                focusedBorderColor = Color.White,
+                unfocusedBorderColor = Color.White.copy(alpha = 0.24f),
+                focusedBackground = Color.White,
+                unfocusedBackground = Color.White.copy(alpha = 0.12f),
+                focusRequester = focusRequester,
+                onClick = onClick
+            )
+            .padding(horizontal = 14.dp * scale),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp * scale)
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.VideoLibrary,
+            contentDescription = "Episodes",
+            tint = if (focused) Color.Black else Color.White,
+            modifier = Modifier.size(18.dp * scale)
+        )
+        Text(
+            text = "Episodes",
+            fontSize = (13f * scale).sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (focused) Color.Black else Color.White,
+            maxLines = 1
         )
     }
 }

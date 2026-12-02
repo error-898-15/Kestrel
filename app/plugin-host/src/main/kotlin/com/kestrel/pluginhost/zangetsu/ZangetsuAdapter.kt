@@ -44,11 +44,28 @@ class ZangetsuAdapter(
 
     override val hasCatalog: Boolean = true
 
+    @Volatile
+    private var cachedScriptLastMod: Long = -1L
+    @Volatile
+    private var cachedScriptLength: Long = -1L
+    @Volatile
+    private var cachedScriptText: String? = null
+
     private fun readScript(): String {
         val path = plugin.localFilePath ?: error("Missing Zangetsu script path for ${plugin.displayName}")
         val file = File(path)
         require(file.exists() && file.length() > 0L) { "Missing Zangetsu script file for ${plugin.displayName}" }
-        return file.readText()
+        val lastMod = file.lastModified()
+        val len = file.length()
+        val existing = cachedScriptText
+        if (existing != null && cachedScriptLastMod == lastMod && cachedScriptLength == len) {
+            return existing
+        }
+        val text = file.readText()
+        cachedScriptLastMod = lastMod
+        cachedScriptLength = len
+        cachedScriptText = text
+        return text
     }
 
     override suspend fun getCatalog(page: Int): Result<List<CatalogRow>> =
@@ -215,7 +232,15 @@ class ZangetsuAdapter(
             val arr = out.optJSONArray("sources") ?: JSONArray()
             val streams = mutableListOf<StreamSource>()
             val allSubtitles = mutableListOf<SubtitleTrack>()
-            var iframeAttempts = 0
+            data class PendingIframe(
+                val index: Int,
+                val url: String,
+                val extractorLabel: String,
+                val quality: String,
+                val headers: Map<String, String>,
+                val subs: List<SubtitleTrack>
+            )
+            val pendingIframes = mutableListOf<PendingIframe>()
 
             for (i in 0 until arr.length()) {
                 val src = arr.optJSONObject(i) ?: continue
@@ -236,41 +261,16 @@ class ZangetsuAdapter(
                 }
 
                 if (kind == "IFRAME" || kind == "EMBED" || container == "iframe" || container == "embed") {
-                    if (iframeAttempts < MAX_IFRAME_RESOLVES) {
-                        iframeAttempts++
-                        val captured = Http.resolveWithWebView(
+                    pendingIframes.add(
+                        PendingIframe(
+                            index = i,
                             url = url,
-                            capture = VIDEO_CAPTURE_REGEX,
-                            additional = emptyList(),
-                            timeoutMs = 12_000L,
-                            script = null
+                            extractorLabel = extractorLabel,
+                            quality = quality,
+                            headers = headers,
+                            subs = subs
                         )
-                        captured.forEachIndexed { idx, hit ->
-                            val mergedHeaders = LinkedHashMap<String, String>().apply {
-                                putAll(headers)
-                                putAll(hit.headers)
-                            }
-                            val hitScore = parseQualityScore("$quality $extractorLabel ${hit.url}")
-                            val hitLabel = if (hitScore > 0) "${hitScore}p" else quality.ifBlank { "Auto" }
-                            streams.add(
-                                StreamSource(
-                                    id = stableId("$providerId:${hit.url}:$extractorLabel:$i:$idx"),
-                                    providerId = providerId,
-                                    providerName = name,
-                                    extractorName = extractorLabel,
-                                    url = hit.url,
-                                    qualityLabel = hitLabel,
-                                    qualityScore = hitScore,
-                                    format = inferFormatFromUrl(hit.url),
-                                    headers = mergedHeaders,
-                                    referer = mergedHeaders.entries.firstOrNull {
-                                        it.key.equals("referer", ignoreCase = true)
-                                    }?.value ?: url,
-                                    subtitles = subs
-                                )
-                            )
-                        }
-                    }
+                    )
                     continue
                 }
 
@@ -298,6 +298,44 @@ class ZangetsuAdapter(
                         subtitles = subs
                     )
                 )
+            }
+
+            if (pendingIframes.isNotEmpty() && streams.isEmpty()) {
+                for (iframe in pendingIframes.take(MAX_IFRAME_RESOLVES)) {
+                    val captured = Http.resolveWithWebView(
+                        url = iframe.url,
+                        capture = VIDEO_CAPTURE_REGEX,
+                        additional = emptyList(),
+                        timeoutMs = 10_000L,
+                        script = null
+                    )
+                    captured.forEachIndexed { idx, hit ->
+                        val mergedHeaders = LinkedHashMap<String, String>().apply {
+                            putAll(iframe.headers)
+                            putAll(hit.headers)
+                        }
+                        val hitScore = parseQualityScore("${iframe.quality} ${iframe.extractorLabel} ${hit.url}")
+                        val hitLabel = if (hitScore > 0) "${hitScore}p" else iframe.quality.ifBlank { "Auto" }
+                        streams.add(
+                            StreamSource(
+                                id = stableId("$providerId:${hit.url}:${iframe.extractorLabel}:${iframe.index}:$idx"),
+                                providerId = providerId,
+                                providerName = name,
+                                extractorName = iframe.extractorLabel,
+                                url = hit.url,
+                                qualityLabel = hitLabel,
+                                qualityScore = hitScore,
+                                format = inferFormatFromUrl(hit.url),
+                                headers = mergedHeaders,
+                                referer = mergedHeaders.entries.firstOrNull {
+                                    it.key.equals("referer", ignoreCase = true)
+                                }?.value ?: iframe.url,
+                                subtitles = iframe.subs
+                            )
+                        )
+                    }
+                    if (streams.isNotEmpty()) break
+                }
             }
 
             if (streams.isEmpty() && err.isNotBlank()) error(err)
@@ -401,7 +439,7 @@ class ZangetsuAdapter(
     }
 
     companion object {
-        private const val MAX_IFRAME_RESOLVES = 4
+        private const val MAX_IFRAME_RESOLVES = 2
         private val VIDEO_CAPTURE_REGEX = Regex(
             """\.(m3u8|mpd|mp4|mkv|webm)(\?|$|#)|/hls/|master\.txt""",
             RegexOption.IGNORE_CASE

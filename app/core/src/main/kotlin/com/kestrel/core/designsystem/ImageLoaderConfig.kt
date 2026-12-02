@@ -39,41 +39,43 @@ object KestrelImageLoading {
     var rgb565DecodingEnabled: Boolean = true
 
     fun install(context: Context, okHttpClient: OkHttpClient) {
+        install(context) { okHttpClient }
+    }
+
+    fun install(context: Context, okHttpProvider: () -> OkHttpClient) {
         val appCtx = context.applicationContext
-        val tvLowRam = TvDisplayPerformanceController.isLowRamTv(appCtx)
-        // PERF: bigger in-memory poster cache -> scrolling back over rows never re-decodes posters.
-        val memPercent = if (tvLowRam) 0.14 else 0.25
-        // PERF: posters used the SAME OkHttp client as the plugin scrapers / catalog / trailer calls.
-        // OkHttp allows only 5 parallel calls per host by default, so while a provider was loading
-        // its catalog, poster downloads (almost all from one CDN host) waited in that queue and
-        // popped in late while browsing. Posters now get their own dispatcher (same connection
-        // pool, DNS and cookies, but separate and much higher concurrency limits).
-        val imageThreadCounter = AtomicInteger(0)
-        // Poster downloads keep normal priority (they are what the user is waiting for) and are
-        // protected from BackgroundThreadPriority, which lowers every other background thread.
-        val imageExecutor = ThreadPoolExecutor(
-            0, Int.MAX_VALUE, 60L, TimeUnit.SECONDS, SynchronousQueue(),
-            ThreadFactory { task ->
-                Thread(
-                    {
-                        BackgroundThreadPriority.protectCurrentThread()
-                        task.run()
-                    },
-                    "kestrel-img-${imageThreadCounter.incrementAndGet()}"
-                ).apply { isDaemon = true }
-            }
-        )
-        val imageHttpClient = okHttpClient.newBuilder()
-            .dispatcher(
-                Dispatcher(imageExecutor).apply {
-                    maxRequests = 96
-                    maxRequestsPerHost = 24
+        // PERF: Register the SingletonImageLoader factory without constructing OkHttpClient,
+        // thread pools, or disk caches on Application.onCreate() main thread.
+        SingletonImageLoader.setSafe {
+            val tvLowRam = TvDisplayPerformanceController.isLowRamTv(appCtx)
+            // PERF: bigger in-memory poster cache -> scrolling back over rows never re-decodes posters.
+            val memPercent = if (tvLowRam) 0.14 else 0.25
+            // PERF: posters get their own dispatcher (same connection pool, DNS and cookies,
+            // but separate and much higher concurrency limits so provider scrapes never starve posters).
+            val imageThreadCounter = AtomicInteger(0)
+            val imageExecutor = ThreadPoolExecutor(
+                0, Int.MAX_VALUE, 60L, TimeUnit.SECONDS, SynchronousQueue(),
+                ThreadFactory { task ->
+                    Thread(
+                        {
+                            BackgroundThreadPriority.protectCurrentThread()
+                            task.run()
+                        },
+                        "kestrel-img-${imageThreadCounter.incrementAndGet()}"
+                    ).apply { isDaemon = true }
                 }
             )
-            .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
-            .build()
-        SingletonImageLoader.setSafe {
+            val imageHttpClient = okHttpProvider().newBuilder()
+                .dispatcher(
+                    Dispatcher(imageExecutor).apply {
+                        maxRequests = 96
+                        maxRequestsPerHost = 24
+                    }
+                )
+                .connectTimeout(12, TimeUnit.SECONDS)
+                .readTimeout(20, TimeUnit.SECONDS)
+                .build()
+
             ImageLoader.Builder(appCtx)
                 .components {
                     add(OkHttpNetworkFetcherFactory(callFactory = { imageHttpClient }))
@@ -86,7 +88,7 @@ object KestrelImageLoading {
                 .diskCache {
                     DiskCache.Builder()
                         .directory(File(appCtx.cacheDir, "image_cache"))
-                        // PERF: bigger disk cache (Hikari uses 250 MB) = far fewer re-downloads/re-decodes of posters.
+                        // PERF: bigger disk cache = far fewer re-downloads/re-decodes of posters.
                         .maxSizeBytes(250L * 1024L * 1024L)
                         .build()
                 }

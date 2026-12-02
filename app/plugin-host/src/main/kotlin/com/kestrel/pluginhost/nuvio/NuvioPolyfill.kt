@@ -11,7 +11,11 @@ package com.kestrel.pluginhost.nuvio
  * - __nuvioResult(payload) bridge back to Kotlin
  */
 internal object NuvioPolyfill {
-    fun build(): String = """
+    private val cachedScript: String by lazy { buildRaw() }
+
+    fun build(): String = cachedScript
+
+    private fun buildRaw(): String = """
         (function(global) {
           if (global.__kestrelPolyfillLoaded) return;
           global.__kestrelPolyfillLoaded = true;
@@ -642,12 +646,31 @@ internal object NuvioPolyfill {
               })) || 'null');
               if (fresh && typeof fresh === 'object') {
                 node.text = fresh.text || '';
-                node.html = fresh.html || '';
-                node.outerHtml = fresh.outerHtml || '';
                 node.attrs = fresh.attrs || node.attrs || {};
               }
+              node._html = undefined;
+              node._outerHtml = undefined;
               node._v = domVersion;
               return node;
+            }
+
+            function readLazyHtml(node, outer) {
+              if (!node) return '';
+              ensureFresh(node);
+              var cacheKey = outer ? '_outerHtml' : '_html';
+              if (typeof node[cacheKey] === 'string') return node[cacheKey];
+              if (typeof node.nodeId !== 'number' || node.nodeId < 0) {
+                node[cacheKey] = '';
+                return '';
+              }
+              var res = JSON.parse(__nuvioCall(JSON.stringify({
+                op: 'domReadHtml',
+                nodeId: node.nodeId,
+                outer: Boolean(outer)
+              })) || '{}');
+              var value = (res && typeof res.html === 'string') ? res.html : '';
+              node[cacheKey] = value;
+              return value;
             }
 
             function wrapNodes(nodes, prevSelection, skipIndex) {
@@ -667,7 +690,7 @@ internal object NuvioPolyfill {
                   return arr.map(function(n) { return ensureFresh(n).text || ''; }).join('');
                 },
                 html: function() {
-                  return arr.length ? (ensureFresh(arr[0]).html || '') : null;
+                  return arr.length ? readLazyHtml(arr[0], false) : null;
                 },
                 attr: function(name, val) {
                   if (!arr.length) return undefined;
@@ -929,7 +952,7 @@ internal object NuvioPolyfill {
             };
             $.html = function(el) {
               if (el && el._isCheerioSelection && el._nodes && el._nodes.length) {
-                return ensureFresh(el._nodes[0]).outerHtml || '';
+                return readLazyHtml(el._nodes[0], true);
               }
               return String(html || '');
             };

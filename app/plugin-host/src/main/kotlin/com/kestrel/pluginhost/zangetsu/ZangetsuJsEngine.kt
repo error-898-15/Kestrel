@@ -3,6 +3,7 @@ package com.kestrel.pluginhost.zangetsu
 
 import com.kestrel.domain.model.ProviderSettingField
 import com.kestrel.domain.model.ProviderSettingType
+import com.kestrel.pluginhost.nuvio.JsExecutionLane
 import com.kestrel.pluginhost.nuvio.NuvioJsEngine
 import com.kestrel.pluginhost.settings.ProviderSettingsStore
 import org.json.JSONObject
@@ -69,7 +70,8 @@ class ZangetsuJsEngine @Inject constructor(
             setupScript = baseSetup(sourceId),
             scriptCode = scriptCode,
             callScript = callScript,
-            timeoutMs = timeoutMs
+            timeoutMs = timeoutMs,
+            lane = JsExecutionLane.BACKGROUND
         )
     }
 

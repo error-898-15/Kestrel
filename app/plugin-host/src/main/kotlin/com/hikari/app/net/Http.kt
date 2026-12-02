@@ -17,8 +17,13 @@ import com.hikari.app.HikariApp
 import com.hikari.ext.HikariWebViewResult
 import com.lagradost.cloudstream3.CommonActivity
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
@@ -27,6 +32,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import org.json.JSONTokener
+import java.io.ByteArrayInputStream
 import java.util.Collections
 import java.util.concurrent.TimeUnit
 
@@ -40,6 +46,44 @@ data class RenderedWebPage(
 object Http {
     const val UA =
         "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+
+    // PERF: Never spawn multiple Chromium headless WebViews concurrently on the Main Thread.
+    private val webViewSemaphore = Semaphore(1)
+    private val cookieFlushScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val BLOCKED_ASSET_EXTENSIONS = Regex(
+        """\.(png|jpe?g|gif|webp|avif|svg|ico|bmp|woff2?|ttf|otf|eot|css)(\?|$|#)""",
+        RegexOption.IGNORE_CASE
+    )
+    private val BLOCKED_TRACKER_HOSTS = listOf(
+        "doubleclick.net",
+        "googlesyndication.com",
+        "googletagmanager.com",
+        "google-analytics.com",
+        "facebook.net",
+        "histats.com",
+        "popads.net",
+        "popcash.net",
+        "exoclick.com",
+        "propellerads.com",
+        "adsterra.com"
+    )
+
+    private fun shouldBlockSubresource(reqUrl: String): Boolean {
+        if (reqUrl.isBlank()) return false
+        val lower = reqUrl.lowercase()
+        if (BLOCKED_TRACKER_HOSTS.any { it in lower }) return true
+        return BLOCKED_ASSET_EXTENSIONS.containsMatchIn(lower)
+    }
+
+    private fun emptyBlockedResponse(): WebResourceResponse = WebResourceResponse(
+        "text/plain",
+        "utf-8",
+        204,
+        "No Content",
+        emptyMap(),
+        ByteArrayInputStream(ByteArray(0))
+    )
 
     @Volatile
     private var client: OkHttpClient = OkHttpClient.Builder()
@@ -198,84 +242,101 @@ object Http {
         context: Context,
         url: String,
         headers: Map<String, String>
-    ): RenderedWebPage = withContext(Dispatchers.Main) {
-        val deferred = CompletableDeferred<RenderedWebPage>()
-        var webView: WebView? = null
-        var destroyed = false
-        val mainHandler = Handler(Looper.getMainLooper())
-        try {
-            runCatching { CookieManager.getInstance().setAcceptCookie(true) }
-            webView = WebView(context).apply {
-                settings.javaScriptEnabled = true
-                settings.domStorageEnabled = true
-                settings.userAgentString = headers.entries
-                    .firstOrNull { it.key.equals("user-agent", ignoreCase = true) }
-                    ?.value
-                    ?.takeIf { it.isNotBlank() }
-                    ?: UA
-                settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-            }
-            val finish = { html: String?, loadedUrl: String? ->
-                if (!deferred.isCompleted) {
-                    val target = loadedUrl?.takeIf { it.isNotBlank() } ?: url
-                    val cookies = runCatching {
-                        CookieManager.getInstance().flush()
-                        CookieManager.getInstance().getCookie(target)
-                            ?: CookieManager.getInstance().getCookie(url)
-                    }.getOrNull().orEmpty()
-                    val ua = runCatching { webView?.settings?.userAgentString }.getOrNull() ?: UA
-                    deferred.complete(
-                        RenderedWebPage(
-                            html = html.orEmpty(),
-                            cookies = cookies,
-                            userAgent = ua,
-                            finalUrl = target
-                        )
-                    )
+    ): RenderedWebPage = webViewSemaphore.withPermit {
+        withContext(Dispatchers.Main) {
+            val deferred = CompletableDeferred<RenderedWebPage>()
+            var webView: WebView? = null
+            var destroyed = false
+            val mainHandler = Handler(Looper.getMainLooper())
+            try {
+                runCatching { CookieManager.getInstance().setAcceptCookie(true) }
+                webView = WebView(context).apply {
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    settings.loadsImagesAutomatically = false
+                    settings.blockNetworkImage = true
+                    settings.userAgentString = headers.entries
+                        .firstOrNull { it.key.equals("user-agent", ignoreCase = true) }
+                        ?.value
+                        ?.takeIf { it.isNotBlank() }
+                        ?: UA
+                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                 }
-            }
-            fun pollRendered(view: WebView, attemptsLeft: Int) {
-                if (destroyed || deferred.isCompleted) return
-                runCatching {
-                    view.evaluateJavascript(
-                        "(function(){return document.documentElement ? document.documentElement.outerHTML : '';})();"
-                    ) { raw ->
-                        if (destroyed || deferred.isCompleted) return@evaluateJavascript
-                        val decoded = decodeJsString(raw)
-                        if (!decoded.isNullOrBlank() && !isWafChallenge(decoded)) {
-                            finish(decoded, view.url)
-                        } else if (attemptsLeft > 0) {
-                            mainHandler.postDelayed({ pollRendered(view, attemptsLeft - 1) }, 750L)
-                        } else {
-                            finish(decoded, view.url)
+                val finish = { html: String?, loadedUrl: String? ->
+                    if (!deferred.isCompleted) {
+                        val target = loadedUrl?.takeIf { it.isNotBlank() } ?: url
+                        val cookies = runCatching {
+                            CookieManager.getInstance().getCookie(target)
+                                ?: CookieManager.getInstance().getCookie(url)
+                        }.getOrNull().orEmpty()
+                        cookieFlushScope.launch {
+                            runCatching { CookieManager.getInstance().flush() }
+                        }
+                        val ua = runCatching { webView?.settings?.userAgentString }.getOrNull() ?: UA
+                        deferred.complete(
+                            RenderedWebPage(
+                                html = html.orEmpty(),
+                                cookies = cookies,
+                                userAgent = ua,
+                                finalUrl = target
+                            )
+                        )
+                    }
+                }
+                fun pollRendered(view: WebView, attemptsLeft: Int) {
+                    if (destroyed || deferred.isCompleted) return
+                    runCatching {
+                        view.evaluateJavascript(
+                            "(function(){return document.documentElement ? document.documentElement.outerHTML : '';})();"
+                        ) { raw ->
+                            if (destroyed || deferred.isCompleted) return@evaluateJavascript
+                            val decoded = decodeJsString(raw)
+                            if (!decoded.isNullOrBlank() && !isWafChallenge(decoded)) {
+                                finish(decoded, view.url)
+                            } else if (attemptsLeft > 0) {
+                                mainHandler.postDelayed({ pollRendered(view, attemptsLeft - 1) }, 750L)
+                            } else {
+                                finish(decoded, view.url)
+                            }
+                        }
+                    }.onFailure {
+                        finish(null, url)
+                    }
+                }
+                webView.webViewClient = object : WebViewClient() {
+                    override fun shouldInterceptRequest(
+                        view: WebView?,
+                        request: WebResourceRequest?
+                    ): WebResourceResponse? {
+                        val reqUrl = request?.url?.toString().orEmpty()
+                        if (request?.isForMainFrame != true && shouldBlockSubresource(reqUrl)) {
+                            return emptyBlockedResponse()
+                        }
+                        return super.shouldInterceptRequest(view, request)
+                    }
+
+                    override fun onPageFinished(view: WebView?, loadedUrl: String?) {
+                        super.onPageFinished(view, loadedUrl)
+                        if (!destroyed && view != null && !deferred.isCompleted) {
+                            mainHandler.postDelayed({ pollRendered(view, 12) }, 600L)
                         }
                     }
-                }.onFailure {
-                    finish(null, url)
                 }
-            }
-            webView.webViewClient = object : WebViewClient() {
-                override fun onPageFinished(view: WebView?, loadedUrl: String?) {
-                    super.onPageFinished(view, loadedUrl)
-                    if (!destroyed && view != null && !deferred.isCompleted) {
-                        mainHandler.postDelayed({ pollRendered(view, 12) }, 600L)
-                    }
+                if (headers.isNotEmpty()) {
+                    webView.loadUrl(url, headers)
+                } else {
+                    webView.loadUrl(url)
                 }
-            }
-            if (headers.isNotEmpty()) {
-                webView.loadUrl(url, headers)
-            } else {
-                webView.loadUrl(url)
-            }
-            deferred.await()
-        } catch (_: Throwable) {
-            RenderedWebPage(html = "", cookies = "", userAgent = UA, finalUrl = url)
-        } finally {
-            destroyed = true
-            mainHandler.removeCallbacksAndMessages(null)
-            runCatching {
-                webView?.stopLoading()
-                webView?.destroy()
+                deferred.await()
+            } catch (_: Throwable) {
+                RenderedWebPage(html = "", cookies = "", userAgent = UA, finalUrl = url)
+            } finally {
+                destroyed = true
+                mainHandler.removeCallbacksAndMessages(null)
+                runCatching {
+                    webView?.stopLoading()
+                    webView?.destroy()
+                }
             }
         }
     }
@@ -286,67 +347,75 @@ object Http {
         url: String,
         matchers: List<Regex>,
         script: String?
-    ): List<HikariWebViewResult> = withContext(Dispatchers.Main) {
-        val deferred = CompletableDeferred<List<HikariWebViewResult>>()
-        val captured = Collections.synchronizedList(mutableListOf<HikariWebViewResult>())
-        val seenUrls = Collections.synchronizedSet(HashSet<String>())
-        var webView: WebView? = null
-        var destroyed = false
-        val mainHandler = Handler(Looper.getMainLooper())
-        try {
-            webView = WebView(context).apply {
-                settings.javaScriptEnabled = true
-                settings.domStorageEnabled = true
-                settings.mediaPlaybackRequiresUserGesture = false
-                settings.userAgentString = UA
-                settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-            }
-            val completeNow = Runnable {
-                if (!deferred.isCompleted) {
-                    deferred.complete(captured.toList())
+    ): List<HikariWebViewResult> = webViewSemaphore.withPermit {
+        withContext(Dispatchers.Main) {
+            val deferred = CompletableDeferred<List<HikariWebViewResult>>()
+            val captured = Collections.synchronizedList(mutableListOf<HikariWebViewResult>())
+            val seenUrls = Collections.synchronizedSet(HashSet<String>())
+            var webView: WebView? = null
+            var destroyed = false
+            val mainHandler = Handler(Looper.getMainLooper())
+            try {
+                webView = WebView(context).apply {
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    settings.loadsImagesAutomatically = false
+                    settings.blockNetworkImage = true
+                    settings.mediaPlaybackRequiresUserGesture = false
+                    settings.userAgentString = UA
+                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                 }
-            }
-            webView.webViewClient = object : WebViewClient() {
-                override fun shouldInterceptRequest(
-                    view: WebView?,
-                    request: WebResourceRequest?
-                ): WebResourceResponse? {
-                    val reqUrl = request?.url?.toString().orEmpty()
-                    if (reqUrl.isNotBlank() && matchers.any { it.containsMatchIn(reqUrl) }) {
-                        if (seenUrls.add(reqUrl)) {
-                            val hdrs = request?.requestHeaders
-                                ?.filterValues { it.isNotBlank() }
-                                .orEmpty()
-                            captured.add(HikariWebViewResult(reqUrl, hdrs))
-                            mainHandler.removeCallbacks(completeNow)
-                            mainHandler.postDelayed(completeNow, 400L)
+                val completeNow = Runnable {
+                    if (!deferred.isCompleted) {
+                        deferred.complete(captured.toList())
+                    }
+                }
+                webView.webViewClient = object : WebViewClient() {
+                    override fun shouldInterceptRequest(
+                        view: WebView?,
+                        request: WebResourceRequest?
+                    ): WebResourceResponse? {
+                        val reqUrl = request?.url?.toString().orEmpty()
+                        if (reqUrl.isNotBlank() && matchers.any { it.containsMatchIn(reqUrl) }) {
+                            if (seenUrls.add(reqUrl)) {
+                                val hdrs = request?.requestHeaders
+                                    ?.filterValues { it.isNotBlank() }
+                                    .orEmpty()
+                                captured.add(HikariWebViewResult(reqUrl, hdrs))
+                                mainHandler.removeCallbacks(completeNow)
+                                mainHandler.postDelayed(completeNow, 350L)
+                            }
+                            return super.shouldInterceptRequest(view, request)
+                        }
+                        if (request?.isForMainFrame != true && shouldBlockSubresource(reqUrl)) {
+                            return emptyBlockedResponse()
+                        }
+                        return super.shouldInterceptRequest(view, request)
+                    }
+
+                    override fun onPageFinished(view: WebView?, loadedUrl: String?) {
+                        super.onPageFinished(view, loadedUrl)
+                        if (!destroyed && !script.isNullOrBlank() && view != null) {
+                            runCatching { view.evaluateJavascript(script, null) }
                         }
                     }
-                    return super.shouldInterceptRequest(view, request)
                 }
-
-                override fun onPageFinished(view: WebView?, loadedUrl: String?) {
-                    super.onPageFinished(view, loadedUrl)
-                    if (!destroyed && !script.isNullOrBlank() && view != null) {
-                        runCatching { view.evaluateJavascript(script, null) }
+                val hostHeaders = buildMap {
+                    Uri.parse(url).host?.let { host ->
+                        put("Referer", "https://$host/")
                     }
                 }
-            }
-            val hostHeaders = buildMap {
-                Uri.parse(url).host?.let { host ->
-                    put("Referer", "https://$host/")
+                webView.loadUrl(url, hostHeaders)
+                deferred.await()
+            } catch (_: Throwable) {
+                captured.toList()
+            } finally {
+                destroyed = true
+                mainHandler.removeCallbacksAndMessages(null)
+                runCatching {
+                    webView?.stopLoading()
+                    webView?.destroy()
                 }
-            }
-            webView.loadUrl(url, hostHeaders)
-            deferred.await()
-        } catch (_: Throwable) {
-            captured.toList()
-        } finally {
-            destroyed = true
-            mainHandler.removeCallbacksAndMessages(null)
-            runCatching {
-                webView?.stopLoading()
-                webView?.destroy()
             }
         }
     }

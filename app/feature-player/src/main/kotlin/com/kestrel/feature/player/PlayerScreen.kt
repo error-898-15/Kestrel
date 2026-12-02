@@ -861,11 +861,7 @@ fun PlayerScreen(
                         }
                         Key.DirectionDown -> {
                             if (!controlsVisible && tvPopup == TvPlayerPopup.NONE && sheetMode == PlayerSheetMode.NONE) {
-                                if (session.details.episodes.isNotEmpty()) {
-                                    tvPopup = TvPlayerPopup.EPISODES
-                                } else {
-                                    controlsVisible = true
-                                }
+                                controlsVisible = true
                                 interactionNonce++
                                 true
                             } else {
@@ -1426,24 +1422,29 @@ fun PlayerScreen(
                 )
             }
 
-            // TV Full-Width Scrollable Episodes Grid (opened via D-pad Down or Episodes button)
+            // TV Full-Width Scrollable Episodes Grid (opened strictly via the Episodes player control)
+            val showTvEpisodesOverlay = tvPopup == TvPlayerPopup.EPISODES && session.details.episodes.isNotEmpty()
             TvPlayerEpisodesOverlay(
-                visible = tvPopup == TvPlayerPopup.EPISODES && session.details.episodes.isNotEmpty(),
+                visible = showTvEpisodesOverlay,
                 showTitle = session.details.title,
                 episodes = session.details.episodes,
                 currentEpisodeId = session.selectedEpisode?.id,
                 fallbackBackdropUrl = session.details.backdropUrl ?: session.details.posterUrl,
                 posterHeaders = session.details.posterHeaders,
-                positionMs = positionMs,
-                durationMs = durationMs,
+                positionMs = if (showTvEpisodesOverlay) positionMs else 0L,
+                durationMs = if (showTvEpisodesOverlay) durationMs else 0L,
                 formatTimeFn = ::formatTime,
                 onSelectEpisode = { ep ->
                     tvPopup = TvPlayerPopup.NONE
                     controlsVisible = false
-                    viewModel.playEpisode(ep)
+                    interactionNonce++
+                    if (ep.id != session.selectedEpisode?.id) {
+                        viewModel.playEpisode(ep)
+                    }
                 },
                 onDismiss = {
                     tvPopup = TvPlayerPopup.NONE
+                    controlsVisible = true
                     interactionNonce++
                 }
             )

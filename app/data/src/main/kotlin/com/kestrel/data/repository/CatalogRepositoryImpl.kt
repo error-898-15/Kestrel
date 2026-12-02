@@ -67,9 +67,23 @@ class CatalogRepositoryImpl @Inject constructor(
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher
 ) : CatalogRepository {
 
+    private data class CachedEntry<T>(
+        val storedAtMs: Long,
+        val value: T
+    )
+
     private val syncMutex = Mutex()
     @Volatile
     private var syncedOnce = false
+
+    private val detailsCache = object : LinkedHashMap<String, CachedEntry<MediaDetails>>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedEntry<MediaDetails>>?): Boolean =
+            size > MAX_DETAILS_CACHE
+    }
+    private val linksCache = object : LinkedHashMap<String, CachedEntry<ResolvedLinks>>(48, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedEntry<ResolvedLinks>>?): Boolean =
+            size > MAX_LINKS_CACHE
+    }
 
     override val activeProviders: Flow<List<SourceProvider>> = runtimeLoader.activeProviders
     override val homeReloadRequests: Flow<Unit> = runtimeLoader.homeReloadRequests
@@ -79,6 +93,8 @@ class CatalogRepositoryImpl @Inject constructor(
         syncMutex.withLock {
             if (!force && syncedOnce) return@withContext
             val allPlugins = pluginDao.observeAll().first().map { it.toDomain(json) }
+            val activeIds = runtimeLoader.activeProviders.first().mapTo(HashSet()) { it.pluginId }
+            val toLoad = mutableListOf<com.kestrel.domain.model.PluginMetadata>()
 
             allPlugins.forEach { plugin ->
                 if (plugin.repoType != RepoType.STREMIO &&
@@ -98,17 +114,31 @@ class CatalogRepositoryImpl @Inject constructor(
                 } else if (plugin.isEnabled &&
                     (plugin.installState == PluginInstallState.INSTALLED ||
                         plugin.installState == PluginInstallState.UPDATE_AVAILABLE) &&
-                    runtimeLoader.activeProviders.first().none { it.pluginId == plugin.id }
+                    plugin.id !in activeIds
                 ) {
-                    val result = runtimeLoader.loadPlugin(plugin)
-                    if (result.isFailure) {
-                        pluginDao.upsert(
-                            plugin.copy(
-                                isEnabled = false,
-                                lastError = result.exceptionOrNull()?.message ?: "Runtime load failed"
-                            ).toEntity(json)
-                        )
-                    }
+                    toLoad.add(plugin)
+                }
+            }
+
+            // PERF: Load enabled plugins in parallel (bounded) instead of serially during cold start.
+            if (toLoad.isNotEmpty()) {
+                val loadSemaphore = Semaphore(MAX_CONCURRENT_PLUGIN_LOADS)
+                supervisorScope {
+                    toLoad.map { plugin ->
+                        async {
+                            loadSemaphore.withPermit {
+                                val result = runtimeLoader.loadPlugin(plugin)
+                                if (result.isFailure) {
+                                    pluginDao.upsert(
+                                        plugin.copy(
+                                            isEnabled = false,
+                                            lastError = result.exceptionOrNull()?.message ?: "Runtime load failed"
+                                        ).toEntity(json)
+                                    )
+                                }
+                            }
+                        }
+                    }.awaitAll()
                 }
             }
             syncedOnce = true
@@ -202,16 +232,29 @@ class CatalogRepositoryImpl @Inject constructor(
 
     override suspend fun loadDetails(providerId: String, url: String): Result<MediaDetails> =
         withContext(ioDispatcher) {
+            val cacheKey = "$providerId|$url"
+            val now = System.currentTimeMillis()
+            synchronized(detailsCache) {
+                detailsCache[cacheKey]?.takeIf { now - it.storedAtMs < DETAILS_CACHE_TTL_MS }?.value
+            }?.let { return@withContext Result.success(it) }
+
             // Titles opened from a streaming-service catalog are owned by no installed provider.
-            if (providerId == MetaAddons.PROVIDER_ID) {
-                return@withContext metaAddonHub.loadVirtualDetails(url)
+            val result = if (providerId == MetaAddons.PROVIDER_ID) {
+                metaAddonHub.loadVirtualDetails(url)
+            } else {
+                if (runtimeLoader.getProvider(providerId) == null) {
+                    syncEnabledPlugins(force = true)
+                }
+                val provider = runtimeLoader.getProvider(providerId)
+                    ?: return@withContext Result.failure(IllegalStateException("Provider unavailable"))
+                provider.load(url)
             }
-            if (runtimeLoader.getProvider(providerId) == null) {
-                syncEnabledPlugins(force = true)
+            result.getOrNull()?.let { loaded ->
+                synchronized(detailsCache) {
+                    detailsCache[cacheKey] = CachedEntry(System.currentTimeMillis(), loaded)
+                }
             }
-            val provider = runtimeLoader.getProvider(providerId)
-                ?: return@withContext Result.failure(IllegalStateException("Provider unavailable"))
-            provider.load(url)
+            result
         }
 
     override suspend fun enrichDetails(details: MediaDetails): MediaDetails =
@@ -312,14 +355,33 @@ class CatalogRepositoryImpl @Inject constructor(
         }
     }
 
+    private fun getCachedLinks(providerId: String, dataUrl: String): ResolvedLinks? {
+        val key = "$providerId|$dataUrl"
+        val now = System.currentTimeMillis()
+        return synchronized(linksCache) {
+            linksCache[key]?.takeIf { now - it.storedAtMs < LINKS_CACHE_TTL_MS }?.value
+        }
+    }
+
+    private fun putCachedLinks(providerId: String, dataUrl: String, resolved: ResolvedLinks) {
+        if (resolved.streams.isEmpty()) return
+        val key = "$providerId|$dataUrl"
+        synchronized(linksCache) {
+            linksCache[key] = CachedEntry(System.currentTimeMillis(), resolved)
+        }
+    }
+
     override suspend fun resolveLinks(providerId: String, dataUrl: String): Result<ResolvedLinks> =
         withContext(ioDispatcher) {
+            getCachedLinks(providerId, dataUrl)?.let { return@withContext Result.success(it) }
             if (runtimeLoader.getProvider(providerId) == null) {
                 syncEnabledPlugins(force = true)
             }
             val provider = runtimeLoader.getProvider(providerId)
                 ?: return@withContext Result.failure(IllegalStateException("Provider unavailable"))
-            provider.getLinks(dataUrl)
+            provider.getLinks(dataUrl).also { res ->
+                res.getOrNull()?.let { putCachedLinks(providerId, dataUrl, it) }
+            }
         }
 
     override fun resolveLinksMultiServer(
@@ -441,24 +503,31 @@ class CatalogRepositoryImpl @Inject constructor(
         val needsIdResolution = candidates.any {
             it.repoType == RepoType.NUVIO || it.repoType == RepoType.STREMIO
         }
-        val externalIds: ResolvedExternalIds = if (needsIdResolution) {
-            val tmdbKey = findConfiguredTmdbKey(candidates)
-            cinemetaCatalogClient.resolveExternalIds(
-                title = target.title,
-                year = target.year,
-                mediaType = target.mediaType,
-                rawMediaUrl = target.rawMediaUrl,
-                originDataUrl = target.originDataUrl,
-                tmdbApiKey = tmdbKey
-            )
-        } else {
-            ResolvedExternalIds()
-        }
 
         var completedCount = 0
         val semaphore = Semaphore(MAX_CONCURRENT_SERVER_SEARCH)
 
         supervisorScope {
+            // PERF: Resolve external TMDB/IMDb IDs IN PARALLEL so origin & non-Nuvio/Stremio providers
+            // (4KHD, Anikage, CloudStream, Hikari, etc.) start immediately at T=0 without waiting.
+            val externalIdsDeferred = if (needsIdResolution) {
+                val tmdbKey = findConfiguredTmdbKey(candidates)
+                async {
+                    runCatching {
+                        cinemetaCatalogClient.resolveExternalIds(
+                            title = target.title,
+                            year = target.year,
+                            mediaType = target.mediaType,
+                            rawMediaUrl = target.rawMediaUrl,
+                            originDataUrl = target.originDataUrl,
+                            tmdbApiKey = tmdbKey
+                        )
+                    }.getOrDefault(ResolvedExternalIds())
+                }
+            } else {
+                null
+            }
+
             candidates.forEach { provider ->
                 launch {
                     val timeoutSec = if (settings.sameSearchTimeForAll) {
@@ -470,12 +539,24 @@ class CatalogRepositoryImpl @Inject constructor(
                     }
                     val timeoutMs = timeoutSec.coerceIn(5, 120) * 1000L
 
+                    val providerNeedsExternalIds =
+                        provider.repoType == RepoType.STREMIO ||
+                            (provider.repoType == RepoType.NUVIO && (
+                                provider.providerId != target.originProviderId ||
+                                    target.originDataUrl.startsWith("tmdb:tt", ignoreCase = true)
+                                ))
+                    val resolvedExternalIds = if (providerNeedsExternalIds && externalIdsDeferred != null) {
+                        externalIdsDeferred.await()
+                    } else {
+                        ResolvedExternalIds()
+                    }
+
                     val result = semaphore.withPermit {
                         withTimeoutOrNull(timeoutMs) {
                             resolveForSingleProvider(
                                 provider = provider,
                                 target = target,
-                                externalIds = externalIds,
+                                externalIds = resolvedExternalIds,
                                 timeoutMs = timeoutMs
                             )
                         } ?: Result.failure(IllegalStateException("Timed out after ${timeoutSec}s"))
@@ -523,7 +604,12 @@ class CatalogRepositoryImpl @Inject constructor(
             } else {
                 target.originDataUrl
             }
-            return provider.getLinks(effectiveOriginData, timeoutMs)
+            getCachedLinks(provider.providerId, effectiveOriginData)?.let {
+                return Result.success(it)
+            }
+            return provider.getLinks(effectiveOriginData, timeoutMs).also { res ->
+                res.getOrNull()?.let { putCachedLinks(provider.providerId, effectiveOriginData, it) }
+            }
         }
 
         return when (provider.repoType) {
@@ -532,7 +618,10 @@ class CatalogRepositoryImpl @Inject constructor(
                     ?: externalIds.imdbId?.takeIf { it.isNotBlank() }
                     ?: return Result.success(ResolvedLinks())
                 val token = buildNuvioDataToken(idToUse, target)
-                provider.getLinks(token, timeoutMs)
+                getCachedLinks(provider.providerId, token)?.let { return Result.success(it) }
+                provider.getLinks(token, timeoutMs).also { res ->
+                    res.getOrNull()?.let { putCachedLinks(provider.providerId, token, it) }
+                }
             }
 
             RepoType.STREMIO -> {
@@ -548,7 +637,11 @@ class CatalogRepositoryImpl @Inject constructor(
                 } else {
                     imdbId
                 }
-                provider.getLinks("$stremioType::$stremioId", timeoutMs)
+                val token = "$stremioType::$stremioId"
+                getCachedLinks(provider.providerId, token)?.let { return Result.success(it) }
+                provider.getLinks(token, timeoutMs).also { res ->
+                    res.getOrNull()?.let { putCachedLinks(provider.providerId, token, it) }
+                }
             }
 
             RepoType.CLOUDSTREAM,
@@ -566,7 +659,7 @@ class CatalogRepositoryImpl @Inject constructor(
                 val bestMatch = pickBestSummaryMatch(searchResults, query, target.year, target.mediaType)
                     ?: return Result.success(ResolvedLinks())
 
-                val loaded = provider.load(bestMatch.url).getOrNull()
+                val loaded = loadDetails(provider.providerId, bestMatch.url).getOrNull()
                     ?: return Result.success(ResolvedLinks())
 
                 val linkData = if (loaded.episodes.isNotEmpty()) {
@@ -578,7 +671,10 @@ class CatalogRepositoryImpl @Inject constructor(
                 } else {
                     loaded.playDataUrl ?: loaded.url
                 }
-                provider.getLinks(linkData, timeoutMs)
+                getCachedLinks(provider.providerId, linkData)?.let { return Result.success(it) }
+                provider.getLinks(linkData, timeoutMs).also { res ->
+                    res.getOrNull()?.let { putCachedLinks(provider.providerId, linkData, it) }
+                }
             }
         }
     }
@@ -643,5 +739,10 @@ class CatalogRepositoryImpl @Inject constructor(
     companion object {
         private const val MAX_CONCURRENT_PROVIDERS = 8
         private const val MAX_CONCURRENT_SERVER_SEARCH = 6
+        private const val MAX_CONCURRENT_PLUGIN_LOADS = 4
+        private const val MAX_DETAILS_CACHE = 64
+        private const val MAX_LINKS_CACHE = 48
+        private const val DETAILS_CACHE_TTL_MS = 10L * 60L * 1000L
+        private const val LINKS_CACHE_TTL_MS = 3L * 60L * 1000L
     }
 }

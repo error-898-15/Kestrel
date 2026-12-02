@@ -36,6 +36,7 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.IdentityHashMap
 import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -48,34 +49,70 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Sandboxed QuickJS runtime for Nuvio JS scrapers using dokar3/quickjs-kt.
+ * Execution priority lane for QuickJS provider scripts.
+ *
+ * Isolates interactive user actions (details, search, episode list, streaming links)
+ * from background catalog/home scraping so slow catalog providers (e.g. 4KHD, Anikage)
+ * can never starve server selection or playback initialization.
+ */
+enum class JsExecutionLane {
+    INTERACTIVE,
+    BACKGROUND
+}
+
+/**
+ * Sandboxed QuickJS runtime for Nuvio, Vega, SkyStream, and Zangetsu JS scrapers using dokar3/quickjs-kt.
  */
 @Singleton
 class NuvioJsEngine @Inject constructor(
     private val okHttpClient: OkHttpClient,
     private val settingsStore: ProviderSettingsStore
 ) {
+    private class WorkerLane(
+        namePrefix: String,
+        poolSize: Int,
+        lowerThreadPriority: Boolean
+    ) {
+        val semaphore = Semaphore(poolSize)
+        val dispatchers = ArrayBlockingQueue<ExecutorCoroutineDispatcher>(poolSize).apply {
+            repeat(poolSize) { idx ->
+                val executor = Executors.newSingleThreadExecutor { runnable ->
+                    Thread(
+                        {
+                            if (lowerThreadPriority) {
+                                com.kestrel.core.perf.BackgroundThreadPriority.lowerCurrentThread()
+                            }
+                            runnable.run()
+                        },
+                        "$namePrefix-$idx"
+                    ).apply { isDaemon = true }
+                }
+                add(executor.asCoroutineDispatcher())
+            }
+        }
+    }
+
     /**
      * QuickJS ties stack-overflow checks (`JS_UpdateStackTop`) to the native OS thread
-     * where the runtime was created. Pin each VM to a single-thread dispatcher from a
-     * bounded 3-worker pool so async coroutines resume on the exact same OS thread and
-     * never exceed Android's native heap/thread limits.
+     * where the runtime was created. Pin each VM to a single-thread dispatcher from two
+     * isolated lanes (interactive vs background) so background browsing never blocks
+     * server extraction or details loading.
      */
-    private val vmSemaphore = Semaphore(MAX_CONCURRENT_VMS)
-    private val workerDispatchers = ArrayBlockingQueue<ExecutorCoroutineDispatcher>(MAX_CONCURRENT_VMS).apply {
-        repeat(MAX_CONCURRENT_VMS) { idx ->
-            val executor = Executors.newSingleThreadExecutor { runnable ->
-                Thread(
-                    {
-                        // PERF: JS scrapers are CPU heavy; they must not slow down scrolling.
-                        com.kestrel.core.perf.BackgroundThreadPriority.lowerCurrentThread()
-                        runnable.run()
-                    },
-                    "kestrel-qjs-$idx"
-                ).apply { isDaemon = true }
-            }
-            add(executor.asCoroutineDispatcher())
-        }
+    private val interactiveLane = WorkerLane(
+        namePrefix = "kestrel-qjs-ui",
+        poolSize = MAX_INTERACTIVE_VMS,
+        lowerThreadPriority = true
+    )
+    private val backgroundLane = WorkerLane(
+        namePrefix = "kestrel-qjs-bg",
+        poolSize = MAX_BACKGROUND_VMS,
+        lowerThreadPriority = true
+    )
+
+    private val fetchClients = ConcurrentHashMap<String, OkHttpClient>()
+    private val preparedScriptCache = object : LinkedHashMap<String, String>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean =
+            size > MAX_PREPARED_SCRIPTS
     }
 
     suspend fun executeGetStreams(
@@ -166,7 +203,8 @@ class NuvioJsEngine @Inject constructor(
             scraperId = scraperId,
             scriptCode = scriptCode,
             callScript = callScript,
-            timeoutMs = timeoutMs
+            timeoutMs = timeoutMs,
+            lane = JsExecutionLane.BACKGROUND
         )
     }
 
@@ -345,14 +383,16 @@ class NuvioJsEngine @Inject constructor(
         scraperId: String,
         scriptCode: String,
         callScript: String,
-        timeoutMs: Long
+        timeoutMs: Long,
+        lane: JsExecutionLane = JsExecutionLane.INTERACTIVE
     ): JSONObject = evaluateCustomScript(
         pluginId = pluginId,
         scraperId = scraperId,
         setupScript = "",
         scriptCode = prepareNuvioScript(scriptCode),
         callScript = callScript,
-        timeoutMs = timeoutMs
+        timeoutMs = timeoutMs,
+        lane = lane
     )
 
     suspend fun evaluateCustomScript(
@@ -363,7 +403,8 @@ class NuvioJsEngine @Inject constructor(
         callScript: String,
         timeoutMs: Long = 20_000L,
         extraAsyncBindings: Map<String, suspend (Array<Any?>) -> String> = emptyMap(),
-        extraSyncBindings: Map<String, (Array<Any?>) -> Any?> = emptyMap()
+        extraSyncBindings: Map<String, (Array<Any?>) -> Any?> = emptyMap(),
+        lane: JsExecutionLane = JsExecutionLane.INTERACTIVE
     ): JSONObject {
         val resultDeferred = CompletableDeferred<String>()
         val capturedJson = AtomicReference<String?>(null)
@@ -377,8 +418,13 @@ class NuvioJsEngine @Inject constructor(
             globalThis.__kestrelCustomHeaders = ${headersJsonObj};
         """.trimIndent()
 
-        val raw = vmSemaphore.withPermit {
-            val qjsDispatcher = workerDispatchers.poll()
+        val workerLane = when (lane) {
+            JsExecutionLane.INTERACTIVE -> interactiveLane
+            JsExecutionLane.BACKGROUND -> backgroundLane
+        }
+
+        val raw = workerLane.semaphore.withPermit {
+            val qjsDispatcher = workerLane.dispatchers.poll()
                 ?: return@withPermit JSONObject().put("error", "JS worker pool busy").toString()
             try {
                 withTimeoutOrNull(timeoutMs) {
@@ -494,7 +540,7 @@ class NuvioJsEngine @Inject constructor(
                     }
                 }
             } finally {
-                workerDispatchers.offer(qjsDispatcher)
+                workerLane.dispatchers.offer(qjsDispatcher)
             }
         } ?: capturedJson.get()
 
@@ -555,6 +601,10 @@ class NuvioJsEngine @Inject constructor(
                     legacyHtml = optNullableString(req, "html")
                 )
                 "domRead" -> domRegistry.readNode(req.optInt("nodeId", -1))
+                "domReadHtml" -> domRegistry.readNodeHtml(
+                    nodeId = req.optInt("nodeId", -1),
+                    outer = req.optBoolean("outer", false)
+                )
                 "domTraverse" -> domRegistry.traverse(
                     kind = req.optString("kind"),
                     nodeIds = req.optJSONArray("nodeIds"),
@@ -999,15 +1049,36 @@ class NuvioJsEngine @Inject constructor(
             return arr.toString()
         }
 
+        fun readNodeHtml(nodeId: Int, outer: Boolean): String {
+            val el = nodesById[nodeId] ?: return JSONObject().put("html", "").toString()
+            val rawHtml = runCatching {
+                if (outer) el.outerHtml() else el.html()
+            }.getOrDefault("")
+            val safeHtml = if (rawHtml.length > MAX_NODE_HTML_CHARS) {
+                rawHtml.substring(0, MAX_NODE_HTML_CHARS)
+            } else {
+                rawHtml
+            }
+            return JSONObject().put("html", safeHtml).toString()
+        }
+
         private fun nodeToJson(id: Int, el: Element): JSONObject {
             val attrsObj = JSONObject()
             el.attributes().forEach { attr -> attrsObj.put(attr.key, attr.value) }
+            val textVal = el.text()
+            val boundedText = if (textVal.length > MAX_NODE_TEXT_CHARS) {
+                textVal.substring(0, MAX_NODE_TEXT_CHARS)
+            } else {
+                textVal
+            }
+            // PERF: Do NOT eagerly serialize el.html() / el.outerHtml() for every matched DOM node.
+            // Scrapers like 4KHD and Anikage select hundreds of container nodes per page; serializing
+            // nested HTML across JNI caused huge GC churn and UI freezes. HTML is now fetched lazily
+            // via `domReadHtml` only when JS actually calls `.html()` or `$.html(el)`.
             return JSONObject()
                 .put("nodeId", id)
                 .put("tagName", el.tagName())
-                .put("text", el.text())
-                .put("html", el.html())
-                .put("outerHtml", el.outerHtml())
+                .put("text", boundedText)
                 .put("attrs", attrsObj)
         }
     }
@@ -1073,23 +1144,13 @@ class NuvioJsEngine @Inject constructor(
 
             val requestedTimeoutMs = payload.optLong("timeoutMs", payload.optLong("timeout", 0L))
             val readTimeoutMs = if (requestedTimeoutMs > 0L) {
-                requestedTimeoutMs.coerceIn(2_000L, 60_000L)
+                requestedTimeoutMs.coerceIn(2_000L, 45_000L)
             } else {
-                18_000L
+                15_000L
             }
             val redirectMode = payload.optString("redirect", "follow").lowercase()
-            val callClient = okHttpClient.newBuilder()
-                .connectTimeout(12_000L.coerceAtMost(readTimeoutMs), TimeUnit.MILLISECONDS)
-                .readTimeout(readTimeoutMs, TimeUnit.MILLISECONDS)
-                .writeTimeout(15_000L, TimeUnit.MILLISECONDS)
-                .callTimeout(readTimeoutMs + 5_000L, TimeUnit.MILLISECONDS)
-                .apply {
-                    if (redirectMode == "manual" || redirectMode == "error") {
-                        followRedirects(false)
-                        followSslRedirects(false)
-                    }
-                }
-                .build()
+            val followRedirects = redirectMode != "manual" && redirectMode != "error"
+            val callClient = obtainFetchClient(readTimeoutMs, followRedirects)
 
             callClient.newCall(builder.build()).execute().use { resp ->
                 val respHeaders = JSONObject()
@@ -1099,7 +1160,7 @@ class NuvioJsEngine @Inject constructor(
                         respHeaders.put(hName, values.joinToString(", "))
                     }
                 }
-                val bodyText = resp.body?.string().orEmpty().take(MAX_BODY_CHARS)
+                val bodyText = readBoundedBody(resp.body)
                 JSONObject()
                     .put("status", resp.code)
                     .put("ok", resp.isSuccessful)
@@ -1113,6 +1174,36 @@ class NuvioJsEngine @Inject constructor(
         } catch (t: Throwable) {
             JSONObject().put("error", t.message ?: "fetch error").toString()
         }
+    }
+
+    private fun obtainFetchClient(readTimeoutMs: Long, followRedirects: Boolean): OkHttpClient {
+        // Bucket timeouts to 1s granularity so OkHttpClient instances are reused instead of rebuilt per request.
+        val bucketMs = ((readTimeoutMs + 999L) / 1_000L) * 1_000L
+        val key = "$bucketMs:$followRedirects"
+        return fetchClients.computeIfAbsent(key) {
+            okHttpClient.newBuilder()
+                .connectTimeout(10_000L.coerceAtMost(bucketMs), TimeUnit.MILLISECONDS)
+                .readTimeout(bucketMs, TimeUnit.MILLISECONDS)
+                .writeTimeout(15_000L, TimeUnit.MILLISECONDS)
+                .callTimeout(bucketMs + 5_000L, TimeUnit.MILLISECONDS)
+                .followRedirects(followRedirects)
+                .followSslRedirects(followRedirects)
+                .build()
+        }
+    }
+
+    private fun readBoundedBody(body: okhttp3.ResponseBody?): String {
+        if (body == null) return ""
+        return runCatching {
+            val source = body.source()
+            // Cap read before converting to String so redirects to large binary/video payloads never OOM.
+            source.request(MAX_BODY_BYTES + 1L)
+            val buffer = source.buffer
+            val toRead = minOf(buffer.size, MAX_BODY_BYTES)
+            val bytes = buffer.clone().readByteArray(toRead)
+            val charset = body.contentType()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8
+            String(bytes, charset).take(MAX_BODY_CHARS)
+        }.getOrDefault("")
     }
 
     private suspend fun performWebViewFetch(reqJson: String): String {
@@ -1134,8 +1225,8 @@ class NuvioJsEngine @Inject constructor(
                     }
                 }
             }
-            val requestedTimeout = payload.optLong("timeoutMs", payload.optLong("timeout", 22_000L))
-            val timeoutMs = if (requestedTimeout > 0L) requestedTimeout.coerceIn(5_000L, 45_000L) else 22_000L
+            val requestedTimeout = payload.optLong("timeoutMs", payload.optLong("timeout", 18_000L))
+            val timeoutMs = if (requestedTimeout > 0L) requestedTimeout.coerceIn(5_000L, 35_000L) else 18_000L
             val rendered = Http.renderPageForWaf(url = url, headers = headersMap, timeoutMs = timeoutMs)
             val respHeaders = JSONObject()
             if (rendered.cookies.isNotBlank()) {
@@ -1157,16 +1248,17 @@ class NuvioJsEngine @Inject constructor(
     }
 
     private fun prepareNuvioScript(scriptCode: String): String {
+        val cacheKey = "${scriptCode.length}:${scriptCode.hashCode()}:${scriptCode.take(48)}"
+        synchronized(preparedScriptCache) {
+            preparedScriptCache[cacheKey]?.let { return it }
+        }
         var code = scriptCode
         // Support ESM export syntax if a scraper uses `export async function getStreams` or `export default`
         code = code
-            .replace(Regex("(?m)^\\s*export\\s+default\\s+"), "module.exports = ")
-            .replace(Regex("(?m)^\\s*export\\s+(async\\s+function|function|const|let|var)\\s+"), "$1 ")
-            .replace(Regex("(?m)^\\s*export\\s*\\{[^}]*\\};?\\s*$"), "")
-            .replace(
-                Regex("(?m)^\\s*import\\s+(\\w+)\\s+from\\s+['\"]([^'\"]+)['\"];?\\s*$"),
-                "const $1 = require('$2');"
-            )
+            .replace(EXPORT_DEFAULT_REGEX, "module.exports = ")
+            .replace(EXPORT_DECL_REGEX, "$1 ")
+            .replace(EXPORT_LIST_REGEX, "")
+            .replace(IMPORT_DEFAULT_REGEX, "const $1 = require('$2');")
         val bridgeTail = """
             ;try { if (typeof getStreams === 'function' && !globalThis.getStreams) globalThis.getStreams = getStreams; } catch (_) {}
             try { if (typeof getCatalog === 'function' && !globalThis.getCatalog) globalThis.getCatalog = getCatalog; } catch (_) {}
@@ -1176,16 +1268,29 @@ class NuvioJsEngine @Inject constructor(
             try { if (typeof getDetails === 'function' && !globalThis.getDetails) globalThis.getDetails = getDetails; } catch (_) {}
             try { if (typeof onSettings === 'function' && !globalThis.onSettings) globalThis.onSettings = onSettings; } catch (_) {}
         """.trimIndent()
-        return code + "\n" + bridgeTail
+        val prepared = code + "\n" + bridgeTail
+        synchronized(preparedScriptCache) {
+            preparedScriptCache[cacheKey] = prepared
+        }
+        return prepared
     }
 
     companion object {
         private const val DEFAULT_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
-        private const val MAX_BODY_CHARS = 2_000_000
-        private const val MAX_CONCURRENT_VMS = 6
+        private const val MAX_BODY_CHARS = 1_500_000
+        private const val MAX_BODY_BYTES = 2_500_000L
+        private const val MAX_NODE_TEXT_CHARS = 65_536
+        private const val MAX_NODE_HTML_CHARS = 512_000
+        private const val MAX_INTERACTIVE_VMS = 4
+        private const val MAX_BACKGROUND_VMS = 4
+        private const val MAX_PREPARED_SCRIPTS = 32
         private const val MAX_NODES = 12_000
-        private const val MAX_SERIALIZED_NODES = 600
+        private const val MAX_SERIALIZED_NODES = 500
         private val HEX_CHARS = "0123456789abcdef".toCharArray()
+        private val EXPORT_DEFAULT_REGEX = Regex("(?m)^\\s*export\\s+default\\s+")
+        private val EXPORT_DECL_REGEX = Regex("(?m)^\\s*export\\s+(async\\s+function|function|const|let|var)\\s+")
+        private val EXPORT_LIST_REGEX = Regex("(?m)^\\s*export\\s*\\{[^}]*\\};?\\s*$")
+        private val IMPORT_DEFAULT_REGEX = Regex("(?m)^\\s*import\\s+(\\w+)\\s+from\\s+['\"]([^'\"]+)['\"];?\\s*$")
     }
 }

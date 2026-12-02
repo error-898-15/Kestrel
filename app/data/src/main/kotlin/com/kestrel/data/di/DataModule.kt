@@ -3,6 +3,7 @@ package com.kestrel.data.di
 
 import android.content.Context
 import androidx.room.Room
+import androidx.room.RoomDatabase
 import com.kestrel.data.local.KestrelDatabase
 import com.kestrel.data.local.LibraryDao
 import com.kestrel.data.local.MangaExtensionDao
@@ -60,6 +61,7 @@ object DataProvideModule {
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): KestrelDatabase =
         Room.databaseBuilder(context, KestrelDatabase::class.java, "kestrel.db")
+            .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
             .fallbackToDestructiveMigration()
             .build()
 

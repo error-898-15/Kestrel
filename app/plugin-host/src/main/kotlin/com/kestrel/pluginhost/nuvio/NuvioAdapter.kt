@@ -68,15 +68,36 @@ class NuvioAdapter(
         )
     }
 
+    @Volatile
+    private var cachedScriptLastMod: Long = -1L
+    @Volatile
+    private var cachedScriptLength: Long = -1L
+    @Volatile
+    private var cachedScriptText: String? = null
+
+    private fun readScriptCached(): String? {
+        val path = plugin.localFilePath ?: return null
+        val file = File(path)
+        if (!file.exists() || file.length() <= 0L) return null
+        val lastMod = file.lastModified()
+        val len = file.length()
+        val existing = cachedScriptText
+        if (existing != null && cachedScriptLastMod == lastMod && cachedScriptLength == len) {
+            return existing
+        }
+        val text = runCatching { file.readText() }.getOrNull() ?: return null
+        cachedScriptLastMod = lastMod
+        cachedScriptLength = len
+        cachedScriptText = text
+        return text
+    }
+
     override suspend fun getCatalog(page: Int): Result<List<CatalogRow>> =
         sandbox.execute(pluginId) {
             val safePage = page.coerceAtLeast(1)
 
             // 1. Check if the JS scraper itself exports getCatalog() / getHome()
-            val scriptCode = plugin.localFilePath?.let { path ->
-                val f = File(path)
-                if (f.exists()) f.readText() else null
-            }
+            val scriptCode = readScriptCached()
             if (scriptCode != null && (
                     scriptCode.contains("getCatalog") ||
                     scriptCode.contains("getHome")
@@ -118,10 +139,7 @@ class NuvioAdapter(
             if (trimmed.isBlank()) return@execute emptyList()
             val safePage = page.coerceAtLeast(1)
 
-            val scriptCode = plugin.localFilePath?.let { path ->
-                val f = File(path)
-                if (f.exists()) f.readText() else null
-            }
+            val scriptCode = readScriptCached()
             if (scriptCode != null && Regex("\\bsearch\\b").containsMatchIn(scriptCode)) {
                 val customOut = runCatching {
                     engine.executeSearch(
@@ -164,10 +182,7 @@ class NuvioAdapter(
 
     private suspend fun loadCustomNuvioDetails(url: String): MediaDetails {
         val rawId = url.removePrefix("nuvio:")
-        val scriptCode = plugin.localFilePath?.let { path ->
-            val f = File(path)
-            if (f.exists()) f.readText() else null
-        }
+        val scriptCode = readScriptCached()
         val custom = if (scriptCode != null) {
             runCatching {
                 engine.executeGetDetails(
@@ -384,8 +399,7 @@ class NuvioAdapter(
 
     override suspend fun getLinks(data: String, timeoutMs: Long): Result<ResolvedLinks> =
         sandbox.execute(pluginId, timeoutMs = timeoutMs.coerceAtLeast(5_000L)) {
-            val filePath = plugin.localFilePath ?: error("Nuvio scraper file is not installed")
-            val scriptCode = File(filePath).readText()
+            val scriptCode = readScriptCached() ?: error("Nuvio scraper file is not installed")
             val target = parseTarget(data)
 
             val output = engine.executeGetStreams(

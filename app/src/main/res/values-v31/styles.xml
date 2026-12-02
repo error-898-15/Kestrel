@@ -1,0 +1,11 @@
+<resources>
+    <style name="Theme.Kestrel" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:windowBackground">#090B10</item>
+        <item name="android:colorBackground">#090B10</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowSplashScreenBackground">#090B10</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@android:color/transparent</item>
+        <item name="android:windowSplashScreenAnimationDuration">0</item>
+    </style>
+</resources>

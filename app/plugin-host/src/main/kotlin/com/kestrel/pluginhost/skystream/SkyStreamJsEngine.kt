@@ -3,12 +3,16 @@ package com.kestrel.pluginhost.skystream
 
 import android.util.Base64
 import android.util.Log
+import com.kestrel.pluginhost.nuvio.JsExecutionLane
 import com.kestrel.pluginhost.nuvio.NuvioJsEngine
 import com.kestrel.pluginhost.settings.ProviderSettingsStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipFile
 import javax.crypto.Cipher
 import javax.crypto.Mac
@@ -30,19 +34,40 @@ class SkyStreamJsEngine @Inject constructor(
     private val settingsStore: ProviderSettingsStore,
     private val localProxyService: SkyLocalProxyService
 ) {
+    private data class CachedArchive(
+        val lastModified: Long,
+        val length: Long,
+        val payload: SkyArchivePayload
+    )
+
+    private val archiveCache = ConcurrentHashMap<String, CachedArchive>()
+
     fun resolveMagicUrl(url: String, headers: Map<String, String> = emptyMap()): String =
         localProxyService.resolveMagicUrl(url, headers)
 
     fun readArchive(archiveFile: File): SkyArchivePayload {
-        ZipFile(archiveFile).use { zip ->
+        val key = archiveFile.absolutePath
+        val lastMod = archiveFile.lastModified()
+        val len = archiveFile.length()
+        archiveCache[key]?.let { cached ->
+            if (cached.lastModified == lastMod && cached.length == len) {
+                return cached.payload
+            }
+        }
+        val payload = ZipFile(archiveFile).use { zip ->
             val manifestJson = zip.getEntry("plugin.json")?.let { entry ->
                 zip.getInputStream(entry).bufferedReader().use { it.readText() }
             } ?: "{}"
             val jsEntry = zip.getEntry("plugin.js")
                 ?: error("Missing plugin.js in ${archiveFile.name}")
             val scriptCode = zip.getInputStream(jsEntry).bufferedReader().use { it.readText() }
-            return SkyArchivePayload(manifestJson = manifestJson, scriptCode = scriptCode)
+            SkyArchivePayload(manifestJson = manifestJson, scriptCode = scriptCode)
         }
+        if (archiveCache.size > MAX_CACHED_ARCHIVES) {
+            archiveCache.clear()
+        }
+        archiveCache[key] = CachedArchive(lastModified = lastMod, length = len, payload = payload)
+        return payload
     }
 
     private fun buildSetupScript(manifestJson: String): String {
@@ -402,12 +427,14 @@ class SkyStreamJsEngine @Inject constructor(
                 val key = args.getOrNull(0)?.toString().orEmpty()
                 if (key.isNotEmpty()) {
                     val value = args.getOrNull(1)?.toString()
-                    if (value == null) {
-                        prefCache.remove(key)
+                    val changed = if (value == null) {
+                        prefCache.remove(key) != null
                     } else {
-                        prefCache[key] = value
+                        prefCache.put(key, value) != value
                     }
-                    settingsStore.saveValues(pluginId, prefCache.toMap())
+                    if (changed) {
+                        settingsStore.saveValues(pluginId, prefCache.toMap())
+                    }
                 }
                 null
             },
@@ -436,38 +463,44 @@ class SkyStreamJsEngine @Inject constructor(
 
     private fun buildAsyncBindings(): Map<String, suspend (Array<Any?>) -> String> = mapOf(
         "__skyDecryptAesAsync" to { args ->
-            runCatching {
-                val plain = aesDecryptBase64(
-                    dataB64 = args.getOrNull(0)?.toString().orEmpty(),
-                    keyB64 = args.getOrNull(1)?.toString().orEmpty(),
-                    ivB64 = args.getOrNull(2)?.toString().orEmpty(),
-                    mode = args.getOrNull(3)?.toString() ?: "cbc"
-                )
-                JSONObject().put("ok", true).put("result", plain).toString()
-            }.getOrElse { err ->
-                Log.w("SkyStreamJS", "crypto.decryptAES failed: ${err.message}")
-                JSONObject().put("ok", false).put("error", err.message ?: "AES decryption failed").toString()
+            withContext(Dispatchers.Default) {
+                runCatching {
+                    val plain = aesDecryptBase64(
+                        dataB64 = args.getOrNull(0)?.toString().orEmpty(),
+                        keyB64 = args.getOrNull(1)?.toString().orEmpty(),
+                        ivB64 = args.getOrNull(2)?.toString().orEmpty(),
+                        mode = args.getOrNull(3)?.toString() ?: "cbc"
+                    )
+                    JSONObject().put("ok", true).put("result", plain).toString()
+                }.getOrElse { err ->
+                    Log.w("SkyStreamJS", "crypto.decryptAES failed: ${err.message}")
+                    JSONObject().put("ok", false).put("error", err.message ?: "AES decryption failed").toString()
+                }
             }
         },
         "__skyPbkdf2Async" to { args ->
-            runCatching {
-                val b64 = pbkdf2Sha256Base64(
-                    password = args.getOrNull(0)?.toString().orEmpty(),
-                    saltB64 = args.getOrNull(1)?.toString().orEmpty(),
-                    iterations = (args.getOrNull(2) as? Number)?.toInt() ?: 10000,
-                    keyLength = (args.getOrNull(3) as? Number)?.toInt() ?: 32
-                )
-                JSONObject().put("ok", true).put("result", b64).toString()
-            }.getOrElse { err ->
-                JSONObject().put("ok", false).put("error", err.message ?: "PBKDF2 failed").toString()
+            withContext(Dispatchers.Default) {
+                runCatching {
+                    val b64 = pbkdf2Sha256Base64(
+                        password = args.getOrNull(0)?.toString().orEmpty(),
+                        saltB64 = args.getOrNull(1)?.toString().orEmpty(),
+                        iterations = (args.getOrNull(2) as? Number)?.toInt() ?: 10000,
+                        keyLength = (args.getOrNull(3) as? Number)?.toInt() ?: 32
+                    )
+                    JSONObject().put("ok", true).put("result", b64).toString()
+                }.getOrElse { err ->
+                    JSONObject().put("ok", false).put("error", err.message ?: "PBKDF2 failed").toString()
+                }
             }
         },
         "__skyParseHtmlAsync" to { args ->
-            parseHtmlElements(
-                html = args.getOrNull(0)?.toString().orEmpty(),
-                selector = args.getOrNull(1)?.toString()?.ifBlank { "*" } ?: "*",
-                attr = args.getOrNull(2)?.toString()?.takeIf { it.isNotBlank() }
-            )
+            withContext(Dispatchers.Default) {
+                parseHtmlElements(
+                    html = args.getOrNull(0)?.toString().orEmpty(),
+                    selector = args.getOrNull(1)?.toString()?.ifBlank { "*" } ?: "*",
+                    attr = args.getOrNull(2)?.toString()?.takeIf { it.isNotBlank() }
+                )
+            }
         }
     )
 
@@ -495,7 +528,8 @@ class SkyStreamJsEngine @Inject constructor(
             callScript = callScript,
             timeoutMs = timeoutMs,
             extraAsyncBindings = buildAsyncBindings(),
-            extraSyncBindings = buildSyncBindings(pluginId)
+            extraSyncBindings = buildSyncBindings(pluginId),
+            lane = JsExecutionLane.BACKGROUND
         )
     }
 
@@ -672,21 +706,32 @@ class SkyStreamJsEngine @Inject constructor(
         return runCatching {
             val doc = Jsoup.parse(html)
             val elements = doc.select(selector)
+            val attrLower = attr?.lowercase()
+            val needsFullHtml = attrLower.isNullOrBlank() || attrLower == "html" || attrLower == "innerhtml" || attrLower == "outerhtml"
             val arr = JSONArray()
+            var count = 0
             for (el in elements) {
-                val attrValue = when (attr?.lowercase()) {
+                if (count >= MAX_PARSE_HTML_ELEMENTS) break
+                val text = el.text().take(MAX_PARSE_TEXT_CHARS)
+                val htmlStr = if (needsFullHtml || el.childNodeSize() <= 24) {
+                    el.html().take(MAX_PARSE_HTML_CHARS)
+                } else {
+                    ""
+                }
+                val attrValue = when (attrLower) {
                     null, "" -> ""
-                    "text", "textcontent" -> el.text()
-                    "html", "innerhtml" -> el.html()
-                    "outerhtml" -> el.outerHtml()
+                    "text", "textcontent" -> text
+                    "html", "innerhtml" -> htmlStr
+                    "outerhtml" -> el.outerHtml().take(MAX_PARSE_HTML_CHARS)
                     else -> el.attr(attr)
                 }
                 arr.put(
                     JSONObject()
-                        .put("text", el.text())
-                        .put("html", el.html())
+                        .put("text", text)
+                        .put("html", htmlStr)
                         .put("attr", attrValue)
                 )
+                count++
             }
             arr.toString()
         }.getOrDefault("[]")
@@ -739,5 +784,12 @@ class SkyStreamJsEngine @Inject constructor(
             private const val ALPHABET_95 =
                 """ !"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\]^_`abcdefghijklmnopqrstuvwxyz{|}~"""
         }
+    }
+
+    companion object {
+        private const val MAX_CACHED_ARCHIVES = 32
+        private const val MAX_PARSE_HTML_ELEMENTS = 500
+        private const val MAX_PARSE_TEXT_CHARS = 32_768
+        private const val MAX_PARSE_HTML_CHARS = 65_536
     }
 }

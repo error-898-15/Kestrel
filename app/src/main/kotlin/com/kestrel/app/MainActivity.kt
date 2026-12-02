@@ -7,15 +7,22 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.core.os.LocaleListCompat
 import com.hikari.app.HikariApp
 import com.kestrel.app.navigation.KestrelAppShell
 import com.kestrel.app.ui.FirstLaunchDisclaimerDialog
+import com.kestrel.app.ui.KestrelIntroOverlay
 import com.kestrel.core.designsystem.KestrelImageLoading
 import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.TvDisplayPerformanceController
@@ -25,8 +32,6 @@ import com.kestrel.core.designsystem.kestrelTypographyFor
 import com.kestrel.core.designsystem.liquidGlassTokensFor
 import com.kestrel.core.designsystem.rememberIsTvLayout
 import com.kestrel.data.preferences.AppPreferences
-import com.kestrel.domain.model.AppAppearanceSettings
-import com.kestrel.domain.model.AppCustomizeSettings
 import com.kestrel.domain.model.KestrelPlugState
 import com.lagradost.cloudstream3.CommonActivity
 import dagger.hilt.android.AndroidEntryPoint
@@ -51,12 +56,14 @@ class MainActivity : com.hikari.app.MainActivity() {
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
         )
+        val initialAppearance = appPreferences.getCachedAppearanceSettings()
+        val initialCustomize = appPreferences.getCachedCustomizeSettings()
         setContent {
             val appearance by appPreferences.appAppearanceSettings.collectAsState(
-                initial = AppAppearanceSettings()
+                initial = initialAppearance
             )
             val customize by appPreferences.appCustomizeSettings.collectAsState(
-                initial = AppCustomizeSettings()
+                initial = initialCustomize
             )
             val plugState by appPreferences.kestrelPlugState.collectAsState(
                 initial = KestrelPlugState()
@@ -73,6 +80,8 @@ class MainActivity : com.hikari.app.MainActivity() {
             val themeTypography = remember(appearance.tvAppFont) {
                 kestrelTypographyFor(appearance.tvAppFont)
             }
+            var showIntro by rememberSaveable { mutableStateOf(true) }
+
             LaunchedEffect(customize.tvRgb565ImageDecoding) {
                 KestrelImageLoading.rgb565DecodingEnabled = customize.tvRgb565ImageDecoding
             }
@@ -96,13 +105,21 @@ class MainActivity : com.hikari.app.MainActivity() {
             ) {
                 val disclaimerAccepted by appPreferences.disclaimerAccepted.collectAsState(initial = true)
                 val scope = rememberCoroutineScope()
-                KestrelAppShell()
-                if (!disclaimerAccepted) {
-                    FirstLaunchDisclaimerDialog(
-                        onAccept = {
-                            scope.launch { appPreferences.acceptDisclaimer() }
-                        }
-                    )
+                Box(modifier = Modifier.fillMaxSize()) {
+                    KestrelAppShell()
+                    if (!disclaimerAccepted && !showIntro) {
+                        FirstLaunchDisclaimerDialog(
+                            onAccept = {
+                                scope.launch { appPreferences.acceptDisclaimer() }
+                            }
+                        )
+                    }
+                    if (showIntro) {
+                        KestrelIntroOverlay(
+                            isTvLayout = isTvLayout,
+                            onFinished = { showIntro = false }
+                        )
+                    }
                 }
             }
         }

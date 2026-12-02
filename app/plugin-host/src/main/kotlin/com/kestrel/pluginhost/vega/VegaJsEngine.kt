@@ -2,6 +2,7 @@
 package com.kestrel.pluginhost.vega
 
 import com.hikari.app.net.Http
+import com.kestrel.pluginhost.nuvio.JsExecutionLane
 import com.kestrel.pluginhost.nuvio.NuvioJsEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -11,6 +12,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
@@ -53,8 +55,42 @@ class VegaJsEngine @Inject constructor(
         val map: JSONObject?
     )
 
+    private data class CachedBundle(
+        val lastModified: Long,
+        val length: Long,
+        val bundle: VegaBundle
+    )
+
     private val urlMapCache = ConcurrentHashMap<String, CachedUrlMap>()
+    private val bundleCache = ConcurrentHashMap<String, CachedBundle>()
     private val urlMapMutex = Mutex()
+    private val urlMapClient: OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .connectTimeout(6_000L, TimeUnit.MILLISECONDS)
+            .readTimeout(8_000L, TimeUnit.MILLISECONDS)
+            .callTimeout(10_000L, TimeUnit.MILLISECONDS)
+            .build()
+    }
+
+    /**
+     * Loads and caches a Vega JSON bundle in memory, invalidating automatically if the file changes.
+     */
+    fun loadBundleCached(file: File): VegaBundle {
+        val key = file.absolutePath
+        val lastMod = file.lastModified()
+        val len = file.length()
+        bundleCache[key]?.let { cached ->
+            if (cached.lastModified == lastMod && cached.length == len) {
+                return cached.bundle
+            }
+        }
+        val parsed = VegaBundle.parse(file.readText())
+        if (bundleCache.size > MAX_CACHED_BUNDLES) {
+            bundleCache.clear()
+        }
+        bundleCache[key] = CachedBundle(lastModified = lastMod, length = len, bundle = parsed)
+        return parsed
+    }
 
     suspend fun getCatalogDefinitions(
         pluginId: String,
@@ -82,7 +118,8 @@ class VegaJsEngine @Inject constructor(
             moduleTag = "${bundle.value}-catalog",
             moduleCode = bundle.catalogJs,
             callScript = callScript,
-            timeoutMs = timeoutMs
+            timeoutMs = timeoutMs,
+            lane = JsExecutionLane.BACKGROUND
         )
     }
 
@@ -122,7 +159,8 @@ class VegaJsEngine @Inject constructor(
             moduleTag = "${bundle.value}-posts",
             moduleCode = bundle.postsJs,
             callScript = callScript,
-            timeoutMs = timeoutMs
+            timeoutMs = timeoutMs,
+            lane = JsExecutionLane.BACKGROUND
         )
     }
 
@@ -328,16 +366,11 @@ class VegaJsEngine @Inject constructor(
             }
             val fetched = withContext(Dispatchers.IO) {
                 runCatching {
-                    val client = okHttpClient.newBuilder()
-                        .connectTimeout(6_000L, TimeUnit.MILLISECONDS)
-                        .readTimeout(8_000L, TimeUnit.MILLISECONDS)
-                        .callTimeout(10_000L, TimeUnit.MILLISECONDS)
-                        .build()
                     val req = Request.Builder()
                         .url(mapUrl)
                         .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
                         .build()
-                    client.newCall(req).execute().use { resp ->
+                    urlMapClient.newCall(req).execute().use { resp ->
                         if (!resp.isSuccessful) return@use null
                         val body = resp.body?.string()?.trim().orEmpty()
                         if (body.startsWith("{")) JSONObject(body) else null
@@ -385,7 +418,8 @@ class VegaJsEngine @Inject constructor(
         moduleTag: String,
         moduleCode: String,
         callScript: String,
-        timeoutMs: Long
+        timeoutMs: Long,
+        lane: JsExecutionLane = JsExecutionLane.INTERACTIVE
     ): JSONObject {
         val setupScript = """
             if (typeof globalThis.AbortController === 'undefined') {
@@ -479,7 +513,7 @@ class VegaJsEngine @Inject constructor(
                         val rendered = Http.renderPageForWaf(
                             url = targetUrl,
                             headers = headers,
-                            timeoutMs = 22_000L
+                            timeoutMs = 16_000L
                         )
                         JSONObject()
                             .put("cookies", rendered.cookies)
@@ -489,12 +523,14 @@ class VegaJsEngine @Inject constructor(
                             .toString()
                     }
                 }
-            )
+            ),
+            lane = lane
         )
     }
 
     companion object {
         private const val POSITIVE_CACHE_TTL_MS = 10L * 60L * 1000L
         private const val NEGATIVE_CACHE_TTL_MS = 2L * 60L * 1000L
+        private const val MAX_CACHED_BUNDLES = 32
     }
 }
