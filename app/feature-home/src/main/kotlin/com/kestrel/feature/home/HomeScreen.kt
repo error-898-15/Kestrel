@@ -131,6 +131,8 @@ fun HomeScreen(
     customizeSettings: AppCustomizeSettings = AppCustomizeSettings(),
     continueWatching: List<LibraryEntry> = emptyList(),
     watchlist: List<LibraryEntry> = emptyList(),
+    activeProfileName: String = "Guest",
+    useAmbientCinemaUi: Boolean = false,
     onOpenExtensions: () -> Unit,
     onOpenMedia: (MediaSummary) -> Unit = {},
     modifier: Modifier = Modifier,
@@ -158,6 +160,24 @@ fun HomeScreen(
         )
         return
     }
+
+    // When "Ambient Cinema UI" is installed in Kestrel Plug, render the exact new Phone UI.
+    // Deleting it in Kestrel Plug immediately falls back to the existing Kestrel Phone UI below!
+    if (useAmbientCinemaUi) {
+        AmbientCinemaHomeScreen(
+            state = state,
+            activeProfileName = activeProfileName,
+            continueWatching = continueWatching,
+            watchlist = watchlist,
+            onOpenExtensions = onOpenExtensions,
+            onOpenMedia = onOpenMedia,
+            onToggleWatchlist = viewModel::toggleWatchlist,
+            onRequestHeroDetails = viewModel::requestHeroDetails,
+            modifier = modifier
+        )
+        return
+    }
+
     val colors = KestrelTheme.colors
     var selectedService by remember { mutableStateOf(StreamingServiceFilter.ALL) }
 

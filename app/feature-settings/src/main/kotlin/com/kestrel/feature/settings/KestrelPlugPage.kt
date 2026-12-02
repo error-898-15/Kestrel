@@ -30,6 +30,7 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DashboardCustomize
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Dock
 import androidx.compose.material.icons.outlined.Download
@@ -102,7 +103,7 @@ internal fun KestrelPlugPage(
     val navClearance = kestrelNavClearance()
     var searchQuery by remember { mutableStateOf("") }
     var sortMode by remember { mutableStateOf(PlugSortMode.INSTALLED) }
-    var selectedCategory by remember { mutableStateOf<KestrelPlugCategory?>(KestrelPlugCategory.LIQUID_GLASS) }
+    var selectedCategory by remember { mutableStateOf<KestrelPlugCategory?>(null) }
     var refreshSpinCount by remember { mutableIntStateOf(0) }
 
     val refreshRotation by animateFloatAsState(
@@ -429,6 +430,8 @@ internal fun KestrelPlugPage(
                         val isDownloaded = pack.id in plugState.downloadedPackIds
                         val isDownloading = pack.id in downloadingPackIds
                         val isActive = when (pack.category) {
+                            KestrelPlugCategory.UI_PACK ->
+                                plugState.activeUiPackId == pack.id
                             KestrelPlugCategory.LIQUID_GLASS ->
                                 plugState.enabled && plugState.activeGlassPackId == pack.id
                             KestrelPlugCategory.LOOK_AND_ROUNDING ->
@@ -540,6 +543,7 @@ private fun KestrelPlugPackCard(
     val swatch = Color(pack.swatchHex)
     val iconBg = Color(pack.iconContainerHex)
     val icon: ImageVector = when (pack.category) {
+        KestrelPlugCategory.UI_PACK -> Icons.Outlined.DashboardCustomize
         KestrelPlugCategory.LIQUID_GLASS ->
             if (pack.colorPack == LiquidGlassColorPack.WHITE) Icons.Outlined.WaterDrop
             else Icons.Outlined.Palette

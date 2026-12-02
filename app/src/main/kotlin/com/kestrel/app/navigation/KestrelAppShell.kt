@@ -15,14 +15,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.AutoStories
@@ -33,6 +36,7 @@ import androidx.compose.material.icons.outlined.List
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Subscriptions
 import androidx.compose.material.icons.outlined.Tv
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.Icon
@@ -70,11 +74,13 @@ import com.kestrel.core.designsystem.HubBottomDock
 import com.kestrel.core.designsystem.HubNavTab
 import com.kestrel.core.designsystem.HubTopBar
 import com.kestrel.core.designsystem.KestrelTheme
+import com.kestrel.core.designsystem.ProfileAvatarBadge
 import com.kestrel.core.designsystem.ProviderLogoBadge
 import com.kestrel.core.designsystem.iosLiquidGlass
 import com.kestrel.core.designsystem.rememberIsTvLayout
 import com.kestrel.core.designsystem.tvBlockFocus
 import com.kestrel.domain.model.AppCustomizeSettings
+import com.kestrel.domain.model.KestrelPlugState
 import com.kestrel.domain.model.ProfilesState
 import com.kestrel.domain.model.UiLayoutMode
 import com.kestrel.domain.model.UserProfile
@@ -108,6 +114,7 @@ class AppShellPreferencesViewModel @Inject constructor(
 ) : ViewModel() {
     val customize = settingsRepository.appCustomizeSettings
     val profiles = settingsRepository.profilesState
+    val kestrelPlug = settingsRepository.kestrelPlugState
 
     suspend fun selectProfile(id: String) {
         settingsRepository.updateProfilesState { it.copy(activeProfileId = id) }
@@ -229,6 +236,9 @@ fun KestrelAppShell(
     val profilesState by shellViewModel.profiles.collectAsStateWithLifecycle(initialValue = ProfilesState())
 
     val isTvLayout = rememberIsTvLayout(customize.appDeviceMode)
+    val plugState by shellViewModel.kestrelPlug.collectAsStateWithLifecycle(initialValue = KestrelPlugState())
+    val useAmbientCinemaUi = !isTvLayout && plugState.isAmbientCinemaUiActive
+    var showAmbientProfileMenu by remember { mutableStateOf(false) }
 
     val activeProfile = profilesState.profiles.firstOrNull { it.id == profilesState.activeProfileId }
         ?: profilesState.profiles.first()
@@ -251,7 +261,8 @@ fun KestrelAppShell(
     )
 
     // The floating hub top bar (provider search pill + profile avatar) belongs to Home only on Phone.
-    val showModernTopBar = !isTvLayout && customize.uiLayoutMode == UiLayoutMode.MODERN_HUB &&
+    val showModernTopBar = !isTvLayout && !useAmbientCinemaUi &&
+        customize.uiLayoutMode == UiLayoutMode.MODERN_HUB &&
         currentRoute == KestrelRoute.Home.route
 
     val classicSelectedIndex = ClassicTopLevelRoutes.indexOfFirst { route ->
@@ -331,6 +342,8 @@ fun KestrelAppShell(
                     customizeSettings = customize,
                     continueWatching = libraryState.continueWatching,
                     watchlist = libraryState.favorites,
+                    activeProfileName = activeProfile.name,
+                    useAmbientCinemaUi = useAmbientCinemaUi,
                     onOpenExtensions = { openSettingsAt(SettingsDestination.PLUGINS) },
                     onOpenMedia = { media -> navController.navigate(detailsRoute(media.providerId, media.url)) },
                     viewModel = homeViewModel
@@ -500,7 +513,21 @@ fun KestrelAppShell(
             )
         }
 
-        if (!isTvLayout && customize.uiLayoutMode == UiLayoutMode.MODERN_HUB && isTopLevelModern) {
+        if (useAmbientCinemaUi && isTopLevelModern) {
+            AmbientCinemaBottomCapsuleDock(
+                currentRoute = currentRoute,
+                isSearchRoute = isSearchRoute,
+                activeProfile = activeProfile,
+                onSelectHome = { navigateToTopTab(KestrelRoute.Home.route) },
+                onSelectSearch = { navigateToTopTab(searchRoute(providerId = null, singleProvider = false)) },
+                onSelectProfile = { showAmbientProfileMenu = true },
+                onSelectLibrary = { navigateToTopTab(KestrelRoute.Library.route) },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 14.dp)
+            )
+        } else if (!isTvLayout && customize.uiLayoutMode == UiLayoutMode.MODERN_HUB && isTopLevelModern) {
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -617,6 +644,74 @@ fun KestrelAppShell(
             )
         }
 
+        if (showAmbientProfileMenu) {
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { showAmbientProfileMenu = false },
+                containerColor = colors.surfaceLow,
+                title = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        ProfileAvatarBadge(
+                            name = activeProfile.name,
+                            avatarUrl = activeProfile.avatarUrl,
+                            avatarColorHex = activeProfile.avatarColorHex,
+                            size = 40.dp
+                        )
+                        Column {
+                            Text(activeProfile.name, color = colors.textPrimary, fontWeight = FontWeight.Bold)
+                            Text(activeProfile.subtitle, color = colors.textSecondary, fontSize = 12.sp)
+                        }
+                    }
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Kestrel Plug (Manage UI & Glass Packs)",
+                            color = Color(0xFF2EE59D),
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+                                .clickable {
+                                    showAmbientProfileMenu = false
+                                    openSettingsAt(SettingsDestination.KESTREL_PLUG)
+                                }
+                                .padding(vertical = 10.dp, horizontal = 8.dp)
+                        )
+                        Text(
+                            text = "Settings",
+                            color = colors.textPrimary,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+                                .clickable {
+                                    showAmbientProfileMenu = false
+                                    openSettingsAt(SettingsDestination.HUB)
+                                }
+                                .padding(vertical = 10.dp, horizontal = 8.dp)
+                        )
+                        Text(
+                            text = "Switch Profile",
+                            color = colors.textPrimary,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+                                .clickable {
+                                    showAmbientProfileMenu = false
+                                    showProfileDialog = true
+                                }
+                                .padding(vertical = 10.dp, horizontal = 8.dp)
+                        )
+                    }
+                },
+                confirmButton = {}
+            )
+        }
+
         if (isTvLayout && showTvProfilePicker && !showProfileDialog) {
             TvProfileSelectorScreen(
                 profiles = profilesState.profiles,
@@ -689,6 +784,110 @@ fun KestrelAppShell(
                     scope.launch { shellViewModel.deleteProfile(id) }
                 },
                 onDismiss = { showProfileDialog = false }
+            )
+        }
+    }
+}
+
+@Composable
+private fun AmbientCinemaBottomCapsuleDock(
+    currentRoute: String?,
+    isSearchRoute: Boolean,
+    activeProfile: UserProfile,
+    onSelectHome: () -> Unit,
+    onSelectSearch: () -> Unit,
+    onSelectProfile: () -> Unit,
+    onSelectLibrary: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val liquid = KestrelTheme.liquidGlass
+    val mintActive = Color(0xFF2EE59D)
+    val isHome = currentRoute == KestrelRoute.Home.route && !isSearchRoute
+    val isLibrary = currentRoute == KestrelRoute.Library.route
+
+    Row(
+        modifier = modifier
+            .width(308.dp)
+            .height(64.dp)
+            .clip(CircleShape)
+            .then(
+                if (liquid.enabled) {
+                    Modifier.iosLiquidGlass(tokens = liquid, cornerRadius = 32.dp, elevated = true)
+                } else {
+                    Modifier
+                        .background(Color(0xB8212A30))
+                        .border(1.1.dp, Color.White.copy(alpha = 0.28f), CircleShape)
+                }
+            )
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        // 1. Home (mint green icon inside frosted circle pill when active)
+        Box(
+            modifier = Modifier
+                .size(width = 68.dp, height = 52.dp)
+                .clip(CircleShape)
+                .background(if (isHome) Color.White.copy(alpha = 0.16f) else Color.Transparent)
+                .clickable(onClick = onSelectHome),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = if (isHome) Icons.Filled.Home else Icons.Outlined.Home,
+                contentDescription = "Home",
+                tint = if (isHome) mintActive else Color.White.copy(alpha = 0.72f),
+                modifier = Modifier.size(26.dp)
+            )
+        }
+
+        // 2. Search
+        Box(
+            modifier = Modifier
+                .size(width = 62.dp, height = 52.dp)
+                .clip(CircleShape)
+                .background(if (isSearchRoute) Color.White.copy(alpha = 0.16f) else Color.Transparent)
+                .clickable(onClick = onSelectSearch),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Search,
+                contentDescription = "Search",
+                tint = if (isSearchRoute) mintActive else Color.White.copy(alpha = 0.72f),
+                modifier = Modifier.size(25.dp)
+            )
+        }
+
+        // 3. Profile Avatar (opens Switch Profile / Settings / Kestrel Plug)
+        Box(
+            modifier = Modifier
+                .size(width = 62.dp, height = 52.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onSelectProfile),
+            contentAlignment = Alignment.Center
+        ) {
+            ProfileAvatarBadge(
+                name = activeProfile.name,
+                avatarUrl = activeProfile.avatarUrl,
+                avatarColorHex = activeProfile.avatarColorHex,
+                size = 34.dp,
+                borderColor = Color.White.copy(alpha = 0.45f)
+            )
+        }
+
+        // 4. Library / Subscriptions
+        Box(
+            modifier = Modifier
+                .size(width = 62.dp, height = 52.dp)
+                .clip(CircleShape)
+                .background(if (isLibrary) Color.White.copy(alpha = 0.16f) else Color.Transparent)
+                .clickable(onClick = onSelectLibrary),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Subscriptions,
+                contentDescription = "Library",
+                tint = if (isLibrary) mintActive else Color.White.copy(alpha = 0.72f),
+                modifier = Modifier.size(24.dp)
             )
         }
     }

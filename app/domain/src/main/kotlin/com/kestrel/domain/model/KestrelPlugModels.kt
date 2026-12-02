@@ -5,9 +5,32 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 enum class KestrelPlugCategory(val label: String) {
+    UI_PACK("UI"),
     LIQUID_GLASS("Liquid Glass"),
     LOOK_AND_ROUNDING("Look & rounding"),
     DOCK_PRESET("Dock preset")
+}
+
+@Serializable
+enum class KestrelUiPack(
+    val packId: String,
+    val displayName: String,
+    val description: String,
+    val swatchHex: Long,
+    val iconContainerHex: Long
+) {
+    AMBIENT_CINEMA(
+        packId = "ui_ambient_cinema",
+        displayName = "Ambient Cinema UI",
+        description = "Dynamic poster-tinted UI with top Kestrel icon, live multi-scraper genre pills, rounded hero & 4-icon capsule dock.",
+        swatchHex = 0xFF2EE59D,
+        iconContainerHex = 0xFF153830
+    );
+
+    companion object {
+        fun fromPackId(id: String?): KestrelUiPack? =
+            entries.firstOrNull { it.packId == id }
+    }
 }
 
 @Serializable
@@ -203,6 +226,7 @@ data class KestrelPlugPack(
     val swatchHex: Long,
     val iconContainerHex: Long,
     val sizeKb: Int,
+    val uiPack: KestrelUiPack? = null,
     val colorPack: LiquidGlassColorPack? = null,
     val roundingPack: GlassRoundingPack? = null,
     val dockPreset: GlassDockPreset? = null
@@ -210,6 +234,22 @@ data class KestrelPlugPack(
 
 object KestrelPlugCatalog {
     val allPacks: List<KestrelPlugPack> = buildList {
+        // New UI Pack Section
+        KestrelUiPack.entries.forEach { pack ->
+            add(
+                KestrelPlugPack(
+                    id = pack.packId,
+                    title = pack.displayName,
+                    version = "v1.0.0",
+                    category = KestrelPlugCategory.UI_PACK,
+                    description = pack.description,
+                    swatchHex = pack.swatchHex,
+                    iconContainerHex = pack.iconContainerHex,
+                    sizeKb = 128,
+                    uiPack = pack
+                )
+            )
+        }
         LiquidGlassColorPack.entries.forEach { pack ->
             add(
                 KestrelPlugPack(
@@ -263,12 +303,19 @@ object KestrelPlugCatalog {
 @Serializable
 data class KestrelPlugState(
     val downloadedPackIds: Set<String> = emptySet(),
+    val activeUiPackId: String? = null,
     val activeGlassPackId: String? = null,
     val activeRoundingPackId: String? = null,
     val activeDockPresetId: String? = null,
     val enabled: Boolean = false,
     val frostIntensity: Float = 0.85f
 ) {
+    val activeUiPack: KestrelUiPack?
+        get() = KestrelUiPack.fromPackId(activeUiPackId)
+
+    val isAmbientCinemaUiActive: Boolean
+        get() = activeUiPack == KestrelUiPack.AMBIENT_CINEMA
+
     val activeColorPack: LiquidGlassColorPack?
         get() = if (enabled) LiquidGlassColorPack.fromPackId(activeGlassPackId) else null
 

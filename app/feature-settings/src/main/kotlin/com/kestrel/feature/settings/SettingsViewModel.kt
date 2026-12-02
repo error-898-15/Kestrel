@@ -1186,10 +1186,14 @@ class SettingsViewModel @Inject constructor(
         if (packId in actionState.value.downloadingPlugIds) return
         viewModelScope.launch {
             actionState.update { it.copy(downloadingPlugIds = it.downloadingPlugIds + packId) }
-            delay(450L) // Pack verification & local glass asset preparation
+            delay(450L)
             settingsRepository.updateKestrelPlugState { current ->
                 val updatedDownloaded = current.downloadedPackIds + packId
                 when (pack.category) {
+                    KestrelPlugCategory.UI_PACK -> current.copy(
+                        downloadedPackIds = updatedDownloaded,
+                        activeUiPackId = packId
+                    )
                     KestrelPlugCategory.LIQUID_GLASS -> current.copy(
                         downloadedPackIds = updatedDownloaded,
                         activeGlassPackId = packId,
@@ -1220,6 +1224,10 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             settingsRepository.updateKestrelPlugState { current ->
                 when (pack.category) {
+                    KestrelPlugCategory.UI_PACK -> current.copy(
+                        downloadedPackIds = current.downloadedPackIds + packId,
+                        activeUiPackId = packId
+                    )
                     KestrelPlugCategory.LIQUID_GLASS -> current.copy(
                         downloadedPackIds = current.downloadedPackIds + packId,
                         activeGlassPackId = packId,
@@ -1235,7 +1243,7 @@ class SettingsViewModel @Inject constructor(
                     )
                 }
             }
-            notifyBanner("Applied ${pack.title} across Phone UI")
+            notifyBanner("Applied ${pack.title}")
         }
     }
 
@@ -1252,8 +1260,10 @@ class SettingsViewModel @Inject constructor(
             settingsRepository.updateKestrelPlugState { current ->
                 val remaining = current.downloadedPackIds - packId
                 val nextGlass = if (current.activeGlassPackId == packId) null else current.activeGlassPackId
+                val nextUi = if (current.activeUiPackId == packId) null else current.activeUiPackId
                 current.copy(
                     downloadedPackIds = remaining,
+                    activeUiPackId = nextUi,
                     activeGlassPackId = nextGlass,
                     enabled = if (nextGlass == null) false else current.enabled,
                     activeRoundingPackId = if (current.activeRoundingPackId == packId) null else current.activeRoundingPackId,
@@ -1261,7 +1271,12 @@ class SettingsViewModel @Inject constructor(
                 )
             }
             if (pack != null) {
-                notifyBanner("Removed ${pack.title}")
+                val msg = if (pack.category == KestrelPlugCategory.UI_PACK) {
+                    "Deleted ${pack.title} — restored previous Kestrel UI"
+                } else {
+                    "Removed ${pack.title}"
+                }
+                notifyBanner(msg)
             }
         }
     }
