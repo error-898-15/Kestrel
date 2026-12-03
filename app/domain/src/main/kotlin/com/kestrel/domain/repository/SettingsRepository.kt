@@ -4,6 +4,8 @@ package com.kestrel.domain.repository
 import com.kestrel.domain.model.AppAppearanceSettings
 import com.kestrel.domain.model.AppCustomizeSettings
 import com.kestrel.domain.model.KestrelPlugState
+import com.kestrel.domain.model.NotificationHistoryItem
+import com.kestrel.domain.model.NotificationPreferences
 import com.kestrel.domain.model.PlayerOrientationMode
 import com.kestrel.domain.model.ProfilesState
 import com.kestrel.domain.model.ServerSearchSettings
@@ -17,6 +19,9 @@ interface SettingsRepository {
     val appAppearanceSettings: Flow<AppAppearanceSettings>
     val profilesState: Flow<ProfilesState>
     val kestrelPlugState: Flow<KestrelPlugState>
+    val recentSearches: Flow<List<String>>
+    val notificationPreferences: Flow<NotificationPreferences>
+    val notificationHistory: Flow<List<NotificationHistoryItem>>
 
     suspend fun updateServerSearchSettings(transform: (ServerSearchSettings) -> ServerSearchSettings)
     suspend fun setDefaultPlaybackSpeed(speed: Float)
@@ -25,5 +30,11 @@ interface SettingsRepository {
     suspend fun updateAppAppearanceSettings(transform: (AppAppearanceSettings) -> AppAppearanceSettings)
     suspend fun updateProfilesState(transform: (ProfilesState) -> ProfilesState)
     suspend fun updateKestrelPlugState(transform: (KestrelPlugState) -> KestrelPlugState)
+    suspend fun addRecentSearch(query: String)
+    suspend fun removeRecentSearch(query: String)
+    suspend fun clearRecentSearches()
+    suspend fun updateNotificationPreferences(transform: (NotificationPreferences) -> NotificationPreferences)
+    suspend fun appendNotificationHistory(items: List<NotificationHistoryItem>)
+    suspend fun clearNotificationHistory()
     suspend fun resetDisclaimer()
 }

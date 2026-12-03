@@ -47,7 +47,8 @@ interface CatalogRepository {
     suspend fun searchAll(
         query: String,
         page: Int = 1,
-        providerFilterId: String? = null
+        providerFilterId: String? = null,
+        providerFilterIds: Set<String>? = null
     ): List<ProviderSearchResult>
 
     suspend fun loadDetails(providerId: String, url: String): Result<MediaDetails>
@@ -87,6 +88,27 @@ interface CatalogRepository {
 
     /** Live search suggestions from TMDB / Kitsu / meta addons, optionally scoped to [service]. */
     suspend fun searchSuggestions(query: String, service: StreamingServiceFilter): List<MediaSummary>
+
+    /** Live search suggestions scoped to Phone Search category (Movies / TV Series / Anime / Asian Drama). */
+    suspend fun searchSuggestionsByCategory(
+        query: String,
+        category: com.kestrel.domain.model.SearchContentCategory
+    ): List<MediaSummary>
+
+    /** TMDB genre discovery results respecting the active SearchContentCategory. */
+    suspend fun discoverByGenre(
+        genreId: Int,
+        category: com.kestrel.domain.model.SearchContentCategory,
+        page: Int = 1
+    ): ServicePage
+
+    /** Curated genre artwork URLs backed by live TMDB /discover responses for the given category. */
+    suspend fun fetchGenreArtwork(
+        category: com.kestrel.domain.model.SearchContentCategory
+    ): Map<String, String>
+
+    /** Verified newly released movies and TV episodes/shows from TMDB for smart notifications. */
+    suspend fun fetchVerifiedNewReleases(): List<MediaSummary>
 
     suspend fun resolveLinks(providerId: String, dataUrl: String): Result<ResolvedLinks>
 

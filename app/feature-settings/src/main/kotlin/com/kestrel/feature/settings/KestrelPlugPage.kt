@@ -170,7 +170,7 @@ internal fun KestrelPlugPage(
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Top Bar: Glass Circular Back Orb + Centered "Kestrel Plug" Title
+            // Top Bar: Glass Circular Back Orb + Centered "App Mode" Title
             item(key = "plug_header") {
                 Box(
                     modifier = Modifier
@@ -194,7 +194,7 @@ internal fun KestrelPlugPage(
                         )
                     }
                     Text(
-                        text = "Kestrel Plug",
+                        text = "App Mode",
                         fontSize = 22.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color.White,
@@ -440,7 +440,7 @@ internal fun KestrelPlugPage(
                             modifier = Modifier.size(28.dp)
                         )
                         Text(
-                            text = "No matching Kestrel Plug packs",
+                            text = "No matching App Mode packs",
                             fontSize = 15.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = Color.White

@@ -62,6 +62,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.kestrelNavClearance
+import com.kestrel.core.designsystem.kestrelSettingsGlass
 import com.kestrel.core.designsystem.parseAccentHex
 import com.kestrel.domain.model.AppAppearanceSettings
 import com.kestrel.domain.model.AppThemePreset
@@ -77,6 +78,7 @@ internal fun AppAppearancePage(
     onToggleAmoledBlack: (Boolean) -> Unit
 ) {
     val colors = KestrelTheme.colors
+    val liquid = KestrelTheme.liquidGlass
     val navClearance = kestrelNavClearance()
     var showCustomDialog by remember { mutableStateOf(false) }
 
@@ -95,14 +97,21 @@ internal fun AppAppearancePage(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                IconButton(onClick = onBack) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .kestrelSettingsGlass(tokens = liquid, cornerRadius = 20.dp, elevated = true)
+                        .clickable(onClick = onBack),
+                    contentAlignment = Alignment.Center
+                ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                         contentDescription = "Back",
                         tint = colors.textPrimary,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                 }
                 Text(
@@ -129,8 +138,7 @@ internal fun AppAppearancePage(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(22.dp))
-                        .background(colors.surfaceLow)
-                        .border(1.dp, colors.borderSubtle, RoundedCornerShape(22.dp))
+                        .kestrelSettingsGlass(tokens = liquid, cornerRadius = 22.dp)
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
@@ -223,8 +231,7 @@ internal fun AppAppearancePage(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(22.dp))
-                        .background(colors.surfaceLow)
-                        .border(1.dp, colors.borderSubtle, RoundedCornerShape(22.dp))
+                        .kestrelSettingsGlass(tokens = liquid, cornerRadius = 22.dp)
                         .clickable { onToggleAmoledBlack(!settings.amoledBlack) }
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -265,8 +272,12 @@ internal fun AppAppearancePage(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(22.dp))
-                    .background(colors.surfaceLow)
-                    .border(1.dp, colors.accentBorder, RoundedCornerShape(22.dp))
+                    .kestrelSettingsGlass(
+                        tokens = liquid,
+                        cornerRadius = 22.dp,
+                        elevated = true,
+                        accentTint = colors.accent
+                    )
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {

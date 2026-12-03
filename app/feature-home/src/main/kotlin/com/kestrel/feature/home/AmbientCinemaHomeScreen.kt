@@ -322,7 +322,7 @@ internal fun AmbientCinemaHomeScreen(
                                 textAlign = TextAlign.Center
                             )
                             Text(
-                                text = "Try another genre or enable more scrapers in Kestrel Plug.",
+                                text = "Try another genre or enable more scrapers in App Mode.",
                                 color = Color.White.copy(alpha = 0.72f),
                                 fontSize = 13.sp,
                                 textAlign = TextAlign.Center
@@ -1048,4 +1048,3 @@ private fun itemMatchesGenre(
         norm == g || norm.contains(g) || (g == "sci-fi" && norm.contains("science"))
     }
 }
-

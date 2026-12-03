@@ -75,6 +75,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import coil3.compose.AsyncImage
+import com.kestrel.domain.model.NavBarStyleMode
 import com.kestrel.domain.model.StreamingServiceFilter
 import com.kestrel.domain.model.UserProfile
 import kotlin.math.max
@@ -710,11 +711,23 @@ fun HubBottomDock(
     isSearchSelected: Boolean,
     onSelectTab: (String) -> Unit,
     onOpenSearch: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    navBarStyle: NavBarStyleMode = NavBarStyleMode.ADAPTIVE,
+    glassGlow: Boolean = true,
+    collapsed: Boolean = false
 ) {
     val colors = KestrelTheme.colors
     val liquid = KestrelTheme.liquidGlass
-    val resolvedDockHeight = if (liquid.enabled) liquid.dockHeightDp else 62.dp
+    val isCompact = navBarStyle == NavBarStyleMode.ALWAYS_COMPACT ||
+        (navBarStyle == NavBarStyleMode.ADAPTIVE && collapsed)
+    val isClassic = navBarStyle == NavBarStyleMode.CLASSIC
+    val resolvedDockHeight = when {
+        isClassic -> 58.dp
+        isCompact -> 52.dp
+        liquid.enabled -> liquid.dockHeightDp
+        else -> 62.dp
+    }
+    val showLabels = !isCompact
     val count = tabs.size.coerceAtLeast(1)
     val selectedIndex = tabs.indexOfFirst { it.id == selectedTabId }.coerceAtLeast(0)
     val density = LocalDensity.current
@@ -740,20 +753,34 @@ fun HubBottomDock(
     )
 
     Row(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .then(
+                if (glassGlow && !isClassic) {
+                    Modifier.kestrelRadialGlow(glowColor = accent, alpha = 0.24f)
+                } else {
+                    Modifier
+                }
+            ),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        horizontalArrangement = Arrangement.spacedBy(if (isClassic) 8.dp else 10.dp)
     ) {
+        val dockShape = if (isClassic) RoundedCornerShape(18.dp) else CircleShape
+        val dockCorner = if (isClassic) 18.dp else 50.dp
         BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
                 .height(resolvedDockHeight)
-                .clip(CircleShape)
+                .clip(dockShape)
                 .then(
-                    if (liquid.enabled) {
+                    if (isClassic) {
+                        Modifier
+                            .background(Color(0xF50B0B0E))
+                            .border(1.dp, Color.White.copy(alpha = 0.12f), dockShape)
+                    } else if (liquid.enabled) {
                         Modifier.iosLiquidGlass(
                             tokens = liquid,
-                            cornerRadius = 50.dp,
+                            cornerRadius = dockCorner,
                             elevated = true
                         )
                     } else {
@@ -915,20 +942,22 @@ fun HubBottomDock(
                             contentDescription = tab.label,
                             tint = if (active) Color.White else Color.White.copy(alpha = 0.62f),
                             modifier = Modifier
-                                .size(20.dp)
+                                .size(if (showLabels) 20.dp else 22.dp)
                                 .graphicsLayer {
                                     scaleX = iconScale
                                     scaleY = iconScale
                                 }
                         )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = tab.label,
-                            fontSize = 10.sp,
-                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (active) Color.White else Color.White.copy(alpha = 0.62f),
-                            maxLines = 1
-                        )
+                        if (showLabels) {
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = tab.label,
+                                fontSize = 10.sp,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (active) Color.White else Color.White.copy(alpha = 0.62f),
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }

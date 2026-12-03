@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.feature.settings
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,25 +23,47 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Dock
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SettingsSuggest
 import androidx.compose.material.icons.outlined.Tv
+import androidx.compose.material.icons.outlined.VideoLibrary
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -44,18 +71,23 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.kestrelNavClearance
+import com.kestrel.core.designsystem.kestrelRadialGlow
+import com.kestrel.core.designsystem.kestrelSettingsGlass
 import com.kestrel.core.designsystem.tvFocusable
 import com.kestrel.domain.model.AppAppearanceSettings
 import com.kestrel.domain.model.AppCustomizeSettings
 import com.kestrel.domain.model.AppDeviceMode
+import com.kestrel.domain.model.NavBarStyleMode
 import com.kestrel.domain.model.TvCardStyle
 import com.kestrel.domain.model.TvSettingsStyle
 import com.kestrel.domain.model.TvUiLayout
 
 /**
  * "App Layout" settings page accessible from both Phone Settings and TV Settings.
- * Lets users switch between Auto / Phone / TV layout modes and customize the 3 TV UI layouts.
+ * Lets users switch between Auto / Phone / TV layout modes, customize the Navigation Bar,
+ * and configure the 3 TV UI layouts.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppLayoutSettingsPage(
     customize: AppCustomizeSettings,
@@ -71,9 +103,12 @@ fun AppLayoutSettingsPage(
     onToggleFullscreenHero: (Boolean) -> Unit,
     onToggleProfilePickerOnLaunch: (Boolean) -> Unit,
     onToggleAmoledBlack: (Boolean) -> Unit,
-    onTogglePureBlackSurfaces: (Boolean) -> Unit
+    onTogglePureBlackSurfaces: (Boolean) -> Unit,
+    onSelectNavBarStyle: (NavBarStyleMode) -> Unit = {},
+    onToggleNavBarGlassGlow: (Boolean) -> Unit = {}
 ) {
     val colors = KestrelTheme.colors
+    val liquid = KestrelTheme.liquidGlass
     val navClearance = kestrelNavClearance()
     val cardSurface = colors.surfaceLow
     val inputSurface = colors.surface
@@ -82,6 +117,7 @@ fun AppLayoutSettingsPage(
     val accentBg = colors.accentDim
     val inkPrimary = colors.textPrimary
     val inkSecondary = colors.textSecondary
+    var showNavBarSheet by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier
@@ -126,6 +162,69 @@ fun AppLayoutSettingsPage(
                         style = MaterialTheme.typography.bodySmall,
                         color = inkSecondary
                     )
+                }
+            }
+        }
+
+        // Section 0: Phone Navigation Bar Customization (opens interactive bottom sheet)
+        if (!isTvCurrentlyActive) {
+            item(key = "nav_bar_card") {
+                val glowText = if (customize.navBarGlassGlow) "Glow on" else "Glow off"
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(22.dp))
+                        .kestrelSettingsGlass(tokens = liquid, cornerRadius = 22.dp)
+                        .clickable { showNavBarSheet = true }
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "NAVIGATION BAR",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.0.sp,
+                        color = inkSecondary
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(11.dp))
+                                .background(accentBg),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Dock,
+                                contentDescription = null,
+                                tint = accentColor,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Navigation Bar",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = inkPrimary
+                            )
+                            Text(
+                                text = "${customize.navBarStyle.displayName} • $glowText",
+                                fontSize = 13.sp,
+                                color = inkSecondary
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                            contentDescription = "Configure Navigation Bar",
+                            tint = inkSecondary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
         }
@@ -456,6 +555,282 @@ fun AppLayoutSettingsPage(
                     subtitle = "Also make TV cards, panels, and settings containers pure black",
                     checked = customize.tvPureBlackSurfaces,
                     onCheckedChange = onTogglePureBlackSurfaces
+                )
+            }
+        }
+    }
+
+    if (showNavBarSheet) {
+        NavigationBarModalSheet(
+            currentStyle = customize.navBarStyle,
+            currentGlow = customize.navBarGlassGlow,
+            onSelectStyle = onSelectNavBarStyle,
+            onToggleGlow = onToggleNavBarGlassGlow,
+            onDismiss = { showNavBarSheet = false }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun NavigationBarModalSheet(
+    currentStyle: NavBarStyleMode,
+    currentGlow: Boolean,
+    onSelectStyle: (NavBarStyleMode) -> Unit,
+    onToggleGlow: (Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = KestrelTheme.colors
+    val liquid = KestrelTheme.liquidGlass
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var previewSelectedTab by remember { mutableIntStateOf(0) }
+    val previewScroll = rememberScrollState()
+    val isPreviewScrolled = previewScroll.value > 24
+
+    val previewExpanded = when (currentStyle) {
+        NavBarStyleMode.ADAPTIVE -> !isPreviewScrolled
+        NavBarStyleMode.ALWAYS_EXPANDED -> true
+        NavBarStyleMode.ALWAYS_COMPACT -> false
+        NavBarStyleMode.CLASSIC -> true
+    }
+
+    val navItems = remember {
+        listOf(
+            "Home" to (Icons.Outlined.Home to Icons.Filled.Home),
+            "Search" to (Icons.Outlined.Search to Icons.Filled.Search),
+            "Library" to (Icons.Outlined.VideoLibrary to Icons.Filled.VideoLibrary),
+            "Profile" to (Icons.Outlined.Person to Icons.Filled.Person)
+        )
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = Color(0xFF141417),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text(
+                text = "Navigation Bar",
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                color = colors.textPrimary
+            )
+
+            // Interactive Dark-Red Preview Card + Floating Preview Bar
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(148.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(Color(0xFF0A0A0D))
+                        .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(22.dp))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .horizontalScroll(previewScroll)
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        repeat(6) { idx ->
+                            Box(
+                                modifier = Modifier
+                                    .width(98.dp)
+                                    .height(124.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(
+                                        Brush.linearGradient(
+                                            colors = listOf(
+                                                Color(0xFF280B10),
+                                                colors.accent.copy(alpha = if (idx % 2 == 0) 0.58f else 0.40f),
+                                                Color(0xFF140709)
+                                            )
+                                        )
+                                    )
+                            )
+                        }
+                    }
+
+                    // Bottom bar preview inside viewport
+                    val isClassic = currentStyle == NavBarStyleMode.CLASSIC
+                    val pillPaddingH by animateDpAsState(
+                        targetValue = if (isClassic) 0.dp else if (previewExpanded) 18.dp else 44.dp,
+                        animationSpec = tween(220),
+                        label = "navPreviewWidth"
+                    )
+                    val barCorner = if (isClassic) 0.dp else 32.dp
+                    val barHeight = if (isClassic) 56.dp else if (previewExpanded) 58.dp else 48.dp
+
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .padding(horizontal = pillPaddingH, vertical = if (isClassic) 0.dp else 10.dp)
+                            .then(
+                                if (currentGlow && !isClassic) {
+                                    Modifier.kestrelRadialGlow(colors.accent, alpha = 0.38f)
+                                } else {
+                                    Modifier
+                                }
+                            )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(barHeight)
+                                .clip(RoundedCornerShape(barCorner))
+                                .then(
+                                    if (isClassic) {
+                                        Modifier
+                                            .background(Color(0xF0121216))
+                                            .border(0.5.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(0.dp))
+                                    } else {
+                                        Modifier.kestrelSettingsGlass(
+                                            tokens = liquid,
+                                            cornerRadius = barCorner,
+                                            elevated = true
+                                        )
+                                    }
+                                )
+                                .padding(horizontal = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            navItems.forEachIndexed { idx, (label, iconsPair) ->
+                                val selected = previewSelectedTab == idx
+                                val tint by animateColorAsState(
+                                    targetValue = if (selected) colors.accent else Color.White.copy(alpha = 0.72f),
+                                    animationSpec = tween(160),
+                                    label = "navPreviewTint"
+                                )
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (selected && !isClassic) Color.White.copy(alpha = 0.12f)
+                                            else Color.Transparent
+                                        )
+                                        .clickable { previewSelectedTab = idx }
+                                        .padding(vertical = 5.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(
+                                        imageVector = if (selected) iconsPair.second else iconsPair.first,
+                                        contentDescription = label,
+                                        tint = tint,
+                                        modifier = Modifier.size(if (previewExpanded) 19.dp else 21.dp)
+                                    )
+                                    AnimatedVisibility(visible = previewExpanded) {
+                                        Text(
+                                            text = label,
+                                            fontSize = 10.sp,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = tint,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Text(
+                    text = "Tap the bar to try it. Scroll the preview to try adaptive sizing.",
+                    fontSize = 11.5.sp,
+                    color = colors.textSecondary
+                )
+            }
+
+            // 4 Style Radio Rows
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                NavBarStyleMode.entries.forEach { mode ->
+                    val selected = currentStyle == mode
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (selected) colors.accentDim else Color.Transparent)
+                            .clickable { onSelectStyle(mode) }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = mode.displayName,
+                            fontSize = 15.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = colors.textPrimary
+                        )
+                        if (selected) {
+                            Icon(
+                                imageVector = Icons.Outlined.Check,
+                                contentDescription = "Selected",
+                                tint = colors.accent,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Glass glow toggle
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onToggleGlow(!currentGlow) }
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Glass glow",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.textPrimary
+                    )
+                    Text(
+                        text = "Adds soft light around the floating bar.",
+                        fontSize = 12.sp,
+                        color = colors.textSecondary
+                    )
+                }
+                Switch(
+                    checked = currentGlow,
+                    onCheckedChange = onToggleGlow,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = colors.onAccent,
+                        checkedTrackColor = colors.accent
+                    )
+                )
+            }
+
+            // Full-width Crimson Done Button
+            Button(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp),
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.accent,
+                    contentColor = colors.onAccent
+                )
+            ) {
+                Text(
+                    text = "Done",
+                    fontSize = 15.5.sp,
+                    fontWeight = FontWeight.Bold
                 )
             }
         }

@@ -8,6 +8,7 @@ import com.kestrel.domain.model.MediaDetails
 import com.kestrel.domain.model.MediaSummary
 import com.kestrel.domain.model.MediaType
 import com.kestrel.domain.model.MetaAddons
+import com.kestrel.domain.model.SearchContentCategory
 import com.kestrel.domain.model.ServicePage
 import com.kestrel.domain.model.StreamingServiceFilter
 import com.kestrel.domain.model.TrailerInfo
@@ -247,6 +248,37 @@ class MetaAddonHub @Inject constructor(
         }
         tmdbCatalog.searchMulti(clean, service)
     }
+
+    /** Category-scoped search suggestions (Movies / TV Series / Anime / Asian Dramas). */
+    suspend fun searchSuggestionsByCategory(
+        query: String,
+        category: SearchContentCategory
+    ): List<MediaSummary> = withContext(Dispatchers.IO) {
+        val clean = query.trim()
+        if (clean.isEmpty()) return@withContext emptyList()
+        if (category == SearchContentCategory.ANIME) {
+            val (kitsu, tmdb) = coroutineScope {
+                val k = async { runCatching { searchKitsuCatalog(clean) }.getOrDefault(emptyList()) }
+                val t = async { runCatching { tmdbCatalog.searchSuggestionsByCategory(clean, category) }.getOrDefault(emptyList()) }
+                k.await() to t.await()
+            }
+            return@withContext (tmdb + kitsu).distinctBy { it.title.lowercase(Locale.US) }
+        }
+        tmdbCatalog.searchSuggestionsByCategory(clean, category)
+    }
+
+    suspend fun discoverByGenre(
+        genreId: Int,
+        category: SearchContentCategory,
+        page: Int = 1
+    ): ServicePage = tmdbCatalog.discoverByGenre(genreId, category, page)
+
+    suspend fun fetchGenreArtwork(
+        category: SearchContentCategory
+    ): Map<String, String> = tmdbCatalog.genreArtwork(category)
+
+    suspend fun fetchVerifiedNewReleases(): List<MediaSummary> =
+        tmdbCatalog.fetchVerifiedNewReleases()
 
     private suspend fun searchKitsuCatalog(query: String): List<MediaSummary> {
         val addon = manifestOf(MetaAddonConfig.KITSU_URL) ?: return emptyList()

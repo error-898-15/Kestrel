@@ -6,10 +6,15 @@ import androidx.lifecycle.viewModelScope
 import com.kestrel.domain.model.AppAppearanceSettings
 import com.kestrel.domain.model.AppCustomizeSettings
 import com.kestrel.domain.model.AppDeviceMode
+import com.kestrel.domain.model.AppReleaseInfo
 import com.kestrel.domain.model.AppThemePreset
+import com.kestrel.domain.model.AppUpdateDownloadState
 import com.kestrel.domain.model.KestrelPlugCatalog
 import com.kestrel.domain.model.KestrelPlugCategory
 import com.kestrel.domain.model.KestrelPlugState
+import com.kestrel.domain.model.NavBarStyleMode
+import com.kestrel.domain.model.NotificationHistoryItem
+import com.kestrel.domain.model.NotificationPreferences
 import com.kestrel.domain.model.PlaybackStartMode
 import com.kestrel.domain.model.PlayerOrientationMode
 import com.kestrel.domain.model.PluginInstallState
@@ -39,10 +44,13 @@ import com.kestrel.domain.model.TvPosterWidthPreset
 import com.kestrel.domain.model.TvStreamBadgePosition
 import com.kestrel.domain.model.TvUiLayout
 import com.kestrel.domain.model.UiLayoutMode
+import com.kestrel.domain.repository.AppUpdateRepository
 import com.kestrel.domain.repository.CatalogRepository
 import com.kestrel.domain.repository.ExtensionRepository
 import com.kestrel.domain.repository.LibraryRepository
 import com.kestrel.domain.repository.SettingsRepository
+import com.kestrel.domain.repository.SmartNotificationRepository
+import com.kestrel.domain.repository.SmartSyncReport
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -94,7 +102,16 @@ data class SettingsActionState(
     val downloadingPlugIds: Set<String> = emptySet(),
     val isRunningSpeedTest: Boolean = false,
     val lastSpeedTestResult: TvSpeedTestResult? = null,
-    val lastSpeedTestError: String? = null
+    val lastSpeedTestError: String? = null,
+    val selectedRepoDetailId: String? = null,
+    val repoManagerSearchQuery: String = "",
+    val pluginDownloadCategory: String = "All",
+    val pluginDownloadLanguage: String? = null,
+    val isRefreshingAllRepos: Boolean = false,
+    val isUpdatingAllPlugins: Boolean = false,
+    val isUninstallingAllPlugins: Boolean = false,
+    val isRunningSmartSync: Boolean = false,
+    val lastSmartSyncReport: SmartSyncReport? = null
 )
 
 data class SettingsUiState(
@@ -121,6 +138,10 @@ data class SettingsUiState(
     val enabledNonStremioCount: Int = 0,
     val configurablePluginIds: Set<String> = emptySet(),
     val kestrelPlug: KestrelPlugState = KestrelPlugState(),
+    val currentVersionName: String = "0.2.1",
+    val appUpdateState: AppUpdateDownloadState = AppUpdateDownloadState.Idle,
+    val notificationPrefs: NotificationPreferences = NotificationPreferences(),
+    val notificationHistory: List<NotificationHistoryItem> = emptyList(),
     val actions: SettingsActionState = SettingsActionState()
 ) {
     val bannerMessage: String? get() = actions.bannerMessage
@@ -157,11 +178,15 @@ class SettingsViewModel @Inject constructor(
     private val extensionRepository: ExtensionRepository,
     private val catalogRepository: CatalogRepository,
     private val libraryRepository: LibraryRepository,
-    private val tvSpeedTestRunner: TvSpeedTestRunner
+    private val tvSpeedTestRunner: TvSpeedTestRunner,
+    private val appUpdateRepository: AppUpdateRepository,
+    private val smartNotificationRepository: SmartNotificationRepository
 ) : ViewModel() {
 
     private val actionState = MutableStateFlow(SettingsActionState())
-    private val _uiState = MutableStateFlow(SettingsUiState())
+    private val _uiState = MutableStateFlow(
+        SettingsUiState(currentVersionName = appUpdateRepository.currentVersionName)
+    )
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
 
     // Incremental search-blob cache keyed by pluginId -> (signature, lowercasedSearchBlob)
@@ -371,14 +396,24 @@ class SettingsViewModel @Inject constructor(
                 )
             }.flowOn(Dispatchers.Default)
 
+            val updatesAndNotifsFlow = combine(
+                appUpdateRepository.state,
+                settingsRepository.notificationPreferences,
+                settingsRepository.notificationHistory
+            ) { updateState, notifPrefs, notifHistory ->
+                Triple(updateState, notifPrefs, notifHistory)
+            }
+
             combine(
                 prefsSliceFlow,
                 filteredPluginsFlow,
                 activeExtensionsFlow,
-                actionState
-            ) { (serverSettings, playbackPrefs), (repoData, filteredPlugins), activeBreakdown, actions ->
+                actionState,
+                updatesAndNotifsFlow
+            ) { (serverSettings, playbackPrefs), (repoData, filteredPlugins), activeBreakdown, actions, updatesNotifs ->
                 val (playbackSpeed, playerOrientationMode, displayPrefs) = playbackPrefs
                 val (appCustomize, appAppearance, kestrelPlug) = displayPrefs
+                val (updateState, notifPrefs, notifHistory) = updatesNotifs
 
                 SettingsUiState(
                     settings = serverSettings,
@@ -404,6 +439,10 @@ class SettingsViewModel @Inject constructor(
                     pluginCountByRepo = repoData.pluginCountByRepo,
                     enabledNonStremioCount = repoData.enabledNonStremioCount,
                     configurablePluginIds = repoData.configurableIds,
+                    currentVersionName = appUpdateRepository.currentVersionName,
+                    appUpdateState = updateState,
+                    notificationPrefs = notifPrefs,
+                    notificationHistory = notifHistory,
                     actions = actions
                 )
             }
@@ -1316,14 +1355,208 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun refreshPlugCatalog() {
-        notifyBanner("Kestrel Plug catalog up to date (${KestrelPlugCatalog.allPacks.size} packs)")
+        notifyBanner("App Mode catalog up to date (${KestrelPlugCatalog.allPacks.size} packs)")
     }
 
     fun resetAllPlugPacks() {
         viewModelScope.launch {
             settingsRepository.updateKestrelPlugState { KestrelPlugState() }
-            notifyBanner("Reset all Kestrel Plug packs to default")
+            notifyBanner("Reset all App Mode packs to default")
+        }
+    }
+
+    // ==================== NAVIGATION BAR CUSTOMIZATION ====================
+
+    fun setNavBarStyle(style: NavBarStyleMode) = updateCustomize {
+        it.copy(navBarStyle = style)
+    }
+
+    fun setNavBarGlassGlow(enabled: Boolean) = updateCustomize {
+        it.copy(navBarGlassGlow = enabled)
+    }
+
+    // ==================== REPOSITORY & PROVIDER MANAGER ====================
+
+    fun selectRepoDetail(repoId: String?) {
+        actionState.update { it.copy(selectedRepoDetailId = repoId) }
+    }
+
+    fun onRepoManagerSearchChanged(query: String) {
+        actionState.update { it.copy(repoManagerSearchQuery = query) }
+    }
+
+    fun setPluginDownloadCategory(category: String) {
+        actionState.update { it.copy(pluginDownloadCategory = category) }
+    }
+
+    fun setPluginDownloadLanguage(language: String?) {
+        actionState.update { it.copy(pluginDownloadLanguage = language) }
+    }
+
+    fun refreshAllPluginRepositories() {
+        if (actionState.value.isRefreshingAllRepos) return
+        val repos = _uiState.value.pluginRepos
+        if (repos.isEmpty()) {
+            notifyBanner("No plugin repositories added yet")
+            return
+        }
+        viewModelScope.launch {
+            actionState.update { it.copy(isRefreshingAllRepos = true, bannerMessage = null) }
+            var successCount = 0
+            var failCount = 0
+            for (repo in repos) {
+                extensionRepository.refreshRepository(repo.id)
+                    .onSuccess { successCount++ }
+                    .onFailure { failCount++ }
+            }
+            actionState.update {
+                it.copy(
+                    isRefreshingAllRepos = false,
+                    bannerMessage = if (failCount == 0) {
+                        "Refreshed $successCount repository manifest(s)"
+                    } else {
+                        "Refreshed $successCount repo(s); $failCount failed"
+                    },
+                    bannerIsError = failCount > 0 && successCount == 0
+                )
+            }
+        }
+    }
+
+    fun updateAllInstalledPlugins() {
+        if (actionState.value.isUpdatingAllPlugins) return
+        val updatable = _uiState.value.allNonStremioPlugins.filter {
+            it.installState == PluginInstallState.UPDATE_AVAILABLE
+        }
+        if (updatable.isEmpty()) {
+            notifyBanner("All installed plugins are already up to date")
+            return
+        }
+        viewModelScope.launch {
+            actionState.update { it.copy(isUpdatingAllPlugins = true, bannerMessage = null) }
+            var updated = 0
+            var failed = 0
+            for (plugin in updatable) {
+                extensionRepository.updatePlugin(plugin.id)
+                    .onSuccess { updated++ }
+                    .onFailure { failed++ }
+            }
+            actionState.update {
+                it.copy(
+                    isUpdatingAllPlugins = false,
+                    bannerMessage = if (failed == 0) {
+                        "Updated $updated plugin(s)"
+                    } else {
+                        "Updated $updated plugin(s); $failed failed"
+                    },
+                    bannerIsError = failed > 0 && updated == 0
+                )
+            }
+        }
+    }
+
+    fun uninstallAllInstalledPlugins() {
+        if (actionState.value.isUninstallingAllPlugins) return
+        val installed = _uiState.value.allNonStremioPlugins.filter {
+            it.installState == PluginInstallState.INSTALLED ||
+                it.installState == PluginInstallState.UPDATE_AVAILABLE
+        }
+        if (installed.isEmpty()) {
+            notifyBanner("No installed plugins to uninstall")
+            return
+        }
+        viewModelScope.launch {
+            actionState.update { it.copy(isUninstallingAllPlugins = true, bannerMessage = null) }
+            for (plugin in installed) {
+                runCatching { extensionRepository.uninstallPlugin(plugin.id) }
+            }
+            actionState.update {
+                it.copy(
+                    isUninstallingAllPlugins = false,
+                    bannerMessage = "Uninstalled ${installed.size} plugin(s)",
+                    bannerIsError = false
+                )
+            }
+        }
+    }
+
+    // ==================== IN-APP APPLICATION UPDATER ====================
+
+    fun checkForAppUpdate(manual: Boolean = true) {
+        viewModelScope.launch {
+            val result = appUpdateRepository.checkForUpdates(manual = manual)
+            if (manual) {
+                result.onSuccess { release ->
+                    if (release == null) {
+                        notifyBanner("You're on the latest version (v${appUpdateRepository.currentVersionName})")
+                    }
+                }.onFailure { err ->
+                    notifyBanner(err.message ?: "Unable to check GitHub releases", isError = true)
+                }
+            }
+        }
+    }
+
+    fun downloadAppUpdate(release: AppReleaseInfo) {
+        viewModelScope.launch {
+            appUpdateRepository.downloadAndVerifyUpdate(release)
+        }
+    }
+
+    fun dismissAppUpdate(versionName: String) {
+        viewModelScope.launch {
+            appUpdateRepository.dismissUpdateForVersion(versionName)
+        }
+    }
+
+    fun resetAppUpdateStatus() {
+        appUpdateRepository.resetStatus()
+    }
+
+    fun canRequestPackageInstalls(): Boolean = appUpdateRepository.canRequestPackageInstalls()
+
+    fun createInstallPermissionIntent() = appUpdateRepository.createInstallPermissionIntent()
+
+    fun createApkInstallIntent(apkPath: String) = appUpdateRepository.createInstallIntent(apkPath)
+
+    // ==================== SMART NOTIFICATIONS ====================
+
+    fun updateNotificationPreferences(transform: (NotificationPreferences) -> NotificationPreferences) {
+        viewModelScope.launch {
+            settingsRepository.updateNotificationPreferences(transform)
+        }
+    }
+
+    fun runSmartSyncNow() {
+        if (actionState.value.isRunningSmartSync) return
+        viewModelScope.launch {
+            actionState.update { it.copy(isRunningSmartSync = true, bannerMessage = null) }
+            val report = smartNotificationRepository.runSmartCheck(manual = true)
+            val summary = buildList {
+                if (report.newRepoExtensionsCount > 0) add("${report.newRepoExtensionsCount} new extensions")
+                if (report.updatedPluginsCount > 0) add("${report.updatedPluginsCount} plugin updates")
+                if (report.newAppReleaseVersion != null) add("app v${report.newAppReleaseVersion}")
+                if (report.newContentCount > 0) add("${report.newContentCount} new releases")
+            }.joinToString(", ")
+            actionState.update {
+                it.copy(
+                    isRunningSmartSync = false,
+                    lastSmartSyncReport = report,
+                    bannerMessage = when {
+                        summary.isNotEmpty() -> "Smart check found: $summary"
+                        report.errors.isNotEmpty() -> report.errors.first()
+                        else -> "Everything is up to date"
+                    },
+                    bannerIsError = summary.isEmpty() && report.errors.isNotEmpty()
+                )
+            }
+        }
+    }
+
+    fun clearNotificationHistory() {
+        viewModelScope.launch {
+            settingsRepository.clearNotificationHistory()
+            notifyBanner("Notification history cleared")
         }
     }
 }
-

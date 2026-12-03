@@ -63,14 +63,18 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.ScreenRotation
 import androidx.compose.material.icons.outlined.SwipeVertical
+import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
@@ -79,6 +83,7 @@ import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
+import com.kestrel.core.designsystem.kestrelSettingsGlass
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -165,10 +170,14 @@ enum class SettingsDestination {
     KESTREL_PLUG,
     ADDONS,
     PLUGINS,
+    REPO_INSTALLS,
+    REPO_DETAIL,
+    PLUGIN_DOWNLOAD,
     MANGA_SOURCE,
     MANGA_REPO_DETAIL,
     SERVERS,
-    PLAYER
+    PLAYER,
+    NOTIFICATIONS
 }
 
 private data class SettingsSearchEntry(
@@ -201,6 +210,9 @@ fun SettingsScreen(
     onExitSettings: () -> Unit = {},
     activeProfile: UserProfile? = null,
     onSwitchProfile: () -> Unit = {},
+    initialRepoDetailId: String? = null,
+    onOpenAppUpdateDialog: () -> Unit = {},
+    onOpenMediaDetails: (String, String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
@@ -213,7 +225,10 @@ fun SettingsScreen(
     val backStack = remember { mutableStateListOf(SettingsDestination.HUB) }
     var activePickerFamily by remember { mutableStateOf<RepoType?>(null) }
 
-    LaunchedEffect(navigationNonce, initialDestination) {
+    LaunchedEffect(navigationNonce, initialDestination, initialRepoDetailId) {
+        if (initialRepoDetailId != null) {
+            viewModel.selectRepoDetail(initialRepoDetailId)
+        }
         if (navigationNonce > 0 && initialDestination != null) {
             backStack.clear()
             backStack.add(SettingsDestination.HUB)
@@ -274,10 +289,17 @@ fun SettingsScreen(
                     } else {
                         SettingsHubPage(
                             state = state,
+                            activeProfile = activeProfile,
                             mangaRepoCount = mangaRepoCount,
                             mangaInstalledCount = mangaInstalledCount,
                             onSearchChanged = viewModel::onSettingsSearchChanged,
                             onNavigate = navigateTo,
+                            onExitSettings = onExitSettings,
+                            onSwitchProfile = onSwitchProfile,
+                            onCheckForUpdates = {
+                                viewModel.checkForAppUpdate(manual = true)
+                                onOpenAppUpdateDialog()
+                            },
                             onResetDisclaimer = viewModel::resetDisclaimer,
                             onDismissBanner = viewModel::dismissBanner
                         )
@@ -299,7 +321,9 @@ fun SettingsScreen(
                         onToggleFullscreenHero = viewModel::setTvFullscreenHero,
                         onToggleProfilePickerOnLaunch = viewModel::setTvProfilePickerOnLaunch,
                         onToggleAmoledBlack = viewModel::setAmoledBlack,
-                        onTogglePureBlackSurfaces = viewModel::setTvPureBlackSurfaces
+                        onTogglePureBlackSurfaces = viewModel::setTvPureBlackSurfaces,
+                        onSelectNavBarStyle = viewModel::setNavBarStyle,
+                        onToggleNavBarGlassGlow = viewModel::setNavBarGlassGlow
                     )
                 }
 
@@ -321,7 +345,7 @@ fun SettingsScreen(
                         plugState = state.kestrelPlug,
                         downloadingPackIds = state.actions.downloadingPlugIds,
                         onBack = navigateBack,
-                        onOpenStreamSources = { navigateTo(SettingsDestination.PLUGINS) },
+                        onOpenStreamSources = { navigateTo(SettingsDestination.REPO_INSTALLS) },
                         onRefreshCatalog = viewModel::refreshPlugCatalog,
                         onDownloadPack = viewModel::downloadPlugPack,
                         onApplyPack = viewModel::applyPlugPack,
@@ -497,6 +521,120 @@ fun SettingsScreen(
                     }
                 }
 
+                SettingsDestination.REPO_INSTALLS -> {
+                    if (isTvLayout) {
+                        TvPluginsScreen(
+                            state = state,
+                            onBack = navigateBack,
+                            onRepoInputChanged = viewModel::onPluginRepoInputChanged,
+                            onAddRepo = viewModel::addPluginRepository,
+                            onRefreshRepo = viewModel::refreshRepository,
+                            onInstallAllRepo = viewModel::installAllInRepo,
+                            onDeleteRepo = viewModel::removeRepository,
+                            onSearchChanged = viewModel::onPluginSearchChanged,
+                            onSelectRepoFilter = viewModel::selectPluginRepoFilter,
+                            onSelectFilterMode = viewModel::setPluginFilterMode,
+                            onInstallOrUpdatePlugin = viewModel::installOrUpdatePlugin,
+                            onUninstallPlugin = viewModel::uninstallPlugin,
+                            onToggleEnabled = viewModel::togglePluginEnabled,
+                            onOpenSettings = viewModel::openPluginSettings,
+                            onDismissBanner = viewModel::dismissBanner
+                        )
+                    } else {
+                        RepoInstallsPage(
+                            state = state,
+                            onBack = navigateBack,
+                            onOpenPluginDownload = { navigateTo(SettingsDestination.PLUGIN_DOWNLOAD) },
+                            onOpenRepoDetail = { repoId ->
+                                viewModel.selectRepoDetail(repoId)
+                                navigateTo(SettingsDestination.REPO_DETAIL)
+                            },
+                            onRepoInputChanged = viewModel::onPluginRepoInputChanged,
+                            onAddRepo = viewModel::addPluginRepository,
+                            onRefreshAll = viewModel::refreshAllPluginRepositories,
+                            onUpdateAll = viewModel::updateAllInstalledPlugins,
+                            onUninstallAll = viewModel::uninstallAllInstalledPlugins,
+                            onRefreshRepo = viewModel::refreshRepository,
+                            onInstallAllInRepo = viewModel::installAllInRepo,
+                            onDeleteRepo = viewModel::removeRepository,
+                            onInstallOrUpdatePlugin = viewModel::installOrUpdatePlugin,
+                            onUninstallPlugin = viewModel::uninstallPlugin,
+                            onTogglePluginEnabled = viewModel::togglePluginEnabled,
+                            onOpenPluginSettings = viewModel::openPluginSettings,
+                            onDismissBanner = viewModel::dismissBanner
+                        )
+                    }
+                }
+
+                SettingsDestination.REPO_DETAIL -> {
+                    val selectedRepo = state.pluginRepos.firstOrNull {
+                        it.id == state.actions.selectedRepoDetailId
+                    }
+                    if (selectedRepo == null) {
+                        LaunchedEffect(Unit) { navigateBack() }
+                        Box(modifier = Modifier.fillMaxSize())
+                    } else {
+                        RepoDetailPage(
+                            state = state,
+                            repo = selectedRepo,
+                            onBack = navigateBack,
+                            onRefreshRepo = { viewModel.refreshRepository(selectedRepo.id) },
+                            onInstallAll = { viewModel.installAllInRepo(selectedRepo.id) },
+                            onInstallOrUpdatePlugin = viewModel::installOrUpdatePlugin,
+                            onUninstallPlugin = viewModel::uninstallPlugin,
+                            onOpenPluginSettings = viewModel::openPluginSettings,
+                            onDismissBanner = viewModel::dismissBanner
+                        )
+                    }
+                }
+
+                SettingsDestination.PLUGIN_DOWNLOAD -> {
+                    PluginDownloadPage(
+                        state = state,
+                        onBack = navigateBack,
+                        onSearchChanged = viewModel::onPluginSearchChanged,
+                        onSelectCategory = viewModel::setPluginDownloadCategory,
+                        onSelectLanguage = viewModel::setPluginDownloadLanguage,
+                        onSelectRepoFilter = viewModel::selectPluginRepoFilter,
+                        onInstallOrUpdatePlugin = viewModel::installOrUpdatePlugin,
+                        onUninstallPlugin = viewModel::uninstallPlugin,
+                        onOpenPluginSettings = viewModel::openPluginSettings,
+                        onDismissBanner = viewModel::dismissBanner
+                    )
+                }
+
+                SettingsDestination.NOTIFICATIONS -> {
+                    NotificationsSettingsPage(
+                        state = state,
+                        onBack = navigateBack,
+                        onUpdatePrefs = viewModel::updateNotificationPreferences,
+                        onRunSmartSyncNow = viewModel::runSmartSyncNow,
+                        onClearHistory = viewModel::clearNotificationHistory,
+                        onOpenNotificationTarget = { targetRoute ->
+                            when {
+                                targetRoute.startsWith("repo_detail:") -> {
+                                    val repoId = targetRoute.removePrefix("repo_detail:")
+                                    viewModel.selectRepoDetail(repoId)
+                                    navigateTo(SettingsDestination.REPO_DETAIL)
+                                }
+                                targetRoute == "plugins" -> navigateTo(SettingsDestination.REPO_INSTALLS)
+                                targetRoute == "app_update" -> {
+                                    viewModel.checkForAppUpdate(manual = true)
+                                    onOpenAppUpdateDialog()
+                                }
+                                targetRoute.startsWith("media_details:") -> {
+                                    val rest = targetRoute.removePrefix("media_details:")
+                                    val parts = rest.split(":", limit = 2)
+                                    if (parts.size == 2) {
+                                        onOpenMediaDetails(parts[0], parts[1])
+                                    }
+                                }
+                            }
+                        },
+                        onDismissBanner = viewModel::dismissBanner
+                    )
+                }
+
                 SettingsDestination.SERVERS -> {
                     if (isTvLayout) {
                         TvPlaybackAndServersPage(
@@ -618,17 +756,35 @@ private fun SettingsHubPage(
     onNavigate: (SettingsDestination) -> Unit,
     onResetDisclaimer: () -> Unit,
     onDismissBanner: () -> Unit,
+    activeProfile: UserProfile? = null,
+    onExitSettings: () -> Unit = {},
+    onSwitchProfile: () -> Unit = {},
+    onCheckForUpdates: () -> Unit = {},
     mangaRepoCount: Int = 0,
     mangaInstalledCount: Int = 0
 ) {
+    val liquid = KestrelTheme.liquidGlass
     val navClearance = kestrelNavClearance()
     val query = state.actions.settingsSearchQuery
+    val installedPluginsCount = remember(state.allNonStremioPlugins) {
+        state.allNonStremioPlugins.count {
+            it.installState == PluginInstallState.INSTALLED ||
+                it.installState == PluginInstallState.UPDATE_AVAILABLE
+        }
+    }
     val searchableItems = remember {
         listOf(
             SettingsSearchEntry(
-                title = "App Layout",
-                breadcrumb = "Display • Auto, Phone, or TV & 3 TV Layout Styles",
-                keywords = "app layout phone tv auto android tv sidebar top bar grid remote",
+                title = "App Mode",
+                breadcrumb = "Interface & Visuals • Liquid Glass, Layout Packs & Display Mode",
+                keywords = "app mode liquid glass ios white red orange yellow green blue brown black lilac theme pack dock rounding",
+                icon = Icons.Outlined.AutoAwesome,
+                destination = SettingsDestination.KESTREL_PLUG
+            ),
+            SettingsSearchEntry(
+                title = "App Layout & Navigation Bar",
+                breadcrumb = "Display • Navigation Bar Style, Glass Glow, Phone & TV Layouts",
+                keywords = "app layout navigation bar adaptive compact expanded classic glow phone tv auto android tv",
                 icon = Icons.Outlined.DashboardCustomize,
                 destination = SettingsDestination.APP_LAYOUT
             ),
@@ -642,16 +798,23 @@ private fun SettingsHubPage(
             SettingsSearchEntry(
                 title = "App Appearance",
                 breadcrumb = "Theme & Display • Accent Color, Custom Picker & AMOLED Black",
-                keywords = "app appearance apparenc theme color accent custom amoled black oled",
+                keywords = "app appearance theme color accent custom amoled black oled",
                 icon = Icons.Outlined.Palette,
                 destination = SettingsDestination.APP_APPEARANCE
             ),
             SettingsSearchEntry(
-                title = "Kestrel Plug",
-                breadcrumb = "Appearance • Download White & Multi-Color iOS Liquid Glass Packs",
-                keywords = "kestrel plug liquid glass ios white red orange yellow green blue brown black lilac theme pack dock rounding",
-                icon = Icons.Outlined.AutoAwesome,
-                destination = SettingsDestination.KESTREL_PLUG
+                title = "Repository & Provider Manager",
+                breadcrumb = "Sources • Installs, Repositories & Plugin Downloads",
+                keywords = "installs repositories plugins nuvio cloudstream cs3 vega zangetsu skystream hikari providers download",
+                icon = Icons.Outlined.FolderOpen,
+                destination = SettingsDestination.REPO_INSTALLS
+            ),
+            SettingsSearchEntry(
+                title = "Plugin Download",
+                breadcrumb = "Sources • Explore & install plugins by category or language",
+                keywords = "plugin download explore install anime movie series repository filter",
+                icon = Icons.Outlined.Download,
+                destination = SettingsDestination.PLUGIN_DOWNLOAD
             ),
             SettingsSearchEntry(
                 title = "Addons",
@@ -659,13 +822,6 @@ private fun SettingsHubPage(
                 keywords = "stremio addons manifest install catalog",
                 icon = Icons.Outlined.Extension,
                 destination = SettingsDestination.ADDONS
-            ),
-            SettingsSearchEntry(
-                title = "Plugins",
-                breadcrumb = "Sources • Nuvio & CloudStream repositories",
-                keywords = "plugins nuvio cloudstream cs3 vega zangetsu skystream hikari scraper repositories providers install",
-                icon = Icons.Outlined.Extension,
-                destination = SettingsDestination.PLUGINS
             ),
             SettingsSearchEntry(
                 title = "Manga Source",
@@ -677,22 +833,8 @@ private fun SettingsHubPage(
             SettingsSearchEntry(
                 title = "Servers",
                 breadcrumb = "Sources • Multi-server search, timeouts, stream start",
-                keywords = "servers stream selection multi server search auto play",
+                keywords = "servers stream selection multi server search auto play timeout",
                 icon = Icons.Outlined.Dns,
-                destination = SettingsDestination.SERVERS
-            ),
-            SettingsSearchEntry(
-                title = "Allowed Plugins & Addons",
-                breadcrumb = "Servers • Multi-server search",
-                keywords = "allowed plugins addons nuvio stremio cloudstream vega zangetsu skystream hikari server search",
-                icon = Icons.Outlined.Dns,
-                destination = SettingsDestination.SERVERS
-            ),
-            SettingsSearchEntry(
-                title = "Server Search Time & Timeout",
-                breadcrumb = "Servers • Timeouts",
-                keywords = "timeout time wait seconds slow extensions",
-                icon = Icons.Outlined.Timer,
                 destination = SettingsDestination.SERVERS
             ),
             SettingsSearchEntry(
@@ -703,18 +845,11 @@ private fun SettingsHubPage(
                 destination = SettingsDestination.PLAYER
             ),
             SettingsSearchEntry(
-                title = "Player Orientation",
-                breadcrumb = "Player • Landscape vs Adaptive (Auto)",
-                keywords = "landscape orientation rotate full screen portrait drawer",
-                icon = Icons.Outlined.ScreenRotation,
-                destination = SettingsDestination.PLAYER
-            ),
-            SettingsSearchEntry(
-                title = "Default Playback Speed",
-                breadcrumb = "Player • Playback defaults",
-                keywords = "speed 1x 1.5x 2x playback",
-                icon = Icons.Outlined.Speed,
-                destination = SettingsDestination.PLAYER
+                title = "Notifications & Smart Sync",
+                breadcrumb = "System • 24h checks for repos, plugins, app updates & releases",
+                keywords = "notifications smart sync 24h alerts updates releases history",
+                icon = Icons.Outlined.NotificationsActive,
+                destination = SettingsDestination.NOTIFICATIONS
             )
         )
     }
@@ -733,21 +868,105 @@ private fun SettingsHubPage(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp).let {
-            PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = navClearance + 20.dp)
-        },
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = navClearance + 24.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // FlixHUB-inspired Settings Header
         item(key = "hub_title") {
-            Text(
-                text = "Settings",
-                fontSize = 34.sp,
-                lineHeight = 40.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.6).sp,
-                color = InkPrimary,
-                modifier = Modifier.padding(horizontal = 4.dp)
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .kestrelSettingsGlass(tokens = liquid, cornerRadius = 21.dp, elevated = true)
+                        .clickable(onClick = onExitSettings),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                        contentDescription = "Back",
+                        tint = InkPrimary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Settings",
+                        fontSize = 28.sp,
+                        lineHeight = 32.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.5).sp,
+                        color = InkPrimary
+                    )
+                    Text(
+                        text = "Customize your Kestrel experience",
+                        fontSize = 13.sp,
+                        color = InkSecondary
+                    )
+                }
+            }
+        }
+
+        // FlixHUB Account / Profile Switcher Card
+        item(key = "hub_profile_card") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
+                    .kestrelSettingsGlass(tokens = liquid, cornerRadius = 22.dp, elevated = true)
+                    .clickable(onClick = onSwitchProfile)
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(CircleShape)
+                        .background(CrimsonIconBg)
+                        .border(1.5.dp, CrimsonAccent.copy(alpha = 0.6f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (activeProfile != null && !activeProfile.avatarUrl.isNullOrBlank()) {
+                        AsyncImage(
+                            model = rememberKestrelImageRequest(activeProfile.avatarUrl, emptyMap(), 92, 92),
+                            contentDescription = activeProfile.name,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize().clip(CircleShape)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Outlined.Person,
+                            contentDescription = null,
+                            tint = CrimsonAccent,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = activeProfile?.name ?: "Guest Profile",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = InkPrimary
+                    )
+                    Text(
+                        text = "${activeProfile?.subtitle ?: "Local account"} • Tap to switch profile",
+                        fontSize = 12.5.sp,
+                        color = InkSecondary
+                    )
+                }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = InkMuted,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
         }
 
         item(key = "hub_search") {
@@ -803,40 +1022,32 @@ private fun SettingsHubPage(
                 }
             }
         } else {
+            // App Mode Featured Folder Card
+            item(key = "group_app_mode_folder") {
+                val plugSummary = if (state.kestrelPlug.enabled && state.kestrelPlug.activeColorPack != null) {
+                    "${state.kestrelPlug.activeColorPack!!.displayName} • ${state.kestrelPlug.downloadedPackIds.size} packs active"
+                } else if (state.kestrelPlug.downloadedPackIds.isNotEmpty()) {
+                    "${state.kestrelPlug.downloadedPackIds.size} glass packs installed • Tap to configure"
+                } else {
+                    "Interface modes, iOS Liquid Glass & visual packs"
+                }
+                OledGroupCard {
+                    SettingsMenuRow(
+                        icon = Icons.Outlined.AutoAwesome,
+                        title = "App Mode",
+                        subtitle = plugSummary,
+                        onClick = { onNavigate(SettingsDestination.KESTREL_PLUG) }
+                    )
+                }
+            }
 
+            // Section 1: Appearance & Layout
+            item(key = "label_appearance_layout") {
+                SectionEyebrow("APPEARANCE & LAYOUT")
+            }
             item(key = "group_app_customize") {
                 OledGroupCard {
-                    val layoutSummary = "${state.appCustomize.appDeviceMode.displayName} • TV: ${state.appCustomize.tvUiLayout.displayName}"
-                    SettingsMenuRow(
-                        icon = Icons.Outlined.DashboardCustomize,
-                        title = "App Layout",
-                        subtitle = layoutSummary,
-                        onClick = { onNavigate(SettingsDestination.APP_LAYOUT) }
-                    )
-                    HorizontalDivider(
-                        color = DividerLine,
-                        modifier = Modifier.padding(start = 68.dp, end = 16.dp)
-                    )
-                    val modeLabel = if (state.appCustomize.uiLayoutMode == UiLayoutMode.MODERN_HUB) {
-                        "Modern Hub (Default)"
-                    } else {
-                        "Classic Kestrel"
-                    }
-                    SettingsMenuRow(
-                        icon = Icons.Outlined.Tune,
-                        title = "App Customize",
-                        subtitle = "$modeLabel • Header ${state.appCustomize.heroHeightDp}dp",
-                        onClick = { onNavigate(SettingsDestination.APP_CUSTOMIZE) }
-                    )
-                    HorizontalDivider(
-                        color = DividerLine,
-                        modifier = Modifier.padding(start = 68.dp, end = 16.dp)
-                    )
-                    val appearanceSummary = buildString {
-                        append(state.appAppearance.themePreset.displayName)
-                        append(" • ")
-                        append(if (state.appAppearance.amoledBlack) "AMOLED Black" else "Dark Slate")
-                    }
+                    val appearanceSummary = "${state.appAppearance.themePreset.displayName} • ${if (state.appAppearance.amoledBlack) "AMOLED Black" else "Dark Slate"}"
                     SettingsMenuRow(
                         icon = Icons.Outlined.Palette,
                         title = "App Appearance",
@@ -847,24 +1058,58 @@ private fun SettingsHubPage(
                         color = DividerLine,
                         modifier = Modifier.padding(start = 68.dp, end = 16.dp)
                     )
-                    val plugSummary = if (state.kestrelPlug.enabled && state.kestrelPlug.activeColorPack != null) {
-                        "${state.kestrelPlug.activeColorPack!!.displayName} • ${state.kestrelPlug.downloadedPackIds.size} installed"
-                    } else if (state.kestrelPlug.downloadedPackIds.isNotEmpty()) {
-                        "${state.kestrelPlug.downloadedPackIds.size} glass packs installed • Tap to apply"
+                    val navGlowLabel = if (state.appCustomize.navBarGlassGlow) "Glow on" else "Glow off"
+                    val layoutSummary = "Nav Bar: ${state.appCustomize.navBarStyle.displayName} ($navGlowLabel) • ${state.appCustomize.appDeviceMode.displayName}"
+                    SettingsMenuRow(
+                        icon = Icons.Outlined.DashboardCustomize,
+                        title = "App Layout & Navigation Bar",
+                        subtitle = layoutSummary,
+                        onClick = { onNavigate(SettingsDestination.APP_LAYOUT) }
+                    )
+                    HorizontalDivider(
+                        color = DividerLine,
+                        modifier = Modifier.padding(start = 68.dp, end = 16.dp)
+                    )
+                    val modeLabel = if (state.appCustomize.uiLayoutMode == UiLayoutMode.MODERN_HUB) {
+                        "Modern Hub"
                     } else {
-                        "Download White & Multi-Color iOS Liquid Glass packs"
+                        "Classic Kestrel"
                     }
                     SettingsMenuRow(
-                        icon = Icons.Outlined.AutoAwesome,
-                        title = "Kestrel Plug",
-                        subtitle = plugSummary,
-                        onClick = { onNavigate(SettingsDestination.KESTREL_PLUG) }
+                        icon = Icons.Outlined.Tune,
+                        title = "App Customize",
+                        subtitle = "$modeLabel • Header ${state.appCustomize.heroHeightDp}dp",
+                        onClick = { onNavigate(SettingsDestination.APP_CUSTOMIZE) }
                     )
                 }
             }
 
+            // Section 2: Sources & Plugins
+            item(key = "label_sources") {
+                SectionEyebrow("SOURCES & REPOSITORIES")
+            }
             item(key = "group_sources_shortcuts") {
                 OledGroupCard {
+                    SettingsMenuRow(
+                        icon = Icons.Outlined.FolderOpen,
+                        title = "Repository & Provider Manager",
+                        subtitle = "${state.pluginRepos.size} repositories • $installedPluginsCount installed plugins",
+                        onClick = { onNavigate(SettingsDestination.REPO_INSTALLS) }
+                    )
+                    HorizontalDivider(
+                        color = DividerLine,
+                        modifier = Modifier.padding(start = 68.dp, end = 16.dp)
+                    )
+                    SettingsMenuRow(
+                        icon = Icons.Outlined.Download,
+                        title = "Plugin Download",
+                        subtitle = "Explore & install from ${state.allNonStremioPlugins.size} repository providers",
+                        onClick = { onNavigate(SettingsDestination.PLUGIN_DOWNLOAD) }
+                    )
+                    HorizontalDivider(
+                        color = DividerLine,
+                        modifier = Modifier.padding(start = 68.dp, end = 16.dp)
+                    )
                     val addonCount = state.stremioAddons.size
                     val addonActive = state.stremioAddons.count { it.isEnabled }
                     SettingsMenuRow(
@@ -876,22 +1121,6 @@ private fun SettingsHubPage(
                             "$addonCount installed • $addonActive active"
                         },
                         onClick = { onNavigate(SettingsDestination.ADDONS) }
-                    )
-                    HorizontalDivider(
-                        color = DividerLine,
-                        modifier = Modifier.padding(start = 68.dp, end = 16.dp)
-                    )
-                    val repoCount = state.pluginRepos.size
-                    val pluginCount = state.allNonStremioPlugins.size
-                    SettingsMenuRow(
-                        icon = Icons.Outlined.Extension,
-                        title = "Plugins",
-                        subtitle = if (repoCount == 0) {
-                            "Install Nuvio & CloudStream repositories"
-                        } else {
-                            "$repoCount repositories • $pluginCount providers"
-                        },
-                        onClick = { onNavigate(SettingsDestination.PLUGINS) }
                     )
                     HorizontalDivider(
                         color = DividerLine,
@@ -927,7 +1156,11 @@ private fun SettingsHubPage(
                 }
             }
 
-            item(key = "group_player") {
+            // Section 3: Player, Notifications & Updates
+            item(key = "label_system") {
+                SectionEyebrow("PLAYER & SYSTEM")
+            }
+            item(key = "group_player_and_system") {
                 OledGroupCard {
                     val orientLabel = if (state.playerOrientationMode == PlayerOrientationMode.LANDSCAPE) {
                         "Landscape"
@@ -945,29 +1178,96 @@ private fun SettingsHubPage(
                         subtitle = "$orientLabel • $speedLabel default speed • Orientation & gestures",
                         onClick = { onNavigate(SettingsDestination.PLAYER) }
                     )
-                }
-            }
-
-            item(key = "group_general_about") {
-                OledGroupCard {
+                    HorizontalDivider(
+                        color = DividerLine,
+                        modifier = Modifier.padding(start = 68.dp, end = 16.dp)
+                    )
                     SettingsMenuRow(
-                        icon = Icons.Outlined.Refresh,
-                        title = "Startup Disclaimer",
-                        subtitle = "Show the extension & source notice again on next launch.",
-                        onClick = onResetDisclaimer
+                        icon = Icons.Outlined.NotificationsActive,
+                        title = "Notifications & Smart Sync",
+                        subtitle = if (state.notificationPrefs.enabled) {
+                            "Daily checks enabled • ${state.notificationHistory.size} alert(s)"
+                        } else {
+                            "Smart background checks paused"
+                        },
+                        onClick = { onNavigate(SettingsDestination.NOTIFICATIONS) }
                     )
                     HorizontalDivider(
                         color = DividerLine,
                         modifier = Modifier.padding(start = 68.dp, end = 16.dp)
                     )
                     SettingsMenuRow(
-                        icon = Icons.Outlined.Info,
-                        title = "About Kestrel",
-                        subtitle = "${state.totalActiveExtensions} active extensions • Unified media host",
-                        showChevron = false,
-                        onClick = {}
+                        icon = Icons.Outlined.SystemUpdate,
+                        title = "Check for Updates",
+                        subtitle = "Installed version v${state.currentVersionName} • GitHub Releases",
+                        onClick = onCheckForUpdates
+                    )
+                    HorizontalDivider(
+                        color = DividerLine,
+                        modifier = Modifier.padding(start = 68.dp, end = 16.dp)
+                    )
+                    SettingsMenuRow(
+                        icon = Icons.Outlined.Refresh,
+                        title = "Startup Disclaimer",
+                        subtitle = "Show the extension & source notice again on next launch.",
+                        onClick = onResetDisclaimer
                     )
                 }
+            }
+
+            // FlixHUB-style Tinted Action Pills
+            item(key = "hub_quick_pills") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .clip(CircleShape)
+                            .background(CrimsonAccent.copy(alpha = 0.22f))
+                            .border(1.dp, CrimsonAccent.copy(alpha = 0.45f), CircleShape)
+                            .clickable { onNavigate(SettingsDestination.REPO_INSTALLS) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Manage Installs",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = InkPrimary
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .clip(CircleShape)
+                            .background(Color(0x22FFFFFF))
+                            .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                            .clickable(onClick = onCheckForUpdates),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Check Updates",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = InkPrimary
+                        )
+                    }
+                }
+            }
+
+            item(key = "hub_version_footer") {
+                Text(
+                    text = "Kestrel v${state.currentVersionName} • ${state.totalActiveExtensions} active extensions",
+                    fontSize = 12.sp,
+                    color = InkMuted,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 6.dp)
+                        .padding(horizontal = 4.dp)
+                )
             }
         }
     }
@@ -2340,20 +2640,12 @@ private fun OledGroupCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val liquid = KestrelTheme.liquidGlass
-    val corner = if (liquid.enabled) liquid.cardCornerDp else 20.dp
+    val corner = if (liquid.enabled) liquid.cardCornerDp else 22.dp
     Column(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(corner))
-            .then(
-                if (liquid.enabled) {
-                    Modifier.iosLiquidGlass(tokens = liquid, cornerRadius = corner)
-                } else {
-                    Modifier
-                        .background(CardSurface)
-                        .border(1.dp, Color.White.copy(alpha = 0.05f), RoundedCornerShape(corner))
-                }
-            ),
+            .kestrelSettingsGlass(tokens = liquid, cornerRadius = corner),
         content = content
     )
 }
@@ -2459,20 +2751,16 @@ private fun OledSearchField(
     onClear: () -> Unit
 ) {
     val liquid = KestrelTheme.liquidGlass
-    val shape = if (liquid.enabled) CircleShape else RoundedCornerShape(16.dp)
-    val borderColor = if (value.isNotEmpty()) CrimsonAccent.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.08f)
+    val shape = CircleShape
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .then(
-                if (liquid.enabled) {
-                    Modifier.iosLiquidGlass(tokens = liquid, cornerRadius = 26.dp, elevated = value.isNotEmpty())
-                } else {
-                    Modifier
-                        .background(InputSurface)
-                        .border(1.dp, borderColor, shape)
-                }
+            .kestrelSettingsGlass(
+                tokens = liquid,
+                cornerRadius = 26.dp,
+                elevated = value.isNotEmpty(),
+                accentTint = if (value.isNotEmpty()) CrimsonAccent else null
             )
     ) {
         TextField(

@@ -394,8 +394,99 @@ data class AppCustomizeSettings(
     val tvRgb565ImageDecoding: Boolean = true,
     val tvRememberLastProfile: Boolean = true,
     val tvFullExitOnBack: Boolean = false,
-    val tvPlaybackStatsOverlay: Boolean = false
+    val tvPlaybackStatsOverlay: Boolean = false,
+
+    // ==================== PHONE NAVIGATION BAR CUSTOMIZATION ====================
+    val navBarStyle: NavBarStyleMode = NavBarStyleMode.ADAPTIVE,
+    val navBarGlassGlow: Boolean = true
 )
+
+@Serializable
+enum class NavBarStyleMode(
+    val displayName: String,
+    val subtitle: String
+) {
+    ADAPTIVE("Adaptive", "Scroll-aware responsive glass bar"),
+    ALWAYS_EXPANDED("Always Expanded", "Show icons and labels at all times"),
+    ALWAYS_COMPACT("Always Compact", "Compact floating icon-only pill"),
+    CLASSIC("Classic", "Full-width classic bottom navigation")
+}
+
+@Serializable
+enum class SearchContentCategory(
+    val displayName: String,
+    val tmdbMediaKind: String
+) {
+    MOVIES("Movies", "movie"),
+    TV_SERIES("TV Series", "tv"),
+    ANIME("Anime", "tv"),
+    ASIAN_DRAMA("Asian Dramas", "tv")
+}
+
+@Serializable
+data class GenreCategory(
+    val id: String,
+    val name: String,
+    val tmdbMovieGenreId: Int,
+    val tmdbTvGenreId: Int,
+    val tintHex: Long,
+    val artworkUrl: String? = null
+)
+
+@Serializable
+enum class NotificationCategory(val displayName: String) {
+    REPO_EXTENSIONS("Repository Extensions"),
+    PLUGIN_UPDATES("Plugin Updates"),
+    APP_UPDATES("Application Updates"),
+    NEW_CONTENT("Movies & TV Releases")
+}
+
+@Serializable
+data class NotificationPreferences(
+    val enabled: Boolean = true,
+    val notifyRepoExtensions: Boolean = true,
+    val notifyPluginUpdates: Boolean = true,
+    val notifyAppUpdates: Boolean = true,
+    val notifyNewContent: Boolean = true,
+    val dailyCheckHour: Int = 9,
+    val lastSyncEpochMs: Long = 0L
+)
+
+@Serializable
+data class NotificationHistoryItem(
+    val id: String,
+    val category: NotificationCategory,
+    val title: String,
+    val message: String,
+    val timestampEpochMs: Long,
+    val targetRoute: String = "",
+    val imageUrl: String? = null,
+    val count: Int = 1,
+    val isRead: Boolean = false
+)
+
+@Serializable
+data class AppReleaseInfo(
+    val versionName: String,
+    val tagName: String,
+    val releaseDate: String = "",
+    val changelog: String = "",
+    val downloadUrl: String = "",
+    val assetName: String = "",
+    val assetSizeBytes: Long = 0L,
+    val expectedSha256: String? = null,
+    val htmlUrl: String = ""
+)
+
+sealed interface AppUpdateDownloadState {
+    data object Idle : AppUpdateDownloadState
+    data object Checking : AppUpdateDownloadState
+    data object UpToDate : AppUpdateDownloadState
+    data class Available(val release: AppReleaseInfo) : AppUpdateDownloadState
+    data class Downloading(val release: AppReleaseInfo, val progressPercent: Int, val downloadedBytes: Long, val totalBytes: Long) : AppUpdateDownloadState
+    data class ReadyToInstall(val release: AppReleaseInfo, val apkPath: String, val sha256: String) : AppUpdateDownloadState
+    data class Error(val message: String) : AppUpdateDownloadState
+}
 
 @Serializable
 data class UserProfile(

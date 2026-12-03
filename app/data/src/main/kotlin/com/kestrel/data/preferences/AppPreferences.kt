@@ -14,6 +14,8 @@ import com.kestrel.domain.model.AppAppearanceSettings
 import com.kestrel.domain.model.AppCustomizeSettings
 import com.kestrel.domain.model.KestrelPlugState
 import com.kestrel.domain.model.MangaReaderSettings
+import com.kestrel.domain.model.NotificationHistoryItem
+import com.kestrel.domain.model.NotificationPreferences
 import com.kestrel.domain.model.PlayerOrientationMode
 import com.kestrel.domain.model.ProfilesState
 import com.kestrel.domain.model.ServerSearchSettings
@@ -24,6 +26,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -85,6 +88,14 @@ class AppPreferences @Inject constructor(
         val APP_APPEARANCE_SETTINGS = stringPreferencesKey("app_appearance_settings_json")
         val PROFILES_STATE = stringPreferencesKey("profiles_state_json")
         val KESTREL_PLUG_STATE = stringPreferencesKey("kestrel_plug_state_json")
+        val RECENT_SEARCHES_JSON = stringPreferencesKey("recent_searches_json")
+        val NOTIFICATION_PREFS_JSON = stringPreferencesKey("notification_prefs_json")
+        val NOTIFICATION_HISTORY_JSON = stringPreferencesKey("notification_history_json")
+        val KNOWN_REPO_PLUGINS = stringSetPreferencesKey("smart_sync_known_repo_plugins")
+        val NOTIFIED_PLUGIN_VERSIONS_JSON = stringPreferencesKey("smart_sync_notified_plugin_versions_json")
+        val NOTIFIED_APP_VERSION = stringPreferencesKey("smart_sync_notified_app_version")
+        val DISMISSED_APP_VERSION = stringPreferencesKey("app_update_dismissed_version")
+        val NOTIFIED_CONTENT_IDS = stringSetPreferencesKey("smart_sync_notified_content_ids")
     }
 
     val disclaimerAccepted: Flow<Boolean> = context.kestrelDataStore.data
@@ -353,6 +364,158 @@ class AppPreferences @Inject constructor(
                 KestrelPlugState.serializer(),
                 updated
             )
+        }
+    }
+
+    override val recentSearches: Flow<List<String>> = context.kestrelDataStore.data
+        .map { prefs -> prefs[Keys.RECENT_SEARCHES_JSON] }
+        .distinctUntilChanged()
+        .map { raw ->
+            if (raw.isNullOrBlank()) emptyList()
+            else runCatching { json.decodeFromString<List<String>>(raw) }.getOrDefault(emptyList())
+        }
+        .distinctUntilChanged()
+
+    override val notificationPreferences: Flow<NotificationPreferences> = context.kestrelDataStore.data
+        .map { prefs -> prefs[Keys.NOTIFICATION_PREFS_JSON] }
+        .distinctUntilChanged()
+        .map { raw ->
+            if (raw.isNullOrBlank()) NotificationPreferences()
+            else runCatching {
+                json.decodeFromString(NotificationPreferences.serializer(), raw)
+            }.getOrDefault(NotificationPreferences())
+        }
+        .distinctUntilChanged()
+
+    override val notificationHistory: Flow<List<NotificationHistoryItem>> = context.kestrelDataStore.data
+        .map { prefs -> prefs[Keys.NOTIFICATION_HISTORY_JSON] }
+        .distinctUntilChanged()
+        .map { raw ->
+            if (raw.isNullOrBlank()) emptyList()
+            else runCatching {
+                json.decodeFromString<List<NotificationHistoryItem>>(raw)
+            }.getOrDefault(emptyList())
+        }
+        .distinctUntilChanged()
+
+    override suspend fun addRecentSearch(query: String) {
+        val clean = query.trim()
+        if (clean.isBlank()) return
+        context.kestrelDataStore.edit { prefs ->
+            val current = prefs[Keys.RECENT_SEARCHES_JSON]
+                ?.takeIf { it.isNotBlank() }
+                ?.let { raw -> runCatching { json.decodeFromString<List<String>>(raw) }.getOrNull() }
+                ?: emptyList()
+            val updated = (listOf(clean) + current.filterNot { it.equals(clean, ignoreCase = true) }).take(12)
+            prefs[Keys.RECENT_SEARCHES_JSON] = json.encodeToString(updated)
+        }
+    }
+
+    override suspend fun removeRecentSearch(query: String) {
+        val clean = query.trim()
+        context.kestrelDataStore.edit { prefs ->
+            val current = prefs[Keys.RECENT_SEARCHES_JSON]
+                ?.takeIf { it.isNotBlank() }
+                ?.let { raw -> runCatching { json.decodeFromString<List<String>>(raw) }.getOrNull() }
+                ?: emptyList()
+            val updated = current.filterNot { it.equals(clean, ignoreCase = true) }
+            prefs[Keys.RECENT_SEARCHES_JSON] = json.encodeToString(updated)
+        }
+    }
+
+    override suspend fun clearRecentSearches() {
+        context.kestrelDataStore.edit { prefs ->
+            prefs.remove(Keys.RECENT_SEARCHES_JSON)
+        }
+    }
+
+    override suspend fun updateNotificationPreferences(
+        transform: (NotificationPreferences) -> NotificationPreferences
+    ) {
+        context.kestrelDataStore.edit { prefs ->
+            val current = prefs[Keys.NOTIFICATION_PREFS_JSON]
+                ?.takeIf { it.isNotBlank() }
+                ?.let { raw ->
+                    runCatching { json.decodeFromString(NotificationPreferences.serializer(), raw) }.getOrNull()
+                }
+                ?: NotificationPreferences()
+            prefs[Keys.NOTIFICATION_PREFS_JSON] = json.encodeToString(
+                NotificationPreferences.serializer(),
+                transform(current)
+            )
+        }
+    }
+
+    override suspend fun appendNotificationHistory(items: List<NotificationHistoryItem>) {
+        if (items.isEmpty()) return
+        context.kestrelDataStore.edit { prefs ->
+            val current = prefs[Keys.NOTIFICATION_HISTORY_JSON]
+                ?.takeIf { it.isNotBlank() }
+                ?.let { raw ->
+                    runCatching { json.decodeFromString<List<NotificationHistoryItem>>(raw) }.getOrNull()
+                }
+                ?: emptyList()
+            val merged = (items + current)
+                .distinctBy { it.id }
+                .sortedByDescending { it.timestampEpochMs }
+                .take(60)
+            prefs[Keys.NOTIFICATION_HISTORY_JSON] = json.encodeToString(merged)
+        }
+    }
+
+    override suspend fun clearNotificationHistory() {
+        context.kestrelDataStore.edit { prefs ->
+            prefs.remove(Keys.NOTIFICATION_HISTORY_JSON)
+        }
+    }
+
+    // Smart notification & updater deduplication helpers
+    suspend fun getKnownRepoPlugins(): Set<String> =
+        context.kestrelDataStore.data.first()[Keys.KNOWN_REPO_PLUGINS].orEmpty()
+
+    suspend fun saveKnownRepoPlugins(ids: Set<String>) {
+        context.kestrelDataStore.edit { prefs ->
+            prefs[Keys.KNOWN_REPO_PLUGINS] = ids
+        }
+    }
+
+    suspend fun getNotifiedPluginVersions(): Map<String, Int> {
+        val raw = context.kestrelDataStore.data.first()[Keys.NOTIFIED_PLUGIN_VERSIONS_JSON]
+        if (raw.isNullOrBlank()) return emptyMap()
+        return runCatching { json.decodeFromString<Map<String, Int>>(raw) }.getOrDefault(emptyMap())
+    }
+
+    suspend fun saveNotifiedPluginVersions(versions: Map<String, Int>) {
+        context.kestrelDataStore.edit { prefs ->
+            prefs[Keys.NOTIFIED_PLUGIN_VERSIONS_JSON] = json.encodeToString(versions)
+        }
+    }
+
+    suspend fun getNotifiedAppVersion(): String? =
+        context.kestrelDataStore.data.first()[Keys.NOTIFIED_APP_VERSION]
+
+    suspend fun setNotifiedAppVersion(version: String) {
+        context.kestrelDataStore.edit { prefs ->
+            prefs[Keys.NOTIFIED_APP_VERSION] = version
+        }
+    }
+
+    suspend fun getDismissedAppVersion(): String? =
+        context.kestrelDataStore.data.first()[Keys.DISMISSED_APP_VERSION]
+
+    suspend fun setDismissedAppVersion(version: String) {
+        context.kestrelDataStore.edit { prefs ->
+            prefs[Keys.DISMISSED_APP_VERSION] = version
+        }
+    }
+
+    suspend fun getNotifiedContentIds(): Set<String> =
+        context.kestrelDataStore.data.first()[Keys.NOTIFIED_CONTENT_IDS].orEmpty()
+
+    suspend fun saveNotifiedContentIds(ids: Set<String>) {
+        context.kestrelDataStore.edit { prefs ->
+            // Bound retained set size so DataStore never grows unbounded
+            prefs[Keys.NOTIFIED_CONTENT_IDS] = ids.toList().takeLast(250).toSet()
         }
     }
 }

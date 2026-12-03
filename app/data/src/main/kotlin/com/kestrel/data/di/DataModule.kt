@@ -11,16 +11,20 @@ import com.kestrel.data.local.MangaLibraryDao
 import com.kestrel.data.local.MangaRepoDao
 import com.kestrel.data.local.PluginDao
 import com.kestrel.data.local.RepoDao
+import com.kestrel.data.notifications.SmartNotificationManagerImpl
 import com.kestrel.data.preferences.AppPreferences
 import com.kestrel.data.repository.CatalogRepositoryImpl
 import com.kestrel.data.repository.ExtensionRepositoryImpl
 import com.kestrel.data.repository.LibraryRepositoryImpl
 import com.kestrel.data.repository.MangaRepositoryImpl
+import com.kestrel.data.update.AppUpdateManagerImpl
+import com.kestrel.domain.repository.AppUpdateRepository
 import com.kestrel.domain.repository.CatalogRepository
 import com.kestrel.domain.repository.ExtensionRepository
 import com.kestrel.domain.repository.LibraryRepository
 import com.kestrel.domain.repository.MangaRepository
 import com.kestrel.domain.repository.SettingsRepository
+import com.kestrel.domain.repository.SmartNotificationRepository
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -51,6 +55,14 @@ abstract class DataBindModule {
     @Binds
     @Singleton
     abstract fun bindMangaRepository(impl: MangaRepositoryImpl): MangaRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindAppUpdateRepository(impl: AppUpdateManagerImpl): AppUpdateRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindSmartNotificationRepository(impl: SmartNotificationManagerImpl): SmartNotificationRepository
 }
 
 @Module

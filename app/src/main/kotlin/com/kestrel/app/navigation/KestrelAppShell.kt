@@ -43,6 +43,7 @@ import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -61,6 +62,7 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
@@ -81,10 +83,13 @@ import com.kestrel.core.designsystem.iosLiquidGlass
 import com.kestrel.core.designsystem.rememberIsTvLayout
 import com.kestrel.core.designsystem.tvBlockFocus
 import com.kestrel.domain.model.AppCustomizeSettings
+import com.kestrel.domain.model.AppReleaseInfo
+import com.kestrel.domain.model.AppUpdateDownloadState
 import com.kestrel.domain.model.KestrelPlugState
 import com.kestrel.domain.model.ProfilesState
 import com.kestrel.domain.model.UiLayoutMode
 import com.kestrel.domain.model.UserProfile
+import com.kestrel.domain.repository.AppUpdateRepository
 import com.kestrel.domain.repository.SettingsRepository
 import com.kestrel.feature.details.DetailsScreen
 import com.kestrel.feature.home.HomeFeedFilter
@@ -98,6 +103,7 @@ import com.kestrel.feature.manga.MangaReaderScreen
 import com.kestrel.feature.manga.MangaScreen
 import com.kestrel.feature.player.PlayerScreen
 import com.kestrel.feature.search.SearchScreen
+import com.kestrel.feature.settings.InAppUpdateDialog
 import com.kestrel.feature.settings.SettingsDestination
 import com.kestrel.feature.settings.SettingsScreen
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -111,12 +117,41 @@ import javax.inject.Inject
 @HiltViewModel
 class AppShellPreferencesViewModel @Inject constructor(
     private val settingsRepository: SettingsRepository,
+    private val appUpdateRepository: AppUpdateRepository,
     private val okHttpClientLazy: dagger.Lazy<OkHttpClient>
 ) : ViewModel() {
     val okHttpClient: OkHttpClient get() = okHttpClientLazy.get()
     val customize = settingsRepository.appCustomizeSettings
     val profiles = settingsRepository.profilesState
     val kestrelPlug = settingsRepository.kestrelPlugState
+    val appUpdateState = appUpdateRepository.state
+    val currentVersionName: String get() = appUpdateRepository.currentVersionName
+
+    fun checkForUpdates(manual: Boolean = false) {
+        viewModelScope.launch {
+            appUpdateRepository.checkForUpdates(manual = manual)
+        }
+    }
+
+    fun downloadUpdate(release: AppReleaseInfo) {
+        viewModelScope.launch {
+            appUpdateRepository.downloadAndVerifyUpdate(release)
+        }
+    }
+
+    fun dismissUpdateForVersion(versionName: String) {
+        viewModelScope.launch {
+            appUpdateRepository.dismissUpdateForVersion(versionName)
+        }
+    }
+
+    fun resetUpdateState() {
+        appUpdateRepository.resetStatus()
+    }
+
+    fun canRequestPackageInstalls(): Boolean = appUpdateRepository.canRequestPackageInstalls()
+    fun createInstallPermissionIntent() = appUpdateRepository.createInstallPermissionIntent()
+    fun createApkInstallIntent(apkPath: String) = appUpdateRepository.createInstallIntent(apkPath)
 
     suspend fun selectProfile(id: String) {
         settingsRepository.updateProfilesState { it.copy(activeProfileId = id) }
@@ -222,6 +257,8 @@ private fun mangaReaderRoute(extensionId: String, sourceId: String, mangaUrl: St
 
 @Composable
 fun KestrelAppShell(
+    pendingNavTarget: String? = null,
+    onConsumeNavTarget: () -> Unit = {},
     shellViewModel: AppShellPreferencesViewModel = hiltViewModel(),
     homeViewModel: HomeViewModel = hiltViewModel(),
     libraryViewModel: LibraryViewModel = hiltViewModel()
@@ -236,6 +273,7 @@ fun KestrelAppShell(
 
     val customize by shellViewModel.customize.collectAsStateWithLifecycle(initialValue = AppCustomizeSettings())
     val profilesState by shellViewModel.profiles.collectAsStateWithLifecycle(initialValue = ProfilesState())
+    val appUpdateState by shellViewModel.appUpdateState.collectAsStateWithLifecycle()
 
     val isTvLayout = rememberIsTvLayout(customize.appDeviceMode)
     val plugState by shellViewModel.kestrelPlug.collectAsStateWithLifecycle(initialValue = KestrelPlugState())
@@ -253,7 +291,13 @@ fun KestrelAppShell(
     }
     var showProviderSheet by remember { mutableStateOf(false) }
     var pendingSettingsDestination by remember { mutableStateOf<SettingsDestination?>(null) }
+    var pendingRepoDetailId by remember { mutableStateOf<String?>(null) }
     var settingsNavNonce by remember { mutableIntStateOf(0) }
+    var showUpdateDialogManually by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        shellViewModel.checkForUpdates(manual = false)
+    }
 
     val isSearchRoute = currentRoute?.startsWith("search") == true
     val isTopLevelModern = isSearchRoute || currentRoute in setOf(
@@ -285,6 +329,29 @@ fun KestrelAppShell(
         pendingSettingsDestination = dest
         settingsNavNonce++
         navigateToTopTab(KestrelRoute.Settings.route)
+    }
+
+    LaunchedEffect(pendingNavTarget) {
+        val target = pendingNavTarget ?: return@LaunchedEffect
+        when {
+            target.startsWith("repo_detail:") -> {
+                pendingRepoDetailId = target.removePrefix("repo_detail:")
+                openSettingsAt(SettingsDestination.REPO_DETAIL)
+            }
+            target == "plugins" -> openSettingsAt(SettingsDestination.REPO_INSTALLS)
+            target == "app_update" -> {
+                showUpdateDialogManually = true
+                shellViewModel.checkForUpdates(manual = true)
+            }
+            target.startsWith("media_details:") -> {
+                val rest = target.removePrefix("media_details:")
+                val parts = rest.split(":", limit = 2)
+                if (parts.size == 2) {
+                    navController.navigate(detailsRoute(parts[0], parts[1]))
+                }
+            }
+        }
+        onConsumeNavTarget()
     }
 
     // Bottom dock tabs: Home | Movies | Series | Manga | Library (+ Search orb)
@@ -346,7 +413,7 @@ fun KestrelAppShell(
                     watchlist = libraryState.favorites,
                     activeProfileName = activeProfile.name,
                     useAmbientCinemaUi = useAmbientCinemaUi,
-                    onOpenExtensions = { openSettingsAt(SettingsDestination.PLUGINS) },
+                    onOpenExtensions = { openSettingsAt(SettingsDestination.REPO_INSTALLS) },
                     onOpenMedia = { media -> navController.navigate(detailsRoute(media.providerId, media.url)) },
                     viewModel = homeViewModel
                 )
@@ -366,7 +433,7 @@ fun KestrelAppShell(
                     appDeviceMode = customize.appDeviceMode,
                     tvPosterScale = customize.tvPosterScale,
                     tvSearchStyle = customize.tvSearchStyle,
-                    onOpenExtensions = { openSettingsAt(SettingsDestination.PLUGINS) },
+                    onOpenExtensions = { openSettingsAt(SettingsDestination.REPO_INSTALLS) },
                     onOpenMedia = { media -> navController.navigate(detailsRoute(media.providerId, media.url)) }
                 )
             }
@@ -383,7 +450,7 @@ fun KestrelAppShell(
             composable(KestrelRoute.Library.route) {
                 LibraryScreen(
                     onOpenEntry = { entry -> navController.navigate(detailsRoute(entry.providerId, entry.url)) },
-                    onOpenExtensions = { openSettingsAt(SettingsDestination.PLUGINS) },
+                    onOpenExtensions = { openSettingsAt(SettingsDestination.REPO_INSTALLS) },
                     appDeviceMode = customize.appDeviceMode,
                     tvPosterScale = customize.tvPosterScale
                 )
@@ -392,6 +459,7 @@ fun KestrelAppShell(
                 SettingsScreen(
                     initialDestination = pendingSettingsDestination,
                     navigationNonce = settingsNavNonce,
+                    initialRepoDetailId = pendingRepoDetailId,
                     onExitSettings = { navigateToTopTab(KestrelRoute.Home.route) },
                     activeProfile = activeProfile,
                     onSwitchProfile = {
@@ -400,7 +468,9 @@ fun KestrelAppShell(
                         } else {
                             showProfileDialog = true
                         }
-                    }
+                    },
+                    onOpenAppUpdateDialog = { showUpdateDialogManually = true },
+                    onOpenMediaDetails = { pId, mUrl -> navController.navigate(detailsRoute(pId, mUrl)) }
                 )
             }
             composable(
@@ -602,6 +672,8 @@ fun KestrelAppShell(
                     tabs = hubTabs,
                     selectedTabId = selectedDockId,
                     isSearchSelected = isSearchRoute,
+                    navBarStyle = customize.navBarStyle,
+                    glassGlow = customize.navBarGlassGlow,
                     onSelectTab = { id ->
                         when (id) {
                             "library" -> navigateToTopTab(KestrelRoute.Library.route)
@@ -639,6 +711,8 @@ fun KestrelAppShell(
                     navigateToTopTab(target)
                 },
                 collapsed = false,
+                navBarStyle = customize.navBarStyle,
+                glassGlow = customize.navBarGlassGlow,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
@@ -670,7 +744,7 @@ fun KestrelAppShell(
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = "Kestrel Plug (Manage UI & Glass Packs)",
+                            text = "App Mode (Manage UI & Glass Packs)",
                             color = Color(0xFF2EE59D),
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier
@@ -796,6 +870,29 @@ fun KestrelAppShell(
                 onDismiss = { showProfileDialog = false }
             )
         }
+    }
+
+    val shouldShowUpdateModal = appUpdateState is AppUpdateDownloadState.Available ||
+        appUpdateState is AppUpdateDownloadState.Downloading ||
+        appUpdateState is AppUpdateDownloadState.ReadyToInstall ||
+        (showUpdateDialogManually && appUpdateState is AppUpdateDownloadState.Error)
+    if (shouldShowUpdateModal) {
+        InAppUpdateDialog(
+            currentVersionName = shellViewModel.currentVersionName,
+            updateState = appUpdateState,
+            canInstallPackages = shellViewModel::canRequestPackageInstalls,
+            createInstallPermissionIntent = shellViewModel::createInstallPermissionIntent,
+            createApkInstallIntent = shellViewModel::createApkInstallIntent,
+            onStartDownload = { release -> shellViewModel.downloadUpdate(release) },
+            onDismissForVersion = { version ->
+                showUpdateDialogManually = false
+                shellViewModel.dismissUpdateForVersion(version)
+            },
+            onCloseDialog = {
+                showUpdateDialogManually = false
+                shellViewModel.resetUpdateState()
+            }
+        )
     }
 }
 

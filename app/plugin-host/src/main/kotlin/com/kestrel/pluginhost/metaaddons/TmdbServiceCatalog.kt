@@ -4,6 +4,7 @@ package com.kestrel.pluginhost.metaaddons
 import com.kestrel.domain.model.MediaSummary
 import com.kestrel.domain.model.MediaType
 import com.kestrel.domain.model.MetaAddons
+import com.kestrel.domain.model.SearchContentCategory
 import com.kestrel.domain.model.ServicePage
 import com.kestrel.domain.model.StreamingServiceFilter
 import kotlinx.coroutines.CancellationException
@@ -157,6 +158,174 @@ class TmdbServiceCatalog @Inject constructor(
             }.awaitAll().filterNotNull()
         }
         filtered
+    }
+
+    /** TMDB category-aware search suggestions for Phone Search (Movies, TV Series, Anime, Asian Drama). */
+    suspend fun searchSuggestionsByCategory(
+        query: String,
+        category: SearchContentCategory,
+        page: Int = 1
+    ): List<MediaSummary> = withContext(Dispatchers.IO) {
+        val clean = query.trim()
+        if (clean.isEmpty()) return@withContext emptyList()
+        val endpoint = when (category) {
+            SearchContentCategory.MOVIES -> "/search/movie"
+            SearchContentCategory.TV_SERIES,
+            SearchContentCategory.ANIME,
+            SearchContentCategory.ASIAN_DRAMA -> "/search/tv"
+        }
+        val root = apiGet(
+            endpoint,
+            "language=en-US&include_adult=false&page=$page&query=${enc(clean)}"
+        ) ?: return@withContext emptyList()
+        val results = root["results"] as? JsonArray ?: return@withContext emptyList()
+        val forcedMovie = category == SearchContentCategory.MOVIES
+        val parsed = parseTmdbResults(
+            results = results,
+            labelOverride = "TMDB • ${category.displayName}",
+            filterMediaTypes = false,
+            forcedIsMovie = forcedMovie
+        )
+        when (category) {
+            SearchContentCategory.ANIME -> {
+                parsed.filter { item ->
+                    item.type == MediaType.ANIME ||
+                        item.genres.any { it.equals("Animation", ignoreCase = true) }
+                }.ifEmpty { parsed }
+            }
+            SearchContentCategory.ASIAN_DRAMA -> {
+                val asianResults = ArrayList<MediaSummary>(parsed.size)
+                val asianLangs = setOf("ko", "ja", "zh", "cn", "th", "tl", "id")
+                for (el in results) {
+                    val o = el as? JsonObject ?: continue
+                    val id = jStr(o, "id") ?: continue
+                    val lang = jStr(o, "original_language")?.lowercase(Locale.US) ?: continue
+                    if (lang in asianLangs) {
+                        val expectedUrlSuffix = ":tv:$id"
+                        parsed.firstOrNull { it.url.endsWith(expectedUrlSuffix) }?.let { asianResults.add(it) }
+                    }
+                }
+                asianResults.ifEmpty { parsed }
+            }
+            else -> parsed
+        }
+    }
+
+    /** Discover movies/series/anime/Asian dramas for a TMDB genre card. */
+    suspend fun discoverByGenre(
+        genreId: Int,
+        category: SearchContentCategory,
+        page: Int = 1
+    ): ServicePage = withContext(Dispatchers.IO) {
+        val safePage = page.coerceIn(1, MAX_PAGE)
+        val cacheKey = "GENRE|${category.name}|$genreId|$safePage"
+        val now = System.currentTimeMillis()
+        pageCache[cacheKey]?.let { (at, cached) ->
+            if (now - at < PAGE_TTL_MS && cached.items.isNotEmpty()) return@withContext cached
+        }
+        val (kind, isMovie, extraQuery) = when (category) {
+            SearchContentCategory.MOVIES -> Triple("movie", true, "&with_genres=$genreId")
+            SearchContentCategory.TV_SERIES -> Triple("tv", false, "&with_genres=$genreId")
+            SearchContentCategory.ANIME -> Triple("tv", false, "&with_genres=16,$genreId&with_original_language=ja")
+            SearchContentCategory.ASIAN_DRAMA -> Triple("tv", false, "&with_genres=$genreId&with_original_language=ko|zh|ja|th")
+        }
+        var root = apiGet(
+            "/discover/$kind",
+            "language=en-US&include_adult=false&sort_by=popularity.desc&page=$safePage$extraQuery"
+        )
+        // Fallback for Anime/Asian combinations with fewer intersections
+        var results = root?.get("results") as? JsonArray
+        if ((results == null || results.isEmpty()) && category == SearchContentCategory.ANIME) {
+            root = apiGet(
+                "/discover/tv",
+                "language=en-US&include_adult=false&sort_by=popularity.desc&page=$safePage&with_genres=16&with_original_language=ja"
+            )
+            results = root?.get("results") as? JsonArray
+        }
+        if (root == null || results == null) {
+            return@withContext ServicePage(emptyList(), hasMore = true, failed = true)
+        }
+        val totalPages = jStr(root, "total_pages")?.toIntOrNull()?.coerceAtMost(MAX_PAGE) ?: 1
+        val items = parseTmdbResults(
+            results = results,
+            labelOverride = "TMDB",
+            filterMediaTypes = false,
+            forcedIsMovie = isMovie
+        )
+        val pageResult = ServicePage(items = items, hasMore = safePage < totalPages)
+        if (items.isNotEmpty()) {
+            if (pageCache.size > 120) pageCache.clear()
+            pageCache[cacheKey] = now to pageResult
+        }
+        pageResult
+    }
+
+    /** Fetch representative backdrop artwork URLs for genre cards via live TMDB /discover queries. */
+    suspend fun genreArtwork(category: SearchContentCategory): Map<String, String> = withContext(Dispatchers.IO) {
+        val specs = listOf(
+            "action" to (if (category == SearchContentCategory.MOVIES) 28 else 10759),
+            "comedy" to 35,
+            "sci_fi" to (if (category == SearchContentCategory.MOVIES) 878 else 10765),
+            "horror" to (if (category == SearchContentCategory.MOVIES) 27 else 9648),
+            "thriller" to (if (category == SearchContentCategory.MOVIES) 53 else 9648),
+            "drama" to 18,
+            "romance" to (if (category == SearchContentCategory.MOVIES) 10749 else 18),
+            "crime" to 80
+        )
+        coroutineScope {
+            specs.map { (key, gid) ->
+                async {
+                    val page = discoverByGenre(gid, category, page = 1)
+                    val art = page.items.firstOrNull { !it.backdropUrl.isNullOrBlank() }?.backdropUrl
+                        ?: page.items.firstOrNull { !it.posterUrl.isNullOrBlank() }?.posterUrl
+                    if (art != null) key to art else null
+                }
+            }.awaitAll().filterNotNull().toMap()
+        }
+    }
+
+    /** Verified recent movie & TV releases from TMDB for smart content notifications. */
+    suspend fun fetchVerifiedNewReleases(): List<MediaSummary> = withContext(Dispatchers.IO) {
+        val today = java.time.LocalDate.now(java.time.ZoneOffset.UTC)
+        val cutoff = today.minusDays(21)
+
+        fun isRecentVerified(dateStr: String?): Boolean {
+            val clean = dateStr?.take(10) ?: return false
+            val parsed = runCatching { java.time.LocalDate.parse(clean) }.getOrNull() ?: return false
+            return !parsed.isBefore(cutoff) && !parsed.isAfter(today.plusDays(1))
+        }
+
+        val (moviesRoot, tvRoot) = coroutineScope {
+            val m = async { apiGet("/movie/now_playing", "language=en-US&page=1") }
+            val t = async { apiGet("/tv/on_the_air", "language=en-US&page=1") }
+            m.await() to t.await()
+        }
+
+        val out = ArrayList<MediaSummary>()
+        val recentMovieIds = HashSet<String>()
+        (moviesRoot?.get("results") as? JsonArray)?.forEach { el ->
+            val o = el as? JsonObject ?: continue
+            val id = jStr(o, "id") ?: return@forEach
+            if (isRecentVerified(jStr(o, "release_date"))) recentMovieIds.add(id)
+        }
+        (moviesRoot?.get("results") as? JsonArray)?.let { arr ->
+            parseTmdbResults(arr, labelOverride = "New Movie", filterMediaTypes = false, forcedIsMovie = true)
+                .filter { item -> item.url.substringAfterLast(':') in recentMovieIds }
+                .forEach { out.add(it) }
+        }
+
+        val recentTvIds = HashSet<String>()
+        (tvRoot?.get("results") as? JsonArray)?.forEach { el ->
+            val o = el as? JsonObject ?: continue
+            val id = jStr(o, "id") ?: return@forEach
+            if (isRecentVerified(jStr(o, "first_air_date"))) recentTvIds.add(id)
+        }
+        (tvRoot?.get("results") as? JsonArray)?.let { arr ->
+            parseTmdbResults(arr, labelOverride = "New Series", filterMediaTypes = false, forcedIsMovie = false)
+                .filter { item -> item.url.substringAfterLast(':') in recentTvIds }
+                .forEach { out.add(it) }
+        }
+        out.distinctBy { it.id }.take(12)
     }
 
     private suspend fun hasWatchProvider(

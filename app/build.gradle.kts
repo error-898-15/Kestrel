@@ -131,6 +131,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.navigation.compose)
     implementation(libs.androidx.hilt.navigation.compose)
+    implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.coil.compose)
     // PERF: installs the baseline profile (AOT-compiles hot code) on first launch of a sideloaded APK.
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")

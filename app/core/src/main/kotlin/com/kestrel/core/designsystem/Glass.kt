@@ -68,6 +68,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kestrel.domain.model.NavBarStyleMode
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -535,6 +536,8 @@ fun GlassNavBar(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
     collapsed: Boolean = false,
+    navBarStyle: NavBarStyleMode = NavBarStyleMode.ADAPTIVE,
+    glassGlow: Boolean = true,
     @Suppress("UNUSED_PARAMETER") state: GlassState? = null
 ) {
     val count = items.size
@@ -549,8 +552,16 @@ fun GlassNavBar(
     val barTint = if (colors.amoledBlack) Color(0xF20D0D10) else colors.surfaceLow.copy(alpha = 0.94f)
     val indicatorFill = colors.accent.copy(alpha = 0.22f)
 
+    val effectiveCollapsed = when (navBarStyle) {
+        NavBarStyleMode.ADAPTIVE -> collapsed
+        NavBarStyleMode.ALWAYS_EXPANDED -> false
+        NavBarStyleMode.ALWAYS_COMPACT -> true
+        NavBarStyleMode.CLASSIC -> false
+    }
+    val isClassic = navBarStyle == NavBarStyleMode.CLASSIC
+
     val collapseFraction by animateFloatAsState(
-        targetValue = if (collapsed) 1f else 0f,
+        targetValue = if (effectiveCollapsed) 1f else 0f,
         animationSpec = spring(dampingRatio = 0.84f, stiffness = 380f),
         label = "glassNavCollapse"
     )
@@ -566,30 +577,49 @@ fun GlassNavBar(
     val liquid = LocalKestrelLiquidGlass.current
 
     BoxWithConstraints(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .then(
+                if (glassGlow && !isClassic) {
+                    Modifier.kestrelRadialGlow(glowColor = crimsonAccent, alpha = 0.26f)
+                } else {
+                    Modifier
+                }
+            ),
         contentAlignment = Alignment.BottomCenter
     ) {
         val barWidth = maxWidth
-        val barHeight = NavBarHeight
+        val barHeight = if (isClassic) 62.dp else NavBarHeight
         val labelAlpha = (1f - collapseFraction * 2.1f).coerceIn(0f, 1f)
         val iconShiftPx = with(density) { (-7.5f * (1f - collapseFraction)).dp.toPx() }
         val labelShiftPx = with(density) { 12.dp.toPx() }
         val collapseDropPx = with(density) { (6.dp * collapseFraction).toPx() }
+        val cornerShape = if (isClassic) RoundedCornerShape(18.dp) else RoundedCornerShape(50)
 
         Box(
             modifier = Modifier
                 .size(width = barWidth, height = barHeight)
                 .graphicsLayer {
-                    val sx = 1f - 0.14f * collapseFraction
-                    val sy = 1f - 0.22f * collapseFraction
+                    val sx = if (isClassic) 1f else (1f - 0.14f * collapseFraction)
+                    val sy = if (isClassic) 1f else (1f - 0.16f * collapseFraction)
                     scaleX = sx
                     scaleY = sy
-                    translationY = collapseDropPx
+                    translationY = if (isClassic) 0f else collapseDropPx
                     transformOrigin = TransformOrigin(0.5f, 1f)
                 }
-                .clip(RoundedCornerShape(50))
+                .clip(cornerShape)
                 .then(
-                    if (liquid.enabled) {
+                    if (isClassic) {
+                        Modifier.drawBehind {
+                            drawRect(color = Color(0xF50B0B0E))
+                            drawLine(
+                                color = Color.White.copy(alpha = 0.10f),
+                                start = Offset.Zero,
+                                end = Offset(size.width, 0f),
+                                strokeWidth = 1.dp.toPx()
+                            )
+                        }
+                    } else if (liquid.enabled) {
                         Modifier.iosLiquidGlass(
                             tokens = liquid,
                             cornerRadius = 50.dp,

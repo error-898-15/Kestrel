@@ -319,6 +319,112 @@ fun Modifier.auraVioletGlass(
 }
 
 /**
+ * Smoked dark glass card modifier modeled after the FlixHUB Account & Settings UI:
+ * deep translucent charcoal surface, soft upper glass sheen, and 1px specular border rim
+ * with zero per-frame RenderEffect overhead.
+ */
+fun Modifier.kestrelSettingsGlass(
+    tokens: KestrelLiquidGlassTokens,
+    cornerRadius: Dp = 20.dp,
+    elevated: Boolean = false,
+    accentTint: Color? = null
+): Modifier = if (tokens.enabled) {
+    this.iosLiquidGlass(
+        tokens = tokens,
+        cornerRadius = cornerRadius,
+        elevated = elevated,
+        accentOverride = accentTint
+    )
+} else {
+    this.drawWithCache {
+        val w = size.width
+        val h = size.height
+        if (w <= 0f || h <= 0f) {
+            return@drawWithCache onDrawBehind {}
+        }
+        val r = min(cornerRadius.toPx(), min(w, h) / 2f)
+        val radius = CornerRadius(r, r)
+        val baseSurface = if (elevated) Color(0xCC19191E) else Color(0xB8141418)
+        val tintColor = accentTint?.copy(alpha = 0.14f)
+        val topSheen = Brush.verticalGradient(
+            colors = listOf(
+                Color.White.copy(alpha = if (elevated) 0.10f else 0.065f),
+                Color.White.copy(alpha = 0.02f),
+                Color.Transparent
+            ),
+            startY = 0f,
+            endY = h * 0.55f
+        )
+        val bottomShade = Brush.verticalGradient(
+            colors = listOf(
+                Color.Transparent,
+                Color.Black.copy(alpha = 0.22f)
+            ),
+            startY = h * 0.65f,
+            endY = h
+        )
+        val strokePx = 1.dp.toPx()
+        val strokeStyle = Stroke(width = strokePx)
+        val rimHighlight = accentTint?.copy(alpha = 0.45f) ?: Color.White.copy(alpha = 0.16f)
+        val rimBrush = Brush.linearGradient(
+            colors = listOf(
+                rimHighlight,
+                Color.White.copy(alpha = 0.05f),
+                Color.White.copy(alpha = 0.04f),
+                rimHighlight.copy(alpha = rimHighlight.alpha * 0.65f)
+            ),
+            start = Offset.Zero,
+            end = Offset(w, h)
+        )
+        val strokeTopLeft = Offset(strokePx / 2f, strokePx / 2f)
+        val strokeSize = Size(w - strokePx, h - strokePx)
+        val strokeRadius = CornerRadius(max(r - strokePx / 2f, 0f))
+
+        onDrawBehind {
+            drawRoundRect(color = baseSurface, cornerRadius = radius)
+            if (tintColor != null) {
+                drawRoundRect(color = tintColor, cornerRadius = radius)
+            }
+            drawRoundRect(brush = topSheen, cornerRadius = radius)
+            drawRoundRect(brush = bottomShade, cornerRadius = radius)
+            drawRoundRect(
+                brush = rimBrush,
+                topLeft = strokeTopLeft,
+                size = strokeSize,
+                cornerRadius = strokeRadius,
+                style = strokeStyle
+            )
+        }
+    }
+}
+
+/**
+ * Soft radial accent glow behind floating docks and dialogs.
+ */
+fun Modifier.kestrelRadialGlow(
+    glowColor: Color,
+    alpha: Float = 0.34f
+): Modifier = this.drawWithCache {
+    val w = size.width
+    val h = size.height
+    if (w <= 0f || h <= 0f) {
+        return@drawWithCache onDrawBehind {}
+    }
+    val brush = Brush.radialGradient(
+        colors = listOf(
+            glowColor.copy(alpha = alpha),
+            glowColor.copy(alpha = alpha * 0.35f),
+            Color.Transparent
+        ),
+        center = Offset(w / 2f, h * 0.55f),
+        radius = max(w, h) * 0.65f
+    )
+    onDrawBehind {
+        drawRect(brush = brush)
+    }
+}
+
+/**
  * Ambient deep obsidian backdrop with soft liquid light ribbons matching the active glass pack.
  */
 @Composable

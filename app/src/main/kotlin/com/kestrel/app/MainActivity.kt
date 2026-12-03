@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.app
 
+import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.SystemBarStyle
@@ -31,6 +32,7 @@ import com.kestrel.core.designsystem.kestrelColorTokensFor
 import com.kestrel.core.designsystem.kestrelTypographyFor
 import com.kestrel.core.designsystem.liquidGlassTokensFor
 import com.kestrel.core.designsystem.rememberIsTvLayout
+import com.kestrel.data.notifications.KestrelNotificationHelper
 import com.kestrel.data.preferences.AppPreferences
 import com.kestrel.domain.model.KestrelPlugState
 import com.lagradost.cloudstream3.CommonActivity
@@ -43,6 +45,8 @@ class MainActivity : com.hikari.app.MainActivity() {
 
     @Inject
     lateinit var appPreferences: AppPreferences
+
+    private var deepLinkTargetState = mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -58,6 +62,7 @@ class MainActivity : com.hikari.app.MainActivity() {
         )
         val initialAppearance = appPreferences.getCachedAppearanceSettings()
         val initialCustomize = appPreferences.getCachedCustomizeSettings()
+        deepLinkTargetState.value = intent?.getStringExtra(KestrelNotificationHelper.EXTRA_NAV_TARGET)
         setContent {
             val appearance by appPreferences.appAppearanceSettings.collectAsState(
                 initial = initialAppearance
@@ -120,7 +125,11 @@ class MainActivity : com.hikari.app.MainActivity() {
                 val scope = rememberCoroutineScope()
                 Box(modifier = Modifier.fillMaxSize()) {
                     if (mountAppShell) {
-                        KestrelAppShell()
+                        val pendingTarget by deepLinkTargetState
+                        KestrelAppShell(
+                            pendingNavTarget = pendingTarget,
+                            onConsumeNavTarget = { deepLinkTargetState.value = null }
+                        )
                     }
                     if (!disclaimerAccepted && !showIntro) {
                         FirstLaunchDisclaimerDialog(
@@ -140,6 +149,14 @@ class MainActivity : com.hikari.app.MainActivity() {
                     }
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent.getStringExtra(KestrelNotificationHelper.EXTRA_NAV_TARGET)?.let { target ->
+            deepLinkTargetState.value = target
         }
     }
 

@@ -15,6 +15,7 @@ import com.kestrel.domain.model.PluginInstallState
 import com.kestrel.domain.model.ProviderServerProgress
 import com.kestrel.domain.model.RepoType
 import com.kestrel.domain.model.ResolvedLinks
+import com.kestrel.domain.model.SearchContentCategory
 import com.kestrel.domain.model.ServerSearchSettings
 import com.kestrel.domain.model.ServerSearchTarget
 import com.kestrel.domain.model.ServicePage
@@ -201,13 +202,19 @@ class CatalogRepositoryImpl @Inject constructor(
     override suspend fun searchAll(
         query: String,
         page: Int,
-        providerFilterId: String?
+        providerFilterId: String?,
+        providerFilterIds: Set<String>?
     ): List<ProviderSearchResult> = withContext(ioDispatcher) {
         if (query.isBlank()) return@withContext emptyList()
         syncEnabledPlugins(force = false)
         val allProviders = runtimeLoader.activeProviders.first()
-        val providers = if (!providerFilterId.isNullOrBlank()) {
-            allProviders.filter { it.providerId == providerFilterId }
+        val effectiveIds = when {
+            !providerFilterIds.isNullOrEmpty() -> providerFilterIds
+            !providerFilterId.isNullOrBlank() -> setOf(providerFilterId)
+            else -> null
+        }
+        val providers = if (effectiveIds != null) {
+            allProviders.filter { it.providerId in effectiveIds || it.pluginId in effectiveIds }
         } else {
             allProviders
         }
@@ -354,6 +361,56 @@ class CatalogRepositoryImpl @Inject constructor(
             emptyList()
         }
     }
+
+    override suspend fun searchSuggestionsByCategory(
+        query: String,
+        category: SearchContentCategory
+    ): List<MediaSummary> = withContext(ioDispatcher) {
+        try {
+            metaAddonHub.searchSuggestionsByCategory(query, category)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    override suspend fun discoverByGenre(
+        genreId: Int,
+        category: SearchContentCategory,
+        page: Int
+    ): ServicePage = withContext(ioDispatcher) {
+        try {
+            metaAddonHub.discoverByGenre(genreId, category, page)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            ServicePage(emptyList(), hasMore = true, failed = true)
+        }
+    }
+
+    override suspend fun fetchGenreArtwork(
+        category: SearchContentCategory
+    ): Map<String, String> = withContext(ioDispatcher) {
+        try {
+            metaAddonHub.fetchGenreArtwork(category)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            emptyMap()
+        }
+    }
+
+    override suspend fun fetchVerifiedNewReleases(): List<MediaSummary> =
+        withContext(ioDispatcher) {
+            try {
+                metaAddonHub.fetchVerifiedNewReleases()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                emptyList()
+            }
+        }
 
     private fun getCachedLinks(providerId: String, dataUrl: String): ResolvedLinks? {
         val key = "$providerId|$dataUrl"

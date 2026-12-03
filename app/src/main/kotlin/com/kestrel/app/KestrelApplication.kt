@@ -7,6 +7,7 @@ import com.kestrel.core.designsystem.KestrelImageLoading
 import com.kestrel.core.perf.BackgroundThreadPriority
 import com.kestrel.domain.repository.ExtensionRepository
 import com.kestrel.domain.repository.MangaRepository
+import com.kestrel.domain.repository.SmartNotificationRepository
 import dagger.Lazy
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
@@ -29,6 +30,9 @@ class KestrelApplication : HikariApp() {
 
     @Inject
     lateinit var mangaRepository: Lazy<MangaRepository>
+
+    @Inject
+    lateinit var smartNotificationRepository: Lazy<SmartNotificationRepository>
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -60,6 +64,10 @@ class KestrelApplication : HikariApp() {
             val mangaRepo = mangaRepository.get()
             mangaRepo.ensureDefaultMangaRepositoriesSeeded()
             mangaRepo.ensureInstalledExtensionsLoaded()
+        }
+        appScope.launch {
+            delay(3_200L)
+            runCatching { smartNotificationRepository.get().scheduleDailySync() }
         }
     }
 }
