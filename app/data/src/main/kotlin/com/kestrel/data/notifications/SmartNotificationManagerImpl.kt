@@ -370,7 +370,7 @@ class SmartNotificationManagerImpl @Inject constructor(
     }
 
     private fun normalizeTitleKey(title: String): String =
-        title.trim().lowercase(Locale.US).replace(Regex("\s+"), " ")
+        title.trim().lowercase(Locale.US).replace(Regex("\\s+"), " ")
 
     private fun mediaKindLabel(type: MediaType): String = when (type) {
         MediaType.ANIME -> "anime"
