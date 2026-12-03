@@ -100,7 +100,7 @@ fun InAppUpdateDialog(
     updateState: AppUpdateDownloadState,
     canInstallPackages: () -> Boolean,
     createInstallPermissionIntent: () -> Intent,
-    createApkInstallIntent: (String) -> Intent,
+    createApkInstallIntent: (String) -> Result<Intent>,
     onStartDownload: (AppReleaseInfo) -> Unit,
     onDismissForVersion: (String) -> Unit,
     onCloseDialog: () -> Unit
@@ -302,7 +302,7 @@ fun InAppUpdateDialog(
                                 if (needsInstallPermission) {
                                     context.startActivity(createInstallPermissionIntent())
                                 } else {
-                                    context.startActivity(createApkInstallIntent(updateState.apkPath))
+                                    createApkInstallIntent(updateState.apkPath).getOrNull()?.let { context.startActivity(it) }
                                 }
                             },
                             modifier = Modifier
