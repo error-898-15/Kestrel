@@ -1017,11 +1017,18 @@ internal fun PluginDownloadPage(
                     .clip(RoundedCornerShape(22.dp))
                     .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(22.dp))
             ) {
-                Image(
-                    painter = painterResource(id = R.drawable.plugin_promo_banner),
-                    contentDescription = "Explore & Install Plugins",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(
+                                    Color(0xFF3B1D6E),
+                                    Color(0xFF1E3A8A),
+                                    Color(0xFF0EA5E9)
+                                )
+                            )
+                        )
                 )
                 Box(
                     modifier = Modifier

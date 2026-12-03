@@ -472,7 +472,11 @@ class SearchViewModel @Inject constructor(
                     state.copy(
                         genreItems = page.items,
                         isLoadingGenre = false,
-                        genreError = page.errorMessage
+                        genreError = if (page.failed && page.items.isEmpty()) {
+                            "Couldn't load this genre. Check your connection and try again."
+                        } else {
+                            null
+                        }
                     )
                 } else {
                     state.copy(isLoadingGenre = false)

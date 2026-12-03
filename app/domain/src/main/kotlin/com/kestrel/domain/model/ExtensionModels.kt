@@ -49,7 +49,8 @@ data class RepoConfig(
     val addedAtEpochMs: Long = 0L,
     val lastCheckedEpochMs: Long? = null,
     val isHealthy: Boolean = true,
-    val lastError: String? = null
+    val lastError: String? = null,
+    val iconUrl: String? = null
 )
 
 @Serializable

@@ -304,7 +304,7 @@ class TmdbServiceCatalog @Inject constructor(
         val out = ArrayList<MediaSummary>()
         val recentMovieIds = HashSet<String>()
         (moviesRoot?.get("results") as? JsonArray)?.forEach { el ->
-            val o = el as? JsonObject ?: continue
+            val o = el as? JsonObject ?: return@forEach
             val id = jStr(o, "id") ?: return@forEach
             if (isRecentVerified(jStr(o, "release_date"))) recentMovieIds.add(id)
         }
@@ -316,7 +316,7 @@ class TmdbServiceCatalog @Inject constructor(
 
         val recentTvIds = HashSet<String>()
         (tvRoot?.get("results") as? JsonArray)?.forEach { el ->
-            val o = el as? JsonObject ?: continue
+            val o = el as? JsonObject ?: return@forEach
             val id = jStr(o, "id") ?: return@forEach
             if (isRecentVerified(jStr(o, "first_air_date"))) recentTvIds.add(id)
         }
