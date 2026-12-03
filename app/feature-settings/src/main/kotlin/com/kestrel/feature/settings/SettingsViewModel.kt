@@ -51,6 +51,8 @@ import com.kestrel.domain.repository.LibraryRepository
 import com.kestrel.domain.repository.SettingsRepository
 import com.kestrel.domain.repository.SmartNotificationRepository
 import com.kestrel.domain.repository.SmartSyncReport
+import androidx.compose.runtime.Immutable
+import com.kestrel.core.designsystem.KestrelPerfGuards
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -68,11 +70,23 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 import javax.inject.Inject
 
+@Immutable
 data class InstalledServerExtension(
     val id: String,
     val name: String,
     val repoType: RepoType,
     val language: String = ""
+)
+
+@Immutable
+data class PluginRowUiModel(
+    val plugin: PluginMetadata,
+    val repoName: String,
+    val subtitle: String,
+    val metaText: String,
+    val isInstalled: Boolean,
+    val hasUpdate: Boolean,
+    val hasError: Boolean
 )
 
 enum class PluginFilterMode {
@@ -81,6 +95,7 @@ enum class PluginFilterMode {
     UPDATES
 }
 
+@Immutable
 data class SettingsActionState(
     val settingsSearchQuery: String = "",
     val addonInput: String = "",
@@ -114,6 +129,7 @@ data class SettingsActionState(
     val lastSmartSyncReport: SmartSyncReport? = null
 )
 
+@Immutable
 data class SettingsUiState(
     val settings: ServerSearchSettings = ServerSearchSettings(),
     val appCustomize: AppCustomizeSettings = AppCustomizeSettings(),
@@ -133,8 +149,9 @@ data class SettingsUiState(
     val pluginRepos: List<RepoConfig> = emptyList(),
     val allNonStremioPlugins: List<PluginMetadata> = emptyList(),
     val filteredNonStremioPlugins: List<PluginMetadata> = emptyList(),
-    val filteredDownloadPlugins: List<PluginMetadata> = emptyList(),
-    val availableDownloadLanguages: List<String> = emptyList(),
+    val pluginDownloadRows: List<PluginRowUiModel> = emptyList(),
+    val availablePluginLanguages: List<String> = emptyList(),
+    val installedPluginsCount: Int = 0,
     val repoNameById: Map<String, String> = emptyMap(),
     val pluginCountByRepo: Map<String, Int> = emptyMap(),
     val enabledNonStremioCount: Int = 0,
@@ -155,12 +172,15 @@ private data class IndexedRepoData(
     val pluginRepos: List<RepoConfig>,
     val repoNameById: Map<String, String>,
     val allNonStremioPlugins: List<PluginMetadata>,
+    val allNonStremioRows: List<PluginRowUiModel>,
+    val availableLanguages: List<String>,
+    val installedPluginsCount: Int,
+    val lowerTypesByPluginId: Map<String, List<String>>,
     val pluginCountByRepo: Map<String, Int>,
     val enabledNonStremioCount: Int,
     val searchBlobByPluginId: Map<String, String>,
     val byPluginIdTemplate: Map<String, InstalledServerExtension>,
-    val configurableIds: Set<String>,
-    val availableLanguages: List<String>
+    val configurableIds: Set<String>
 )
 
 private data class ActiveExtensionsBreakdown(
@@ -197,11 +217,13 @@ class SettingsViewModel @Inject constructor(
     private val searchBlobCache = HashMap<String, Pair<String, String>>()
 
     init {
-        viewModelScope.launch(Dispatchers.IO) {
-            delay(500L)
-            runCatching { extensionRepository.ensureDefaultRepositoriesSeeded() }
-            runCatching { extensionRepository.reconcileMissingFiles() }
-            runCatching { catalogRepository.syncEnabledPlugins(force = false) }
+        if (KestrelPerfGuards.shouldRunSettingsInitialSync()) {
+            viewModelScope.launch(Dispatchers.IO) {
+                delay(500L)
+                runCatching { extensionRepository.ensureDefaultRepositoriesSeeded() }
+                runCatching { extensionRepository.reconcileMissingFiles() }
+                runCatching { catalogRepository.syncEnabledPlugins(force = false) }
+            }
         }
         viewModelScope.launch {
             val displayPrefsFlow = combine(
@@ -259,13 +281,59 @@ class SettingsViewModel @Inject constructor(
                         )
                     )
                 val pluginCountByRepo = allNonStremioPlugins.groupingBy { it.repoId }.eachCount()
-                val enabledNonStremioCount = allNonStremioPlugins.count {
-                    (it.installState == PluginInstallState.INSTALLED ||
-                        it.installState == PluginInstallState.UPDATE_AVAILABLE) && it.isEnabled
-                }
+                var installedPluginsCount = 0
+                var enabledNonStremioCount = 0
+                val languageSet = LinkedHashSet<String>()
+                val allNonStremioRows = ArrayList<PluginRowUiModel>(allNonStremioPlugins.size)
+                val lowerTypesByPluginId = HashMap<String, List<String>>(allNonStremioPlugins.size)
                 val searchBlobByPluginId = HashMap<String, String>(allNonStremioPlugins.size)
+
                 for (plugin in allNonStremioPlugins) {
+                    val isInstalled = plugin.installState == PluginInstallState.INSTALLED
+                    val hasUpdate = plugin.installState == PluginInstallState.UPDATE_AVAILABLE
+                    if (isInstalled || hasUpdate) {
+                        installedPluginsCount++
+                        if (plugin.isEnabled) enabledNonStremioCount++
+                    }
+                    val langUpper = plugin.language.trim().uppercase(Locale.US)
+                    if (langUpper.isNotEmpty()) {
+                        languageSet.add(langUpper)
+                    }
                     val repoName = repoNameById[plugin.repoId].orEmpty()
+                    val hasError = !plugin.lastError.isNullOrBlank()
+                    val subtitle = plugin.description.ifBlank {
+                        "${plugin.repoType.name.lowercase(Locale.US)} provider"
+                    }
+                    val metaText = if (hasError) {
+                        plugin.lastError.orEmpty()
+                    } else {
+                        buildString {
+                            if (plugin.tvTypes.isNotEmpty()) {
+                                append(plugin.tvTypes.take(2).joinToString(" • "))
+                                append(" • ")
+                            }
+                            append('v').append(plugin.version)
+                            if (langUpper.isNotEmpty()) {
+                                append(" • ").append(langUpper)
+                            }
+                            if (repoName.isNotEmpty()) {
+                                append(" • ").append(repoName)
+                            }
+                        }
+                    }
+                    allNonStremioRows.add(
+                        PluginRowUiModel(
+                            plugin = plugin,
+                            repoName = repoName,
+                            subtitle = subtitle,
+                            metaText = metaText,
+                            isInstalled = isInstalled,
+                            hasUpdate = hasUpdate,
+                            hasError = hasError
+                        )
+                    )
+                    lowerTypesByPluginId[plugin.id] = plugin.tvTypes.map { it.lowercase(Locale.US) }
+
                     val sig = "${plugin.version}|${plugin.displayName}|$repoName"
                     val cached = searchBlobCache[plugin.id]
                     val blob = if (cached != null && cached.first == sig) {
@@ -297,23 +365,21 @@ class SettingsViewModel @Inject constructor(
                     searchBlobCache.keys.retainAll(searchBlobByPluginId.keys)
                 }
 
-                val availableLanguages = allNonStremioPlugins
-                    .mapNotNull { it.language.trim().uppercase(Locale.US).takeIf { lang -> lang.isNotEmpty() } }
-                    .distinct()
-                    .sorted()
-
                 IndexedRepoData(
                     stremioRepos = stremioRepos,
                     stremioAddons = stremioAddons,
                     pluginRepos = pluginRepos,
                     repoNameById = repoNameById,
                     allNonStremioPlugins = allNonStremioPlugins,
+                    allNonStremioRows = allNonStremioRows,
+                    availableLanguages = languageSet.sorted(),
+                    installedPluginsCount = installedPluginsCount,
+                    lowerTypesByPluginId = lowerTypesByPluginId,
                     pluginCountByRepo = pluginCountByRepo,
                     enabledNonStremioCount = enabledNonStremioCount,
                     searchBlobByPluginId = searchBlobByPluginId,
                     byPluginIdTemplate = byPluginIdTemplate,
-                    configurableIds = configurableIds,
-                    availableLanguages = availableLanguages
+                    configurableIds = configurableIds
                 )
             }.flowOn(Dispatchers.Default)
 
@@ -323,7 +389,13 @@ class SettingsViewModel @Inject constructor(
                 .debounce(120L)
 
             val filterSelectionFlow = actionState
-                .map { it.selectedPluginRepoId to it.pluginFilterMode }
+                .map {
+                    Triple(
+                        it.selectedPluginRepoId to it.pluginFilterMode,
+                        it.pluginDownloadCategory,
+                        it.pluginDownloadLanguage
+                    )
+                }
                 .distinctUntilChanged()
 
             // Isolated from busyPluginIds / banners / URL inputs so tapping Install never re-filters 1,000+ plugins.
@@ -331,60 +403,51 @@ class SettingsViewModel @Inject constructor(
                 repoSliceFlow,
                 debouncedQueryFlow,
                 filterSelectionFlow
-            ) { repoData, query, (selectedRepoId, filterMode) ->
-                val filtered = if (
+            ) { repoData, query, (repoAndMode, downloadCategory, downloadLanguage) ->
+                val (selectedRepoId, filterMode) = repoAndMode
+                val baseFilteredRows = if (
                     query.isEmpty() &&
                     selectedRepoId == null &&
                     filterMode == PluginFilterMode.ALL
                 ) {
-                    repoData.allNonStremioPlugins
+                    repoData.allNonStremioRows
                 } else {
-                    repoData.allNonStremioPlugins.filter { plugin ->
+                    repoData.allNonStremioRows.filter { row ->
+                        val plugin = row.plugin
                         val matchesRepo = selectedRepoId == null || plugin.repoId == selectedRepoId
                         val matchesMode = when (filterMode) {
                             PluginFilterMode.ALL -> true
-                            PluginFilterMode.INSTALLED -> plugin.installState == PluginInstallState.INSTALLED ||
-                                plugin.installState == PluginInstallState.UPDATE_AVAILABLE
-                            PluginFilterMode.UPDATES -> plugin.installState == PluginInstallState.UPDATE_AVAILABLE
+                            PluginFilterMode.INSTALLED -> row.isInstalled || row.hasUpdate
+                            PluginFilterMode.UPDATES -> row.hasUpdate
                         }
                         val matchesQuery = query.isEmpty() ||
                             repoData.searchBlobByPluginId[plugin.id].orEmpty().contains(query)
                         matchesRepo && matchesMode && matchesQuery
                     }
                 }
-                repoData to filtered
-            }.flowOn(Dispatchers.Default)
-
-            val downloadFilterFlow = actionState
-                .map { it.pluginDownloadCategory to it.pluginDownloadLanguage }
-                .distinctUntilChanged()
-
-            val downloadPluginsFlow = combine(
-                filteredPluginsFlow,
-                downloadFilterFlow
-            ) { (repoData, baseFiltered), (category, language) ->
-                val downloadFiltered = if (category == "All" && language == null) {
-                    baseFiltered
+                val filteredPlugins = if (baseFilteredRows.size == repoData.allNonStremioRows.size) {
+                    repoData.allNonStremioPlugins
                 } else {
-                    baseFiltered.filter { plugin ->
-                        val matchesCategory = when (category) {
-                            "Anime" -> plugin.tvTypes.any { it.contains("anime", ignoreCase = true) }
-                            "Movie" -> plugin.tvTypes.any {
-                                it.contains("movie", ignoreCase = true) || it.contains("film", ignoreCase = true)
-                            }
-                            "Series" -> plugin.tvTypes.any {
-                                it.contains("tv", ignoreCase = true) ||
-                                    it.contains("series", ignoreCase = true) ||
-                                    it.contains("drama", ignoreCase = true)
-                            }
+                    baseFilteredRows.map { it.plugin }
+                }
+                val downloadRows = if (downloadCategory == "All" && downloadLanguage == null) {
+                    baseFilteredRows
+                } else {
+                    baseFilteredRows.filter { row ->
+                        val plugin = row.plugin
+                        val typesLower = repoData.lowerTypesByPluginId[plugin.id].orEmpty()
+                        val matchesCategory = when (downloadCategory) {
+                            "Anime" -> typesLower.any { "anime" in it }
+                            "Movie" -> typesLower.any { "movie" in it || "film" in it }
+                            "Series" -> typesLower.any { "tv" in it || "series" in it || "drama" in it }
                             else -> true
                         }
-                        val matchesLanguage = language == null ||
-                            plugin.language.equals(language, ignoreCase = true)
+                        val matchesLanguage = downloadLanguage == null ||
+                            plugin.language.equals(downloadLanguage, ignoreCase = true)
                         matchesCategory && matchesLanguage
                     }
                 }
-                Triple(repoData, baseFiltered, downloadFiltered)
+                Triple(repoData, filteredPlugins, downloadRows)
             }.flowOn(Dispatchers.Default)
 
             // Isolated from actionState so typing or installing never re-sorts or re-buckets 7 extension families.
@@ -447,11 +510,11 @@ class SettingsViewModel @Inject constructor(
 
             combine(
                 prefsSliceFlow,
-                downloadPluginsFlow,
+                filteredPluginsFlow,
                 activeExtensionsFlow,
                 actionState,
                 updatesAndNotifsFlow
-            ) { (serverSettings, playbackPrefs), (repoData, filteredPlugins, downloadFiltered), activeBreakdown, actions, updatesNotifs ->
+            ) { (serverSettings, playbackPrefs), (repoData, filteredPlugins, downloadRows), activeBreakdown, actions, updatesNotifs ->
                 val (playbackSpeed, playerOrientationMode, displayPrefs) = playbackPrefs
                 val (appCustomize, appAppearance, kestrelPlug) = displayPrefs
                 val (updateState, notifPrefs, notifHistory) = updatesNotifs
@@ -476,8 +539,9 @@ class SettingsViewModel @Inject constructor(
                     pluginRepos = repoData.pluginRepos,
                     allNonStremioPlugins = repoData.allNonStremioPlugins,
                     filteredNonStremioPlugins = filteredPlugins,
-                    filteredDownloadPlugins = downloadFiltered,
-                    availableDownloadLanguages = repoData.availableLanguages,
+                    pluginDownloadRows = downloadRows,
+                    availablePluginLanguages = repoData.availableLanguages,
+                    installedPluginsCount = repoData.installedPluginsCount,
                     repoNameById = repoData.repoNameById,
                     pluginCountByRepo = repoData.pluginCountByRepo,
                     enabledNonStremioCount = repoData.enabledNonStremioCount,

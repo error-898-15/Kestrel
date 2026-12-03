@@ -12,8 +12,11 @@ import com.kestrel.domain.model.StreamingServiceFilter
 import com.kestrel.domain.repository.CatalogRepository
 import com.kestrel.domain.repository.ExtensionRepository
 import com.kestrel.domain.repository.LibraryRepository
+import androidx.compose.runtime.Immutable
+import com.kestrel.core.designsystem.KestrelPerfGuards
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
@@ -26,11 +29,14 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 
+@Immutable
 data class ProviderOption(
     val providerId: String,
     val pluginId: String = "",
@@ -43,6 +49,7 @@ data class ProviderOption(
     val isAnimeSource: Boolean = false
 )
 
+@Immutable
 data class HomeUiState(
     val isLoading: Boolean = true,
     val providers: List<ProviderOption> = emptyList(),
@@ -65,6 +72,7 @@ data class HomeUiState(
 )
 
 /** The titles of one streaming service loaded so far; more pages are appended while scrolling. */
+@Immutable
 data class ServiceFeed(
     val items: List<MediaSummary> = emptyList(),
     val nextPage: Int = 1,
@@ -100,16 +108,41 @@ class HomeViewModel @Inject constructor(
     private var activeTvHeroJob: Job? = null
     private var activeTvHeroKey: String? = null
 
+    private data class HomePluginMeta(
+        val id: String,
+        val iconUrl: String?,
+        val language: String,
+        val authors: List<String>,
+        val tvTypes: List<String>
+    )
+
     init {
-        viewModelScope.launch {
-            catalogRepository.syncEnabledPlugins(force = false)
+        if (KestrelPerfGuards.shouldRunHomeInitialSync()) {
+            viewModelScope.launch(Dispatchers.IO) {
+                catalogRepository.syncEnabledPlugins(force = false)
+            }
         }
         viewModelScope.launch {
+            val installedPluginMetaFlow = extensionRepository.plugins
+                .map { plugins ->
+                    plugins.asSequence()
+                        .filter { it.isEnabled && it.localFilePath != null }
+                        .associate { plugin ->
+                            plugin.id to HomePluginMeta(
+                                id = plugin.id,
+                                iconUrl = plugin.iconUrl,
+                                language = plugin.language,
+                                authors = plugin.authors,
+                                tvTypes = plugin.tvTypes
+                            )
+                        }
+                }
+                .distinctUntilChanged()
+
             combine(
                 catalogRepository.activeProviders,
-                extensionRepository.plugins
-            ) { list, plugins ->
-                val pluginById = plugins.associateBy { it.id }
+                installedPluginMetaFlow
+            ) { list, pluginById ->
                 list.filter { it.hasCatalog }.map { provider ->
                     val meta = pluginById[provider.pluginId]
                     val animeFlag = MediaType.ANIME in provider.supportedTypes ||
@@ -130,7 +163,8 @@ class HomeViewModel @Inject constructor(
                 }
             }
                 .distinctUntilChanged()
-                .debounce(450L)
+                .debounce(320L)
+                .flowOn(Dispatchers.Default)
                 .catch { _ ->
                     _uiState.update { it.copy(isLoading = false) }
                 }

@@ -94,6 +94,21 @@ fun Modifier.glassSource(@Suppress("UNUSED_PARAMETER") state: GlassState): Modif
  * GPU-friendly frosted liquid-glass surface: translucent frosted base, tint, top sheen, and
  * light-catching gradient rim. Draw-only, never allocates GraphicsLayers or invalidates layout.
  */
+private fun blendGlassPanelOver(bg: Color, fg: Color): Color {
+    val aFg = fg.alpha
+    if (aFg <= 0f) return bg
+    val aBg = bg.alpha
+    val outA = aFg + aBg * (1f - aFg)
+    if (outA <= 0f) return Color.Transparent
+    val inv = 1f - aFg
+    return Color(
+        red = (fg.red * aFg + bg.red * aBg * inv) / outA,
+        green = (fg.green * aFg + bg.green * aBg * inv) / outA,
+        blue = (fg.blue * aFg + bg.blue * aBg * inv) / outA,
+        alpha = outA
+    )
+}
+
 @Composable
 fun Modifier.glassPanel(
     cornerRadius: Dp,
@@ -122,20 +137,14 @@ fun Modifier.glassPanel(
         if (w <= 0f || h <= 0f) return@drawWithCache onDrawBehind {}
         val r = min(cornerRadius.toPx(), min(w, h) / 2f)
         val radius = CornerRadius(r, r)
-        val depthBrush = if (depth) {
-            Brush.verticalGradient(
-                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.16f)),
-                startY = h * 0.45f,
-                endY = h
-            )
-        } else null
-        val sheenBrush = if (sheen) {
-            Brush.verticalGradient(
-                colors = listOf(Color.White.copy(alpha = 0.13f), Color.Transparent),
-                startY = 0f,
-                endY = h * 0.55f
-            )
-        } else null
+        val baseColor = blendGlassPanelOver(frostedBase, tint)
+        val topColor = if (sheen) blendGlassPanelOver(baseColor, Color.White.copy(alpha = 0.13f)) else baseColor
+        val bottomColor = if (depth) blendGlassPanelOver(baseColor, Color.Black.copy(alpha = 0.16f)) else baseColor
+        val fillBrush = Brush.verticalGradient(
+            0.0f to topColor,
+            0.48f to baseColor,
+            1.0f to bottomColor
+        )
         val stroke = 1.dp.toPx()
         val rimBrush = Brush.linearGradient(
             colors = listOf(
@@ -153,16 +162,7 @@ fun Modifier.glassPanel(
         val rimStyle = Stroke(width = stroke)
 
         onDrawBehind {
-            if (frostedBase.alpha > 0f) {
-                drawRoundRect(color = frostedBase, cornerRadius = radius)
-            }
-            drawRoundRect(color = tint, cornerRadius = radius)
-            if (depthBrush != null) {
-                drawRoundRect(brush = depthBrush, cornerRadius = radius)
-            }
-            if (sheenBrush != null) {
-                drawRoundRect(brush = sheenBrush, cornerRadius = radius)
-            }
+            drawRoundRect(brush = fillBrush, cornerRadius = radius)
             drawRoundRect(
                 brush = rimBrush,
                 topLeft = rimTopLeft,

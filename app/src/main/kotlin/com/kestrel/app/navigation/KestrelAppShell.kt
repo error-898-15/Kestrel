@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.app.navigation
 
-import android.net.Uri
-import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
@@ -79,6 +77,7 @@ import com.kestrel.core.designsystem.HubNavTab
 import com.kestrel.core.designsystem.HubTopBar
 import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.ProfileAvatarBadge
+import com.kestrel.core.designsystem.ShaderPrewarmHost
 import com.kestrel.core.designsystem.ProviderLogoBadge
 import com.kestrel.core.designsystem.iosLiquidGlass
 import com.kestrel.core.designsystem.rememberIsTvLayout
@@ -344,12 +343,6 @@ fun KestrelAppShell(
                 showUpdateDialogManually = true
                 shellViewModel.checkForUpdates(manual = true)
             }
-            target.startsWith("media_details|") -> {
-                val parts = target.removePrefix("media_details|").split("|", limit = 2)
-                if (parts.size == 2) {
-                    navController.navigate(detailsRoute(Uri.decode(parts[0]), Uri.decode(parts[1])))
-                }
-            }
             target.startsWith("media_details:") -> {
                 val rest = target.removePrefix("media_details:")
                 val parts = rest.split(":", limit = 2)
@@ -377,38 +370,15 @@ fun KestrelAppShell(
             .fillMaxSize()
             .background(colors.canvas)
     ) {
+    ShaderPrewarmHost()
     val navHostContent: @Composable () -> Unit = {
         NavHost(
             navController = navController,
             startDestination = KestrelRoute.Home.route,
-            enterTransition = {
-                fadeIn(animationSpec = tween(220)) + slideIntoContainer(
-                    towards = AnimatedContentTransitionScope.SlideDirection.Start,
-                    animationSpec = tween(240),
-                    initialOffset = { it / 16 }
-                )
-            },
-            exitTransition = {
-                fadeOut(animationSpec = tween(180)) + slideOutOfContainer(
-                    towards = AnimatedContentTransitionScope.SlideDirection.Start,
-                    animationSpec = tween(220),
-                    targetOffset = { it / 24 }
-                )
-            },
-            popEnterTransition = {
-                fadeIn(animationSpec = tween(220)) + slideIntoContainer(
-                    towards = AnimatedContentTransitionScope.SlideDirection.End,
-                    animationSpec = tween(240),
-                    initialOffset = { it / 16 }
-                )
-            },
-            popExitTransition = {
-                fadeOut(animationSpec = tween(180)) + slideOutOfContainer(
-                    towards = AnimatedContentTransitionScope.SlideDirection.End,
-                    animationSpec = tween(220),
-                    targetOffset = { it / 24 }
-                )
-            },
+            enterTransition = { fadeIn(animationSpec = tween(100)) },
+            exitTransition = { fadeOut(animationSpec = tween(80)) },
+            popEnterTransition = { fadeIn(animationSpec = tween(100)) },
+            popExitTransition = { fadeOut(animationSpec = tween(80)) },
             modifier = Modifier.fillMaxSize()
         ) {
             composable(KestrelRoute.Home.route) {

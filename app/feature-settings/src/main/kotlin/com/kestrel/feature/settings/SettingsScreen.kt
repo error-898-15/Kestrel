@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.feature.settings
 
-import android.net.Uri
 import com.kestrel.core.designsystem.KestrelPlugAmbientBackground
 import com.kestrel.core.designsystem.KestrelTheme
 import androidx.compose.material.icons.outlined.Palette
@@ -19,8 +18,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -46,6 +43,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -85,7 +83,6 @@ import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import com.kestrel.core.designsystem.NextFramePage
-import com.kestrel.core.designsystem.WithoutPlatformOverscroll
 import com.kestrel.core.designsystem.kestrelSettingsGlass
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -114,10 +111,13 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -164,6 +164,8 @@ import com.kestrel.domain.model.UserProfile
 import java.net.URLDecoder
 import java.util.Locale
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 enum class SettingsDestination {
     HUB,
@@ -263,21 +265,15 @@ fun SettingsScreen(
 
     val liquid = KestrelTheme.liquidGlass
     val settingsRootContent: @Composable () -> Unit = {
-        WithoutPlatformOverscroll {
         AnimatedContent(
             targetState = currentPage,
             transitionSpec = {
-                if (targetState == SettingsDestination.HUB) {
-                    (slideInHorizontally(animationSpec = tween(150)) { -it / 6 } + fadeIn(tween(150))) togetherWith
-                        (slideOutHorizontally(animationSpec = tween(130)) { it / 6 } + fadeOut(tween(130)))
-                } else {
-                    (slideInHorizontally(animationSpec = tween(150)) { it / 6 } + fadeIn(tween(150))) togetherWith
-                        (slideOutHorizontally(animationSpec = tween(130)) { -it / 6 } + fadeOut(tween(130)))
-                }
+                fadeIn(animationSpec = tween(90)) togetherWith fadeOut(animationSpec = tween(70))
             },
             label = "settingsPageTransition"
         ) { page ->
-            when (page) {
+            NextFramePage(key = page, enabled = page != SettingsDestination.HUB) {
+                when (page) {
                 SettingsDestination.HUB -> {
                     if (isTvLayout) {
                         TvSettingsScreen(
@@ -545,7 +541,6 @@ fun SettingsScreen(
                             onDismissBanner = viewModel::dismissBanner
                         )
                     } else {
-                        NextFramePage(enabled = !isTvLayout) {
                         RepoInstallsPage(
                             state = state,
                             onBack = navigateBack,
@@ -568,7 +563,6 @@ fun SettingsScreen(
                             onOpenPluginSettings = viewModel::openPluginSettings,
                             onDismissBanner = viewModel::dismissBanner
                         )
-                        }
                     }
                 }
 
@@ -580,7 +574,6 @@ fun SettingsScreen(
                         LaunchedEffect(Unit) { navigateBack() }
                         Box(modifier = Modifier.fillMaxSize())
                     } else {
-                        NextFramePage(enabled = !isTvLayout) {
                         RepoDetailPage(
                             state = state,
                             repo = selectedRepo,
@@ -592,12 +585,10 @@ fun SettingsScreen(
                             onOpenPluginSettings = viewModel::openPluginSettings,
                             onDismissBanner = viewModel::dismissBanner
                         )
-                        }
                     }
                 }
 
                 SettingsDestination.PLUGIN_DOWNLOAD -> {
-                    NextFramePage(enabled = !isTvLayout) {
                     PluginDownloadPage(
                         state = state,
                         onBack = navigateBack,
@@ -610,7 +601,6 @@ fun SettingsScreen(
                         onOpenPluginSettings = viewModel::openPluginSettings,
                         onDismissBanner = viewModel::dismissBanner
                     )
-                    }
                 }
 
                 SettingsDestination.NOTIFICATIONS -> {
@@ -631,12 +621,6 @@ fun SettingsScreen(
                                 targetRoute == "app_update" -> {
                                     viewModel.checkForAppUpdate(manual = true)
                                     onOpenAppUpdateDialog()
-                                }
-                                targetRoute.startsWith("media_details|") -> {
-                                    val parts = targetRoute.removePrefix("media_details|").split("|", limit = 2)
-                                    if (parts.size == 2) {
-                                        onOpenMediaDetails(Uri.decode(parts[0]), Uri.decode(parts[1]))
-                                    }
                                 }
                                 targetRoute.startsWith("media_details:") -> {
                                     val rest = targetRoute.removePrefix("media_details:")
@@ -684,8 +668,8 @@ fun SettingsScreen(
                         )
                     }
                 }
+                }
             }
-        }
         }
     }
 
@@ -783,12 +767,7 @@ private fun SettingsHubPage(
     val liquid = KestrelTheme.liquidGlass
     val navClearance = kestrelNavClearance()
     val query = state.actions.settingsSearchQuery
-    val installedPluginsCount = remember(state.allNonStremioPlugins) {
-        state.allNonStremioPlugins.count {
-            it.installState == PluginInstallState.INSTALLED ||
-                it.installState == PluginInstallState.UPDATE_AVAILABLE
-        }
-    }
+    val installedPluginsCount = state.installedPluginsCount
     val searchableItems = remember {
         listOf(
             SettingsSearchEntry(
@@ -863,8 +842,8 @@ private fun SettingsHubPage(
             ),
             SettingsSearchEntry(
                 title = "Notifications & Smart Sync",
-                breadcrumb = "System • Auto checks every 6h + launch for plugins, titles & updates",
-                keywords = "notifications smart sync auto alerts movies series anime updates releases history",
+                breadcrumb = "System • 24h checks for repos, plugins, app updates & releases",
+                keywords = "notifications smart sync 24h alerts updates releases history",
                 icon = Icons.Outlined.NotificationsActive,
                 destination = SettingsDestination.NOTIFICATIONS
             )
@@ -1203,7 +1182,7 @@ private fun SettingsHubPage(
                         icon = Icons.Outlined.NotificationsActive,
                         title = "Notifications & Smart Sync",
                         subtitle = if (state.notificationPrefs.enabled) {
-                            "Auto checks active (6h + launch) • ${state.notificationHistory.size} alert(s)"
+                            "Daily checks enabled • ${state.notificationHistory.size} alert(s)"
                         } else {
                             "Smart background checks paused"
                         },
@@ -1530,7 +1509,7 @@ private fun AddonsPage(
                 }
             }
         } else {
-            items(addons, key = { it.id }) { addon ->
+            items(addons, key = { it.id }, contentType = { "addon_card" }) { addon ->
                 val isRefreshing = addon.repoId in state.actions.refreshingRepoIds
                 val isSettingsLoading = addon.id in state.actions.loadingSettingsPluginIds
                 OledGroupCard {
@@ -2662,7 +2641,7 @@ private fun OledGroupCard(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(corner))
-            .kestrelSettingsGlass(tokens = liquid, cornerRadius = corner),
+            .kestrelSettingsGlass(tokens = liquid, cornerRadius = corner, fast = true),
         content = content
     )
 }
@@ -2777,7 +2756,8 @@ private fun OledSearchField(
                 tokens = liquid,
                 cornerRadius = 26.dp,
                 elevated = value.isNotEmpty(),
-                accentTint = if (value.isNotEmpty()) CrimsonAccent else null
+                accentTint = if (value.isNotEmpty()) CrimsonAccent else null,
+                fast = true
             )
     ) {
         TextField(
@@ -4198,7 +4178,26 @@ private fun MangaSourcePage(
 ) {
     val navClearance = kestrelNavClearance()
     val banner = state.bannerMessage
-    val installedTotal = state.extensions.count { it.installState == MangaExtensionInstallState.INSTALLED }
+    val mangaCounts by produceState(
+        initialValue = 0 to emptyMap<String, Pair<Int, Int>>(),
+        state.extensions
+    ) {
+        value = withContext(Dispatchers.Default) {
+            var installedAll = 0
+            val perRepo = HashMap<String, IntArray>()
+            state.extensions.forEach { ext ->
+                val arr = perRepo.getOrPut(ext.repoId) { IntArray(2) }
+                arr[0] = arr[0] + 1
+                if (ext.installState == MangaExtensionInstallState.INSTALLED) {
+                    arr[1] = arr[1] + 1
+                    installedAll++
+                }
+            }
+            installedAll to perRepo.mapValues { (_, counts) -> counts[0] to counts[1] }
+        }
+    }
+    val installedTotal = mangaCounts.first
+    val mangaCountsByRepo = mangaCounts.second
 
     LazyColumn(
         modifier = Modifier
@@ -4290,11 +4289,10 @@ private fun MangaSourcePage(
                 }
             }
         } else {
-            items(state.repos, key = { it.id }) { repo ->
-                val extCount = state.extensions.count { it.repoId == repo.id }
-                val installedCount = state.extensions.count {
-                    it.repoId == repo.id && it.installState == MangaExtensionInstallState.INSTALLED
-                }
+            items(state.repos, key = { it.id }, contentType = { "manga_repo_card" }) { repo ->
+                val counts = mangaCountsByRepo[repo.id]
+                val extCount = counts?.first ?: 0
+                val installedCount = counts?.second ?: 0
                 OledGroupCard {
                     Row(
                         modifier = Modifier
@@ -4398,22 +4396,51 @@ private fun MangaRepoDetailPage(
     val navClearance = kestrelNavClearance()
     val banner = state.bannerMessage
     val query = state.searchQuery.trim().lowercase(Locale.US)
-    val repoExtensions = remember(state.extensions, repo.id) {
-        state.extensions.filter { it.repoId == repo.id }
-    }
-    val visible = remember(repoExtensions, query) {
-        if (query.isEmpty()) repoExtensions
-        else repoExtensions.filter {
-            it.name.lowercase(Locale.US).contains(query) ||
-                it.packageName.lowercase(Locale.US).contains(query) ||
-                it.lang.lowercase(Locale.US).contains(query)
+    val listState = rememberLazyListState()
+    var visibleLimit by remember(repo.id, query) { mutableIntStateOf(36) }
+    val derivedManga by produceState(
+        initialValue = Triple(emptyList<MangaExtensionMetadata>(), false, 0),
+        state.extensions,
+        repo.id,
+        query
+    ) {
+        value = withContext(Dispatchers.Default) {
+            val repoExts = state.extensions.filter { it.repoId == repo.id }
+            val filtered = if (query.isEmpty()) {
+                repoExts
+            } else {
+                repoExts.filter {
+                    it.name.lowercase(Locale.US).contains(query) ||
+                        it.packageName.lowercase(Locale.US).contains(query) ||
+                        it.lang.lowercase(Locale.US).contains(query)
+                }
+            }
+            val notInst = filtered.count { it.installState != MangaExtensionInstallState.INSTALLED }
+            Triple(filtered, repoExts.isEmpty(), notInst)
         }
     }
-    val notInstalledCount = visible.count { it.installState != MangaExtensionInstallState.INSTALLED }
+    val visible = derivedManga.first
+    val repoExtensionsEmpty = derivedManga.second
+    val notInstalledCount = derivedManga.third
+    val pagedVisible = remember(visible, visibleLimit) {
+        if (visible.size <= visibleLimit) visible else visible.take(visibleLimit)
+    }
+    val shouldLoadMore by remember {
+        derivedStateOf {
+            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            lastVisible >= (visibleLimit - 10)
+        }
+    }
+    LaunchedEffect(shouldLoadMore, visible.size) {
+        if (shouldLoadMore && visibleLimit < visible.size) {
+            visibleLimit += 40
+        }
+    }
     val testingAll = repo.id in state.testingAllRepoIds
     val installingAll = repo.id in state.installingAllRepoIds
 
     LazyColumn(
+        state = listState,
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding(),
@@ -4469,7 +4496,7 @@ private fun MangaRepoDetailPage(
             item(key = "repo_empty") {
                 OledGroupCard {
                     Text(
-                        text = if (repoExtensions.isEmpty()) "This repository has no extensions." else "No extensions match your search.",
+                        text = if (repoExtensionsEmpty) "This repository has no extensions." else "No extensions match your search.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = InkSecondary,
                         modifier = Modifier.padding(16.dp)
@@ -4477,7 +4504,7 @@ private fun MangaRepoDetailPage(
                 }
             }
         } else {
-            items(visible, key = { it.id }) { ext ->
+            items(pagedVisible, key = { it.id }, contentType = { "manga_ext_card" }) { ext ->
                 MangaExtensionCard(
                     extension = ext,
                     testResult = state.testResults[ext.id],

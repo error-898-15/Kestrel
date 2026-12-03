@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.feature.settings
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -65,9 +64,13 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -87,7 +90,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.kestrel.core.designsystem.KestrelTheme
-import com.kestrel.core.designsystem.WithoutPlatformOverscroll
 import com.kestrel.core.designsystem.kestrelNavClearance
 import com.kestrel.core.designsystem.kestrelSettingsGlass
 import com.kestrel.core.designsystem.rememberKestrelImageRequest
@@ -95,8 +97,9 @@ import com.kestrel.domain.model.PluginInstallState
 import com.kestrel.domain.model.PluginMetadata
 import com.kestrel.domain.model.RepoConfig
 import com.kestrel.domain.model.RepoType
-import kotlinx.coroutines.delay
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Reference 1 (Left Screen): "Installs" — Manage your installed repos & plugins.
@@ -129,28 +132,44 @@ internal fun RepoInstallsPage(
     var searchQuery by remember { mutableStateOf("") }
     var showHeaderMenu by remember { mutableStateOf(false) }
 
-    val installedPlugins = remember(state.allNonStremioPlugins) {
-        state.allNonStremioPlugins.filter {
-            it.installState == PluginInstallState.INSTALLED ||
-                it.installState == PluginInstallState.UPDATE_AVAILABLE
-        }
-    }
     val q = remember(searchQuery) { searchQuery.trim().lowercase(Locale.US) }
-    val filteredRepos = remember(state.pluginRepos, q) {
-        if (q.isEmpty()) state.pluginRepos
-        else state.pluginRepos.filter {
-            it.name.lowercase(Locale.US).contains(q) || it.url.lowercase(Locale.US).contains(q)
+    val derivedInstalls by produceState(
+        initialValue = InstallsDerivedState(),
+        state.allNonStremioPlugins,
+        state.pluginRepos,
+        q
+    ) {
+        value = withContext(Dispatchers.Default) {
+            val installed = state.allNonStremioPlugins.filter {
+                it.installState == PluginInstallState.INSTALLED ||
+                    it.installState == PluginInstallState.UPDATE_AVAILABLE
+            }
+            val repos = if (q.isEmpty()) {
+                state.pluginRepos
+            } else {
+                state.pluginRepos.filter {
+                    it.name.lowercase(Locale.US).contains(q) || it.url.lowercase(Locale.US).contains(q)
+                }
+            }
+            val filteredInst = if (q.isEmpty()) {
+                installed
+            } else {
+                installed.filter {
+                    it.displayName.lowercase(Locale.US).contains(q) ||
+                        it.description.lowercase(Locale.US).contains(q)
+                }
+            }
+            InstallsDerivedState(
+                installedPlugins = installed,
+                filteredRepos = repos,
+                filteredInstalled = filteredInst
+            )
         }
     }
-    val filteredInstalled = remember(installedPlugins, q) {
-        if (q.isEmpty()) installedPlugins
-        else installedPlugins.filter {
-            it.displayName.lowercase(Locale.US).contains(q) ||
-                it.description.lowercase(Locale.US).contains(q)
-        }
-    }
+    val installedPlugins = derivedInstalls.installedPlugins
+    val filteredRepos = derivedInstalls.filteredRepos
+    val filteredInstalled = derivedInstalls.filteredInstalled
 
-    WithoutPlatformOverscroll {
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -403,13 +422,13 @@ internal fun RepoInstallsPage(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(20.dp))
-                    .kestrelSettingsGlass(tokens = liquid, cornerRadius = 20.dp)
+                    .kestrelSettingsGlass(tokens = liquid, cornerRadius = 20.dp, fast = true)
                     .clickable { onOpenRepoDetail(repo.id) }
                     .padding(14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                RepoLogoBadge(repoName = repo.name, repoType = repo.type, iconUrl = repo.iconUrl, repoUrl = repo.resolvedUrl.ifBlank { repo.url })
+                RepoLogoBadge(repoName = repo.name, repoType = repo.type, iconUrl = repo.iconUrl)
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = repo.name,
@@ -559,8 +578,7 @@ internal fun RepoInstallsPage(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .kestrelSettingsGlass(tokens = liquid, cornerRadius = 20.dp)
+                        .kestrelSettingsGlass(tokens = liquid, cornerRadius = 20.dp, fast = true)
                         .padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -697,8 +715,6 @@ internal fun RepoInstallsPage(
         }
     }
 
-    }
-
     if (showAddRepoDialog) {
         AlertDialog(
             onDismissRequest = { showAddRepoDialog = false },
@@ -779,22 +795,51 @@ internal fun RepoDetailPage(
     val navClearance = kestrelNavClearance()
     var searchQuery by remember { mutableStateOf("") }
     val q = remember(searchQuery) { searchQuery.trim().lowercase(Locale.US) }
+    val listState = rememberLazyListState()
+    var visibleLimit by remember(repo.id, q) { mutableIntStateOf(36) }
 
-    val repoPlugins = remember(state.allNonStremioPlugins, repo.id, q) {
-        state.allNonStremioPlugins
-            .filter { it.repoId == repo.id }
-            .filter {
-                q.isEmpty() ||
-                    it.displayName.lowercase(Locale.US).contains(q) ||
-                    it.description.lowercase(Locale.US).contains(q) ||
-                    it.language.lowercase(Locale.US).contains(q)
+    val detailState by produceState(
+        initialValue = RepoDetailDerivedState(),
+        state.allNonStremioPlugins,
+        repo.id,
+        repo.name,
+        q
+    ) {
+        value = withContext(Dispatchers.Default) {
+            val filtered = state.allNonStremioPlugins.filter { plugin ->
+                plugin.repoId == repo.id && (
+                    q.isEmpty() ||
+                        plugin.displayName.lowercase(Locale.US).contains(q) ||
+                        plugin.description.lowercase(Locale.US).contains(q) ||
+                        plugin.language.lowercase(Locale.US).contains(q)
+                    )
             }
+            RepoDetailDerivedState(
+                rows = filtered.map { buildPluginRowUiModel(it, repo.name) },
+                hasNotInstalled = filtered.any { it.installState == PluginInstallState.NOT_INSTALLED }
+            )
+        }
     }
+    val visibleRows = remember(detailState.rows, visibleLimit) {
+        if (detailState.rows.size <= visibleLimit) detailState.rows else detailState.rows.take(visibleLimit)
+    }
+    val shouldLoadMore by remember {
+        derivedStateOf {
+            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            lastVisible >= (visibleLimit - 10)
+        }
+    }
+    LaunchedEffect(shouldLoadMore, detailState.rows.size) {
+        if (shouldLoadMore && visibleLimit < detailState.rows.size) {
+            visibleLimit += 40
+        }
+    }
+
     val refreshing = repo.id in state.actions.refreshingRepoIds
     val installingAll = repo.id in state.actions.installingRepoIds
 
-    WithoutPlatformOverscroll {
     LazyColumn(
+        state = listState,
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding(),
@@ -812,12 +857,6 @@ internal fun RepoDetailPage(
                     contentDescription = "Back",
                     onClick = onBack
                 )
-                RepoLogoBadge(
-                    repoName = repo.name,
-                    repoType = repo.type,
-                    iconUrl = repo.iconUrl,
-                    repoUrl = repo.resolvedUrl.ifBlank { repo.url }
-                )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = repo.name,
@@ -828,7 +867,7 @@ internal fun RepoDetailPage(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "${repoPlugins.size} plugin(s) • ${repo.type.name.lowercase(Locale.US)}",
+                        text = "${detailState.rows.size} plugin(s) • ${repo.type.name.lowercase(Locale.US)}",
                         fontSize = 12.5.sp,
                         color = colors.textSecondary
                     )
@@ -856,8 +895,7 @@ internal fun RepoDetailPage(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
-                    .kestrelSettingsGlass(tokens = liquid, cornerRadius = 20.dp)
+                    .kestrelSettingsGlass(tokens = liquid, cornerRadius = 20.dp, fast = true)
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -870,7 +908,7 @@ internal fun RepoDetailPage(
                 )
                 Button(
                     onClick = onInstallAll,
-                    enabled = !installingAll && repoPlugins.any { it.installState == PluginInstallState.NOT_INSTALLED },
+                    enabled = !installingAll && detailState.hasNotInstalled,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(44.dp),
@@ -901,13 +939,12 @@ internal fun RepoDetailPage(
             )
         }
 
-        if (repoPlugins.isEmpty()) {
+        if (detailState.rows.isEmpty()) {
             item(key = "repo_detail_empty") {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .kestrelSettingsGlass(tokens = liquid, cornerRadius = 20.dp)
+                        .kestrelSettingsGlass(tokens = liquid, cornerRadius = 20.dp, fast = true)
                         .padding(24.dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -920,24 +957,21 @@ internal fun RepoDetailPage(
                 }
             }
         } else {
-            items(repoPlugins, key = { "rdp_${it.id}" }, contentType = { "plugin_row" }) { plugin ->
-                val busy = plugin.id in state.actions.busyPluginIds
-                val canConfigure = plugin.id in state.configurablePluginIds
-                val onInstallClick = remember(plugin, onInstallOrUpdatePlugin) { { onInstallOrUpdatePlugin(plugin) } }
-                val onUninstallClick = remember(plugin.id, onUninstallPlugin) { { onUninstallPlugin(plugin.id) } }
-                val onSettingsClick = remember(plugin, onOpenPluginSettings) { { onOpenPluginSettings(plugin) } }
+            items(
+                items = visibleRows,
+                key = { "rdp_${it.plugin.id}" },
+                contentType = { "plugin_download_row" }
+            ) { row ->
                 PluginDownloadRowCard(
-                    plugin = plugin,
-                    repoName = repo.name,
-                    busy = busy,
-                    canConfigure = canConfigure,
-                    onInstallOrUpdate = onInstallClick,
-                    onUninstall = onUninstallClick,
-                    onOpenSettings = onSettingsClick
+                    row = row,
+                    busy = row.plugin.id in state.actions.busyPluginIds,
+                    canConfigure = row.plugin.id in state.configurablePluginIds,
+                    onInstallOrUpdate = onInstallOrUpdatePlugin,
+                    onUninstall = onUninstallPlugin,
+                    onOpenSettings = onOpenPluginSettings
                 )
             }
         }
-    }
     }
 }
 
@@ -966,11 +1000,40 @@ internal fun PluginDownloadPage(
     val categories = remember { listOf("All", "Anime", "Movie", "Series") }
     val selectedCategory = state.actions.pluginDownloadCategory
     val selectedLanguage = state.actions.pluginDownloadLanguage
-    val availableLanguages = state.availableDownloadLanguages
-    val filteredPlugins = state.filteredDownloadPlugins
 
-    WithoutPlatformOverscroll {
+    val availableLanguages = state.availablePluginLanguages
+    val rows = state.pluginDownloadRows
+    val listState = rememberLazyListState()
+    var visibleLimit by remember(
+        state.actions.pluginSearchQuery,
+        selectedCategory,
+        selectedLanguage,
+        state.actions.selectedPluginRepoId
+    ) {
+        mutableIntStateOf(36)
+    }
+    val visibleRows = remember(rows, visibleLimit) {
+        if (rows.size <= visibleLimit) rows else rows.take(visibleLimit)
+    }
+    val shouldLoadMore by remember {
+        derivedStateOf {
+            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            lastVisible >= (visibleLimit - 10)
+        }
+    }
+    LaunchedEffect(shouldLoadMore, rows.size) {
+        if (shouldLoadMore && visibleLimit < rows.size) {
+            visibleLimit += 40
+        }
+    }
+    LaunchedEffect(selectedCategory, selectedLanguage, state.actions.selectedPluginRepoId) {
+        if (listState.firstVisibleItemIndex > 2) {
+            listState.scrollToItem(0)
+        }
+    }
+
     LazyColumn(
+        state = listState,
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding(),
@@ -1105,20 +1168,15 @@ internal fun PluginDownloadPage(
             ) {
                 categories.forEach { category ->
                     val selected = selectedCategory == category
-                    val pillColor by animateColorAsState(
-                        targetValue = if (selected) colors.accent else Color.Transparent,
-                        animationSpec = tween(180),
-                        label = "pdCatBg"
-                    )
                     Box(
                         modifier = Modifier
                             .height(38.dp)
                             .clip(CircleShape)
                             .then(
                                 if (selected) {
-                                    Modifier.background(pillColor)
+                                    Modifier.background(colors.accent)
                                 } else {
-                                    Modifier.kestrelSettingsGlass(tokens = liquid, cornerRadius = 19.dp)
+                                    Modifier.kestrelSettingsGlass(tokens = liquid, cornerRadius = 19.dp, fast = true)
                                 }
                             )
                             .clickable { onSelectCategory(category) }
@@ -1136,13 +1194,12 @@ internal fun PluginDownloadPage(
             }
         }
 
-        if (filteredPlugins.isEmpty()) {
+        if (rows.isEmpty()) {
             item(key = "pd_empty") {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .kestrelSettingsGlass(tokens = liquid, cornerRadius = 20.dp)
+                        .kestrelSettingsGlass(tokens = liquid, cornerRadius = 20.dp, fast = true)
                         .padding(28.dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -1155,25 +1212,21 @@ internal fun PluginDownloadPage(
                 }
             }
         } else {
-            items(filteredPlugins, key = { "pd_item_${it.id}" }, contentType = { "plugin_row" }) { plugin ->
-                val repoName = state.repoNameById[plugin.repoId].orEmpty()
-                val busy = plugin.id in state.actions.busyPluginIds
-                val canConfigure = plugin.id in state.configurablePluginIds
-                val onInstallClick = remember(plugin, onInstallOrUpdatePlugin) { { onInstallOrUpdatePlugin(plugin) } }
-                val onUninstallClick = remember(plugin.id, onUninstallPlugin) { { onUninstallPlugin(plugin.id) } }
-                val onSettingsClick = remember(plugin, onOpenPluginSettings) { { onOpenPluginSettings(plugin) } }
+            items(
+                items = visibleRows,
+                key = { "pd_item_${it.plugin.id}" },
+                contentType = { "plugin_download_row" }
+            ) { row ->
                 PluginDownloadRowCard(
-                    plugin = plugin,
-                    repoName = repoName,
-                    busy = busy,
-                    canConfigure = canConfigure,
-                    onInstallOrUpdate = onInstallClick,
-                    onUninstall = onUninstallClick,
-                    onOpenSettings = onSettingsClick
+                    row = row,
+                    busy = row.plugin.id in state.actions.busyPluginIds,
+                    canConfigure = row.plugin.id in state.configurablePluginIds,
+                    onInstallOrUpdate = onInstallOrUpdatePlugin,
+                    onUninstall = onUninstallPlugin,
+                    onOpenSettings = onOpenPluginSettings
                 )
             }
         }
-    }
     }
 
     if (showFilterSheet) {
@@ -1270,23 +1323,29 @@ internal fun PluginDownloadPage(
     }
 }
 
-@Composable
-private fun PluginDownloadRowCard(
+@Immutable
+private data class InstallsDerivedState(
+    val installedPlugins: List<PluginMetadata> = emptyList(),
+    val filteredRepos: List<RepoConfig> = emptyList(),
+    val filteredInstalled: List<PluginMetadata> = emptyList()
+)
+
+@Immutable
+private data class RepoDetailDerivedState(
+    val rows: List<PluginRowUiModel> = emptyList(),
+    val hasNotInstalled: Boolean = false
+)
+
+private fun buildPluginRowUiModel(
     plugin: PluginMetadata,
-    repoName: String,
-    busy: Boolean,
-    canConfigure: Boolean,
-    onInstallOrUpdate: () -> Unit,
-    onUninstall: () -> Unit,
-    onOpenSettings: () -> Unit
-) {
-    val colors = KestrelTheme.colors
-    val liquid = KestrelTheme.liquidGlass
+    repoName: String
+): PluginRowUiModel {
     val isInstalled = plugin.installState == PluginInstallState.INSTALLED
     val hasUpdate = plugin.installState == PluginInstallState.UPDATE_AVAILABLE
     val hasError = !plugin.lastError.isNullOrBlank()
-
-    val metaParts = remember(plugin.id, plugin.version, plugin.language, plugin.tvTypes, repoName) {
+    val metaText = if (hasError) {
+        plugin.lastError.orEmpty()
+    } else {
         buildList {
             if (plugin.tvTypes.isNotEmpty()) add(plugin.tvTypes.take(2).joinToString(" • "))
             add("v${plugin.version}")
@@ -1294,12 +1353,38 @@ private fun PluginDownloadRowCard(
             if (repoName.isNotBlank()) add(repoName)
         }.joinToString(" • ")
     }
+    val subtitle = plugin.description.ifBlank { "${plugin.repoType.name.lowercase(Locale.US)} provider" }
+    return PluginRowUiModel(
+        plugin = plugin,
+        repoName = repoName,
+        subtitle = subtitle,
+        metaText = metaText,
+        isInstalled = isInstalled,
+        hasUpdate = hasUpdate,
+        hasError = hasError
+    )
+}
+
+@Composable
+private fun PluginDownloadRowCard(
+    row: PluginRowUiModel,
+    busy: Boolean,
+    canConfigure: Boolean,
+    onInstallOrUpdate: (PluginMetadata) -> Unit,
+    onUninstall: (String) -> Unit,
+    onOpenSettings: (PluginMetadata) -> Unit
+) {
+    val colors = KestrelTheme.colors
+    val liquid = KestrelTheme.liquidGlass
+    val plugin = row.plugin
+    val isInstalled = row.isInstalled
+    val hasUpdate = row.hasUpdate
+    val hasError = row.hasError
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .kestrelSettingsGlass(tokens = liquid, cornerRadius = 20.dp)
+            .kestrelSettingsGlass(tokens = liquid, cornerRadius = 20.dp, fast = true)
             .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -1315,14 +1400,14 @@ private fun PluginDownloadRowCard(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = plugin.description.ifBlank { "${plugin.repoType.name.lowercase(Locale.US)} provider" },
+                text = row.subtitle,
                 fontSize = 12.sp,
                 color = colors.textSecondary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = if (hasError) plugin.lastError.orEmpty() else metaParts,
+                text = row.metaText,
                 fontSize = 11.sp,
                 color = if (hasError) Color(0xFFEF4444) else colors.textMuted,
                 maxLines = 1,
@@ -1334,7 +1419,7 @@ private fun PluginDownloadRowCard(
                 icon = Icons.Outlined.Settings,
                 contentDescription = "Plugin Settings",
                 sizeDp = 36.dp,
-                onClick = onOpenSettings
+                onClick = { onOpenSettings(plugin) }
             )
         }
         Box(
@@ -1359,7 +1444,7 @@ private fun PluginDownloadRowCard(
                     CircleShape
                 )
                 .clickable(enabled = !busy) {
-                    if (isInstalled) onUninstall() else onInstallOrUpdate()
+                    if (isInstalled) onUninstall(plugin.id) else onInstallOrUpdate(plugin)
                 }
                 .padding(horizontal = 12.dp, vertical = 9.dp),
             contentAlignment = Alignment.Center
@@ -1426,7 +1511,7 @@ private fun GlassRoundOrbButton(
         modifier = Modifier
             .size(sizeDp)
             .clip(CircleShape)
-            .kestrelSettingsGlass(tokens = liquid, cornerRadius = sizeDp / 2f, elevated = true)
+            .kestrelSettingsGlass(tokens = liquid, cornerRadius = sizeDp / 2f, elevated = true, fast = true)
             .clickable(enabled = !busy, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
@@ -1466,7 +1551,8 @@ private fun ActionGlassPill(
                 tokens = liquid,
                 cornerRadius = 21.dp,
                 elevated = true,
-                accentTint = accentTint
+                accentTint = accentTint,
+                fast = true
             )
             .clickable(enabled = !busy, onClick = onClick)
             .padding(horizontal = 10.dp),
@@ -1498,40 +1584,11 @@ private fun ActionGlassPill(
     }
 }
 
-private const val ICON_SETTLE_MS = 55L
-
-private fun deriveFallbackRepoAvatarUrl(repoUrl: String): String? {
-    val clean = repoUrl.trim().removePrefix("https://").removePrefix("http://")
-    if (clean.isBlank() || clean == repoUrl.trim()) return null
-    val parts = clean.split('/')
-    val host = parts.firstOrNull()?.lowercase(Locale.US)?.substringBefore(':') ?: return null
-    val owner = when (host) {
-        "github.com",
-        "raw.githubusercontent.com",
-        "gitlab.com",
-        "codeberg.org" -> parts.getOrNull(1)?.takeIf { it.isNotBlank() }
-        "cdn.jsdelivr.net" -> if (parts.getOrNull(1) == "gh") {
-            parts.getOrNull(2)?.takeIf { it.isNotBlank() }
-        } else {
-            null
-        }
-        else -> null
-    } ?: return null
-    return when (host) {
-        "github.com", "raw.githubusercontent.com", "cdn.jsdelivr.net" ->
-            "https://github.com/$owner.png?size=128"
-        "gitlab.com" -> "https://gitlab.com/$owner.png"
-        "codeberg.org" -> "https://codeberg.org/$owner.png"
-        else -> null
-    }
-}
-
 @Composable
 private fun RepoLogoBadge(
     repoName: String,
     repoType: RepoType,
-    iconUrl: String?,
-    repoUrl: String = ""
+    iconUrl: String?
 ) {
     val tint = when (repoType) {
         RepoType.SKYSTREAM -> Color(0xFF0EA5E9)
@@ -1542,20 +1599,6 @@ private fun RepoLogoBadge(
         RepoType.CLOUDSTREAM -> Color(0xFF3B82F6)
         RepoType.STREMIO -> Color(0xFF8B5CF6)
     }
-    val resolvedIconUrl = remember(iconUrl, repoUrl) {
-        iconUrl?.trim()?.takeIf { it.isNotBlank() } ?: deriveFallbackRepoAvatarUrl(repoUrl)
-    }
-    var settledUrl by remember(resolvedIconUrl) { mutableStateOf<String?>(null) }
-    var imageFailed by remember(resolvedIconUrl) { mutableStateOf(false) }
-    LaunchedEffect(resolvedIconUrl) {
-        if (resolvedIconUrl == null) {
-            settledUrl = null
-            return@LaunchedEffect
-        }
-        delay(ICON_SETTLE_MS)
-        settledUrl = resolvedIconUrl
-    }
-
     Box(
         modifier = Modifier
             .size(48.dp)
@@ -1564,26 +1607,20 @@ private fun RepoLogoBadge(
             .border(1.dp, tint.copy(alpha = 0.45f), RoundedCornerShape(14.dp)),
         contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = repoName.trim().take(1).uppercase(Locale.US).ifEmpty { "R" },
-            fontSize = 19.sp,
-            fontWeight = FontWeight.ExtraBold,
-            color = tint
-        )
-        val req = rememberKestrelImageRequest(
-            url = if (imageFailed) null else settledUrl,
-            headers = emptyMap(),
-            width = 96,
-            height = 96,
-            crossfadeMs = 0
-        )
+        val req = rememberKestrelImageRequest(iconUrl, emptyMap(), 96, 96)
         if (req != null) {
             AsyncImage(
                 model = req,
-                contentDescription = repoName,
+                contentDescription = null,
                 contentScale = ContentScale.Crop,
-                onError = { imageFailed = true },
-                modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp))
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Text(
+                text = repoName.trim().take(1).uppercase(Locale.US).ifEmpty { "R" },
+                fontSize = 19.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = tint
             )
         }
     }
@@ -1595,17 +1632,6 @@ private fun PluginIconBadge(
     fallbackTitle: String
 ) {
     val colors = KestrelTheme.colors
-    var settledUrl by remember(iconUrl) { mutableStateOf<String?>(null) }
-    var imageFailed by remember(iconUrl) { mutableStateOf(false) }
-    LaunchedEffect(iconUrl) {
-        if (iconUrl.isNullOrBlank()) {
-            settledUrl = null
-            return@LaunchedEffect
-        }
-        delay(ICON_SETTLE_MS)
-        settledUrl = iconUrl
-    }
-
     Box(
         modifier = Modifier
             .size(48.dp)
@@ -1614,26 +1640,20 @@ private fun PluginIconBadge(
             .border(1.dp, colors.borderSubtle, RoundedCornerShape(14.dp)),
         contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = fallbackTitle.trim().take(1).uppercase(Locale.US).ifEmpty { "P" },
-            fontSize = 18.sp,
-            fontWeight = FontWeight.Bold,
-            color = colors.accent
-        )
-        val req = rememberKestrelImageRequest(
-            url = if (imageFailed) null else settledUrl,
-            headers = emptyMap(),
-            width = 96,
-            height = 96,
-            crossfadeMs = 0
-        )
+        val req = rememberKestrelImageRequest(iconUrl, emptyMap(), 96, 96)
         if (req != null) {
             AsyncImage(
                 model = req,
-                contentDescription = fallbackTitle,
+                contentDescription = null,
                 contentScale = ContentScale.Crop,
-                onError = { imageFailed = true },
-                modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp))
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Text(
+                text = fallbackTitle.trim().take(1).uppercase(Locale.US).ifEmpty { "P" },
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                color = colors.accent
             )
         }
     }
@@ -1654,7 +1674,7 @@ private fun RepoGlassSearchBar(
             .fillMaxWidth()
             .height(50.dp)
             .clip(CircleShape)
-            .kestrelSettingsGlass(tokens = liquid, cornerRadius = 25.dp, elevated = value.isNotEmpty())
+            .kestrelSettingsGlass(tokens = liquid, cornerRadius = 25.dp, elevated = value.isNotEmpty(), fast = true)
     ) {
         TextField(
             value = value,

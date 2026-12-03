@@ -122,14 +122,32 @@ fun liquidGlassTokensFor(
     )
 }
 
+/** Alpha-composites [fg] over [bg] once at cache build time to collapse stacked glass passes. */
+private fun blendOver(bg: Color, fg: Color): Color {
+    val aFg = fg.alpha
+    if (aFg <= 0f) return bg
+    val aBg = bg.alpha
+    val outA = aFg + aBg * (1f - aFg)
+    if (outA <= 0f) return Color.Transparent
+    val inv = 1f - aFg
+    return Color(
+        red = (fg.red * aFg + bg.red * aBg * inv) / outA,
+        green = (fg.green * aFg + bg.green * aBg * inv) / outA,
+        blue = (fg.blue * aFg + bg.blue * aBg * inv) / outA,
+        alpha = outA
+    )
+}
+
 /**
- * Multi-layer iOS Liquid Glass draw modifier (GPU-light, zero offscreen RenderEffect scroll lag).
+ * Multi-layer iOS Liquid Glass draw modifier collapsed to 2 cached GPU passes (1 composite
+ * vertical fill gradient + 1 specular hairline rim) for zero-lag LazyColumn/LazyRow scrolling.
  */
 fun Modifier.iosLiquidGlass(
     tokens: KestrelLiquidGlassTokens,
     cornerRadius: Dp = tokens.cardCornerDp,
     elevated: Boolean = false,
-    accentOverride: Color? = null
+    accentOverride: Color? = null,
+    fast: Boolean = false
 ): Modifier = this.drawWithCache {
     val w = size.width
     val h = size.height
@@ -140,65 +158,66 @@ fun Modifier.iosLiquidGlass(
     val radius = CornerRadius(r, r)
     val activeTint = accentOverride?.copy(alpha = if (elevated) 0.34f else 0.22f)
         ?: if (elevated) tokens.strongTintColor else tokens.tintColor
-    // Ported from Hikari Glass.kt: collapse multiple overlapping translucent shaders into
-    // 1 composite vertical glass gradient + 1 crisp specular rim stroke (2 draw calls instead of 6).
-    val topHighlight = Color(
-        red = (tokens.frostBaseColor.red + activeTint.red * 0.45f + tokens.sheenTopColor.red * 0.35f).coerceIn(0f, 1f),
-        green = (tokens.frostBaseColor.green + activeTint.green * 0.45f + tokens.sheenTopColor.green * 0.35f).coerceIn(0f, 1f),
-        blue = (tokens.frostBaseColor.blue + activeTint.blue * 0.45f + tokens.sheenTopColor.blue * 0.35f).coerceIn(0f, 1f),
-        alpha = (tokens.frostBaseColor.alpha + activeTint.alpha * 0.45f + tokens.sheenTopColor.alpha * 0.35f).coerceIn(0.28f, 0.92f)
+    val bodyBase = blendOver(tokens.frostBaseColor, activeTint)
+    val topColor = blendOver(bodyBase, tokens.sheenTopColor)
+    val midColor = blendOver(
+        bodyBase,
+        tokens.sheenTopColor.copy(alpha = tokens.sheenTopColor.alpha * 0.22f)
     )
-    val midGlass = Color(
-        red = (tokens.frostBaseColor.red * 0.85f + activeTint.red * 0.40f).coerceIn(0f, 1f),
-        green = (tokens.frostBaseColor.green * 0.85f + activeTint.green * 0.40f).coerceIn(0f, 1f),
-        blue = (tokens.frostBaseColor.blue * 0.85f + activeTint.blue * 0.40f).coerceIn(0f, 1f),
-        alpha = (tokens.frostBaseColor.alpha + activeTint.alpha * 0.35f).coerceIn(0.24f, 0.90f)
+    val bottomColor = blendOver(bodyBase, Color.Black.copy(alpha = 0.20f))
+    val fillBrush = Brush.verticalGradient(
+        0.0f to topColor,
+        0.34f to midColor,
+        0.65f to bodyBase,
+        1.0f to bottomColor
     )
-    val bottomGlass = Color(
-        red = (tokens.frostBaseColor.red * 0.65f + activeTint.red * 0.25f).coerceIn(0f, 1f),
-        green = (tokens.frostBaseColor.green * 0.65f + activeTint.green * 0.25f).coerceIn(0f, 1f),
-        blue = (tokens.frostBaseColor.blue * 0.65f + activeTint.blue * 0.25f).coerceIn(0f, 1f),
-        alpha = (tokens.frostBaseColor.alpha + activeTint.alpha * 0.38f + 0.08f).coerceIn(0.32f, 0.94f)
-    )
-    val surfaceBrush = Brush.verticalGradient(
-        0.0f to topHighlight,
-        0.48f to midGlass,
-        1.0f to bottomGlass
-    )
-    val strokePx = 1.15.dp.toPx()
+    val strokePx = 1.1.dp.toPx()
     val strokeStyle = Stroke(width = strokePx)
     val rimBright = accentOverride?.copy(alpha = 0.80f) ?: tokens.rimBrightColor
     val rimSoft = accentOverride?.copy(alpha = 0.16f) ?: tokens.rimSoftColor
-    val rimBrush = Brush.linearGradient(
-        colors = listOf(
-            rimBright,
-            rimSoft,
-            rimSoft,
-            rimBright.copy(alpha = rimBright.alpha * 0.72f)
-        ),
-        start = Offset.Zero,
-        end = Offset(w, h)
-    )
+    val rimBrush = if (fast) {
+        null
+    } else {
+        Brush.linearGradient(
+            colors = listOf(
+                rimBright,
+                rimSoft,
+                rimSoft,
+                rimBright.copy(alpha = rimBright.alpha * 0.72f)
+            ),
+            start = Offset.Zero,
+            end = Offset(w, h)
+        )
+    }
+    val fastRimColor = rimBright.copy(alpha = rimBright.alpha * 0.48f)
     val strokeTopLeft = Offset(strokePx / 2f, strokePx / 2f)
     val strokeSize = Size(w - strokePx, h - strokePx)
     val strokeRadius = CornerRadius(max(r - strokePx / 2f, 0f))
 
     onDrawBehind {
-        drawRoundRect(brush = surfaceBrush, cornerRadius = radius)
-        drawRoundRect(
-            brush = rimBrush,
-            topLeft = strokeTopLeft,
-            size = strokeSize,
-            cornerRadius = strokeRadius,
-            style = strokeStyle
-        )
+        drawRoundRect(brush = fillBrush, cornerRadius = radius)
+        if (rimBrush != null) {
+            drawRoundRect(
+                brush = rimBrush,
+                topLeft = strokeTopLeft,
+                size = strokeSize,
+                cornerRadius = strokeRadius,
+                style = strokeStyle
+            )
+        } else {
+            drawRoundRect(
+                color = fastRimColor,
+                topLeft = strokeTopLeft,
+                size = strokeSize,
+                cornerRadius = strokeRadius,
+                style = strokeStyle
+            )
+        }
     }
 }
 
 /**
  * Crystal-clear ultra-transparent glass modifier for the "Glass Transparent Player" pack.
- * Renders genuinely see-through frosted glass orbs, pills & settings popovers over video
- * with bright curved specular top/bottom reflections and fine white glass rims.
  */
 fun Modifier.transparentPlayerGlass(
     cornerRadius: Dp = 50.dp,
@@ -212,24 +231,18 @@ fun Modifier.transparentPlayerGlass(
     }
     val r = min(cornerRadius.toPx(), min(w, h) / 2f)
     val radius = CornerRadius(r, r)
-    val baseColor = Color(0xFF0A0C12).copy(alpha = if (elevated) 0.34f else 0.24f)
-    val washColor = (tintOverride ?: Color.White).copy(alpha = if (elevated) 0.12f else 0.08f)
-    val topLensBrush = Brush.verticalGradient(
-        colors = listOf(
-            Color.White.copy(alpha = if (elevated) 0.30f else 0.22f),
-            Color.White.copy(alpha = 0.06f),
-            Color.Transparent
-        ),
-        startY = 0f,
-        endY = h * 0.48f
+    val baseColor = blendOver(
+        Color(0xFF0A0C12).copy(alpha = if (elevated) 0.34f else 0.24f),
+        (tintOverride ?: Color.White).copy(alpha = if (elevated) 0.12f else 0.08f)
     )
-    val lowerBounceBrush = Brush.verticalGradient(
-        colors = listOf(
-            Color.Transparent,
-            Color.White.copy(alpha = if (elevated) 0.16f else 0.11f)
-        ),
-        startY = h * 0.72f,
-        endY = h
+    val topColor = blendOver(baseColor, Color.White.copy(alpha = if (elevated) 0.30f else 0.22f))
+    val midColor = blendOver(baseColor, Color.White.copy(alpha = 0.05f))
+    val bottomColor = blendOver(baseColor, Color.White.copy(alpha = if (elevated) 0.16f else 0.11f))
+    val fillBrush = Brush.verticalGradient(
+        0.0f to topColor,
+        0.35f to midColor,
+        0.72f to baseColor,
+        1.0f to bottomColor
     )
     val strokePx = 1.15.dp.toPx()
     val strokeStyle = Stroke(width = strokePx)
@@ -248,10 +261,7 @@ fun Modifier.transparentPlayerGlass(
     val strokeRadius = CornerRadius(max(r - strokePx / 2f, 0f))
 
     onDrawBehind {
-        drawRoundRect(color = baseColor, cornerRadius = radius)
-        drawRoundRect(color = washColor, cornerRadius = radius)
-        drawRoundRect(brush = topLensBrush, cornerRadius = radius)
-        drawRoundRect(brush = lowerBounceBrush, cornerRadius = radius)
+        drawRoundRect(brush = fillBrush, cornerRadius = radius)
         drawRoundRect(
             brush = rimBrush,
             topLeft = strokeTopLeft,
@@ -277,11 +287,11 @@ fun Modifier.auraVioletGlass(
     val r = min(cornerRadius.toPx(), min(w, h) / 2f)
     val radius = CornerRadius(r, r)
     val baseColor = Color(0xFF0E0B1F).copy(alpha = if (elevated) 0.56f else 0.46f)
-    val sheenBrush = Brush.verticalGradient(
+    val fillBrush = Brush.verticalGradient(
         colors = listOf(
-            Color(0xFFC4B5FD).copy(alpha = if (elevated) 0.28f else 0.18f),
-            Color(0xFF6D28D9).copy(alpha = 0.08f),
-            Color(0xFF312E81).copy(alpha = 0.18f)
+            blendOver(baseColor, Color(0xFFC4B5FD).copy(alpha = if (elevated) 0.28f else 0.18f)),
+            blendOver(baseColor, Color(0xFF6D28D9).copy(alpha = 0.08f)),
+            blendOver(baseColor, Color(0xFF312E81).copy(alpha = 0.18f))
         )
     )
     val strokePx = 1.2.dp.toPx()
@@ -301,8 +311,7 @@ fun Modifier.auraVioletGlass(
     val strokeRadius = CornerRadius(max(r - strokePx / 2f, 0f))
 
     onDrawBehind {
-        drawRoundRect(color = baseColor, cornerRadius = radius)
-        drawRoundRect(brush = sheenBrush, cornerRadius = radius)
+        drawRoundRect(brush = fillBrush, cornerRadius = radius)
         drawRoundRect(
             brush = rimBrush,
             topLeft = strokeTopLeft,
@@ -314,21 +323,23 @@ fun Modifier.auraVioletGlass(
 }
 
 /**
- * Smoked dark glass card modifier modeled after the FlixHUB Account & Settings UI:
+ * Smoked dark glass card modifier modeled after OLED / FlixHUB Account & Settings UI:
  * deep translucent charcoal surface, soft upper glass sheen, and 1px specular border rim
- * with zero per-frame RenderEffect overhead.
+ * collapsed to 2 cached GPU draw calls.
  */
 fun Modifier.kestrelSettingsGlass(
     tokens: KestrelLiquidGlassTokens,
     cornerRadius: Dp = 20.dp,
     elevated: Boolean = false,
-    accentTint: Color? = null
+    accentTint: Color? = null,
+    fast: Boolean = false
 ): Modifier = if (tokens.enabled) {
     this.iosLiquidGlass(
         tokens = tokens,
         cornerRadius = cornerRadius,
         elevated = elevated,
-        accentOverride = accentTint
+        accentOverride = accentTint,
+        fast = fast
     )
 } else {
     this.drawWithCache {
@@ -339,49 +350,63 @@ fun Modifier.kestrelSettingsGlass(
         }
         val r = min(cornerRadius.toPx(), min(w, h) / 2f)
         val radius = CornerRadius(r, r)
-        val topColor = if (accentTint != null) {
-            Color(
-                red = ((if (elevated) 0.13f else 0.10f) + accentTint.red * 0.16f).coerceIn(0f, 1f),
-                green = ((if (elevated) 0.13f else 0.10f) + accentTint.green * 0.16f).coerceIn(0f, 1f),
-                blue = ((if (elevated) 0.16f else 0.13f) + accentTint.blue * 0.16f).coerceIn(0f, 1f),
-                alpha = if (elevated) 0.84f else 0.76f
-            )
+        val rawSurface = if (elevated) Color(0xCC19191E) else Color(0xB8141418)
+        val bodyBase = if (accentTint != null) {
+            blendOver(rawSurface, accentTint.copy(alpha = 0.14f))
         } else {
-            if (elevated) Color(0xD623242C) else Color(0xC21B1C22)
+            rawSurface
         }
-        val midColor = if (elevated) Color(0xCC19191E) else Color(0xB8141418)
-        val bottomColor = if (elevated) Color(0xD8111115) else Color(0xC80D0D11)
-        val surfaceBrush = Brush.verticalGradient(
+        val topColor = blendOver(
+            bodyBase,
+            Color.White.copy(alpha = if (elevated) 0.10f else 0.065f)
+        )
+        val bottomColor = blendOver(bodyBase, Color.Black.copy(alpha = 0.22f))
+        val fillBrush = Brush.verticalGradient(
             0.0f to topColor,
-            0.48f to midColor,
+            0.50f to bodyBase,
             1.0f to bottomColor
         )
         val strokePx = 1.dp.toPx()
         val strokeStyle = Stroke(width = strokePx)
         val rimHighlight = accentTint?.copy(alpha = 0.45f) ?: Color.White.copy(alpha = 0.16f)
-        val rimBrush = Brush.linearGradient(
-            colors = listOf(
-                rimHighlight,
-                Color.White.copy(alpha = 0.05f),
-                Color.White.copy(alpha = 0.04f),
-                rimHighlight.copy(alpha = rimHighlight.alpha * 0.65f)
-            ),
-            start = Offset.Zero,
-            end = Offset(w, h)
-        )
+        val rimBrush = if (fast) {
+            null
+        } else {
+            Brush.linearGradient(
+                colors = listOf(
+                    rimHighlight,
+                    Color.White.copy(alpha = 0.05f),
+                    Color.White.copy(alpha = 0.04f),
+                    rimHighlight.copy(alpha = rimHighlight.alpha * 0.65f)
+                ),
+                start = Offset.Zero,
+                end = Offset(w, h)
+            )
+        }
+        val fastRimColor = rimHighlight.copy(alpha = rimHighlight.alpha * 0.68f)
         val strokeTopLeft = Offset(strokePx / 2f, strokePx / 2f)
         val strokeSize = Size(w - strokePx, h - strokePx)
         val strokeRadius = CornerRadius(max(r - strokePx / 2f, 0f))
 
         onDrawBehind {
-            drawRoundRect(brush = surfaceBrush, cornerRadius = radius)
-            drawRoundRect(
-                brush = rimBrush,
-                topLeft = strokeTopLeft,
-                size = strokeSize,
-                cornerRadius = strokeRadius,
-                style = strokeStyle
-            )
+            drawRoundRect(brush = fillBrush, cornerRadius = radius)
+            if (rimBrush != null) {
+                drawRoundRect(
+                    brush = rimBrush,
+                    topLeft = strokeTopLeft,
+                    size = strokeSize,
+                    cornerRadius = strokeRadius,
+                    style = strokeStyle
+                )
+            } else {
+                drawRoundRect(
+                    color = fastRimColor,
+                    topLeft = strokeTopLeft,
+                    size = strokeSize,
+                    cornerRadius = strokeRadius,
+                    style = strokeStyle
+                )
+            }
         }
     }
 }
@@ -413,7 +438,8 @@ fun Modifier.kestrelRadialGlow(
 }
 
 /**
- * Ambient deep obsidian backdrop with soft liquid light ribbons matching the active glass pack.
+ * Ambient deep obsidian backdrop with a single subtle corner glow matching the active glass pack
+ * (kept single-pass over canvas to eliminate multi-layer full-screen alpha overdraw on scroll).
  */
 @Composable
 fun KestrelPlugAmbientBackground(
@@ -428,20 +454,18 @@ fun KestrelPlugAmbientBackground(
             .drawWithCache {
                 val w = size.width
                 val h = size.height
-                val topGlow = Brush.radialGradient(
-                    colors = listOf(glowColor.copy(alpha = 0.34f), Color.Transparent),
-                    center = Offset(w * 0.85f, h * 0.12f),
-                    radius = max(w * 0.95f, 1f)
-                )
-                val midGlow = Brush.radialGradient(
-                    colors = listOf(glowColor.copy(alpha = 0.24f), Color.Transparent),
-                    center = Offset(w * 0.15f, h * 0.65f),
-                    radius = max(w * 0.90f, 1f)
-                )
+                val topGlow = if (w > 0f && h > 0f && glowColor.alpha > 0.01f) {
+                    Brush.radialGradient(
+                        colors = listOf(glowColor.copy(alpha = 0.24f), Color.Transparent),
+                        center = Offset(w * 0.82f, h * 0.14f),
+                        radius = max(w * 0.90f, 1f)
+                    )
+                } else null
                 onDrawBehind {
                     drawRect(color = canvas)
-                    drawRect(brush = topGlow)
-                    drawRect(brush = midGlow)
+                    if (topGlow != null) {
+                        drawRect(brush = topGlow)
+                    }
                 }
             },
         content = content

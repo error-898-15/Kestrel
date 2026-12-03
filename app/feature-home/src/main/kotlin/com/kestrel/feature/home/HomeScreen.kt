@@ -2,14 +2,11 @@
 package com.kestrel.feature.home
 
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -58,8 +55,10 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -94,7 +93,6 @@ import com.kestrel.core.designsystem.KestrelCard
 import com.kestrel.core.designsystem.KestrelFadeImage
 import com.kestrel.core.designsystem.KestrelImageLoading
 import com.kestrel.core.designsystem.KestrelTheme
-import com.kestrel.core.designsystem.WithoutPlatformOverscroll
 import com.kestrel.core.designsystem.MediaPosterCard
 import com.kestrel.core.designsystem.POSTER_REQUEST_HEIGHT
 import com.kestrel.core.designsystem.POSTER_REQUEST_WIDTH
@@ -105,6 +103,7 @@ import com.kestrel.core.designsystem.StreamingServicesGlassBar
 import com.kestrel.core.designsystem.TrailerVideoLayer
 import com.kestrel.core.designsystem.rememberDynamicBackdropColor
 import com.kestrel.core.designsystem.rememberIsTvLayout
+import com.kestrel.core.designsystem.rememberStagedCount
 import com.kestrel.core.designsystem.rememberKestrelFadeRequest
 import com.kestrel.domain.model.AppCustomizeSettings
 import com.kestrel.domain.model.CatalogRow
@@ -114,7 +113,9 @@ import com.kestrel.domain.model.MediaType
 import com.kestrel.domain.model.RepoType
 import com.kestrel.domain.model.StreamingServiceFilter
 import com.kestrel.domain.model.UiLayoutMode
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.absoluteValue
 
@@ -241,80 +242,55 @@ fun HomeScreen(
     val feedColumns = maxOf(3, (feedScreenDp - 32 + feedGapDp) / (feedPosterDp + feedGapDp))
     val feedCardWidth = ((feedScreenDp - 32 - feedGapDp * (feedColumns - 1)) / feedColumns).dp
 
-    val providerFilteredRows = remember(
-        homeRows, feedFilter, selectedService, state.selectedProviderId, providersById, serviceAddonRows
+    val derivedState by produceState(
+        initialValue = computeHomeDerivedState(
+            homeRows = homeRows,
+            feedFilter = feedFilter,
+            selectedService = selectedService,
+            selectedProviderId = state.selectedProviderId,
+            providersById = providersById,
+            serviceAddonRows = serviceAddonRows,
+            useServiceRows = useServiceRows,
+            feedItems = feedItems,
+            isFeedService = isFeedService
+        ),
+        homeRows,
+        feedFilter,
+        selectedService,
+        state.selectedProviderId,
+        providersById,
+        serviceAddonRows,
+        useServiceRows,
+        feedItems,
+        isFeedService
     ) {
-        val sourceRows = if (useServiceRows) serviceAddonRows else homeRows
-        if (feedFilter == HomeFeedFilter.ALL && (selectedService == StreamingServiceFilter.ALL || useServiceRows)) {
-            sourceRows
-        } else {
-            val matched = sourceRows.mapNotNull { row ->
-                val prov = providersById[row.providerId]
-                val rowIsAnime = prov?.isAnimeSource == true ||
-                    row.title.contains("anime", ignoreCase = true) ||
-                    row.providerName.contains("anime", ignoreCase = true)
-
-                val items = row.items.filter { item ->
-                    val matchesTab = when (feedFilter) {
-                        HomeFeedFilter.ALL -> true
-                        HomeFeedFilter.MOVIES -> item.type == MediaType.MOVIE ||
-                            row.title.contains("movie", ignoreCase = true) ||
-                            row.title.contains("film", ignoreCase = true)
-                        HomeFeedFilter.SERIES -> item.type == MediaType.TV_SERIES ||
-                            row.title.contains("series", ignoreCase = true) ||
-                            row.title.contains("show", ignoreCase = true)
-                        HomeFeedFilter.ANIME -> item.type == MediaType.ANIME ||
-                            item.type == MediaType.OVA ||
-                            rowIsAnime
-                    }
-                    val matchesSvc = if (useServiceRows) true else when (selectedService) {
-                        StreamingServiceFilter.ALL -> true
-                        StreamingServiceFilter.ANIME -> item.type == MediaType.ANIME ||
-                            item.type == MediaType.OVA ||
-                            rowIsAnime
-                        else -> row.title.contains(selectedService.label, ignoreCase = true) ||
-                            row.providerName.contains(selectedService.label, ignoreCase = true)
-                    }
-                    matchesTab && matchesSvc
-                }
-                if (items.isEmpty()) null else row.copy(items = items)
-            }
-            if (matched.isEmpty() && state.selectedProviderId != null && homeRows.isNotEmpty() &&
-                selectedService == StreamingServiceFilter.ALL
-            ) {
-                homeRows
-            } else {
-                matched
-            }
+        value = withContext(Dispatchers.Default) {
+            computeHomeDerivedState(
+                homeRows = homeRows,
+                feedFilter = feedFilter,
+                selectedService = selectedService,
+                selectedProviderId = state.selectedProviderId,
+                providersById = providersById,
+                serviceAddonRows = serviceAddonRows,
+                useServiceRows = useServiceRows,
+                feedItems = feedItems,
+                isFeedService = isFeedService
+            )
         }
     }
-
-    val filteredRows = remember(providerFilteredRows, serviceAddonRows, selectedService) {
-        if (selectedService == StreamingServiceFilter.ANIME && serviceAddonRows.isNotEmpty()) {
-            serviceAddonRows + providerFilteredRows
-        } else {
-            providerFilteredRows
-        }
+    val filteredRows = derivedState.filteredRows
+    val heroItems = derivedState.heroItems
+    val rowKeys = derivedState.rowKeys
+    val stagedRowCount = rememberStagedCount(
+        total = filteredRows.size,
+        resetKey = Triple(feedFilter, selectedService, state.selectedProviderId),
+        initialCount = 4,
+        step = 3
+    )
+    val visibleRows = remember(filteredRows, stagedRowCount) {
+        if (stagedRowCount >= filteredRows.size) filteredRows else filteredRows.take(stagedRowCount)
     }
-
     val feedRows = remember(feedItems, feedColumns) { feedItems.chunked(feedColumns) }
-    val rowKeys = remember(filteredRows) { uniqueKeys(filteredRows) { "${it.providerId}:${it.id}" } }
-
-    val heroItems = remember(filteredRows, feedItems, isFeedService) {
-        (if (isFeedService) feedItems else filteredRows.flatMap { it.items })
-            .filter { !it.posterUrl.isNullOrBlank() }
-            .distinctBy { "${it.providerId}:${it.id}" }
-            .take(8)
-            .map { item ->
-                // The hero is full width, so it gets the larger TMDB poster size.
-                val url = item.posterUrl
-                if (url != null && url.startsWith("https://image.tmdb.org/t/p/w500/")) {
-                    item.copy(posterUrl = url.replace("/t/p/w500/", "/t/p/w780/"))
-                } else {
-                    item
-                }
-            }
-    }
 
     val isModern = customizeSettings.uiLayoutMode == UiLayoutMode.MODERN_HUB
     val screenH = LocalConfiguration.current.screenHeightDp.toFloat()
@@ -383,7 +359,6 @@ fun HomeScreen(
             return@KestrelBackground
         }
 
-        WithoutPlatformOverscroll {
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -595,31 +570,14 @@ fun HomeScreen(
                             )
                         }
 
-                        Row(
+                        HeroPagerDots(
+                            count = heroItems.size,
+                            pagerState = pagerState,
+                            accent = colors.accent,
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .padding(bottom = 10.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.10f))
-                                .padding(horizontal = 10.dp, vertical = 5.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            repeat(heroItems.size) { index ->
-                                val active = pagerState.currentPage == index
-                                val dotWidth by animateDpAsState(
-                                    targetValue = if (active) 22.dp else 6.dp,
-                                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
-                                    label = "heroDotWidth"
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .height(6.dp)
-                                        .width(dotWidth)
-                                        .clip(CircleShape)
-                                        .background(if (active) colors.accent else Color.White.copy(alpha = 0.35f))
-                                )
-                            }
-                        }
+                        )
                     }
                 }
             } else {
@@ -771,7 +729,7 @@ fun HomeScreen(
                 // PERF: keys do not contain the list index any more. Rows arrive one provider at a time,
                 // so index-based keys changed for every row below an insertion and re-created them all.
                 itemsIndexed(
-                    items = filteredRows,
+                    items = visibleRows,
                     key = { idx, _ -> rowKeys.getOrElse(idx) { "row_$idx" } },
                     contentType = { idx, _ -> if (isModern && idx % 2 == 0) "landscape_row" else "poster_row" }
                 ) { idx, row ->
@@ -786,7 +744,6 @@ fun HomeScreen(
                     )
                 }
             }
-        }
         }
 
         if (!isModern) {
@@ -1240,3 +1197,127 @@ fun ProviderSelectorSheet(
 /** A hero trailer preview stops after this long, then the carousel moves on. */
 private const val HERO_TRAILER_MAX_MS = 30_000L
 
+
+
+@Immutable
+private data class HomeDerivedState(
+    val filteredRows: List<CatalogRow> = emptyList(),
+    val rowKeys: List<String> = emptyList(),
+    val heroItems: List<MediaSummary> = emptyList()
+)
+
+private fun computeHomeDerivedState(
+    homeRows: List<CatalogRow>,
+    feedFilter: HomeFeedFilter,
+    selectedService: StreamingServiceFilter,
+    selectedProviderId: String?,
+    providersById: Map<String, ProviderOption>,
+    serviceAddonRows: List<CatalogRow>,
+    useServiceRows: Boolean,
+    feedItems: List<MediaSummary>,
+    isFeedService: Boolean
+): HomeDerivedState {
+    val sourceRows = if (useServiceRows) serviceAddonRows else homeRows
+    val providerFilteredRows = if (
+        feedFilter == HomeFeedFilter.ALL && (selectedService == StreamingServiceFilter.ALL || useServiceRows)
+    ) {
+        sourceRows
+    } else {
+        val matched = sourceRows.mapNotNull { row ->
+            val prov = providersById[row.providerId]
+            val rowIsAnime = prov?.isAnimeSource == true ||
+                row.title.contains("anime", ignoreCase = true) ||
+                row.providerName.contains("anime", ignoreCase = true)
+
+            val items = row.items.filter { item ->
+                val matchesTab = when (feedFilter) {
+                    HomeFeedFilter.ALL -> true
+                    HomeFeedFilter.MOVIES -> item.type == MediaType.MOVIE ||
+                        row.title.contains("movie", ignoreCase = true) ||
+                        row.title.contains("film", ignoreCase = true)
+                    HomeFeedFilter.SERIES -> item.type == MediaType.TV_SERIES ||
+                        row.title.contains("series", ignoreCase = true) ||
+                        row.title.contains("show", ignoreCase = true)
+                    HomeFeedFilter.ANIME -> item.type == MediaType.ANIME ||
+                        item.type == MediaType.OVA ||
+                        rowIsAnime
+                }
+                val matchesSvc = if (useServiceRows) true else when (selectedService) {
+                    StreamingServiceFilter.ALL -> true
+                    StreamingServiceFilter.ANIME -> item.type == MediaType.ANIME ||
+                        item.type == MediaType.OVA ||
+                        rowIsAnime
+                    else -> row.title.contains(selectedService.label, ignoreCase = true) ||
+                        row.providerName.contains(selectedService.label, ignoreCase = true)
+                }
+                matchesTab && matchesSvc
+            }
+            if (items.isEmpty()) null else row.copy(items = items)
+        }
+        if (matched.isEmpty() && selectedProviderId != null && homeRows.isNotEmpty() &&
+            selectedService == StreamingServiceFilter.ALL
+        ) {
+            homeRows
+        } else {
+            matched
+        }
+    }
+
+    val filteredRows = if (selectedService == StreamingServiceFilter.ANIME && serviceAddonRows.isNotEmpty()) {
+        serviceAddonRows + providerFilteredRows
+    } else {
+        providerFilteredRows
+    }
+
+    val rowKeys = uniqueKeys(filteredRows) { "${it.providerId}:${it.id}" }
+
+    val candidateSource = if (isFeedService) feedItems else filteredRows.asSequence().flatMap { it.items.asSequence() }.toList()
+    val heroItems = candidateSource
+        .asSequence()
+        .filter { !it.posterUrl.isNullOrBlank() }
+        .distinctBy { "${it.providerId}:${it.id}" }
+        .take(8)
+        .map { item ->
+            val url = item.posterUrl
+            if (url != null && url.startsWith("https://image.tmdb.org/t/p/w500/")) {
+                item.copy(posterUrl = url.replace("/t/p/w500/", "/t/p/w780/"))
+            } else {
+                item
+            }
+        }
+        .toList()
+
+    return HomeDerivedState(
+        filteredRows = filteredRows,
+        rowKeys = rowKeys,
+        heroItems = heroItems
+    )
+}
+
+@Composable
+private fun HeroPagerDots(
+    count: Int,
+    pagerState: PagerState,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .clip(CircleShape)
+            .background(Color.White.copy(alpha = 0.10f))
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        val currentPage = pagerState.currentPage
+        repeat(count) { index ->
+            val active = currentPage == index
+            Box(
+                modifier = Modifier
+                    .height(6.dp)
+                    .width(if (active) 22.dp else 6.dp)
+                    .clip(CircleShape)
+                    .background(if (active) accent else Color.White.copy(alpha = 0.35f))
+            )
+        }
+    }
+}

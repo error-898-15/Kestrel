@@ -23,7 +23,7 @@ import com.kestrel.core.perf.BackgroundThreadPriority
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import java.io.File
-import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -54,7 +54,7 @@ object KestrelImageLoading {
             // but separate and much higher concurrency limits so provider scrapes never starve posters).
             val imageThreadCounter = AtomicInteger(0)
             val imageExecutor = ThreadPoolExecutor(
-                0, Int.MAX_VALUE, 60L, TimeUnit.SECONDS, SynchronousQueue(),
+                4, 8, 45L, TimeUnit.SECONDS, LinkedBlockingQueue(),
                 ThreadFactory { task ->
                     Thread(
                         {
@@ -64,12 +64,12 @@ object KestrelImageLoading {
                         "kestrel-img-${imageThreadCounter.incrementAndGet()}"
                     ).apply { isDaemon = true }
                 }
-            )
+            ).apply { allowCoreThreadTimeOut(true) }
             val imageHttpClient = okHttpProvider().newBuilder()
                 .dispatcher(
                     Dispatcher(imageExecutor).apply {
-                        maxRequests = 96
-                        maxRequestsPerHost = 24
+                        maxRequests = 48
+                        maxRequestsPerHost = 12
                     }
                 )
                 .connectTimeout(12, TimeUnit.SECONDS)
@@ -92,7 +92,7 @@ object KestrelImageLoading {
                         .maxSizeBytes(250L * 1024L * 1024L)
                         .build()
                 }
-                .crossfade(120)
+                .crossfade(false)
                 .allowHardware(true)
                 .build()
         }
@@ -198,11 +198,10 @@ fun rememberKestrelImageRequest(
     headers: Map<String, String>,
     width: Int,
     height: Int,
-    crossfadeMs: Int = 0
+    crossfade: Boolean = false
 ): ImageRequest? {
     val context = LocalContext.current
-    val useRgb565 = KestrelImageLoading.rgb565DecodingEnabled
-    return remember(url, headers, width, height, crossfadeMs, useRgb565) {
+    return remember(url, headers, width, height, crossfade) {
         if (url.isNullOrBlank()) {
             null
         } else {
@@ -211,9 +210,7 @@ fun rememberKestrelImageRequest(
                 .size(width, height)
                 // PERF: INEXACT lets Coil reuse an already cached bigger bitmap instead of re-decoding.
                 .precision(Precision.INEXACT)
-                .allowHardware(true)
-                .allowRgb565(useRgb565)
-                .crossfade(crossfadeMs)
+                .crossfade(if (crossfade) 100 else 0)
                 .apply {
                     if (headers.isNotEmpty()) {
                         val hb = NetworkHeaders.Builder()
@@ -253,7 +250,7 @@ fun rememberKestrelFadeRequest(
                 .precision(Precision.INEXACT)
                 .allowHardware(true)
                 .allowRgb565(true)
-                .crossfade(140)
+                .crossfade(false)
                 .apply {
                     if (headers.isNotEmpty()) {
                         val hb = NetworkHeaders.Builder()
