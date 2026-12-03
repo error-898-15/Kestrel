@@ -551,9 +551,10 @@ private fun KestrelAppBrandIcon(
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        if (appIconBitmap != null) {
+        val iconBitmap = appIconBitmap
+        if (iconBitmap != null) {
             Image(
-                bitmap = appIconBitmap.asImageBitmap(),
+                bitmap = iconBitmap.asImageBitmap(),
                 contentDescription = "Kestrel",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
