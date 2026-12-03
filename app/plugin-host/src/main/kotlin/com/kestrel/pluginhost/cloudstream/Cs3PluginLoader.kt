@@ -100,7 +100,7 @@ class Cs3PluginLoader @Inject constructor(
 
     override val activeProviders: Flow<List<SourceProvider>> =
         adapterRegistry.providers.map { all ->
-            all.filter { it.repoType == RepoType.CLOUDSTREAM }
+            all.values.filter { it.repoType == RepoType.CLOUDSTREAM }
         }
 
     override val configurablePluginIds: Flow<Set<String>> = _configurablePluginIds.asStateFlow()
