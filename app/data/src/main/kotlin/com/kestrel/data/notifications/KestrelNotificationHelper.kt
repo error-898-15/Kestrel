@@ -58,10 +58,10 @@ class KestrelNotificationHelper @Inject constructor(
             },
             NotificationChannel(
                 CHANNEL_NEW_CONTENT,
-                "New Movies & TV Shows",
-                NotificationManager.IMPORTANCE_LOW
+                "New Movies, Series & Anime",
+                NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
-                description = "Verified new movie and series releases"
+                description = "New movies, series & anime added across plugins and providers"
             }
         )
         manager.createNotificationChannels(channels)
@@ -110,9 +110,9 @@ class KestrelNotificationHelper @Inject constructor(
 
         val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(appIconRes)
-            .setContentTitle("$appLabel • ${item.title}")
+            .setContentTitle(item.title)
             .setContentText(item.message)
-            .setSubText(item.category.displayName)
+            .setSubText("$appLabel • ${item.category.displayName}")
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
             .setPriority(

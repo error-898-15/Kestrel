@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.feature.settings
 
+import android.net.Uri
 import com.kestrel.core.designsystem.KestrelPlugAmbientBackground
 import com.kestrel.core.designsystem.KestrelTheme
 import androidx.compose.material.icons.outlined.Palette
@@ -83,6 +84,8 @@ import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
+import com.kestrel.core.designsystem.NextFramePage
+import com.kestrel.core.designsystem.WithoutPlatformOverscroll
 import com.kestrel.core.designsystem.kestrelSettingsGlass
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -260,6 +263,7 @@ fun SettingsScreen(
 
     val liquid = KestrelTheme.liquidGlass
     val settingsRootContent: @Composable () -> Unit = {
+        WithoutPlatformOverscroll {
         AnimatedContent(
             targetState = currentPage,
             transitionSpec = {
@@ -541,6 +545,7 @@ fun SettingsScreen(
                             onDismissBanner = viewModel::dismissBanner
                         )
                     } else {
+                        NextFramePage(enabled = !isTvLayout) {
                         RepoInstallsPage(
                             state = state,
                             onBack = navigateBack,
@@ -563,6 +568,7 @@ fun SettingsScreen(
                             onOpenPluginSettings = viewModel::openPluginSettings,
                             onDismissBanner = viewModel::dismissBanner
                         )
+                        }
                     }
                 }
 
@@ -574,6 +580,7 @@ fun SettingsScreen(
                         LaunchedEffect(Unit) { navigateBack() }
                         Box(modifier = Modifier.fillMaxSize())
                     } else {
+                        NextFramePage(enabled = !isTvLayout) {
                         RepoDetailPage(
                             state = state,
                             repo = selectedRepo,
@@ -585,10 +592,12 @@ fun SettingsScreen(
                             onOpenPluginSettings = viewModel::openPluginSettings,
                             onDismissBanner = viewModel::dismissBanner
                         )
+                        }
                     }
                 }
 
                 SettingsDestination.PLUGIN_DOWNLOAD -> {
+                    NextFramePage(enabled = !isTvLayout) {
                     PluginDownloadPage(
                         state = state,
                         onBack = navigateBack,
@@ -601,6 +610,7 @@ fun SettingsScreen(
                         onOpenPluginSettings = viewModel::openPluginSettings,
                         onDismissBanner = viewModel::dismissBanner
                     )
+                    }
                 }
 
                 SettingsDestination.NOTIFICATIONS -> {
@@ -621,6 +631,12 @@ fun SettingsScreen(
                                 targetRoute == "app_update" -> {
                                     viewModel.checkForAppUpdate(manual = true)
                                     onOpenAppUpdateDialog()
+                                }
+                                targetRoute.startsWith("media_details|") -> {
+                                    val parts = targetRoute.removePrefix("media_details|").split("|", limit = 2)
+                                    if (parts.size == 2) {
+                                        onOpenMediaDetails(Uri.decode(parts[0]), Uri.decode(parts[1]))
+                                    }
                                 }
                                 targetRoute.startsWith("media_details:") -> {
                                     val rest = targetRoute.removePrefix("media_details:")
@@ -669,6 +685,7 @@ fun SettingsScreen(
                     }
                 }
             }
+        }
         }
     }
 
@@ -846,8 +863,8 @@ private fun SettingsHubPage(
             ),
             SettingsSearchEntry(
                 title = "Notifications & Smart Sync",
-                breadcrumb = "System • 24h checks for repos, plugins, app updates & releases",
-                keywords = "notifications smart sync 24h alerts updates releases history",
+                breadcrumb = "System • Auto checks every 6h + launch for plugins, titles & updates",
+                keywords = "notifications smart sync auto alerts movies series anime updates releases history",
                 icon = Icons.Outlined.NotificationsActive,
                 destination = SettingsDestination.NOTIFICATIONS
             )
@@ -1186,7 +1203,7 @@ private fun SettingsHubPage(
                         icon = Icons.Outlined.NotificationsActive,
                         title = "Notifications & Smart Sync",
                         subtitle = if (state.notificationPrefs.enabled) {
-                            "Daily checks enabled • ${state.notificationHistory.size} alert(s)"
+                            "Auto checks active (6h + launch) • ${state.notificationHistory.size} alert(s)"
                         } else {
                             "Smart background checks paused"
                         },

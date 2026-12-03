@@ -51,7 +51,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -63,7 +64,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.kestrel.core.designsystem.KestrelImageLoading
 import com.kestrel.core.designsystem.KestrelTheme
+import com.kestrel.core.designsystem.WithoutPlatformOverscroll
 import com.kestrel.core.designsystem.iosLiquidGlass
 import com.kestrel.core.designsystem.kestrelNavClearance
 import com.kestrel.core.designsystem.rememberDynamicBackdropColor
@@ -73,6 +76,7 @@ import com.kestrel.domain.model.LibraryEntry
 import com.kestrel.domain.model.MediaDetails
 import com.kestrel.domain.model.MediaSummary
 import com.kestrel.domain.model.MediaType
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -101,7 +105,10 @@ internal fun AmbientCinemaHomeScreen(
 ) {
     val liquid = KestrelTheme.liquidGlass
     val navClearance = kestrelNavClearance()
+    val context = LocalContext.current
     val listState = rememberLazyListState()
+    val scrollGate = remember { ScrollActivityGate() }
+    val settledRows = rememberSettledValue(state.rows, scrollGate, listState)
     val scope = rememberCoroutineScope()
     var selectedGenre by rememberSaveable { mutableStateOf(GENRE_FOR_YOU) }
 
@@ -109,19 +116,15 @@ internal fun AmbientCinemaHomeScreen(
         state.providers.associateBy { it.providerId }
     }
 
-    // Build top genre chip list dynamically from all installed scrapers' loaded catalogs,
-    // always starting with: Anime | For you | Action | Comedy | ...discovered genres
-    val availableGenres = remember(state.rows, state.heroDetails) {
+    // PERF: Compute genres & filtered rows off heroDetails so background hero enrichments
+    // never trigger full-screen genre/row recomposition while scrolling.
+    val availableGenres = remember(settledRows) {
         val coreOrder = listOf(GENRE_ANIME, GENRE_FOR_YOU, "Action", "Comedy")
         val discovered = LinkedHashSet<String>()
-        state.rows.forEach { row ->
+        settledRows.forEach { row ->
             row.items.forEach { item ->
                 item.genres.forEach { g ->
                     val clean = normalizeGenreLabel(g)
-                    if (clean.isNotBlank()) discovered.add(clean)
-                }
-                state.heroDetails[heroKey(item)]?.tags?.forEach { tag ->
-                    val clean = normalizeGenreLabel(tag)
                     if (clean.isNotBlank()) discovered.add(clean)
                 }
             }
@@ -140,11 +143,11 @@ internal fun AmbientCinemaHomeScreen(
     }
 
     // Filter all scraper items & rows by the clicked genre
-    val filteredRows = remember(state.rows, state.heroDetails, providersById, selectedGenre) {
+    val filteredRows = remember(settledRows, providersById, selectedGenre) {
         if (selectedGenre.equals(GENRE_FOR_YOU, ignoreCase = true)) {
-            state.rows
+            settledRows
         } else {
-            state.rows.mapNotNull { row ->
+            settledRows.mapNotNull { row ->
                 val rowTitleMatches = rowTitleMatchesGenre(row.title, selectedGenre)
                 val matchingItems = if (rowTitleMatches) {
                     row.items
@@ -152,7 +155,7 @@ internal fun AmbientCinemaHomeScreen(
                     row.items.filter { item ->
                         itemMatchesGenre(
                             item = item,
-                            details = state.heroDetails[heroKey(item)],
+                            details = null,
                             provider = providersById[item.providerId],
                             genre = selectedGenre
                         )
@@ -161,6 +164,25 @@ internal fun AmbientCinemaHomeScreen(
                 if (matchingItems.isNotEmpty()) row.copy(items = matchingItems) else null
             }
         }
+    }
+
+    // PERF: Prewarm first posters across settled rows when scroll is idle so shelves scroll cleanly.
+    LaunchedEffect(settledRows) {
+        if (settledRows.isEmpty()) return@LaunchedEffect
+        delay(280L)
+        if (listState.isScrollInProgress || scrollGate.isBusy()) return@LaunchedEffect
+        settledRows.asSequence()
+            .flatMap { it.items.asSequence().take(4) }
+            .take(16)
+            .forEach { item ->
+                KestrelImageLoading.prefetchImage(
+                    context = context,
+                    url = item.posterUrl ?: item.backdropUrl,
+                    headers = item.posterHeaders,
+                    width = 420,
+                    height = 630
+                )
+            }
     }
 
     val allGenreItems = remember(filteredRows) {
@@ -232,21 +254,22 @@ internal fun AmbientCinemaHomeScreen(
     val isGenreFiltered = !selectedGenre.equals(GENRE_FOR_YOU, ignoreCase = true)
     val ambientPlugState = KestrelTheme.plugState
 
+    WithoutPlatformOverscroll {
     Box(
         modifier = modifier
             .fillMaxSize()
-            .drawBehind {
-                // Full-screen smooth ambient backdrop matching the hero poster's dominant color
-                drawRect(color = dynamicBgState.value)
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            Color.Black.copy(alpha = 0.14f),
-                            Color.Transparent,
-                            Color.Black.copy(alpha = 0.22f)
-                        )
+            .drawWithCache {
+                val shadeBrush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color.Black.copy(alpha = 0.14f),
+                        Color.Transparent,
+                        Color.Black.copy(alpha = 0.22f)
                     )
                 )
+                onDrawBehind {
+                    drawRect(color = dynamicBgState.value)
+                    drawRect(brush = shadeBrush)
+                }
             }
     ) {
         if (state.isLoading && state.rows.isEmpty()) {
@@ -256,7 +279,9 @@ internal fun AmbientCinemaHomeScreen(
         } else {
             LazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .nestedScroll(scrollGate.connection),
                 contentPadding = PaddingValues(
                     top = 0.dp,
                     bottom = navClearance + 28.dp
@@ -362,7 +387,8 @@ internal fun AmbientCinemaHomeScreen(
                             ) {
                                 items(
                                     items = continueWatching.take(12),
-                                    key = { "cw_${it.providerId}_${it.mediaId}" }
+                                    key = { "cw_${it.providerId}_${it.mediaId}" },
+                                    contentType = { "ambient_continue_card" }
                                 ) { entry ->
                                     AmbientContinueWatchingCard(
                                         entry = entry,
@@ -416,7 +442,8 @@ internal fun AmbientCinemaHomeScreen(
                     val chunked = allGenreItems.chunked(3)
                     items(
                         count = chunked.size,
-                        key = { idx -> "genre_grid_row_${selectedGenre}_$idx" }
+                        key = { idx -> "genre_grid_row_${selectedGenre}_$idx" },
+                        contentType = { "ambient_genre_grid_row" }
                     ) { rowIdx ->
                         val triad = chunked[rowIdx]
                         Row(
@@ -479,7 +506,8 @@ internal fun AmbientCinemaHomeScreen(
                     val extraRows = filteredRows.drop(3)
                     items(
                         items = extraRows,
-                        key = { row -> "ambient_row_${row.providerId}_${row.id}" }
+                        key = { row -> "ambient_row_${row.providerId}_${row.id}" },
+                        contentType = { "ambient_poster_row" }
                     ) { row ->
                         if (row.items.isNotEmpty()) {
                             AmbientPosterRow(
@@ -516,7 +544,11 @@ internal fun AmbientCinemaHomeScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                items(items = availableGenres, key = { "genre_pill_$it" }) { genre ->
+                items(
+                    items = availableGenres,
+                    key = { "genre_pill_$it" },
+                    contentType = { "ambient_genre_pill" }
+                ) { genre ->
                     val selected = selectedGenre.equals(genre, ignoreCase = true)
                     Box(
                         modifier = Modifier
@@ -561,6 +593,7 @@ internal fun AmbientCinemaHomeScreen(
                 }
             }
         }
+    }
     }
 }
 
@@ -925,11 +958,13 @@ private fun AmbientPosterRow(
         ) {
             items(
                 items = items,
-                key = { "poster_${title}_${it.providerId}_${it.id}" }
+                key = { "poster_${title}_${it.providerId}_${it.id}" },
+                contentType = { "ambient_poster_card" }
             ) { media ->
+                val openMediaClick = remember(media, onOpenMedia) { { onOpenMedia(media) } }
                 AmbientPortraitPosterCard(
                     item = media,
-                    onClick = { onOpenMedia(media) },
+                    onClick = openMediaClick,
                     modifier = Modifier.width(146.dp)
                 )
             }

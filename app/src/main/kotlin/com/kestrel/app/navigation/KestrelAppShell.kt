@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.app.navigation
 
+import android.net.Uri
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -342,6 +343,12 @@ fun KestrelAppShell(
             target == "app_update" -> {
                 showUpdateDialogManually = true
                 shellViewModel.checkForUpdates(manual = true)
+            }
+            target.startsWith("media_details|") -> {
+                val parts = target.removePrefix("media_details|").split("|", limit = 2)
+                if (parts.size == 2) {
+                    navController.navigate(detailsRoute(Uri.decode(parts[0]), Uri.decode(parts[1])))
+                }
             }
             target.startsWith("media_details:") -> {
                 val rest = target.removePrefix("media_details:")

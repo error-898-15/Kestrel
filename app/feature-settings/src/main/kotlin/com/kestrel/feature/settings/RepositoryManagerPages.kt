@@ -65,6 +65,7 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -86,6 +87,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.kestrel.core.designsystem.KestrelTheme
+import com.kestrel.core.designsystem.WithoutPlatformOverscroll
 import com.kestrel.core.designsystem.kestrelNavClearance
 import com.kestrel.core.designsystem.kestrelSettingsGlass
 import com.kestrel.core.designsystem.rememberKestrelImageRequest
@@ -93,6 +95,7 @@ import com.kestrel.domain.model.PluginInstallState
 import com.kestrel.domain.model.PluginMetadata
 import com.kestrel.domain.model.RepoConfig
 import com.kestrel.domain.model.RepoType
+import kotlinx.coroutines.delay
 import java.util.Locale
 
 /**
@@ -147,6 +150,7 @@ internal fun RepoInstallsPage(
         }
     }
 
+    WithoutPlatformOverscroll {
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -390,7 +394,7 @@ internal fun RepoInstallsPage(
             }
         }
 
-        items(filteredRepos, key = { "repo_${it.id}" }) { repo ->
+        items(filteredRepos, key = { "repo_${it.id}" }, contentType = { "repo_row" }) { repo ->
             val pluginCount = state.pluginCountByRepo[repo.id] ?: 0
             val repoBusy = repo.id in state.actions.refreshingRepoIds || repo.id in state.actions.installingRepoIds
             var repoMenuOpen by remember { mutableStateOf(false) }
@@ -405,7 +409,7 @@ internal fun RepoInstallsPage(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                RepoLogoBadge(repoName = repo.name, repoType = repo.type, iconUrl = repo.iconUrl)
+                RepoLogoBadge(repoName = repo.name, repoType = repo.type, iconUrl = repo.iconUrl, repoUrl = repo.resolvedUrl.ifBlank { repo.url })
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = repo.name,
@@ -547,7 +551,7 @@ internal fun RepoInstallsPage(
                 }
             }
         } else {
-            items(filteredInstalled.take(8), key = { "inst_${it.id}" }) { plugin ->
+            items(filteredInstalled.take(8), key = { "inst_${it.id}" }, contentType = { "installed_plugin_row" }) { plugin ->
                 val busy = plugin.id in state.actions.busyPluginIds
                 val canConfigure = plugin.id in state.configurablePluginIds
                 var menuOpen by remember { mutableStateOf(false) }
@@ -693,6 +697,8 @@ internal fun RepoInstallsPage(
         }
     }
 
+    }
+
     if (showAddRepoDialog) {
         AlertDialog(
             onDismissRequest = { showAddRepoDialog = false },
@@ -787,6 +793,7 @@ internal fun RepoDetailPage(
     val refreshing = repo.id in state.actions.refreshingRepoIds
     val installingAll = repo.id in state.actions.installingRepoIds
 
+    WithoutPlatformOverscroll {
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -804,6 +811,12 @@ internal fun RepoDetailPage(
                     icon = Icons.AutoMirrored.Outlined.ArrowBack,
                     contentDescription = "Back",
                     onClick = onBack
+                )
+                RepoLogoBadge(
+                    repoName = repo.name,
+                    repoType = repo.type,
+                    iconUrl = repo.iconUrl,
+                    repoUrl = repo.resolvedUrl.ifBlank { repo.url }
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -907,18 +920,24 @@ internal fun RepoDetailPage(
                 }
             }
         } else {
-            items(repoPlugins, key = { "rdp_${it.id}" }) { plugin ->
+            items(repoPlugins, key = { "rdp_${it.id}" }, contentType = { "plugin_row" }) { plugin ->
+                val busy = plugin.id in state.actions.busyPluginIds
+                val canConfigure = plugin.id in state.configurablePluginIds
+                val onInstallClick = remember(plugin, onInstallOrUpdatePlugin) { { onInstallOrUpdatePlugin(plugin) } }
+                val onUninstallClick = remember(plugin.id, onUninstallPlugin) { { onUninstallPlugin(plugin.id) } }
+                val onSettingsClick = remember(plugin, onOpenPluginSettings) { { onOpenPluginSettings(plugin) } }
                 PluginDownloadRowCard(
                     plugin = plugin,
                     repoName = repo.name,
-                    busy = plugin.id in state.actions.busyPluginIds,
-                    canConfigure = plugin.id in state.configurablePluginIds,
-                    onInstallOrUpdate = { onInstallOrUpdatePlugin(plugin) },
-                    onUninstall = { onUninstallPlugin(plugin.id) },
-                    onOpenSettings = { onOpenPluginSettings(plugin) }
+                    busy = busy,
+                    canConfigure = canConfigure,
+                    onInstallOrUpdate = onInstallClick,
+                    onUninstall = onUninstallClick,
+                    onOpenSettings = onSettingsClick
                 )
             }
         }
+    }
     }
 }
 
@@ -947,33 +966,10 @@ internal fun PluginDownloadPage(
     val categories = remember { listOf("All", "Anime", "Movie", "Series") }
     val selectedCategory = state.actions.pluginDownloadCategory
     val selectedLanguage = state.actions.pluginDownloadLanguage
+    val availableLanguages = state.availableDownloadLanguages
+    val filteredPlugins = state.filteredDownloadPlugins
 
-    val availableLanguages = remember(state.allNonStremioPlugins) {
-        state.allNonStremioPlugins
-            .mapNotNull { it.language.trim().uppercase(Locale.US).takeIf { lang -> lang.isNotEmpty() } }
-            .distinct()
-            .sorted()
-    }
-
-    val filteredPlugins = remember(
-        state.filteredNonStremioPlugins,
-        selectedCategory,
-        selectedLanguage
-    ) {
-        state.filteredNonStremioPlugins.filter { plugin ->
-            val typesLower = plugin.tvTypes.map { it.lowercase(Locale.US) }
-            val matchesCategory = when (selectedCategory) {
-                "Anime" -> typesLower.any { "anime" in it }
-                "Movie" -> typesLower.any { "movie" in it || "film" in it }
-                "Series" -> typesLower.any { "tv" in it || "series" in it || "drama" in it }
-                else -> true
-            }
-            val matchesLanguage = selectedLanguage == null ||
-                plugin.language.equals(selectedLanguage, ignoreCase = true)
-            matchesCategory && matchesLanguage
-        }
-    }
-
+    WithoutPlatformOverscroll {
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -1159,18 +1155,25 @@ internal fun PluginDownloadPage(
                 }
             }
         } else {
-            items(filteredPlugins, key = { "pd_item_${it.id}" }) { plugin ->
+            items(filteredPlugins, key = { "pd_item_${it.id}" }, contentType = { "plugin_row" }) { plugin ->
+                val repoName = state.repoNameById[plugin.repoId].orEmpty()
+                val busy = plugin.id in state.actions.busyPluginIds
+                val canConfigure = plugin.id in state.configurablePluginIds
+                val onInstallClick = remember(plugin, onInstallOrUpdatePlugin) { { onInstallOrUpdatePlugin(plugin) } }
+                val onUninstallClick = remember(plugin.id, onUninstallPlugin) { { onUninstallPlugin(plugin.id) } }
+                val onSettingsClick = remember(plugin, onOpenPluginSettings) { { onOpenPluginSettings(plugin) } }
                 PluginDownloadRowCard(
                     plugin = plugin,
-                    repoName = state.repoNameById[plugin.repoId].orEmpty(),
-                    busy = plugin.id in state.actions.busyPluginIds,
-                    canConfigure = plugin.id in state.configurablePluginIds,
-                    onInstallOrUpdate = { onInstallOrUpdatePlugin(plugin) },
-                    onUninstall = { onUninstallPlugin(plugin.id) },
-                    onOpenSettings = { onOpenPluginSettings(plugin) }
+                    repoName = repoName,
+                    busy = busy,
+                    canConfigure = canConfigure,
+                    onInstallOrUpdate = onInstallClick,
+                    onUninstall = onUninstallClick,
+                    onOpenSettings = onSettingsClick
                 )
             }
         }
+    }
     }
 
     if (showFilterSheet) {
@@ -1283,12 +1286,14 @@ private fun PluginDownloadRowCard(
     val hasUpdate = plugin.installState == PluginInstallState.UPDATE_AVAILABLE
     val hasError = !plugin.lastError.isNullOrBlank()
 
-    val metaParts = buildList {
-        if (plugin.tvTypes.isNotEmpty()) add(plugin.tvTypes.take(2).joinToString(" • "))
-        add("v${plugin.version}")
-        if (plugin.language.isNotBlank()) add(plugin.language.uppercase(Locale.US))
-        if (repoName.isNotBlank()) add(repoName)
-    }.joinToString(" • ")
+    val metaParts = remember(plugin.id, plugin.version, plugin.language, plugin.tvTypes, repoName) {
+        buildList {
+            if (plugin.tvTypes.isNotEmpty()) add(plugin.tvTypes.take(2).joinToString(" • "))
+            add("v${plugin.version}")
+            if (plugin.language.isNotBlank()) add(plugin.language.uppercase(Locale.US))
+            if (repoName.isNotBlank()) add(repoName)
+        }.joinToString(" • ")
+    }
 
     Row(
         modifier = Modifier
@@ -1493,11 +1498,40 @@ private fun ActionGlassPill(
     }
 }
 
+private const val ICON_SETTLE_MS = 55L
+
+private fun deriveFallbackRepoAvatarUrl(repoUrl: String): String? {
+    val clean = repoUrl.trim().removePrefix("https://").removePrefix("http://")
+    if (clean.isBlank() || clean == repoUrl.trim()) return null
+    val parts = clean.split('/')
+    val host = parts.firstOrNull()?.lowercase(Locale.US)?.substringBefore(':') ?: return null
+    val owner = when (host) {
+        "github.com",
+        "raw.githubusercontent.com",
+        "gitlab.com",
+        "codeberg.org" -> parts.getOrNull(1)?.takeIf { it.isNotBlank() }
+        "cdn.jsdelivr.net" -> if (parts.getOrNull(1) == "gh") {
+            parts.getOrNull(2)?.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
+        else -> null
+    } ?: return null
+    return when (host) {
+        "github.com", "raw.githubusercontent.com", "cdn.jsdelivr.net" ->
+            "https://github.com/$owner.png?size=128"
+        "gitlab.com" -> "https://gitlab.com/$owner.png"
+        "codeberg.org" -> "https://codeberg.org/$owner.png"
+        else -> null
+    }
+}
+
 @Composable
 private fun RepoLogoBadge(
     repoName: String,
     repoType: RepoType,
-    iconUrl: String?
+    iconUrl: String?,
+    repoUrl: String = ""
 ) {
     val tint = when (repoType) {
         RepoType.SKYSTREAM -> Color(0xFF0EA5E9)
@@ -1508,6 +1542,20 @@ private fun RepoLogoBadge(
         RepoType.CLOUDSTREAM -> Color(0xFF3B82F6)
         RepoType.STREMIO -> Color(0xFF8B5CF6)
     }
+    val resolvedIconUrl = remember(iconUrl, repoUrl) {
+        iconUrl?.trim()?.takeIf { it.isNotBlank() } ?: deriveFallbackRepoAvatarUrl(repoUrl)
+    }
+    var settledUrl by remember(resolvedIconUrl) { mutableStateOf<String?>(null) }
+    var imageFailed by remember(resolvedIconUrl) { mutableStateOf(false) }
+    LaunchedEffect(resolvedIconUrl) {
+        if (resolvedIconUrl == null) {
+            settledUrl = null
+            return@LaunchedEffect
+        }
+        delay(ICON_SETTLE_MS)
+        settledUrl = resolvedIconUrl
+    }
+
     Box(
         modifier = Modifier
             .size(48.dp)
@@ -1516,20 +1564,26 @@ private fun RepoLogoBadge(
             .border(1.dp, tint.copy(alpha = 0.45f), RoundedCornerShape(14.dp)),
         contentAlignment = Alignment.Center
     ) {
-        val req = rememberKestrelImageRequest(iconUrl, emptyMap(), 96, 96)
+        Text(
+            text = repoName.trim().take(1).uppercase(Locale.US).ifEmpty { "R" },
+            fontSize = 19.sp,
+            fontWeight = FontWeight.ExtraBold,
+            color = tint
+        )
+        val req = rememberKestrelImageRequest(
+            url = if (imageFailed) null else settledUrl,
+            headers = emptyMap(),
+            width = 96,
+            height = 96,
+            crossfadeMs = 0
+        )
         if (req != null) {
             AsyncImage(
                 model = req,
-                contentDescription = null,
+                contentDescription = repoName,
                 contentScale = ContentScale.Crop,
+                onError = { imageFailed = true },
                 modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp))
-            )
-        } else {
-            Text(
-                text = repoName.trim().take(1).uppercase(Locale.US).ifEmpty { "R" },
-                fontSize = 19.sp,
-                fontWeight = FontWeight.ExtraBold,
-                color = tint
             )
         }
     }
@@ -1541,6 +1595,17 @@ private fun PluginIconBadge(
     fallbackTitle: String
 ) {
     val colors = KestrelTheme.colors
+    var settledUrl by remember(iconUrl) { mutableStateOf<String?>(null) }
+    var imageFailed by remember(iconUrl) { mutableStateOf(false) }
+    LaunchedEffect(iconUrl) {
+        if (iconUrl.isNullOrBlank()) {
+            settledUrl = null
+            return@LaunchedEffect
+        }
+        delay(ICON_SETTLE_MS)
+        settledUrl = iconUrl
+    }
+
     Box(
         modifier = Modifier
             .size(48.dp)
@@ -1549,20 +1614,26 @@ private fun PluginIconBadge(
             .border(1.dp, colors.borderSubtle, RoundedCornerShape(14.dp)),
         contentAlignment = Alignment.Center
     ) {
-        val req = rememberKestrelImageRequest(iconUrl, emptyMap(), 96, 96)
+        Text(
+            text = fallbackTitle.trim().take(1).uppercase(Locale.US).ifEmpty { "P" },
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold,
+            color = colors.accent
+        )
+        val req = rememberKestrelImageRequest(
+            url = if (imageFailed) null else settledUrl,
+            headers = emptyMap(),
+            width = 96,
+            height = 96,
+            crossfadeMs = 0
+        )
         if (req != null) {
             AsyncImage(
                 model = req,
-                contentDescription = null,
+                contentDescription = fallbackTitle,
                 contentScale = ContentScale.Crop,
+                onError = { imageFailed = true },
                 modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp))
-            )
-        } else {
-            Text(
-                text = fallbackTitle.trim().take(1).uppercase(Locale.US).ifEmpty { "P" },
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                color = colors.accent
             )
         }
     }

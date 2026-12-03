@@ -39,9 +39,11 @@ class KestrelApplication : HikariApp() {
     override fun onCreate() {
         super.onCreate()
         HikariApp.instance = this
+
         // PERF: Register Coil's image loader factory lazily without instantiating OkHttpClient
         // or touching disk caches on the Application main thread.
         KestrelImageLoading.install(this) { okHttpClient.get() }
+
         // Lightweight (~0.1ms): register before MainActivity starts so onActivityStarted is never missed.
         BackgroundThreadPriority.install(this)
 
@@ -68,6 +70,8 @@ class KestrelApplication : HikariApp() {
         appScope.launch {
             delay(3_200L)
             runCatching { smartNotificationRepository.get().scheduleDailySync() }
+            delay(3_000L)
+            runCatching { smartNotificationRepository.get().runAutoCheckIfDue() }
         }
     }
 }

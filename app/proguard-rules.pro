@@ -3,7 +3,7 @@
 # shrink, but never rename.
 -dontobfuscate
 -keepattributes SourceFile,LineNumberTable
--keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod,MethodParameters,Exceptions,RuntimeVisibleAnnotations
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod,MethodParameters,Exceptions,RuntimeVisibleAnnotations,RuntimeInvisibleAnnotations
 
 # Kestrel data that is read/written reflectively (Room, Gson, kotlinx.serialization)
 -keep class com.kestrel.domain.** { *; }
@@ -11,18 +11,86 @@
 -keep class com.kestrel.data.remote.** { *; }
 -keep class com.kestrel.pluginhost.** { *; }
 
+# Host Activity & Application companion shims (CloudStream / Hikari plugins resolve these reflectively)
+-keep class com.kestrel.app.MainActivity { *; }
+-keep class com.kestrel.app.KestrelApplication { *; }
+-keep class com.hikari.app.** { *; }
+-keep class com.hikari.app.HikariApp { *; }
+-keep class com.hikari.app.HikariApp$Companion { *; }
+-keepclassmembers class com.hikari.app.HikariApp {
+    public static ** Companion;
+}
+
 # Plugin APIs (see also :plugin-host consumer-rules.pro)
 -keep class com.lagradost.** { *; }
+-keep interface com.lagradost.** { *; }
+-keep enum com.lagradost.** { *; }
 -keep class com.hikari.** { *; }
+-keep interface com.hikari.** { *; }
+-keep enum com.hikari.** { *; }
 -keep class eu.kanade.** { *; }
+-keep interface eu.kanade.** { *; }
+-keep enum eu.kanade.** { *; }
 -keep class tachiyomi.** { *; }
+-keep interface tachiyomi.** { *; }
+-keep enum tachiyomi.** { *; }
 -keep class uy.kohesive.injekt.** { *; }
+-keep interface uy.kohesive.injekt.** { *; }
 -keep class rx.** { *; }
 -keep class org.mozilla.javascript.** { *; }
 -keep class com.dokar.quickjs.** { *; }
 -keep class app.cash.quickjs.** { *; }
 
-# kotlinx.serialization
+# Third-party libraries plugin bytecode links against by name
+-keep class kotlin.** { *; }
+-keep class kotlinx.coroutines.** { *; }
+-keep class kotlinx.serialization.** { *; }
+-keep class okhttp3.** { *; }
+-keep class okio.** { *; }
+-keep class org.jsoup.** { *; }
+-keep class com.fleeksoft.** { *; }
+-keep class com.fasterxml.jackson.** { *; }
+-keep class com.google.gson.** { *; }
+-keep class io.ktor.** { *; }
+
+# AndroidX / Material surfaces that CloudStream .cs3 BottomSheetDialogFragment / Preference settings UIs use
+# (Prevents R8 full-mode NoSuchMethodError / InflateException crashes when opening plugin settings)
+-keep class androidx.appcompat.** { *; }
+-keep class androidx.fragment.** { *; }
+-keep class androidx.recyclerview.** { *; }
+-keep class androidx.preference.** { *; }
+-keep class androidx.cardview.** { *; }
+-keep class androidx.viewbinding.** { *; }
+-keep class androidx.annotation.** { *; }
+-keep class androidx.activity.** { *; }
+-keep class androidx.lifecycle.** { *; }
+-keep class androidx.webkit.** { *; }
+-keep class androidx.media3.** { *; }
+-keep class androidx.core.** { *; }
+-keep class androidx.legacy.** { *; }
+-keep class androidx.customview.** { *; }
+-keep class androidx.cursoradapter.** { *; }
+-keep class androidx.coordinatorlayout.** { *; }
+-keep class androidx.constraintlayout.** { *; }
+-keep class androidx.vectordrawable.** { *; }
+-keep class androidx.transition.** { *; }
+-keep class androidx.savedstate.** { *; }
+-keep class androidx.arch.core.** { *; }
+-keep class androidx.collection.** { *; }
+-keep class androidx.loader.** { *; }
+-keep class androidx.versionedparcelable.** { *; }
+-keep class com.google.android.material.** { *; }
+
+# Reflection anchors for XML-inflated plugin views, JS bridges, enums, Parcelables, and serializers
+-keepclasseswithmembers class * {
+    public <init>(android.content.Context, android.util.AttributeSet);
+}
+-keepclasseswithmembers class * {
+    public <init>(android.content.Context, android.util.AttributeSet, int);
+}
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
 -keep,includedescriptorclasses class **$$serializer { *; }
 -keepclasseswithmembers class * {
     kotlinx.serialization.KSerializer serializer(...);
@@ -63,8 +131,6 @@
 -dontwarn com.squareup.zstd.**
 
 # R8 "Missing classes" fix: these are desktop-JVM only classes that Android does not have.
-# Rhino (org.mozilla.javascript) references jdk.dynalink, ktor references java.lang.management.
-# They are never used on Android, so R8 can safely ignore them.
 -dontwarn java.lang.management.**
 -dontwarn jdk.dynalink.**
 -dontwarn io.ktor.**

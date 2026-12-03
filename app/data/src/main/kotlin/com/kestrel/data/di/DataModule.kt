@@ -4,6 +4,8 @@ package com.kestrel.data.di
 import android.content.Context
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.kestrel.data.local.KestrelDatabase
 import com.kestrel.data.local.LibraryDao
 import com.kestrel.data.local.MangaExtensionDao
@@ -69,11 +71,18 @@ abstract class DataBindModule {
 @InstallIn(SingletonComponent::class)
 object DataProvideModule {
 
+    private val MIGRATION_3_4 = object : Migration(3, 4) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE repositories ADD COLUMN iconUrl TEXT")
+        }
+    }
+
     @Provides
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): KestrelDatabase =
         Room.databaseBuilder(context, KestrelDatabase::class.java, "kestrel.db")
             .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
+            .addMigrations(MIGRATION_3_4)
             .fallbackToDestructiveMigration()
             .build()
 

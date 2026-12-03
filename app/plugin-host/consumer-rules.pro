@@ -8,6 +8,11 @@
 -keep interface com.hikari.ext.** { *; }
 -keep enum com.hikari.ext.** { *; }
 -keep class com.hikari.app.** { *; }
+-keep class com.hikari.app.HikariApp { *; }
+-keep class com.hikari.app.HikariApp$Companion { *; }
+-keepclassmembers class com.hikari.app.HikariApp {
+    public static ** Companion;
+}
 -keep class eu.kanade.tachiyomi.** { *; }
 -keep interface eu.kanade.tachiyomi.** { *; }
 -keep enum eu.kanade.tachiyomi.** { *; }
@@ -15,20 +20,35 @@
 -keep interface uy.kohesive.injekt.** { *; }
 -keep class rx.** { *; }
 -keep class okhttp3.** { *; }
--keep class androidx.preference.** { *; }
--keep class com.google.android.material.** { *; }
+-keep class okio.** { *; }
 -keep class com.google.gson.** { *; }
 -keep class com.fasterxml.jackson.** { *; }
 -keep class org.jsoup.** { *; }
 -keep class com.fleeksoft.ksoup.** { *; }
 -keep class io.ktor.** { *; }
 -keep class kotlinx.serialization.** { *; }
--keep class okio.** { *; }
--keep class androidx.appcompat.app.** { *; }
--keep class androidx.fragment.app.** { *; }
--keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
+
+# Keep AndroidX & Material UI classes used reflectively / via XML inflation inside plugin settings sheets
+-keep class androidx.appcompat.** { *; }
+-keep class androidx.fragment.** { *; }
+-keep class androidx.recyclerview.** { *; }
+-keep class androidx.preference.** { *; }
+-keep class androidx.cardview.** { *; }
+-keep class androidx.core.** { *; }
+-keep class androidx.constraintlayout.** { *; }
+-keep class androidx.coordinatorlayout.** { *; }
+-keep class com.google.android.material.** { *; }
+-keepclasseswithmembers class * {
+    public <init>(android.content.Context, android.util.AttributeSet);
+}
+-keepclasseswithmembers class * {
+    public <init>(android.content.Context, android.util.AttributeSet, int);
+}
+
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod,MethodParameters,Exceptions
 -dontwarn com.lagradost.cloudstream3.**
 -dontwarn com.hikari.**
--dontwarn eu.kanade.tachiyomi.**
+-dontwarn eu.kanade.**
 -dontwarn uy.kohesive.injekt.**
 -dontwarn com.google.android.material.**
+-dontwarn androidx.**

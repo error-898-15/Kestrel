@@ -497,7 +497,7 @@ internal fun NotificationsSettingsPage(
                         color = colors.textPrimary
                     )
                     Text(
-                        text = "24h automated checks across repos, plugins & releases",
+                        text = "Automated checks every 6h + launch across repos, plugins & new titles",
                         fontSize = 12.5.sp,
                         color = colors.textSecondary
                     )
@@ -596,7 +596,7 @@ internal fun NotificationsSettingsPage(
             ) {
                 NotifToggleRow(
                     title = "Enable Smart Notifications",
-                    subtitle = "Background checks run once every 24 hours with deduplication",
+                    subtitle = "Checks run automatically on launch & every 6 hours with deduplication",
                     checked = prefs.enabled,
                     onCheckedChange = { enabled ->
                         if (enabled && !hasNotificationPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -632,8 +632,8 @@ internal fun NotificationsSettingsPage(
                 )
                 HorizontalDivider(color = colors.borderSubtle)
                 NotifToggleRow(
-                    title = "Movies & TV Releases",
-                    subtitle = "Verified newly released films & series with poster previews",
+                    title = "Movies, Series & Anime",
+                    subtitle = "Alert when plugins/providers add new titles or new verified releases drop",
                     checked = prefs.notifyNewContent,
                     enabled = prefs.enabled,
                     onCheckedChange = { checked -> onUpdatePrefs { it.copy(notifyNewContent = checked) } }

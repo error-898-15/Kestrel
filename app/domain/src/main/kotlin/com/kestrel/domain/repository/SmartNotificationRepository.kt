@@ -15,6 +15,16 @@ data class SmartSyncReport(
 
 interface SmartNotificationRepository {
     val notificationEvents: Flow<NotificationHistoryItem>
+
     fun scheduleDailySync()
+
     suspend fun runSmartCheck(manual: Boolean = false): SmartSyncReport
+
+    suspend fun runAutoCheckIfDue(
+        minIntervalMs: Long = DEFAULT_AUTO_CHECK_INTERVAL_MS
+    ): SmartSyncReport? = null
+
+    companion object {
+        const val DEFAULT_AUTO_CHECK_INTERVAL_MS = 2L * 60L * 60L * 1000L
+    }
 }

@@ -470,7 +470,8 @@ class ExtensionRepositoryImpl @Inject constructor(
         val targetRepoId = existingRepo?.id ?: parsed.repo.id
         var repo = parsed.repo.copy(
             id = targetRepoId,
-            addedAtEpochMs = existingRepo?.addedAtEpochMs ?: parsed.repo.addedAtEpochMs
+            addedAtEpochMs = existingRepo?.addedAtEpochMs ?: parsed.repo.addedAtEpochMs,
+            iconUrl = parsed.repo.iconUrl ?: existingRepo?.iconUrl
         )
         val existingPlugins = pluginDao.getByRepo(targetRepoId).map { it.toDomain(json) }
         val existingById = existingPlugins.associateBy { it.id }

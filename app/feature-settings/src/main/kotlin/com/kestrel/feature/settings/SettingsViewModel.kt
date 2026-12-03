@@ -133,6 +133,8 @@ data class SettingsUiState(
     val pluginRepos: List<RepoConfig> = emptyList(),
     val allNonStremioPlugins: List<PluginMetadata> = emptyList(),
     val filteredNonStremioPlugins: List<PluginMetadata> = emptyList(),
+    val filteredDownloadPlugins: List<PluginMetadata> = emptyList(),
+    val availableDownloadLanguages: List<String> = emptyList(),
     val repoNameById: Map<String, String> = emptyMap(),
     val pluginCountByRepo: Map<String, Int> = emptyMap(),
     val enabledNonStremioCount: Int = 0,
@@ -157,7 +159,8 @@ private data class IndexedRepoData(
     val enabledNonStremioCount: Int,
     val searchBlobByPluginId: Map<String, String>,
     val byPluginIdTemplate: Map<String, InstalledServerExtension>,
-    val configurableIds: Set<String>
+    val configurableIds: Set<String>,
+    val availableLanguages: List<String>
 )
 
 private data class ActiveExtensionsBreakdown(
@@ -294,6 +297,11 @@ class SettingsViewModel @Inject constructor(
                     searchBlobCache.keys.retainAll(searchBlobByPluginId.keys)
                 }
 
+                val availableLanguages = allNonStremioPlugins
+                    .mapNotNull { it.language.trim().uppercase(Locale.US).takeIf { lang -> lang.isNotEmpty() } }
+                    .distinct()
+                    .sorted()
+
                 IndexedRepoData(
                     stremioRepos = stremioRepos,
                     stremioAddons = stremioAddons,
@@ -304,7 +312,8 @@ class SettingsViewModel @Inject constructor(
                     enabledNonStremioCount = enabledNonStremioCount,
                     searchBlobByPluginId = searchBlobByPluginId,
                     byPluginIdTemplate = byPluginIdTemplate,
-                    configurableIds = configurableIds
+                    configurableIds = configurableIds,
+                    availableLanguages = availableLanguages
                 )
             }.flowOn(Dispatchers.Default)
 
@@ -344,6 +353,38 @@ class SettingsViewModel @Inject constructor(
                     }
                 }
                 repoData to filtered
+            }.flowOn(Dispatchers.Default)
+
+            val downloadFilterFlow = actionState
+                .map { it.pluginDownloadCategory to it.pluginDownloadLanguage }
+                .distinctUntilChanged()
+
+            val downloadPluginsFlow = combine(
+                filteredPluginsFlow,
+                downloadFilterFlow
+            ) { (repoData, baseFiltered), (category, language) ->
+                val downloadFiltered = if (category == "All" && language == null) {
+                    baseFiltered
+                } else {
+                    baseFiltered.filter { plugin ->
+                        val matchesCategory = when (category) {
+                            "Anime" -> plugin.tvTypes.any { it.contains("anime", ignoreCase = true) }
+                            "Movie" -> plugin.tvTypes.any {
+                                it.contains("movie", ignoreCase = true) || it.contains("film", ignoreCase = true)
+                            }
+                            "Series" -> plugin.tvTypes.any {
+                                it.contains("tv", ignoreCase = true) ||
+                                    it.contains("series", ignoreCase = true) ||
+                                    it.contains("drama", ignoreCase = true)
+                            }
+                            else -> true
+                        }
+                        val matchesLanguage = language == null ||
+                            plugin.language.equals(language, ignoreCase = true)
+                        matchesCategory && matchesLanguage
+                    }
+                }
+                Triple(repoData, baseFiltered, downloadFiltered)
             }.flowOn(Dispatchers.Default)
 
             // Isolated from actionState so typing or installing never re-sorts or re-buckets 7 extension families.
@@ -406,11 +447,11 @@ class SettingsViewModel @Inject constructor(
 
             combine(
                 prefsSliceFlow,
-                filteredPluginsFlow,
+                downloadPluginsFlow,
                 activeExtensionsFlow,
                 actionState,
                 updatesAndNotifsFlow
-            ) { (serverSettings, playbackPrefs), (repoData, filteredPlugins), activeBreakdown, actions, updatesNotifs ->
+            ) { (serverSettings, playbackPrefs), (repoData, filteredPlugins, downloadFiltered), activeBreakdown, actions, updatesNotifs ->
                 val (playbackSpeed, playerOrientationMode, displayPrefs) = playbackPrefs
                 val (appCustomize, appAppearance, kestrelPlug) = displayPrefs
                 val (updateState, notifPrefs, notifHistory) = updatesNotifs
@@ -435,6 +476,8 @@ class SettingsViewModel @Inject constructor(
                     pluginRepos = repoData.pluginRepos,
                     allNonStremioPlugins = repoData.allNonStremioPlugins,
                     filteredNonStremioPlugins = filteredPlugins,
+                    filteredDownloadPlugins = downloadFiltered,
+                    availableDownloadLanguages = repoData.availableLanguages,
                     repoNameById = repoData.repoNameById,
                     pluginCountByRepo = repoData.pluginCountByRepo,
                     enabledNonStremioCount = repoData.enabledNonStremioCount,

@@ -197,10 +197,12 @@ fun rememberKestrelImageRequest(
     url: String?,
     headers: Map<String, String>,
     width: Int,
-    height: Int
+    height: Int,
+    crossfadeMs: Int = 0
 ): ImageRequest? {
     val context = LocalContext.current
-    return remember(url, headers, width, height) {
+    val useRgb565 = KestrelImageLoading.rgb565DecodingEnabled
+    return remember(url, headers, width, height, crossfadeMs, useRgb565) {
         if (url.isNullOrBlank()) {
             null
         } else {
@@ -209,6 +211,9 @@ fun rememberKestrelImageRequest(
                 .size(width, height)
                 // PERF: INEXACT lets Coil reuse an already cached bigger bitmap instead of re-decoding.
                 .precision(Precision.INEXACT)
+                .allowHardware(true)
+                .allowRgb565(useRgb565)
+                .crossfade(crossfadeMs)
                 .apply {
                     if (headers.isNotEmpty()) {
                         val hb = NetworkHeaders.Builder()

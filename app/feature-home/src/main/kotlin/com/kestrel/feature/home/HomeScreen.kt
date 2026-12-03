@@ -94,6 +94,7 @@ import com.kestrel.core.designsystem.KestrelCard
 import com.kestrel.core.designsystem.KestrelFadeImage
 import com.kestrel.core.designsystem.KestrelImageLoading
 import com.kestrel.core.designsystem.KestrelTheme
+import com.kestrel.core.designsystem.WithoutPlatformOverscroll
 import com.kestrel.core.designsystem.MediaPosterCard
 import com.kestrel.core.designsystem.POSTER_REQUEST_HEIGHT
 import com.kestrel.core.designsystem.POSTER_REQUEST_WIDTH
@@ -382,6 +383,7 @@ fun HomeScreen(
             return@KestrelBackground
         }
 
+        WithoutPlatformOverscroll {
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -784,6 +786,7 @@ fun HomeScreen(
                     )
                 }
             }
+        }
         }
 
         if (!isModern) {

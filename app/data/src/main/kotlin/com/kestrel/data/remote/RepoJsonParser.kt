@@ -26,7 +26,10 @@ data class CloudStreamRepoDto(
     val name: String = "Unnamed Repository",
     val description: String = "",
     val manifestVersion: Int = 1,
-    val pluginLists: List<String> = emptyList()
+    val pluginLists: List<String> = emptyList(),
+    val iconUrl: String? = null,
+    val icon: String? = null,
+    val logo: String? = null
 )
 
 @Serializable
@@ -180,6 +183,7 @@ class RepoJsonParser @Inject constructor(
                         name = "CloudStream MegaRepo",
                         description = "CloudStream Mega repository index (${childRepoUrls.size} repos)",
                         type = RepoType.CLOUDSTREAM,
+                        iconUrl = resolveRepoIconUrl(null, resolvedUrl, rawInputUrl),
                         manifestVersion = 1,
                         pluginListUrls = childRepoUrls,
                         addedAtEpochMs = nowEpochMs,
@@ -200,6 +204,7 @@ class RepoJsonParser @Inject constructor(
                         name = repoName,
                         description = "Direct plugins.json repository",
                         type = RepoType.CLOUDSTREAM,
+                        iconUrl = resolveRepoIconUrl(null, resolvedUrl, rawInputUrl),
                         manifestVersion = 1,
                         pluginListUrls = listOf(resolvedUrl),
                         addedAtEpochMs = nowEpochMs,
@@ -221,6 +226,7 @@ class RepoJsonParser @Inject constructor(
 
                 val dto = json.decodeFromString(CloudStreamRepoDto.serializer(), rawJson)
                 val resolvedLists = dto.pluginLists.map { rewriteGitUrl(resolveRelativeUrl(resolvedUrl, it)) }
+                val explicitIcon = dto.iconUrl ?: dto.icon ?: dto.logo
                 ParsedRepoPayload.CloudStream(
                     repo = RepoConfig(
                         id = repoId,
@@ -229,6 +235,7 @@ class RepoJsonParser @Inject constructor(
                         name = dto.name.ifBlank { "CloudStream Repository" },
                         description = dto.description,
                         type = RepoType.CLOUDSTREAM,
+                        iconUrl = resolveRepoIconUrl(explicitIcon, resolvedUrl, rawInputUrl),
                         manifestVersion = dto.manifestVersion,
                         pluginListUrls = resolvedLists,
                         addedAtEpochMs = nowEpochMs,
@@ -256,6 +263,7 @@ class RepoJsonParser @Inject constructor(
                     name = dto.name.ifBlank { dto.id.ifBlank { "Stremio Add-on" } },
                     description = dto.description,
                     type = RepoType.STREMIO,
+                    iconUrl = resolveRepoIconUrl(dto.logo, resolvedUrl, rawInputUrl),
                     manifestVersion = 1,
                     addedAtEpochMs = nowEpochMs,
                     lastCheckedEpochMs = nowEpochMs,
@@ -334,6 +342,7 @@ class RepoJsonParser @Inject constructor(
             name = repoName,
             description = "Vega modular JavaScript providers",
             type = RepoType.VEGA,
+            iconUrl = resolveRepoIconUrl(null, resolvedUrl, rawInputUrl),
             manifestVersion = 1,
             pluginListUrls = listOf(resolvedUrl),
             addedAtEpochMs = nowEpochMs,
@@ -387,6 +396,7 @@ class RepoJsonParser @Inject constructor(
         val repoDesc = obj.stringField("description").orEmpty()
         val sources = obj["sources"]?.jsonArray ?: JsonArray(emptyList())
 
+        val explicitZangetsuIcon = obj.stringField("iconUrl") ?: obj.stringField("icon") ?: obj.stringField("logo")
         val repo = RepoConfig(
             id = repoId,
             url = rawInputUrl,
@@ -394,6 +404,7 @@ class RepoJsonParser @Inject constructor(
             name = repoName,
             description = repoDesc,
             type = RepoType.ZANGETSU,
+            iconUrl = resolveRepoIconUrl(explicitZangetsuIcon, resolvedUrl, rawInputUrl),
             manifestVersion = 1,
             pluginListUrls = listOf(resolvedUrl),
             addedAtEpochMs = nowEpochMs,
@@ -454,6 +465,7 @@ class RepoJsonParser @Inject constructor(
                 name = repoName,
                 description = "SkyStream plugins repository",
                 type = RepoType.SKYSTREAM,
+                iconUrl = resolveRepoIconUrl(null, resolvedUrl, rawInputUrl),
                 manifestVersion = 1,
                 pluginListUrls = listOf(resolvedUrl),
                 addedAtEpochMs = nowEpochMs,
@@ -481,6 +493,7 @@ class RepoJsonParser @Inject constructor(
             val childRepos = obj.stringListField("repos").map {
                 rewriteGitUrl(resolveRelativeUrl(resolvedUrl, it))
             }
+            val explicitIcon = obj.stringField("iconUrl") ?: obj.stringField("icon") ?: obj.stringField("logo")
             val repo = RepoConfig(
                 id = repoId,
                 url = rawInputUrl,
@@ -488,6 +501,7 @@ class RepoJsonParser @Inject constructor(
                 name = name,
                 description = description,
                 type = RepoType.SKYSTREAM,
+                iconUrl = resolveRepoIconUrl(explicitIcon, resolvedUrl, rawInputUrl),
                 manifestVersion = manifestVersion,
                 pluginListUrls = childRepos,
                 addedAtEpochMs = nowEpochMs,
@@ -503,6 +517,7 @@ class RepoJsonParser @Inject constructor(
         val resolvedLists = obj.stringListField("pluginLists").map {
             rewriteGitUrl(resolveRelativeUrl(resolvedUrl, it))
         }
+        val explicitIcon = obj.stringField("iconUrl") ?: obj.stringField("icon") ?: obj.stringField("logo")
         val repo = RepoConfig(
             id = repoId,
             url = rawInputUrl,
@@ -510,6 +525,7 @@ class RepoJsonParser @Inject constructor(
             name = name,
             description = description,
             type = RepoType.SKYSTREAM,
+            iconUrl = resolveRepoIconUrl(explicitIcon, resolvedUrl, rawInputUrl),
             manifestVersion = manifestVersion,
             pluginListUrls = resolvedLists,
             addedAtEpochMs = nowEpochMs,
@@ -533,6 +549,7 @@ class RepoJsonParser @Inject constructor(
         val repoDesc = obj.stringField("description").orEmpty()
         val pluginsArr = obj["plugins"]?.jsonArray ?: JsonArray(emptyList())
 
+        val explicitHikariIcon = obj.stringField("iconUrl") ?: obj.stringField("icon") ?: obj.stringField("logo")
         val repo = RepoConfig(
             id = repoId,
             url = rawInputUrl,
@@ -540,6 +557,7 @@ class RepoJsonParser @Inject constructor(
             name = repoName,
             description = repoDesc,
             type = RepoType.HIKARI,
+            iconUrl = resolveRepoIconUrl(explicitHikariIcon, resolvedUrl, rawInputUrl),
             manifestVersion = 1,
             pluginListUrls = listOf(resolvedUrl),
             addedAtEpochMs = nowEpochMs,
@@ -603,6 +621,7 @@ class RepoJsonParser @Inject constructor(
             else -> JsonArray(emptyList())
         }
 
+        val explicitNuvioIcon = obj?.stringField("iconUrl") ?: obj?.stringField("icon") ?: obj?.stringField("logo")
         val repo = RepoConfig(
             id = repoId,
             url = rawInputUrl,
@@ -610,6 +629,7 @@ class RepoJsonParser @Inject constructor(
             name = repoName,
             description = repoDesc,
             type = RepoType.NUVIO,
+            iconUrl = resolveRepoIconUrl(explicitNuvioIcon, resolvedUrl, rawInputUrl),
             manifestVersion = 1,
             addedAtEpochMs = nowEpochMs,
             lastCheckedEpochMs = nowEpochMs,
@@ -842,6 +862,43 @@ class RepoJsonParser @Inject constructor(
 
     fun expandIconSize(url: String, sizePx: Int = 128): String =
         url.replace("%size%", sizePx.toString())
+
+    fun resolveRepoIconUrl(
+        explicitIcon: String?,
+        baseUrl: String,
+        fallbackSourceUrl: String = baseUrl
+    ): String? {
+        explicitIcon?.trim()?.takeIf { it.isNotBlank() }?.let { raw ->
+            return expandIconSize(rewriteGitUrl(resolveRelativeUrl(baseUrl, raw)))
+        }
+        return deriveGitHostAvatarUrl(baseUrl) ?: deriveGitHostAvatarUrl(fallbackSourceUrl)
+    }
+
+    private fun deriveGitHostAvatarUrl(url: String): String? {
+        val clean = url.trim().removePrefix("https://").removePrefix("http://")
+        if (clean.isBlank() || clean == url.trim()) return null
+        val parts = clean.split('/')
+        val host = parts.firstOrNull()?.lowercase()?.substringBefore(':') ?: return null
+        val owner = when (host) {
+            "github.com",
+            "raw.githubusercontent.com",
+            "gitlab.com",
+            "codeberg.org" -> parts.getOrNull(1)?.takeIf { it.isNotBlank() }
+            "cdn.jsdelivr.net" -> if (parts.getOrNull(1) == "gh") {
+                parts.getOrNull(2)?.takeIf { it.isNotBlank() }
+            } else {
+                null
+            }
+            else -> null
+        } ?: return null
+        return when (host) {
+            "github.com", "raw.githubusercontent.com", "cdn.jsdelivr.net" ->
+                "https://github.com/$owner.png?size=128"
+            "gitlab.com" -> "https://gitlab.com/$owner.png"
+            "codeberg.org" -> "https://codeberg.org/$owner.png"
+            else -> null
+        }
+    }
 
     fun resolveRelativeUrl(baseUrl: String, target: String): String {
         val trimmed = target.trim()

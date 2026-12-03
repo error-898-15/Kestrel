@@ -96,6 +96,8 @@ class AppPreferences @Inject constructor(
         val NOTIFIED_APP_VERSION = stringPreferencesKey("smart_sync_notified_app_version")
         val DISMISSED_APP_VERSION = stringPreferencesKey("app_update_dismissed_version")
         val NOTIFIED_CONTENT_IDS = stringSetPreferencesKey("smart_sync_notified_content_ids")
+        val KNOWN_PROVIDER_TITLES_JSON = stringPreferencesKey("smart_sync_known_provider_titles_json")
+        val NOTIFICATION_PERMISSION_REQUESTED = booleanPreferencesKey("notification_permission_requested")
     }
 
     val disclaimerAccepted: Flow<Boolean> = context.kestrelDataStore.data
@@ -516,6 +518,30 @@ class AppPreferences @Inject constructor(
         context.kestrelDataStore.edit { prefs ->
             // Bound retained set size so DataStore never grows unbounded
             prefs[Keys.NOTIFIED_CONTENT_IDS] = ids.toList().takeLast(250).toSet()
+        }
+    }
+
+    suspend fun getKnownProviderTitles(): Map<String, List<String>> {
+        val raw = context.kestrelDataStore.data.first()[Keys.KNOWN_PROVIDER_TITLES_JSON]
+        if (raw.isNullOrBlank()) return emptyMap()
+        return runCatching { json.decodeFromString<Map<String, List<String>>>(raw) }.getOrDefault(emptyMap())
+    }
+
+    suspend fun saveKnownProviderTitles(titlesByProvider: Map<String, List<String>>) {
+        val bounded = titlesByProvider.entries
+            .take(120)
+            .associate { (providerId, keys) -> providerId to keys.distinct().take(200) }
+        context.kestrelDataStore.edit { prefs ->
+            prefs[Keys.KNOWN_PROVIDER_TITLES_JSON] = json.encodeToString(bounded)
+        }
+    }
+
+    suspend fun hasPromptedNotificationPermission(): Boolean =
+        context.kestrelDataStore.data.first()[Keys.NOTIFICATION_PERMISSION_REQUESTED] ?: false
+
+    suspend fun markNotificationPermissionPrompted() {
+        context.kestrelDataStore.edit { prefs ->
+            prefs[Keys.NOTIFICATION_PERMISSION_REQUESTED] = true
         }
     }
 }
