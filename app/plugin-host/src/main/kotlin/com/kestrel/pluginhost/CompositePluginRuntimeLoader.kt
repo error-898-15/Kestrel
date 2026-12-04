@@ -15,6 +15,7 @@ import com.kestrel.pluginhost.hikari.HikiPluginLoader
 import com.kestrel.pluginhost.nuvio.CinemetaCatalogClient
 import com.kestrel.pluginhost.nuvio.NuvioAdapter
 import com.kestrel.pluginhost.nuvio.NuvioJsEngine
+import com.kestrel.pluginhost.scraper.UniversalScraperRuntimeManager
 import com.kestrel.pluginhost.settings.ProviderSettingsStore
 import com.kestrel.pluginhost.skystream.SkyStreamAdapter
 import com.kestrel.pluginhost.skystream.SkyStreamJsEngine
@@ -57,6 +58,7 @@ class CompositePluginRuntimeLoader @Inject constructor(
     private val stremioClient: StremioClient,
     private val settingsStore: ProviderSettingsStore,
     private val adapterRegistry: AdapterRegistry,
+    private val universalScraperRuntimeManager: UniversalScraperRuntimeManager,
     private val sandbox: PluginSandbox,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher
 ) : PluginRuntimeLoader {
@@ -69,7 +71,7 @@ class CompositePluginRuntimeLoader @Inject constructor(
         adapterRegistry.providers.map { it.values.toList() }
 
     override val homeReloadRequests: Flow<Unit> =
-        merge(cs3PluginLoader.homeReloadRequests, _localHomeReloadRequests)
+        merge(cs3PluginLoader.homeReloadRequests, _localHomeReloadRequests, universalScraperRuntimeManager.reloadRequests)
 
     override val configurablePluginIds: Flow<Set<String>> =
         combine(cs3PluginLoader.configurablePluginIds, _otherConfigurableIds) { cs3Ids, otherIds ->

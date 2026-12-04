@@ -26,6 +26,7 @@ import com.kestrel.domain.model.TrailerInfo
 import com.kestrel.domain.provider.SourceProvider
 import com.kestrel.domain.repository.CatalogRepository
 import com.kestrel.domain.repository.PluginRuntimeLoader
+import com.kestrel.domain.repository.UniversalScraperRepository
 import com.kestrel.domain.repository.ProviderCatalogResult
 import com.kestrel.domain.repository.ProviderSearchResult
 import com.kestrel.pluginhost.metaaddons.MetaAddonHub
@@ -61,6 +62,7 @@ class CatalogRepositoryImpl @Inject constructor(
     private val pluginDao: PluginDao,
     private val installer: PluginInstaller,
     private val runtimeLoader: PluginRuntimeLoader,
+    private val universalScraperRepository: UniversalScraperRepository,
     private val cinemetaCatalogClient: CinemetaCatalogClient,
     private val metaAddonHub: MetaAddonHub,
     private val providerSettingsStore: ProviderSettingsStore,
@@ -142,6 +144,7 @@ class CatalogRepositoryImpl @Inject constructor(
                     }.awaitAll()
                 }
             }
+            universalScraperRepository.syncActiveScrapers()
             syncedOnce = true
         }
     }

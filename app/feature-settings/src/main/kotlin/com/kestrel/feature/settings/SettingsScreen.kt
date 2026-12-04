@@ -181,6 +181,7 @@ enum class SettingsDestination {
     MANGA_SOURCE,
     MANGA_REPO_DETAIL,
     SERVERS,
+    UNIVERSAL_SCRAPER,
     PLAYER,
     NOTIFICATIONS
 }
@@ -635,6 +636,11 @@ fun SettingsScreen(
                     )
                 }
 
+                SettingsDestination.UNIVERSAL_SCRAPER -> {
+                    UniversalScraperPage(
+                        onBack = navigateBack
+                    )
+                }
                 SettingsDestination.SERVERS -> {
                     if (isTvLayout) {
                         TvPlaybackAndServersPage(
@@ -825,6 +831,13 @@ private fun SettingsHubPage(
                 keywords = "manga source aniyomi tachiyomi keiyoushi extensions repositories",
                 icon = Icons.Outlined.AutoStories,
                 destination = SettingsDestination.MANGA_SOURCE
+            ),
+            SettingsSearchEntry(
+                title = "Universal Scraper",
+                breadcrumb = "Sources • Scrape any website link inside Kestrel without ads",
+                keywords = "universal scraper website link scrape html animesalt bollyflix animedekho 4khdhub adblock",
+                icon = Icons.Outlined.Language,
+                destination = SettingsDestination.UNIVERSAL_SCRAPER
             ),
             SettingsSearchEntry(
                 title = "Servers",
@@ -1143,6 +1156,16 @@ private fun SettingsHubPage(
                         }.ifEmpty { listOf("Origin only") }
                         "Multi-server search: ${fams.joinToString(", ")}"
                     }
+                    SettingsMenuRow(
+                        icon = Icons.Outlined.Language,
+                        title = "Universal Scraper",
+                        subtitle = "Scrape any website via link inside Kestrel without ads or redirects",
+                        onClick = { onNavigate(SettingsDestination.UNIVERSAL_SCRAPER) }
+                    )
+                    HorizontalDivider(
+                        color = DividerLine,
+                        modifier = Modifier.padding(start = 68.dp, end = 16.dp)
+                    )
                     SettingsMenuRow(
                         icon = Icons.Outlined.Dns,
                         title = "Servers",

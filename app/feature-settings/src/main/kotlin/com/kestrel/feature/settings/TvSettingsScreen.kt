@@ -661,6 +661,15 @@ fun TvSettingsScreen(
                                         onClick = { onOpenPhoneSubPage(SettingsDestination.MANGA_SOURCE) }
                                     )
                                 }
+                                item(key = "tv_universal_scraper_summary") {
+                                    TvSettingActionRow(
+                                        title = "Universal Scraper",
+                                        subtitle = "Scrape any website via link inside Kestrel without ads or redirects",
+                                        trailingText = "Open >",
+                                        rowBg = rowBg,
+                                        onClick = { onOpenPhoneSubPage(SettingsDestination.UNIVERSAL_SCRAPER) }
+                                    )
+                                }
                                 item(key = "tv_servers_summary") {
                                     TvSettingActionRow(
                                         title = "Multi-Server Search & Timeouts",
