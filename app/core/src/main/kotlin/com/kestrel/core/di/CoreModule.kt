@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.core.di
 
+import android.os.Process
+import com.kestrel.core.network.DisguisedHlsMediaInterceptor
 import com.kestrel.core.network.KestrelCookieJar
 import com.kestrel.core.network.KestrelDohDns
+import com.kestrel.core.perf.BackgroundThreadPriority
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
-import android.os.Process
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.serialization.json.Json
-import com.kestrel.core.perf.BackgroundThreadPriority
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import java.util.concurrent.ExecutorService
@@ -60,6 +61,7 @@ object CoreModule {
         )
         .dns(KestrelDohDns)
         .cookieJar(KestrelCookieJar)
+        .addInterceptor(DisguisedHlsMediaInterceptor)
         .connectTimeout(25, TimeUnit.SECONDS)
         .readTimeout(35, TimeUnit.SECONDS)
         .writeTimeout(25, TimeUnit.SECONDS)
