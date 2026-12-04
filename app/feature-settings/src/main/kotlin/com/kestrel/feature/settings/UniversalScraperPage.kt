@@ -274,7 +274,7 @@ fun UniversalScraperPage(
                                 color = colors.textPrimary
                             )
                             Text(
-                                text = "${preset.url} • ${preset.subtitle}",
+                                text = "${preset.url} • ${preset.description}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.textSecondary,
                                 maxLines = 1,
