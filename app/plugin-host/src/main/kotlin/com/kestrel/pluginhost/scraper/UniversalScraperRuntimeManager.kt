@@ -15,6 +15,7 @@ import javax.inject.Singleton
 class UniversalScraperRuntimeManager @Inject constructor(
     private val adapterRegistry: AdapterRegistry,
     private val engine: UniversalHtmlHeuristicEngine,
+    private val streamResolver: UniversalEpisodeStreamResolver,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher
 ) {
     private val _reloadRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
@@ -37,7 +38,8 @@ class UniversalScraperRuntimeManager @Inject constructor(
                 UniversalScraperSourceProvider(
                     site = site,
                     engine = engine,
-                    ioDispatcher = ioDispatcher
+                    ioDispatcher = ioDispatcher,
+                    streamResolver = streamResolver
                 )
             )
         }

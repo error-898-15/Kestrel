@@ -15,7 +15,8 @@ import kotlinx.coroutines.withContext
 class UniversalScraperSourceProvider(
     val site: UniversalScraperSite,
     private val engine: UniversalHtmlHeuristicEngine,
-    private val ioDispatcher: CoroutineDispatcher
+    private val ioDispatcher: CoroutineDispatcher,
+    private val streamResolver: UniversalEpisodeStreamResolver? = null
 ) : SourceProvider {
 
     override val providerId: String = site.id
@@ -23,7 +24,6 @@ class UniversalScraperSourceProvider(
     override val name: String = site.name
     override val language: String = site.language
     override val repoType: RepoType = RepoType.VEGA
-
     override val iconUrl: String? = site.iconUrl?.takeIf { it.isNotBlank() }
         ?: UniversalAdBlocker.fallbackFaviconUrl(site.baseUrl)
 
@@ -65,10 +65,16 @@ class UniversalScraperSourceProvider(
         }
 
     override suspend fun getLinks(data: String): Result<ResolvedLinks> =
-        getLinks(data, 24_000L)
+        getLinks(data, 28_000L)
 
     override suspend fun getLinks(data: String, timeoutMs: Long): Result<ResolvedLinks> =
         withContext(ioDispatcher) {
-            runCatching { engine.resolveCleanLinks(site, data, timeoutMs) }
+            runCatching {
+                if (streamResolver != null) {
+                    streamResolver.resolveEpisodeStreams(site, data, timeoutMs)
+                } else {
+                    engine.resolveCleanLinks(site, data, timeoutMs)
+                }
+            }
         }
 }

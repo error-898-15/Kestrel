@@ -52,9 +52,24 @@ object UniversalAdBlocker {
         "download apk mod", "fast download vpn", "advertisement"
     )
 
-    private val redirectParamKeys = listOf(
-        "url", "u", "q", "target", "dest", "destination", "redirect", "redir",
-        "r", "link", "goto", "to", "out", "next", "continue", "href", "src", "file", "v"
+    // Strict redirect keys that only unwrap genuine redirector wrappers (never ?r= referer or ?v= video id)
+    private val strictRedirectParamKeys = setOf(
+        "redirect", "redir", "redirect_url", "redirect_uri", "dest", "destination", "target", "goto"
+    )
+
+    // Additional keys allowed ONLY on explicit redirector paths like /go, /out, /redirect, /away
+    private val pathScopedRedirectParamKeys = setOf(
+        "url", "u", "q", "r", "link", "to", "out", "next", "continue", "href"
+    )
+
+    private val redirectorPathRegex = Regex(
+        """^/(?:go|out|away|exit|jump|leave|visit|safe|redir|redirect|r|link|external|open)(?:/|$|\.)""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val playerOrProxyUrlRegex = Regex(
+        """(/embed|/player|/video/|/e/|/v/|trembed=|m3u8|hls|mp4|mpd|/proxy|/stream|watch\?|player\.php|index\.php\?data=|kwik\.|as-cdn|zephyrflick|megacloud|vidcloud|vidplay|rabbitstream|streamwish|vidhide|filemoon|filelions|dood|streamtape|voe\.|mixdrop|mp4upload|luluvdo|lulustream|abyss|rpmhub|upns)""",
+        RegexOption.IGNORE_CASE
     )
 
     private val streamingBrandNames = setOf(
@@ -102,7 +117,10 @@ object UniversalAdBlocker {
         val cleanTitle = title.trim().lowercase()
         val lowerUrl = url.lowercase()
         if (cleanTitle in streamingBrandNames) return true
-        val brandPathTokens = listOf("/provider/", "/providers/", "/network/", "/networks/", "/platform/", "/platforms/", "/service/", "/services/", "/ott/", "/streaming-service/")
+        val brandPathTokens = listOf(
+            "/provider/", "/providers/", "/network/", "/networks/", "/platform/",
+            "/platforms/", "/service/", "/services/", "/ott/", "/streaming-service/"
+        )
         if (brandPathTokens.any { lowerUrl.contains(it) } && cleanTitle.length <= 28) return true
         return false
     }
@@ -218,8 +236,7 @@ object UniversalAdBlocker {
     }
 
     /**
-     * Unwraps Next.js `/_next/image?url=...` and Cloudflare `/cdn-cgi/image/...` proxies to return
-     * a direct, clean raster image URL that Coil can decode reliably without AVIF/403 failures.
+     * Unwraps Next.js `/_next/image?url=...` proxies to return a clean raster image URL.
      */
     fun normalizePosterUrl(rawUrl: String, baseUrl: String): String? {
         val trimmed = rawUrl.trim().replace("&amp;", "&")
@@ -242,7 +259,6 @@ object UniversalAdBlocker {
         val abs = resolveAbsoluteUrl(trimmed, baseUrl) ?: return null
         if (isAdOrTrackerUrl(abs)) return null
 
-        // Unwrap Next.js image optimizer: /_next/image?url=https%3A%2F%2F...&w=384&q=75
         if (abs.contains("/_next/image", ignoreCase = true)) {
             runCatching {
                 val uri = URI(abs)
@@ -262,13 +278,16 @@ object UniversalAdBlocker {
             }
         }
 
-        // Skip raw SVG posters (Coil 3.1 without coil-svg renders them as blank boxes)
         val cleanPath = abs.lowercase().substringBefore('?').substringBefore('#')
         if (cleanPath.endsWith(".svg")) return null
 
         return abs
     }
 
+    /**
+     * Safely unwraps redirect wrappers while NEVER stripping player/embed/proxy URLs
+     * (e.g., `https://as-cdn.top/video/abc?r=https://site.com/` or `/m3u8-proxy?url=...`).
+     */
     fun unwrapRedirectUrl(rawUrl: String, baseUrl: String): UnwrappedUrlResult {
         val resolved = resolveAbsoluteUrl(rawUrl, baseUrl) ?: return UnwrappedUrlResult(
             url = rawUrl,
@@ -277,28 +296,47 @@ object UniversalAdBlocker {
         )
         var current = resolved
         var unwrapped = false
+        val baseOrigin = runCatching {
+            val u = URI(baseUrl)
+            "${u.scheme}://${u.authority}".lowercase()
+        }.getOrNull().orEmpty()
 
-        repeat(5) {
+        repeat(4) {
+            // Never unwrap URLs that are already video players, embeds, or stream proxies!
+            if (playerOrProxyUrlRegex.containsMatchIn(current)) return@repeat
+
             val uri = runCatching { URI(current) }.getOrNull() ?: return@repeat
             val query = uri.rawQuery ?: return@repeat
+            val path = uri.path.orEmpty()
+            val isExplicitRedirectorPath = redirectorPathRegex.containsMatchIn(path)
             var extracted: String? = null
+
             for (pair in query.split('&')) {
                 val idx = pair.indexOf('=')
                 if (idx <= 0) continue
                 val key = pair.substring(0, idx).lowercase()
-                if (key !in redirectParamKeys) continue
+                val allowedKey = key in strictRedirectParamKeys ||
+                    (isExplicitRedirectorPath && key in pathScopedRedirectParamKeys)
+                if (!allowedKey) continue
+
                 val rawVal = pair.substring(idx + 1)
                 val decoded = runCatching { URLDecoder.decode(rawVal, "UTF-8") }.getOrDefault(rawVal).trim()
-                if (decoded.startsWith("http://", true) || decoded.startsWith("https://", true)) {
-                    extracted = decoded
-                    break
-                }
-                val b64 = tryDecodeBase64Url(decoded)
-                if (b64 != null) {
-                    extracted = b64
-                    break
-                }
+                val candidate = when {
+                    decoded.startsWith("http://", true) || decoded.startsWith("https://", true) -> decoded
+                    else -> tryDecodeBase64Url(decoded)
+                } ?: continue
+
+                // Never unwrap into a bare homepage (commonly passed as ?r=https://site.com/ referer)
+                val candUri = runCatching { URI(candidate) }.getOrNull() ?: continue
+                val candPath = candUri.path.orEmpty()
+                val candOrigin = "${candUri.scheme}://${candUri.authority}".lowercase()
+                val isBareHomepage = (candPath.isEmpty() || candPath == "/") && candUri.rawQuery.isNullOrBlank()
+                if (isBareHomepage && (candOrigin == baseOrigin || key == "r")) continue
+
+                extracted = candidate
+                break
             }
+
             if (extracted != null && extracted != current) {
                 current = extracted
                 unwrapped = true
@@ -315,7 +353,7 @@ object UniversalAdBlocker {
     }
 
     fun resolveAbsoluteUrl(raw: String, baseUrl: String): String? {
-        val trimmed = raw.trim()
+        val trimmed = raw.trim().replace("&amp;", "&")
         if (trimmed.isEmpty() || trimmed.startsWith("#")) return null
         if (trimmed.startsWith("javascript:", true) || trimmed.startsWith("data:", true) || trimmed.startsWith("blob:", true)) {
             return null

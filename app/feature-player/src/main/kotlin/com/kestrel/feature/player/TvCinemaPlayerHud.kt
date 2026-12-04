@@ -39,6 +39,7 @@ import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material.icons.outlined.SkipPrevious
+import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material.icons.outlined.VolumeUp
@@ -133,6 +134,8 @@ fun TvCinemaPlayerHudOverlay(
     showOsdClock: Boolean = true,
     showSizeBadges: Boolean = true,
     showAddonLogos: Boolean = true,
+    upscaleActive: Boolean = false,
+    onOpenUpscale: () -> Unit = {},
     onUserInteraction: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -385,6 +388,13 @@ fun TvCinemaPlayerHudOverlay(
                                 scale = scale,
                                 onFocused = onUserInteraction,
                                 onClick = { onChangePopup(TvPlayerPopup.QUALITY) }
+                            )
+                            TvCinemaDockIconButton(
+                                icon = Icons.Outlined.AutoFixHigh,
+                                contentDescription = if (upscaleActive) "Upscale (Active)" else "Upscale",
+                                scale = scale,
+                                onFocused = onUserInteraction,
+                                onClick = onOpenUpscale
                             )
                             TvCinemaDockIconButton(
                                 icon = Icons.Outlined.Tune,

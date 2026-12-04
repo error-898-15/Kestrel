@@ -8,8 +8,10 @@ import com.kestrel.domain.model.UniversalScraperSite
 import com.kestrel.domain.model.UniversalScraperTestResult
 import com.kestrel.domain.repository.UniversalScraperRepository
 import com.kestrel.pluginhost.scraper.UniversalAdBlocker
+import com.kestrel.pluginhost.scraper.UniversalEpisodeStreamResolver
 import com.kestrel.pluginhost.scraper.UniversalHtmlHeuristicEngine
 import com.kestrel.pluginhost.scraper.UniversalScraperRuntimeManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
@@ -20,6 +22,7 @@ import javax.inject.Singleton
 class UniversalScraperRepositoryImpl @Inject constructor(
     private val store: UniversalScraperStore,
     private val engine: UniversalHtmlHeuristicEngine,
+    private val streamResolver: UniversalEpisodeStreamResolver,
     private val runtimeManager: UniversalScraperRuntimeManager,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher
 ) : UniversalScraperRepository {
@@ -28,11 +31,10 @@ class UniversalScraperRepositoryImpl @Inject constructor(
 
     override suspend fun syncActiveScrapers() = withContext(ioDispatcher) {
         val existing = store.getAll()
-        // Auto-backfill crisp website logos for sites added prior to this upgrade
         val migrated = existing.map { site ->
             if (site.iconUrl.isNullOrBlank()) {
                 val fallback = UniversalAdBlocker.fallbackFaviconUrl(site.baseUrl)
-                if (!fallback.isNullOrBlank()) {
+                if (fallback.isNotBlank()) {
                     val updated = site.copy(iconUrl = fallback)
                     runCatching { store.upsert(updated) }
                     updated
@@ -88,7 +90,61 @@ class UniversalScraperRepositoryImpl @Inject constructor(
         runCatching {
             val site = store.getAll().firstOrNull { it.id == siteId }
                 ?: error("Scraper site not found")
-            val result = engine.runDiagnosticTest(site)
+            val start = System.currentTimeMillis()
+            val notes = mutableListOf<String>()
+
+            val result = runCatching {
+                val rows = engine.scrapeCatalog(site, 1)
+                val allItems = rows.flatMap { it.items }.distinctBy { it.url }
+                notes.add("Catalog extracted ${allItems.size} item(s) across ${rows.size} row(s).")
+
+                val first = allItems.firstOrNull()
+                var searchCount = 0
+                var detailsOk = false
+                var streamsCount = 0
+                var sampleStreamUrl: String? = null
+
+                if (first != null) {
+                    val query = first.title.split(" ").filter { it.length > 2 }.take(2).joinToString(" ")
+                        .ifBlank { first.title.take(12) }
+                    val searchRes = engine.search(site, query, 1)
+                    searchCount = searchRes.size
+                    notes.add("Search for \"$query\" matched $searchCount item(s).")
+
+                    val details = engine.loadDetails(site, first.url)
+                    detailsOk = details.title.isNotBlank()
+                    if (details.episodes.isNotEmpty()) {
+                        notes.add("Details loaded ${details.episodes.size} episode(s) across ${details.seasons.size.coerceAtLeast(1)} season(s).")
+                    }
+                    val playTarget = details.episodes.firstOrNull()?.dataUrl ?: details.playDataUrl ?: first.url
+
+                    val links = streamResolver.resolveEpisodeStreams(site, playTarget, 24_000L)
+                    streamsCount = links.streams.size
+                    sampleStreamUrl = links.streams.firstOrNull()?.url
+                    notes.add("All-server resolver found $streamsCount playable stream(s).")
+                }
+
+                UniversalScraperTestResult(
+                    ok = allItems.isNotEmpty(),
+                    catalogCount = allItems.size,
+                    searchCount = searchCount,
+                    detailsOk = detailsOk,
+                    streamsCount = streamsCount,
+                    blockedAdsCount = 0,
+                    sampleTitle = first?.title,
+                    sampleStreamUrl = sampleStreamUrl,
+                    durationMs = System.currentTimeMillis() - start,
+                    notes = notes
+                )
+            }.getOrElse { err ->
+                if (err is CancellationException) throw err
+                UniversalScraperTestResult(
+                    ok = false,
+                    durationMs = System.currentTimeMillis() - start,
+                    notes = listOf(err.message ?: "Diagnostic test failed")
+                )
+            }
+
             store.upsert(
                 site.copy(
                     iconUrl = site.iconUrl?.takeIf { it.isNotBlank() }

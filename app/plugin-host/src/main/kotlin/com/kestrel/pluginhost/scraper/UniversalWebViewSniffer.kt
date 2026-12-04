@@ -20,6 +20,7 @@ import android.webkit.WebViewClient
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
@@ -69,21 +70,17 @@ data class RenderedDomResult(
 )
 
 /**
- * Production headless Chromium (Android WebView) Multi-Server Stream Sniffer & SPA Renderer (v4).
+ * Production headless Chromium (Android WebView) Multi-Server Stream Sniffer & SPA Renderer (v5).
  *
- * Capabilities:
- * - Real 1280x720 headless viewport layout so JWPlayer, VidPlay, MegaCloud, ArtPlayer, Plyr,
- *   Video.js, and IntersectionObserver-gated players mount and request streams reliably.
- * - Zero header-race bug: `shouldInterceptRequest` (carrying Chromium's exact per-iframe
- *   Referer, Origin, User-Agent, and Cookies) ALWAYS upgrades JS-hooked entries and never invents
- *   fake Origin headers when Chromium didn't send one.
- * - Active Multi-Server Cycling: discovers ALL server switcher buttons on watch pages
- *   (GogoAnime Hoshi/HD-1/Vidstream/HD-2, AniWaves DatSaV/Vidplay/BYFMS/DGHG/MyCloud,
- *   HiAnime/AniRex, DooPlay, ToroPlay, Themesia) and clicks through up to 5 servers inside one
- *   session, tagging each captured stream & iframe with its exact server name.
- * - Disguised HLS detection: hooks `fetch` & `XMLHttpRequest` responses to catch `#EXTM3U`
- *   playlists even on fake `.jpg`/`.png`/`.txt`/extensionless URLs without blocking asset files.
- * - Serialized via [webViewMutex] with guaranteed main-thread teardown so it never leaks memory.
+ * Key guarantees:
+ * - Zero-loss timeout handling: captured streams, subtitles, and server iframes are ALWAYS returned
+ *   even when the outer sniffing budget expires.
+ * - NonCancellable WebView teardown: Chromium instances are always cleanly destroyed on the Main
+ *   thread even after coroutine cancellation.
+ * - Subframe-safe loading: non-ad cross-origin player iframes are ALWAYS allowed to load and
+ *   recorded regardless of rotating CDN/embed hostnames.
+ * - Delayed AJAX Server Discovery & All-Server Cycling: polls for dynamically hydrated server lists
+ *   and clicks through up to 12 servers per episode (SUB + DUB + mirrors).
  */
 @Singleton
 class UniversalWebViewSniffer @Inject constructor(
@@ -96,12 +93,12 @@ class UniversalWebViewSniffer @Inject constructor(
             "Mozilla/5.0 (Linux; Android 14; Pixel 8 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
         private val DIRECT_MEDIA_REGEX = Regex(
-            """(\.m3u8(\?|$|#)|\.mpd(\?|$|#)|\.mp4(\?|$|#)|\.m4v(\?|$|#)|\.mkv(\?|$|#)|\.webm(\?|$|#)|/master\.(m3u8|txt|json|png|jpg)|/playlist\.(m3u8|txt)|/index[^/]*\.m3u8|/hls/[^/]+\.(m3u8|txt)|mime=video|videoplayback\?)""",
+            """(\.m3u8(\?|$|#)|\.mpd(\?|$|#)|\.mp4(\?|$|#)|\.m4v(\?|$|#)|\.mkv(\?|$|#)|\.webm(\?|$|#)|/master\.(m3u8|txt|json|png|jpg|webp|ico|css)|/playlist\.(m3u8|txt|json)|/index[^/]*\.(m3u8|txt|png|jpg)|/hls/[^/]+\.(m3u8|txt|png|jpg)|/m3u8-?proxy|/hls-?proxy|mime=video|videoplayback\?)""",
             RegexOption.IGNORE_CASE
         )
 
         private val DISGUISED_STREAM_HOST_HINT = Regex(
-            """(megavid\.|megacloud\.|vidcloud\.|vidplay\.|rabbitstream\.|owocdn\.|sunburst|stormshade|rapid-cloud|gogocdn\.|kwik\.|vidcdn\.|hubcdn\.|pixeldrain\.com/api/file/|r2\.dev/|workers\.dev/|akamaized\.net/|b-cdn\.net/|fsl-)""",
+            """(megavid\.|megacloud\.|vidcloud\.|vidplay\.|rabbitstream\.|owocdn\.|sunburst|stormshade|rainveil|frostbyte|lightningbolt|breezy|rapid-cloud|gogocdn\.|kwik\.|vidcdn\.|hubcdn\.|pixeldrain\.com/api/file/|r2\.dev/|workers\.dev/|akamaized\.net/|b-cdn\.net/|fsl-|as-cdn|zephyrflick|cdnstream|playcdn|streamcdn|vidmoly|upns|rpmhub|p2pplay|streamp2p|abyss|short\.icu|filemoon|streamwish|vidhide|filelions|dood|ds2play|streamtape|voe\.)""",
             RegexOption.IGNORE_CASE
         )
 
@@ -111,7 +108,7 @@ class UniversalWebViewSniffer @Inject constructor(
         )
 
         private val EMBED_HINT_REGEX = Regex(
-            """(embed|player|stream|kwik\.|megacloud|megavid|vidcloud|vidplay|vidstream|filemoon|streamwish|vidhide|filelions|dood|d000|ds2play|streamtape|voe\.|mixdrop|mp4upload|luluvdo|lulustream|rapid-cloud|rabbitstream|ok\.ru|dailymotion|vimeo|as-cdn|zephyrflick|short\.icu|abysscdn|embtaku|gotaku|s3taku|playtaku|aniwave|hianime|anix|mycloud|mcloud|vizcloud|moon|wish|hide|tape|cloud|taku|hoshi|gogo)""",
+            """(embed|player|stream|video/|/e/|trembed=|kwik\.|megacloud|megavid|vidcloud|vidplay|vidstream|filemoon|streamwish|vidhide|filelions|dood|d000|ds2play|streamtape|voe\.|mixdrop|mp4upload|luluvdo|lulustream|rapid-cloud|rabbitstream|ok\.ru|dailymotion|vimeo|as-cdn|zephyrflick|short\.icu|abysscdn|abyss\.|embtaku|gotaku|s3taku|playtaku|aniwave|hianime|anix|mycloud|mcloud|vizcloud|moon|wish|hide|tape|cloud|taku|hoshi|gogo|rpmhub|upns|vidmoly|p2pplay|watchx|earnvids|vidguard|smoothpre|callistanise|minochinos|premilkyway|bembed)""",
             RegexOption.IGNORE_CASE
         )
 
@@ -124,15 +121,15 @@ class UniversalWebViewSniffer @Inject constructor(
         )
 
         private val NON_PLAYLIST_TAIL_REGEX = Regex(
-            """(\.ts|\.m4s|\.m4a|\.key|\.js|\.css|\.woff2?|\.ttf|\.svg|\.ico|\.gif)(\?|$|#)""",
+            """(\.ts|\.m4s|\.m4a|\.aac|\.key|\.js|\.css|\.woff2?|\.ttf|\.svg|\.ico|\.gif)(\?|$|#)""",
             RegexOption.IGNORE_CASE
         )
 
-        /**
-         * Injected into every page to intercept JS-initiated media URLs, `#EXTM3U` disguised
-         * responses, `<video>`/`<source>` elements, JWPlayer/VideoJS/ArtPlayer/Plyr configs,
-         * and dynamically created player `<iframe>`s.
-         */
+        private val STATIC_ASSET_EXT_REGEX = Regex(
+            """\.(js|css|png|jpg|jpeg|webp|gif|svg|ico|woff2?|ttf|otf|eot|json|xml)(\?|$|#)""",
+            RegexOption.IGNORE_CASE
+        )
+
         private val SNIFFER_HOOK_JS = """
             (function() {
                 if (window.__kestrelHooked) return;
@@ -177,18 +174,24 @@ class UniversalWebViewSniffer @Inject constructor(
                                             emit(finalU, 'mp4');
                                             return;
                                         }
-                                        // Inspect small text/octet responses for disguised #EXTM3U playlists!
                                         if (resp && resp.clone && finalU && finalU.indexOf('.js') === -1 && finalU.indexOf('.css') === -1) {
                                             resp.clone().text().then(function(txt) {
                                                 if (!txt) return;
-                                                var head = txt.slice(0, 64).trim();
+                                                var head = txt.slice(0, 96).replace(/^\uFEFF/, '').trim();
                                                 if (head.indexOf('#EXTM3U') === 0) {
                                                     emit(finalU, 'hls');
                                                 } else if (head.indexOf('<MPD') !== -1) {
                                                     emit(finalU, 'dash');
-                                                } else if (txt.length < 40000 && (txt.indexOf('.m3u8') !== -1 || txt.indexOf('"file"') !== -1 || txt.indexOf('"sources"') !== -1)) {
-                                                    var m = txt.match(/https?:\/\/[^"'\s<>\\]+\.(?:m3u8|mp4|mpd)(?:\?[^"'\s<>\\]*)?/gi);
-                                                    if (m) { for (var k = 0; k < Math.min(m.length, 6); k++) emit(m[k], 'video'); }
+                                                } else if (txt.length < 60000) {
+                                                    var cleaned = txt.replace(/\\\//g, '/');
+                                                    if (cleaned.indexOf('.m3u8') !== -1 || cleaned.indexOf('"file"') !== -1 || cleaned.indexOf('"sources"') !== -1 || cleaned.indexOf('"videoSource"') !== -1 || cleaned.indexOf('"securedLink"') !== -1) {
+                                                        var m = cleaned.match(/https?:\/\/[^"'\s<>\\]+\.(?:m3u8|mp4|mpd)(?:\?[^"'\s<>\\]*)?/gi);
+                                                        if (m) { for (var k = 0; k < Math.min(m.length, 8); k++) emit(m[k], 'video'); }
+                                                    }
+                                                    if (cleaned.indexOf('<iframe') !== -1 || cleaned.indexOf('"link"') !== -1 || cleaned.indexOf('"embed_url"') !== -1) {
+                                                        var ifr = cleaned.match(/https?:\/\/[^"'\s<>\\]+(?:embed|player|video\/|\/e\/|kwik|megacloud|vidcloud|vidplay|as-cdn|zephyrflick|streamwish|vidhide|filemoon|dood|streamtape|voe)[^"'\s<>\\]*/gi);
+                                                        if (ifr) { for (var j = 0; j < Math.min(ifr.length, 8); j++) emit(ifr[j], 'iframe'); }
+                                                    }
                                                 }
                                             }).catch(function(){});
                                         }
@@ -221,14 +224,21 @@ class UniversalWebViewSniffer @Inject constructor(
                                     if (ct.indexOf('dash+xml') !== -1) { emit(finalU, 'dash'); return; }
                                     if (!xhr.responseType || xhr.responseType === 'text') {
                                         var txt = xhr.responseText || '';
-                                        var head = txt.slice(0, 64).trim();
+                                        var head = txt.slice(0, 96).replace(/^\uFEFF/, '').trim();
                                         if (head.indexOf('#EXTM3U') === 0) {
                                             emit(finalU, 'hls');
                                         } else if (head.indexOf('<MPD') !== -1) {
                                             emit(finalU, 'dash');
-                                        } else if (txt.length < 40000 && (txt.indexOf('.m3u8') !== -1 || txt.indexOf('"sources"') !== -1 || txt.indexOf('"file"') !== -1)) {
-                                            var m = txt.match(/https?:\/\/[^"'\s<>\\]+\.(?:m3u8|mp4|mpd)(?:\?[^"'\s<>\\]*)?/gi);
-                                            if (m) { for (var k = 0; k < Math.min(m.length, 6); k++) emit(m[k], 'video'); }
+                                        } else if (txt.length < 60000) {
+                                            var cleaned = txt.replace(/\\\//g, '/');
+                                            if (cleaned.indexOf('.m3u8') !== -1 || cleaned.indexOf('"sources"') !== -1 || cleaned.indexOf('"file"') !== -1 || cleaned.indexOf('"videoSource"') !== -1 || cleaned.indexOf('"securedLink"') !== -1) {
+                                                var m = cleaned.match(/https?:\/\/[^"'\s<>\\]+\.(?:m3u8|mp4|mpd)(?:\?[^"'\s<>\\]*)?/gi);
+                                                if (m) { for (var k = 0; k < Math.min(m.length, 8); k++) emit(m[k], 'video'); }
+                                            }
+                                            if (cleaned.indexOf('<iframe') !== -1 || cleaned.indexOf('"link"') !== -1 || cleaned.indexOf('"embed_url"') !== -1) {
+                                                var ifr = cleaned.match(/https?:\/\/[^"'\s<>\\]+(?:embed|player|video\/|\/e\/|kwik|megacloud|vidcloud|vidplay|as-cdn|zephyrflick|streamwish|vidhide|filemoon|dood|streamtape|voe)[^"'\s<>\\]*/gi);
+                                                if (ifr) { for (var j = 0; j < Math.min(ifr.length, 8); j++) emit(ifr[j], 'iframe'); }
+                                            }
                                         }
                                     }
                                 } catch(e) {}
@@ -247,13 +257,22 @@ class UniversalWebViewSniffer @Inject constructor(
                         });
                     }
                 } catch(e) {}
+
+                try {
+                    var ifrDesc = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'src');
+                    if (ifrDesc && ifrDesc.set) {
+                        Object.defineProperty(HTMLIFrameElement.prototype, 'src', {
+                            get: ifrDesc.get,
+                            set: function(v) {
+                                if (v && v !== 'about:blank') emit(v, 'iframe');
+                                return ifrDesc.set.call(this, v);
+                            }
+                        });
+                    }
+                } catch(e) {}
             })();
         """.trimIndent()
 
-        /**
-         * Probes `<video>`, `<source>`, `<iframe>`, JWPlayer, Video.js, Plyr, ArtPlayer, and
-         * clicks player play overlays (like AniWaves' centered play button / JWPlayer big play).
-         */
         private val DOM_PROBE_AND_PLAY_JS = """
             (function() {
                 var emit = function(u, kind) {
@@ -282,7 +301,7 @@ class UniversalWebViewSniffer @Inject constructor(
                         if (s) emit(s, 'sub');
                     });
                     document.querySelectorAll('iframe').forEach(function(f) {
-                        var s = f.src || f.getAttribute('src') || f.getAttribute('data-src') || f.getAttribute('data-lazy-src');
+                        var s = f.src || f.getAttribute('src') || f.getAttribute('data-src') || f.getAttribute('data-lazy-src') || f.getAttribute('data-litespeed-src');
                         if (s && s !== 'about:blank') emit(s, 'iframe');
                     });
                     if (typeof window.jwplayer === 'function') {
@@ -299,14 +318,22 @@ class UniversalWebViewSniffer @Inject constructor(
                             if (jp && jp.play) { try { jp.setMute && jp.setMute(true); jp.play(true); } catch(e) {} }
                         } catch(e) {}
                     }
-                    // Click play overlays / cover boxes (AniWaves, GogoAnime, JWPlayer, VideoJS, Plyr)
+                    if (typeof window.videojs === 'function' && window.videojs.getAllPlayers) {
+                        try {
+                            window.videojs.getAllPlayers().forEach(function(vp) {
+                                if (vp.currentSrc && vp.currentSrc()) emit(vp.currentSrc(), 'video');
+                                if (vp.play) { try { vp.muted && vp.muted(true); vp.play(); } catch(e) {} }
+                            });
+                        } catch(e) {}
+                    }
                     var playSelectors = [
                         '.jw-icon-display', '.jw-display-icon-container',
                         '.vjs-big-play-button', '.plyr__control--overlaid',
                         '.art-state', '.player-cover', '#player-cover',
                         '.play-overlay', '.play-button', '.btn-play', '.watch-btn',
                         'button[aria-label*="play" i]', '[class*="play-btn" i]',
-                        '#player > .play', '#player-embed .play', '.video-play-button'
+                        '#player > .play', '#player-embed .play', '.video-play-button',
+                        '.play-video', '.start-video', '#play-btn'
                     ];
                     for (var i = 0; i < playSelectors.length; i++) {
                         var btn = document.querySelector(playSelectors[i]);
@@ -314,8 +341,7 @@ class UniversalWebViewSniffer @Inject constructor(
                             try { btn.click(); } catch(e) {}
                         }
                     }
-                    // If a big dark #player box has no iframe/video yet, click its center!
-                    var pBox = document.querySelector('#player, #player-embed, .player-wrapper, .video-player, #iframe-embed');
+                    var pBox = document.querySelector('#player, #player-embed, .player-wrapper, .video-player, #iframe-embed, .TPlayer');
                     if (pBox && !pBox.querySelector('iframe[src*="http"], video[src*="http"]')) {
                         try { pBox.click(); } catch(e) {}
                     }
@@ -323,16 +349,10 @@ class UniversalWebViewSniffer @Inject constructor(
             })();
         """.trimIndent()
 
-        /**
-         * Discovers all server-switcher buttons / mirror options on the watch page (e.g., GogoAnime's
-         * Hoshi / HD-1 / Vidstream / HD-2, AniWaves' DatSaV / Vidplay / BYFMS / DGHG / MyCloud,
-         * HiAnime / AniRex / DooPlay / ToroPlay / Themesia), tags each with `data-kestrel-srv-idx`,
-         * and returns a JSON array of `{ idx, label, active }` objects.
-         */
         private val ENUMERATE_SERVERS_JS = """
             (function() {
                 try {
-                    var blacklist = /^(report|download|prev|next|auto\s*play|auto\s*next|auto\s*skip|light|add\s*to|bookmark|share|login|sign\s*in|register|comment|telegram|discord|facebook|twitter|home|movies|series|anime|genres|search|trailer|all|sub\s*&\s*dub|find\s*number|episode\s*\d+)$/i;
+                    var blacklist = /^(report|download|prev|next|auto\s*play|auto\s*next|auto\s*skip|light|add\s*to|bookmark|share|login|sign\s*in|register|comment|telegram|discord|facebook|twitter|home|movies|series|anime|genres|search|trailer|all|sub\s*&\s*dub|find\s*number|episode\s*\d+|select\s*server|choose\s*server)$/i;
                     var selectors = [
                         '.anime_muti_link ul li a',
                         '.anime_muti_link li a',
@@ -342,6 +362,7 @@ class UniversalWebViewSniffer @Inject constructor(
                         '.servers-list [data-link-id]',
                         '.servers-list button',
                         '.servers-list a',
+                        '.server-item[data-id]',
                         '.server-item',
                         '.server-item a',
                         '.server-item button',
@@ -349,20 +370,24 @@ class UniversalWebViewSniffer @Inject constructor(
                         '.linkserver',
                         '.dooplay_player_option',
                         '[data-tplayernv]',
+                        '.TPlayerNv li',
                         '[data-sv-id]',
                         '[data-server-id]',
                         '[data-link-id]',
                         '[data-video]',
                         '[data-embed]',
                         '[data-player]',
+                        '[data-em]',
                         '.ps_-block .item a',
                         '.ps_-block .item button',
+                        '.ps_-block .server-item',
                         '.servers .server',
                         '.servers button',
                         '.servers a',
                         '.server-list li',
                         '.server-list a',
                         '.server-list button',
+                        '#resolutionMenu button[data-src]',
                         '[class*="server" i] button',
                         '[class*="server" i] a[href="#"]',
                         '[class*="server" i] a[href^="javascript"]',
@@ -371,7 +396,9 @@ class UniversalWebViewSniffer @Inject constructor(
                         '[class*="server" i] li[data-embed]',
                         '[class*="server" i] [data-index]',
                         'select.mirror option',
-                        'select[name*="server" i] option'
+                        'select.mobius option',
+                        'select[name*="server" i] option',
+                        'select[name*="mirror" i] option'
                     ];
                     var seenEls = [];
                     var seenLabels = {};
@@ -383,16 +410,19 @@ class UniversalWebViewSniffer @Inject constructor(
                             var v = (el.value || '').trim();
                             return v.length > 0 && v !== '0';
                         }
-                        if (el.offsetParent === null && el.tagName !== 'OPTION') return false;
-                        // Avoid episode number buttons ("1", "2", "12") unless inside a server container
-                        var txt = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
-                        if (!txt || txt.length < 2 || txt.length > 36) return false;
+                        var txt = (el.innerText || el.textContent || el.getAttribute('title') || '').replace(/\s+/g, ' ').trim();
+                        if (!txt || txt.length < 2 || txt.length > 42) return false;
                         if (/^\d{1,4}$/.test(txt)) return false;
                         if (blacklist.test(txt)) return false;
                         if (/^(ep\.?\s*\d+|\d+\s*-\s*\d+)$/i.test(txt)) return false;
-                        // Avoid full external navigation links
+                        var hasServerAttr = el.hasAttribute('data-video') || el.hasAttribute('data-embed') ||
+                            el.hasAttribute('data-id') || el.hasAttribute('data-sv-id') ||
+                            el.hasAttribute('data-server-id') || el.hasAttribute('data-link-id') ||
+                            el.hasAttribute('data-tplayernv') || el.hasAttribute('data-post') ||
+                            el.hasAttribute('data-src') || el.hasAttribute('data-em');
+                        if (el.offsetParent === null && !hasServerAttr) return false;
                         var href = (el.getAttribute('href') || '').trim();
-                        if (href && href.indexOf('http') === 0 && !el.hasAttribute('data-video') && !el.hasAttribute('data-embed') && !el.hasAttribute('data-id')) {
+                        if (href && href.indexOf('http') === 0 && !hasServerAttr && href.indexOf('trembed=') === -1) {
                             return false;
                         }
                         return true;
@@ -405,19 +435,21 @@ class UniversalWebViewSniffer @Inject constructor(
                             if (seenEls.indexOf(el) !== -1) continue;
                             if (!isServerElement(el)) continue;
                             var rawTxt = (el.innerText || el.textContent || el.getAttribute('title') || '').replace(/\s+/g, ' ').trim();
-                            // Include DUB/SUB group hint if ancestor mentions it
                             var groupHint = '';
-                            var parent = el.closest('[class*="server" i], .ps_-block, .servers-sub, .servers-dub, div');
+                            var parent = el.closest('[class*="server" i], .ps_-block, .servers-sub, .servers-dub, .servers-raw, [data-type], div');
                             if (parent) {
-                                var cls = (parent.className || '').toLowerCase();
+                                var cls = ((parent.className || '') + ' ' + (parent.getAttribute('data-type') || '')).toLowerCase();
                                 if (cls.indexOf('dub') !== -1) groupHint = 'DUB';
                                 else if (cls.indexOf('sub') !== -1) groupHint = 'SUB';
+                                else if (cls.indexOf('raw') !== -1) groupHint = 'RAW';
                             }
                             var label = rawTxt;
-                            var dedupKey = (groupHint + '|' + label.toLowerCase());
-                            // Allow duplicate label if different data-id/data-video (e.g., two "Vidstream" buttons)
-                            var uniqueId = el.getAttribute('data-id') || el.getAttribute('data-sv-id') || el.getAttribute('data-server-id') || el.getAttribute('data-video') || el.getAttribute('data-embed') || el.getAttribute('value') || '';
-                            var fullKey = dedupKey + '|' + uniqueId;
+                            var uniqueId = el.getAttribute('data-id') || el.getAttribute('data-sv-id') ||
+                                el.getAttribute('data-server-id') || el.getAttribute('data-link-id') ||
+                                el.getAttribute('data-video') || el.getAttribute('data-embed') ||
+                                el.getAttribute('data-tplayernv') || el.getAttribute('data-nume') ||
+                                el.getAttribute('data-src') || el.getAttribute('value') || '';
+                            var fullKey = (groupHint + '|' + label.toLowerCase() + '|' + uniqueId);
                             if (seenLabels[fullKey]) continue;
                             seenLabels[fullKey] = true;
                             seenEls.push(el);
@@ -426,9 +458,9 @@ class UniversalWebViewSniffer @Inject constructor(
                             var elCls = ((el.className || '') + ' ' + ((el.parentElement && el.parentElement.className) || '')).toLowerCase();
                             var isActive = elCls.indexOf('active') !== -1 || elCls.indexOf('selected') !== -1 || elCls.indexOf('current') !== -1 || (el.tagName === 'OPTION' && el.selected);
                             out.push({ idx: idx, label: groupHint ? (label + ' (' + groupHint + ')') : label, active: isActive });
-                            if (out.length >= 10) break;
+                            if (out.length >= 16) break;
                         }
-                        if (out.length >= 10) break;
+                        if (out.length >= 16) break;
                     }
                     return JSON.stringify(out);
                 } catch(e) {
@@ -462,191 +494,199 @@ class UniversalWebViewSniffer @Inject constructor(
 
     /**
      * Loads [targetUrl] in an ad-blocked, laid-out headless Chromium WebView, clicks Play overlays,
-     * actively cycles through discovered server buttons (when [cycleServers] is true), and captures
-     * ALL live media streams + exact Chromium request headers + subtitles + player iframes.
+     * polls for AJAX-loaded server buttons, actively cycles through ALL discovered servers (when
+     * [cycleServers] is true), and ALWAYS returns everything captured even on timeout.
      */
     @SuppressLint("SetJavaScriptEnabled")
     suspend fun sniffMediaStreams(
         targetUrl: String,
         referer: String? = null,
         customHeaders: Map<String, String> = emptyMap(),
-        timeoutMs: Long = 10_500L,
-        maxStreams: Int = 8,
+        timeoutMs: Long = 12_000L,
+        maxStreams: Int = 16,
         cycleServers: Boolean = true,
-        maxServersToTry: Int = 5
+        maxServersToTry: Int = 12
     ): WebViewSniffResult {
         if (!isWebViewAvailable()) return WebViewSniffResult(finalUrl = targetUrl)
 
-        return withTimeoutOrNull(timeoutMs) {
-            webViewMutex.withLock {
-                val hardDeadlineMs = System.currentTimeMillis() + (timeoutMs - 600L).coerceAtLeast(2_500L)
-                val ua = customHeaders["User-Agent"]?.takeIf { it.isNotBlank() } ?: CHROME_MOBILE_UA
-                val mediaMap = ConcurrentHashMap<String, SniffedMediaCandidate>()
-                val subsMap = ConcurrentHashMap<String, SniffedMediaCandidate>()
-                val iframeMap = ConcurrentHashMap<String, SniffedIframeCandidate>()
-                val discoveredServerLabels = Collections.synchronizedList(mutableListOf<String>())
-                val activeServerLabel = AtomicReference("")
-                val streamSignal = AtomicReference(CompletableDeferred<Unit>())
-                val pageFinished = CompletableDeferred<Unit>()
-                val destroyed = AtomicBoolean(false)
-                val initialHost = runCatching { URI(targetUrl).host?.removePrefix("www.")?.lowercase() }.getOrNull().orEmpty()
-                var latestUrl = targetUrl
+        return webViewMutex.withLock {
+            val effectiveTimeoutMs = timeoutMs.coerceAtLeast(3_000L)
+            val hardDeadlineMs = System.currentTimeMillis() + (effectiveTimeoutMs - 400L).coerceAtLeast(2_200L)
+            val ua = customHeaders["User-Agent"]?.takeIf { it.isNotBlank() } ?: CHROME_MOBILE_UA
+            val mediaMap = ConcurrentHashMap<String, SniffedMediaCandidate>()
+            val subsMap = ConcurrentHashMap<String, SniffedMediaCandidate>()
+            val iframeMap = ConcurrentHashMap<String, SniffedIframeCandidate>()
+            val discoveredServerLabels = Collections.synchronizedList(mutableListOf<String>())
+            val activeServerLabel = AtomicReference("")
+            val streamSignal = AtomicReference(CompletableDeferred<Unit>())
+            val iframeSignal = AtomicReference(CompletableDeferred<Unit>())
+            val pageFinished = CompletableDeferred<Unit>()
+            val destroyed = AtomicBoolean(false)
+            val initialHost = runCatching { URI(targetUrl).host?.removePrefix("www.")?.lowercase() }.getOrNull().orEmpty()
+            var latestUrl = targetUrl
+            var webView: WebView? = null
 
-                fun notifyNewStream() {
-                    val cur = streamSignal.get()
-                    if (!cur.isCompleted) cur.complete(Unit)
+            fun notifyNewStream() {
+                val cur = streamSignal.get()
+                if (!cur.isCompleted) cur.complete(Unit)
+            }
+
+            fun notifyNewIframe() {
+                val cur = iframeSignal.get()
+                if (!cur.isCompleted) cur.complete(Unit)
+            }
+
+            fun resetServerSignals(): Pair<CompletableDeferred<Unit>, CompletableDeferred<Unit>> {
+                val s = CompletableDeferred<Unit>()
+                val f = CompletableDeferred<Unit>()
+                streamSignal.set(s)
+                iframeSignal.set(f)
+                return s to f
+            }
+
+            fun recordCandidate(
+                rawUrl: String,
+                kind: String,
+                reqHeaders: Map<String, String>,
+                pageRef: String,
+                fromNetwork: Boolean
+            ) {
+                val clean = rawUrl.trim().replace("\\/", "/").replace("&amp;", "&")
+                if (!clean.startsWith("http://", true) && !clean.startsWith("https://", true)) return
+                if (UniversalAdBlocker.isAdOrTrackerUrl(clean)) return
+
+                val netReferer = reqHeaders.entries.firstOrNull { it.key.equals("Referer", true) }?.value
+                val netOrigin = reqHeaders.entries.firstOrNull { it.key.equals("Origin", true) }?.value
+                val netUa = reqHeaders.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value
+
+                val effectiveRef = netReferer?.takeIf { it.isNotBlank() }
+                    ?: pageRef.takeIf { it.isNotBlank() }
+                    ?: referer?.takeIf { it.isNotBlank() }
+                    ?: targetUrl
+
+                val mergedHeaders = LinkedHashMap<String, String>()
+                mergedHeaders["User-Agent"] = netUa?.takeIf { it.isNotBlank() } ?: ua
+                if (effectiveRef.isNotBlank()) {
+                    mergedHeaders["Referer"] = effectiveRef
+                }
+                if (!netOrigin.isNullOrBlank()) {
+                    mergedHeaders["Origin"] = netOrigin
+                }
+                runCatching {
+                    val cookie = CookieManager.getInstance()?.getCookie(clean)
+                    if (!cookie.isNullOrBlank()) mergedHeaders["Cookie"] = cookie
                 }
 
-                fun resetStreamSignal(): CompletableDeferred<Unit> {
-                    val next = CompletableDeferred<Unit>()
-                    streamSignal.set(next)
-                    return next
+                val srvLabel = activeServerLabel.get().orEmpty()
+
+                if (kind == "sub" || SUBTITLE_REGEX.containsMatchIn(clean)) {
+                    val existing = subsMap[clean]
+                    if (existing == null || (fromNetwork && !existing.fromNetworkIntercept)) {
+                        subsMap[clean] = SniffedMediaCandidate(
+                            url = clean,
+                            referer = effectiveRef,
+                            headers = mergedHeaders,
+                            isSubtitle = true,
+                            serverLabel = srvLabel,
+                            fromNetworkIntercept = fromNetwork
+                        )
+                    }
+                    return
                 }
 
-                fun recordCandidate(
-                    rawUrl: String,
-                    kind: String,
-                    reqHeaders: Map<String, String>,
-                    pageRef: String,
-                    fromNetwork: Boolean
-                ) {
-                    val clean = rawUrl.trim().replace("\\/", "/").replace("&amp;", "&")
-                    if (!clean.startsWith("http://", true) && !clean.startsWith("https://", true)) return
-                    if (UniversalAdBlocker.isAdOrTrackerUrl(clean)) return
-
-                    // Preserve Chromium's exact per-request Referer & Origin when intercepted from network!
-                    val netReferer = reqHeaders.entries.firstOrNull { it.key.equals("Referer", true) }?.value
-                    val netOrigin = reqHeaders.entries.firstOrNull { it.key.equals("Origin", true) }?.value
-                    val netUa = reqHeaders.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value
-
-                    val effectiveRef = netReferer?.takeIf { it.isNotBlank() }
-                        ?: pageRef.takeIf { it.isNotBlank() }
-                        ?: referer?.takeIf { it.isNotBlank() }
-                        ?: targetUrl
-
-                    val mergedHeaders = LinkedHashMap<String, String>()
-                    mergedHeaders["User-Agent"] = netUa?.takeIf { it.isNotBlank() } ?: ua
-                    if (effectiveRef.isNotBlank()) {
-                        mergedHeaders["Referer"] = effectiveRef
-                    }
-                    // CRITICAL FIX: ONLY attach Origin if Chromium ITSELF sent Origin!
-                    // Inventing a bogus Origin header breaks CDNs that don't expect CORS preflight!
-                    if (!netOrigin.isNullOrBlank()) {
-                        mergedHeaders["Origin"] = netOrigin
-                    }
-                    runCatching {
-                        val cookie = CookieManager.getInstance()?.getCookie(clean)
-                        if (!cookie.isNullOrBlank()) mergedHeaders["Cookie"] = cookie
-                    }
-
-                    val srvLabel = activeServerLabel.get().orEmpty()
-
-                    if (kind == "sub" || SUBTITLE_REGEX.containsMatchIn(clean)) {
-                        val existing = subsMap[clean]
-                        if (existing == null || (fromNetwork && !existing.fromNetworkIntercept)) {
-                            subsMap[clean] = SniffedMediaCandidate(
-                                url = clean,
-                                referer = effectiveRef,
-                                headers = mergedHeaders,
-                                isSubtitle = true,
-                                serverLabel = srvLabel,
-                                fromNetworkIntercept = fromNetwork
-                            )
-                        }
-                        return
-                    }
-
-                    if (kind == "iframe") {
-                        if (!clean.equals(targetUrl, ignoreCase = true) && !iframeMap.containsKey(clean)) {
+                if (kind == "iframe") {
+                    if (!clean.equals(targetUrl, ignoreCase = true) && !STATIC_ASSET_EXT_REGEX.containsMatchIn(clean)) {
+                        val existing = iframeMap[clean]
+                        if (existing == null || (srvLabel.isNotBlank() && existing.serverLabel.isBlank())) {
                             iframeMap[clean] = SniffedIframeCandidate(
                                 url = clean,
-                                serverLabel = srvLabel,
+                                serverLabel = srvLabel.ifBlank { existing?.serverLabel.orEmpty() },
                                 pageUrl = pageRef.ifBlank { latestUrl }
                             )
+                            if (existing == null) notifyNewIframe()
                         }
-                        return
                     }
-
-                    val lower = clean.lowercase()
-                    val isExplicitMediaKind = kind == "hls" || kind == "dash" || kind == "mp4" || kind == "video"
-                    val isNonPlaylistTail = NON_PLAYLIST_TAIL_REGEX.containsMatchIn(clean) &&
-                        !lower.contains(".m3u8") && !lower.contains("master.") && !lower.contains("playlist")
-
-                    val looksLikeDisguisedPlaylist = DISGUISED_STREAM_HOST_HINT.containsMatchIn(clean) &&
-                        (lower.contains("master") || lower.contains("playlist") || lower.contains("index") ||
-                            lower.contains("/hls") || lower.contains("m3u8") || lower.contains("/stream") ||
-                            lower.contains("/manifest") || lower.contains(".txt") || lower.contains(".mp4"))
-
-                    val looksLikeVideo = !isNonPlaylistTail && (
-                        isExplicitMediaKind ||
-                            DIRECT_MEDIA_REGEX.containsMatchIn(clean) ||
-                            looksLikeDisguisedPlaylist ||
-                            lower.contains("pixeldrain.com/api/file/") ||
-                            (lower.contains("/hls/") && !lower.endsWith(".ts") && !lower.endsWith(".key"))
-                        )
-
-                    if (looksLikeVideo) {
-                        val formatHint = when {
-                            kind == "hls" || lower.contains(".m3u8") || lower.contains("/hls/") || lower.contains("master.") -> "HLS"
-                            kind == "dash" || lower.contains(".mpd") -> "DASH"
-                            kind == "mp4" || lower.contains(".mp4") || lower.contains(".mkv") || lower.contains(".webm") -> "MP4"
-                            else -> ""
-                        }
-                        val existing = mediaMap[clean]
-                        // CRITICAL HEADER-RACE FIX:
-                        // If JS `onCandidate` fired first with parent page headers, ALWAYS upgrade
-                        // the headers when Chromium's `shouldInterceptRequest` fires with the TRUE
-                        // iframe Referer/Origin/User-Agent!
-                        val shouldWrite = existing == null ||
-                            (fromNetwork && !existing.fromNetworkIntercept) ||
-                            (formatHint.isNotBlank() && existing.formatHint.isBlank()) ||
-                            (srvLabel.isNotBlank() && existing.serverLabel.isBlank())
-
-                        if (shouldWrite) {
-                            val finalHeaders = if (fromNetwork || existing == null || !existing.fromNetworkIntercept) {
-                                mergedHeaders
-                            } else {
-                                existing.headers
-                            }
-                            val finalRef = if (fromNetwork || existing == null || !existing.fromNetworkIntercept) {
-                                effectiveRef
-                            } else {
-                                existing.referer
-                            }
-                            mediaMap[clean] = SniffedMediaCandidate(
-                                url = clean,
-                                referer = finalRef,
-                                headers = finalHeaders,
-                                isSubtitle = false,
-                                serverLabel = srvLabel.ifBlank { existing?.serverLabel.orEmpty() },
-                                formatHint = formatHint.ifBlank { existing?.formatHint.orEmpty() },
-                                fromNetworkIntercept = fromNetwork || (existing?.fromNetworkIntercept == true)
-                            )
-                            if (existing == null) {
-                                notifyNewStream()
-                            }
-                        }
-                    } else if (EMBED_HINT_REGEX.containsMatchIn(clean) &&
-                        !clean.equals(targetUrl, ignoreCase = true) &&
-                        !lower.endsWith(".js") && !lower.endsWith(".css") &&
-                        !lower.endsWith(".png") && !lower.endsWith(".jpg") &&
-                        !lower.endsWith(".svg") && !lower.endsWith(".ico") &&
-                        !iframeMap.containsKey(clean)
-                    ) {
-                        iframeMap[clean] = SniffedIframeCandidate(
-                            url = clean,
-                            serverLabel = srvLabel,
-                            pageUrl = pageRef.ifBlank { latestUrl }
-                        )
-                    }
+                    return
                 }
 
-                var webView: WebView? = null
-                try {
+                val lower = clean.lowercase()
+                val isExplicitMediaKind = kind == "hls" || kind == "dash" || kind == "mp4" || kind == "video"
+                val isNonPlaylistTail = NON_PLAYLIST_TAIL_REGEX.containsMatchIn(clean) &&
+                    !lower.contains(".m3u8") && !lower.contains("master.") && !lower.contains("playlist")
+
+                val looksLikeDisguisedPlaylist = DISGUISED_STREAM_HOST_HINT.containsMatchIn(clean) &&
+                    (lower.contains("master") || lower.contains("playlist") || lower.contains("index") ||
+                        lower.contains("/hls") || lower.contains("m3u8") || lower.contains("/stream") ||
+                        lower.contains("/manifest") || lower.contains(".txt") || lower.contains(".mp4") ||
+                        lower.contains("proxy"))
+
+                val looksLikeVideo = !isNonPlaylistTail && (
+                    isExplicitMediaKind ||
+                        DIRECT_MEDIA_REGEX.containsMatchIn(clean) ||
+                        looksLikeDisguisedPlaylist ||
+                        lower.contains("pixeldrain.com/api/file/") ||
+                        (lower.contains("/hls/") && !lower.endsWith(".ts") && !lower.endsWith(".key"))
+                    )
+
+                if (looksLikeVideo) {
+                    val formatHint = when {
+                        kind == "hls" || lower.contains(".m3u8") || lower.contains("/hls/") ||
+                            lower.contains("master.") || lower.contains("m3u8-proxy") || lower.contains("m3u8proxy") -> "HLS"
+                        kind == "dash" || lower.contains(".mpd") -> "DASH"
+                        kind == "mp4" || lower.contains(".mp4") || lower.contains(".mkv") || lower.contains(".webm") -> "MP4"
+                        else -> ""
+                    }
+                    val existing = mediaMap[clean]
+                    val shouldWrite = existing == null ||
+                        (fromNetwork && !existing.fromNetworkIntercept) ||
+                        (formatHint.isNotBlank() && existing.formatHint.isBlank()) ||
+                        (srvLabel.isNotBlank() && existing.serverLabel.isBlank())
+
+                    if (shouldWrite) {
+                        val finalHeaders = if (fromNetwork || existing == null || !existing.fromNetworkIntercept) {
+                            mergedHeaders
+                        } else {
+                            existing.headers
+                        }
+                        val finalRef = if (fromNetwork || existing == null || !existing.fromNetworkIntercept) {
+                            effectiveRef
+                        } else {
+                            existing.referer
+                        }
+                        mediaMap[clean] = SniffedMediaCandidate(
+                            url = clean,
+                            referer = finalRef,
+                            headers = finalHeaders,
+                            isSubtitle = false,
+                            serverLabel = srvLabel.ifBlank { existing?.serverLabel.orEmpty() },
+                            formatHint = formatHint.ifBlank { existing?.formatHint.orEmpty() },
+                            fromNetworkIntercept = fromNetwork || (existing?.fromNetworkIntercept == true)
+                        )
+                        if (existing == null) {
+                            notifyNewStream()
+                        }
+                    }
+                } else if (EMBED_HINT_REGEX.containsMatchIn(clean) &&
+                    !clean.equals(targetUrl, ignoreCase = true) &&
+                    !STATIC_ASSET_EXT_REGEX.containsMatchIn(clean)
+                ) {
+                    val existing = iframeMap[clean]
+                    if (existing == null || (srvLabel.isNotBlank() && existing.serverLabel.isBlank())) {
+                        iframeMap[clean] = SniffedIframeCandidate(
+                            url = clean,
+                            serverLabel = srvLabel.ifBlank { existing?.serverLabel.orEmpty() },
+                            pageUrl = pageRef.ifBlank { latestUrl }
+                        )
+                        if (existing == null) notifyNewIframe()
+                    }
+                }
+            }
+
+            try {
+                withTimeoutOrNull(effectiveTimeoutMs) {
                     withContext(Dispatchers.Main) {
                         val wv = WebView(context.applicationContext)
                         webView = wv
-                        // Real 1280x720 layout so JWPlayer / VidPlay / MegaCloud / IntersectionObserver mount properly!
                         layoutHeadlessWebView(wv)
                         configureHeadlessSettings(wv, ua, blockImages = false)
 
@@ -678,6 +718,15 @@ class UniversalWebViewSniffer @Inject constructor(
                                 val next = request?.url?.toString() ?: return true
                                 if (!next.startsWith("http://", true) && !next.startsWith("https://", true)) return true
                                 if (UniversalAdBlocker.isAdOrTrackerUrl(next)) return true
+
+                                // CRITICAL FIX: NEVER block non-ad subframe (iframe) player navigations!
+                                // Rotating embed domains (as-cdn, vidhide, streamwish, megacloud, etc.)
+                                // must be allowed to load AND recorded as server iframes.
+                                if (!request.isForMainFrame) {
+                                    recordCandidate(next, "iframe", request.requestHeaders ?: emptyMap(), latestUrl, fromNetwork = true)
+                                    return false
+                                }
+
                                 val nextHost = runCatching { URI(next).host?.removePrefix("www.")?.lowercase() }.getOrNull().orEmpty()
                                 val allowed = nextHost == initialHost ||
                                     nextHost.endsWith(".$initialHost") ||
@@ -692,9 +741,19 @@ class UniversalWebViewSniffer @Inject constructor(
                                     return emptyWebResponse()
                                 }
                                 val headers = request.requestHeaders ?: emptyMap()
-                                recordCandidate(reqUrl, "net", headers, latestUrl, fromNetwork = true)
+                                val accept = headers.entries.firstOrNull { it.key.equals("Accept", true) }?.value.orEmpty().lowercase()
+                                val secFetchDest = headers.entries.firstOrNull { it.key.equals("Sec-Fetch-Dest", true) }?.value.orEmpty().lowercase()
 
-                                // Only skip heavy fonts — NEVER block .jpg/.png/.css/.js because CDNs disguise HLS as images/assets!
+                                // Detect cross-origin player iframe document loads even on brand-new/unknown domains!
+                                val isIframeDoc = secFetchDest == "iframe" ||
+                                    (!request.isForMainFrame && accept.contains("text/html") && !STATIC_ASSET_EXT_REGEX.containsMatchIn(reqUrl))
+
+                                if (isIframeDoc && !reqUrl.equals(targetUrl, ignoreCase = true)) {
+                                    recordCandidate(reqUrl, "iframe", headers, latestUrl, fromNetwork = true)
+                                } else {
+                                    recordCandidate(reqUrl, "net", headers, latestUrl, fromNetwork = true)
+                                }
+
                                 val path = runCatching { Uri.parse(reqUrl).path.orEmpty().lowercase() }.getOrDefault("")
                                 if (STATIC_FONT_EXTENSIONS.any { path.endsWith(it) }) {
                                     return emptyWebResponse()
@@ -727,8 +786,8 @@ class UniversalWebViewSniffer @Inject constructor(
                         wv.loadUrl(targetUrl, loadHeaders)
                     }
 
-                    // Wait for initial document load (or early stream) up to 3.2s
-                    withTimeoutOrNull(minOf(3_200L, (hardDeadlineMs - System.currentTimeMillis()).coerceAtLeast(1_000L))) {
+                    // Wait for initial document load up to 3.5s
+                    withTimeoutOrNull(minOf(3_500L, (hardDeadlineMs - System.currentTimeMillis()).coerceAtLeast(1_000L))) {
                         pageFinished.await()
                     }
 
@@ -737,23 +796,27 @@ class UniversalWebViewSniffer @Inject constructor(
                         evaluateJsQuiet(webView, DOM_PROBE_AND_PLAY_JS)
                     }
 
-                    // Discover all server switcher buttons on the page (Hoshi, HD-1, Vidstream, DatSaV, Vidplay, MyCloud...)
-                    val servers = if (cycleServers && !destroyed.get()) {
-                        enumerateServerButtons(webView)
-                    } else {
-                        emptyList()
+                    // Poll up to 3 times for AJAX-injected server switcher buttons (HiAnime/AniWaves/AnimeSalt/DooPlay/Themesia)
+                    var servers = emptyList<ServerButtonSpec>()
+                    if (cycleServers && !destroyed.get()) {
+                        repeat(3) { attempt ->
+                            if (destroyed.get() || System.currentTimeMillis() >= hardDeadlineMs - 1_500L) return@repeat
+                            servers = enumerateServerButtons(webView)
+                            if (servers.isNotEmpty()) return@repeat
+                            delay(if (attempt == 0) 550L else 700L)
+                            evaluateJsQuiet(webView, DOM_PROBE_AND_PLAY_JS)
+                        }
                     }
                     servers.forEach { discoveredServerLabels.add(it.label) }
 
-                    // Tag the initially active server (if any) before waiting for Server #1
                     val initialActive = servers.firstOrNull { it.active } ?: servers.firstOrNull()
                     if (initialActive != null) {
                         activeServerLabel.set(initialActive.label)
                     }
 
-                    // Wait for Server #1 stream (up to 2.6s if other servers exist, else full remaining budget)
+                    // Wait for Server #1 stream (or iframe load)
                     val firstWaitBudget = if (servers.size > 1) {
-                        minOf(2_600L, (hardDeadlineMs - System.currentTimeMillis()).coerceAtLeast(800L))
+                        minOf(2_200L, (hardDeadlineMs - System.currentTimeMillis()).coerceAtLeast(700L))
                     } else {
                         (hardDeadlineMs - System.currentTimeMillis()).coerceAtLeast(1_500L)
                     }
@@ -761,10 +824,10 @@ class UniversalWebViewSniffer @Inject constructor(
                         var waited = 0L
                         while (isActive && !destroyed.get() && waited < firstWaitBudget) {
                             if (mediaMap.values.any { it.fromNetworkIntercept }) {
-                                delay(450L)
+                                delay(350L)
                                 break
                             }
-                            if (waited == 900L || waited == 1_800L) {
+                            if (waited == 750L || waited == 1_500L) {
                                 evaluateJsQuiet(webView, SNIFFER_HOOK_JS)
                                 evaluateJsQuiet(webView, DOM_PROBE_AND_PLAY_JS)
                             }
@@ -773,7 +836,7 @@ class UniversalWebViewSniffer @Inject constructor(
                         }
                     }
 
-                    // ACTIVE MULTI-SERVER CYCLING: click through additional servers on the watch page!
+                    // ACTIVE ALL-SERVER CYCLING: click through every remaining server button!
                     if (cycleServers && servers.size > 1 && !destroyed.get()) {
                         val remainingServers = servers
                             .filterNot { it.idx == initialActive?.idx }
@@ -781,59 +844,72 @@ class UniversalWebViewSniffer @Inject constructor(
 
                         for (srv in remainingServers) {
                             val leftMs = hardDeadlineMs - System.currentTimeMillis()
-                            if (leftMs < 1_600L || destroyed.get() || mediaMap.size >= maxStreams) break
+                            if (leftMs < 1_000L || destroyed.get() || mediaMap.size >= maxStreams) break
 
-                            val prevCount = mediaMap.size
                             activeServerLabel.set(srv.label)
-                            val sig = resetStreamSignal()
+                            val (sSig, fSig) = resetServerSignals()
+                            val prevStreams = mediaMap.size
+                            val prevIframes = iframeMap.size
+
                             clickServerButton(webView, srv.idx)
-                            delay(450L)
+                            delay(320L)
                             evaluateJsQuiet(webView, SNIFFER_HOOK_JS)
                             evaluateJsQuiet(webView, DOM_PROBE_AND_PLAY_JS)
 
-                            val perServerBudget = minOf(2_100L, (hardDeadlineMs - System.currentTimeMillis()).coerceAtLeast(600L))
+                            val perServerBudget = minOf(1_850L, (hardDeadlineMs - System.currentTimeMillis()).coerceAtLeast(500L))
                             withTimeoutOrNull(perServerBudget) {
-                                sig.await()
-                                // Short grace window for Chromium's shouldInterceptRequest to upgrade headers + grab subs
-                                delay(400L)
-                            }
-                            if (mediaMap.size == prevCount && !destroyed.get()) {
-                                evaluateJsQuiet(webView, DOM_PROBE_AND_PLAY_JS)
+                                var waited = 0L
+                                while (isActive && !destroyed.get() && waited < perServerBudget) {
+                                    if (sSig.isCompleted || mediaMap.size > prevStreams) {
+                                        delay(300L)
+                                        break
+                                    }
+                                    if ((fSig.isCompleted || iframeMap.size > prevIframes) && waited >= 700L) {
+                                        // New server iframe captured; give it a brief extra moment to emit its stream
+                                        delay(450L)
+                                        break
+                                    }
+                                    if (waited == 600L) {
+                                        evaluateJsQuiet(webView, DOM_PROBE_AND_PLAY_JS)
+                                    }
+                                    delay(200L)
+                                    waited += 200L
+                                }
                             }
                         }
                     } else if (mediaMap.isEmpty() && !destroyed.get()) {
-                        // Single-server/embed page: give one extra probe window
-                        val extraLeft = (hardDeadlineMs - System.currentTimeMillis()).coerceAtMost(2_500L)
+                        val extraLeft = (hardDeadlineMs - System.currentTimeMillis()).coerceAtMost(2_800L)
                         if (extraLeft > 600L) {
                             evaluateJsQuiet(webView, DOM_PROBE_AND_PLAY_JS)
                             withTimeoutOrNull(extraLeft) {
                                 streamSignal.get().await()
-                                delay(450L)
+                                delay(400L)
                             }
                         }
                     }
 
                     runCatching { CookieManager.getInstance()?.flush() }
-
-                    val iframeList = iframeMap.values.toList()
-                    WebViewSniffResult(
-                        media = mediaMap.values.toList(),
-                        subtitles = subsMap.values.toList(),
-                        discoveredIframes = iframeList.map { it.url },
-                        iframeCandidates = iframeList,
-                        discoveredServers = discoveredServerLabels.distinct(),
-                        finalUrl = latestUrl
-                    )
-                } finally {
-                    destroyWebViewSafely(webView, destroyed)
                 }
+            } finally {
+                destroyWebViewSafely(webView, destroyed)
             }
-        } ?: WebViewSniffResult(finalUrl = targetUrl)
+
+            // ZERO-LOSS RETURN: always return every stream, subtitle, and server iframe captured!
+            val iframeList = iframeMap.values.toList()
+            WebViewSniffResult(
+                media = mediaMap.values.toList(),
+                subtitles = subsMap.values.toList(),
+                discoveredIframes = iframeList.map { it.url },
+                iframeCandidates = iframeList,
+                discoveredServers = discoveredServerLabels.distinct(),
+                finalUrl = latestUrl
+            )
+        }
     }
 
     /**
      * Renders a JS-driven SPA or Cloudflare-gated webpage in a headless WebView and returns its
-     * fully hydrated HTML DOM + harvested session cookies.
+     * fully hydrated HTML DOM + harvested session cookies (zero-loss on timeout).
      */
     @SuppressLint("SetJavaScriptEnabled")
     suspend fun renderDomHtml(
@@ -844,15 +920,17 @@ class UniversalWebViewSniffer @Inject constructor(
     ): RenderedDomResult? {
         if (!isWebViewAvailable()) return null
 
-        return withTimeoutOrNull(timeoutMs) {
-            webViewMutex.withLock {
-                val ua = customHeaders["User-Agent"]?.takeIf { it.isNotBlank() } ?: CHROME_MOBILE_UA
-                val pageFinished = CompletableDeferred<Unit>()
-                val destroyed = AtomicBoolean(false)
-                var latestUrl = targetUrl
-                var webView: WebView? = null
+        return webViewMutex.withLock {
+            val ua = customHeaders["User-Agent"]?.takeIf { it.isNotBlank() } ?: CHROME_MOBILE_UA
+            val pageFinished = CompletableDeferred<Unit>()
+            val destroyed = AtomicBoolean(false)
+            var latestUrl = targetUrl
+            var bestHtml = ""
+            var bestCards = -1
+            var webView: WebView? = null
 
-                try {
+            try {
+                withTimeoutOrNull(timeoutMs.coerceAtLeast(3_000L)) {
                     withContext(Dispatchers.Main) {
                         val wv = WebView(context.applicationContext)
                         webView = wv
@@ -898,16 +976,13 @@ class UniversalWebViewSniffer @Inject constructor(
                         wv.loadUrl(targetUrl, loadHeaders)
                     }
 
-                    withTimeoutOrNull(minOf(4_500L, timeoutMs - 2_000L).coerceAtLeast(1_500L)) {
+                    withTimeoutOrNull(minOf(4_500L, (timeoutMs - 2_000L).coerceAtLeast(1_500L))) {
                         pageFinished.await()
                     }
 
-                    // Poll up to 4 times for SPA/Cloudflare DOM hydration
-                    var bestHtml = ""
-                    var bestCards = -1
                     repeat(4) { attempt ->
                         if (destroyed.get()) return@repeat
-                        delay(if (attempt == 0) 800L else 1_100L)
+                        delay(if (attempt == 0) 750L else 1_050L)
                         val snap = evaluateDomSnapshot(webView)
                         if (snap != null) {
                             val isChallenge = snap.title.contains("just a moment", true) ||
@@ -924,15 +999,16 @@ class UniversalWebViewSniffer @Inject constructor(
                     }
 
                     runCatching { CookieManager.getInstance()?.flush() }
-                    val cookies = runCatching { CookieManager.getInstance()?.getCookie(latestUrl).orEmpty() }.getOrDefault("")
-                    if (bestHtml.length >= 200) {
-                        RenderedDomResult(html = bestHtml, finalUrl = latestUrl, cookies = cookies)
-                    } else {
-                        null
-                    }
-                } finally {
-                    destroyWebViewSafely(webView, destroyed)
                 }
+            } finally {
+                destroyWebViewSafely(webView, destroyed)
+            }
+
+            val cookies = runCatching { CookieManager.getInstance()?.getCookie(latestUrl).orEmpty() }.getOrDefault("")
+            if (bestHtml.length >= 200) {
+                RenderedDomResult(html = bestHtml, finalUrl = latestUrl, cookies = cookies)
+            } else {
+                null
             }
         }
     }
@@ -1062,7 +1138,7 @@ class UniversalWebViewSniffer @Inject constructor(
     private suspend fun destroyWebViewSafely(webView: WebView?, destroyed: AtomicBoolean) {
         if (webView == null) return
         if (!destroyed.compareAndSet(false, true)) return
-        withContext(Dispatchers.Main) {
+        withContext(NonCancellable + Dispatchers.Main) {
             runCatching {
                 webView.stopLoading()
                 webView.loadUrl("about:blank")

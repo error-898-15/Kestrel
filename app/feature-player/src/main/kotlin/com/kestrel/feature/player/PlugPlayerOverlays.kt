@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.AspectRatio
+import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.Cast
 import androidx.compose.material.icons.outlined.ClosedCaption
 import androidx.compose.material.icons.outlined.FastForward
@@ -134,6 +135,9 @@ internal fun PlugPhonePlayerHud(
     onPreviousEpisode: () -> Unit,
     onNextEpisode: () -> Unit,
     onOpenQuality: () -> Unit,
+    upscaleLabel: String = "Off",
+    upscaleActive: Boolean = false,
+    onOpenUpscale: () -> Unit = {},
     onOpenSubtitles: () -> Unit,
     onOpenAudio: () -> Unit,
     onOpenSpeed: () -> Unit,
@@ -375,6 +379,15 @@ internal fun PlugPhonePlayerHud(
                     onClick = {
                         settingsPopoverOpen = false
                         onOpenQuality()
+                    }
+                )
+                SettingsPopoverNavRow(
+                    icon = Icons.Outlined.AutoFixHigh,
+                    title = "Upscale",
+                    value = if (upscaleActive) upscaleLabel else "Off",
+                    onClick = {
+                        settingsPopoverOpen = false
+                        onOpenUpscale()
                     }
                 )
                 SettingsPopoverNavRow(
