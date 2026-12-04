@@ -65,7 +65,7 @@ class UniversalScraperSourceProvider(
         }
 
     override suspend fun getLinks(data: String): Result<ResolvedLinks> =
-        getLinks(data, 28_000L)
+        getLinks(data, 24_000L)
 
     override suspend fun getLinks(data: String, timeoutMs: Long): Result<ResolvedLinks> =
         withContext(ioDispatcher) {

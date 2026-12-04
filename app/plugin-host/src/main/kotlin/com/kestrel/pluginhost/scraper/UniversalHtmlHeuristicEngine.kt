@@ -33,9 +33,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.FormBody
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -57,7 +54,8 @@ import javax.inject.Singleton
 @Singleton
 class UniversalHtmlHeuristicEngine @Inject constructor(
     private val okHttpClient: OkHttpClient,
-    private val json: Json
+    private val json: Json,
+    private val webViewSniffer: UniversalWebViewSniffer
 ) {
 
     companion object {
@@ -84,25 +82,25 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             cardSelector = "ul.post-lst li, article.post.dfx, .MovieList .TPostMv, .TPost, .post-lst article",
             titleSelector = "h2.entry-title, .Title, .entry-title, h3, h2, a[title]",
             linkSelector = "a.lnk-blk[href], a[href]",
-            posterSelector = "img, figure img, .post-thumbnail img",
+            posterSelector = "img, picture source, figure img, .post-thumbnail img",
             yearSelector = ".Year, .year, .date, .num-epi, span",
             qualitySelector = ".Qlty, .quality, .typez, .badge"
         ),
         PatternPreset(
-            name = "DooPlay / ZetaFlix",
-            cardSelector = ".items .item, article.item, .ml-item, .module .content .items article, .owl-item article",
-            titleSelector = ".data h3, .data h3 a, .mli-info h2, h2.entry-title, h3, a[title]",
+            name = "DooPlay / ZetaFlix / MKVKing",
+            cardSelector = ".items .item, article.item, .ml-item, .module .content .items article, .owl-item article, .gmr-box-content, article.item-infinite, .site-main article",
+            titleSelector = ".data h3, .data h3 a, .mli-info h2, h2.entry-title, .item-title, h3, h2, a[title]",
             linkSelector = "a[href]",
-            posterSelector = ".poster img, img",
-            yearSelector = ".data span, .year, .date",
-            qualitySelector = ".quality, .mli-quality, .rating"
+            posterSelector = ".poster img, .content-thumbnail img, img, picture source",
+            yearSelector = ".data span, .year, .date, .gmr-duration-item",
+            qualitySelector = ".quality, .mli-quality, .gmr-quality-item, .rating"
         ),
         PatternPreset(
             name = "WordPress Streaming Hub",
             cardSelector = "article.latestPost, .post-cards article, .post-cards .post, .movie-card, .recent-movies article, .grid-container article, article.post, .blog-posts article, .post-item",
             titleSelector = "h2.title, h2.entry-title, h3.entry-title, .post-title, h2, h3, a[title]",
             linkSelector = "a[href]",
-            posterSelector = "img, .featured-thumbnail img, .post-thumb img",
+            posterSelector = "img, picture source, .featured-thumbnail img, .post-thumb img",
             yearSelector = ".post-date, .year, time",
             qualitySelector = ".quality, .badge, .tag, .label"
         ),
@@ -111,34 +109,34 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             cardSelector = ".listupd .bs, .listupd article, .bsx, .uta, .excstf article, .releases article, .anime-card",
             titleSelector = ".tt, .eggtitle, h2[itemprop='headline'], h3, h2, a[title]",
             linkSelector = "a[href]",
-            posterSelector = "img, .limit img",
+            posterSelector = "img, picture source, .limit img",
             yearSelector = ".epx, .year, .sb",
             qualitySelector = ".typez, .status, .eggtype"
         ),
         PatternPreset(
-            name = "HiAnime / FlixHQ Grid",
-            cardSelector = ".film_list-wrap .flw-item, .flw-item, .swiper-slide .item, .film-list .item",
-            titleSelector = ".film-name a, .film-name, h3.film-name, h3, h2, a[title]",
+            name = "HiAnime / AniRex / FlixHQ Grid",
+            cardSelector = ".film_list-wrap .flw-item, .flw-item, .swiper-slide .item, .film-list .item, .anime-list .item, .movie-list .item",
+            titleSelector = ".film-name a, .film-name, h3.film-name, .title, h3, h2, a[title]",
             linkSelector = ".film-poster a[href], .film-name a[href], a[href]",
-            posterSelector = ".film-poster img, img",
+            posterSelector = ".film-poster img, img, picture source",
             yearSelector = ".fdi-item, .year",
             qualitySelector = ".tick-item, .tick-quality, .film-poster-quality"
         ),
         PatternPreset(
             name = "GogoAnime / Classic List",
-            cardSelector = "ul.items li, .last_episodes .items li, .anime_list_body li, .video-list li",
-            titleSelector = "p.name a, .name a, .name, h3, h2, a[title]",
+            cardSelector = "ul.items li, .last_episodes .items li, .anime_list_body li, .video-list li, .episode-wrap",
+            titleSelector = "p.name a, .name a, .name, .episode-title a, h3, h2, a[title]",
             linkSelector = "a[href]",
-            posterSelector = ".img img, img",
+            posterSelector = ".img img, .episode-snapshot img, img, picture source",
             yearSelector = "p.episode, p.released, .year",
             qualitySelector = ".type, .ic-SUB, .ic-DUB"
         ),
         PatternPreset(
-            name = "Modern Card Grid",
-            cardSelector = ".grid > div, .grid > article, .movies-grid > div, [class*='grid'] > article, [class*='card'], main article, section article, .swiper-slide",
-            titleSelector = "h1, h2, h3, h4, .title, [class*='title'], [class*='name'], a[title]",
+            name = "Modern SPA / Tailwind Card Grid",
+            cardSelector = ".grid > a, .grid > div, .grid > article, .movies-grid > div, [class*='grid'] > article, [class*='grid'] > a, [class*='card'], main article, section article, .swiper-slide",
+            titleSelector = "h1, h2, h3, h4, .title, [class*='title'], [class*='name'], p, a[title]",
             linkSelector = "a[href]",
-            posterSelector = "img, [data-bg], [style*='background-image']",
+            posterSelector = "img, picture source, [data-bg], [style*='background']",
             yearSelector = "[class*='year'], time, span",
             qualitySelector = "[class*='quality'], [class*='res'], [class*='badge']"
         )
@@ -150,7 +148,8 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         "/contact", "/about", "/how-to-download", "/telegram",
         "/disclaimer", "/request", "/faq", "/login", "/register",
         "/signup", "/account", "/profile", "/feed", "/comments",
-        "/sitemap", "/cookie", "/advertise", "/#"
+        "/sitemap", "/cookie", "/advertise", "/#", "/provider/",
+        "/network/", "/platform/", "/service/", "/ott/"
     )
 
     private val categoryBlacklist = listOf(
@@ -162,7 +161,9 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         "previous", "account", "profile", "bookmarks", "history",
         "report", "join", "support", "donate", "shop", "store",
         "advertise", "sitemap", "rss", "feed", "comment", "filter",
-        "a-z", "az list", "schedule", "random", "all"
+        "a-z", "az list", "schedule", "random", "all", "all type",
+        "all genres", "all years", "all countries", "all qualities",
+        "by index", "order", "select"
     )
 
     private val directStreamHostHints = listOf(
@@ -182,7 +183,9 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         "kwik", "pahe", "gogo", "embtaku", "s3taku", "awish", "dwish",
         "swish", "strwish", "flaswish", "mwish", "hlswish", "playerwish",
         "cybervynx", "dhtpre", "peytonepre", "vidhideplus", "vidhidepro",
-        "vidhidevip", "movearnpre", "dingtezuni", "mivalyo", "ryderjet"
+        "vidhidevip", "movearnpre", "dingtezuni", "mivalyo", "ryderjet",
+        "vidsrc", "embed.su", "2embed", "autoembed", "multiembed", "superembed",
+        "vidlink", "vidbinge", "embedder", "player.", "embed."
     )
 
     private data class FetchedPage(
@@ -193,21 +196,20 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
     )
 
     // =========================================================================
-    //  HTTP LAYER (GET / POST / JSON / FORM / AUTO-FALLBACK / REDIRECTS)
+    //  HTTP LAYER + AUTOMATIC CLOUDFLARE / SPA WEBVIEW HYDRATION
     // =========================================================================
 
     private fun fetchUrl(
         rawUrl: String,
         customHeaders: Map<String, String> = emptyMap(),
         referer: String? = null,
-        timeoutMs: Long = 14_000L,
+        timeoutMs: Long = 12_000L,
         preferDesktopUa: Boolean = false,
         followMetaRefresh: Boolean = true
     ): FetchedPage {
         val normalized = normalizeInputUrl(rawUrl)
         var page = executeGet(normalized, customHeaders, referer, timeoutMs, preferDesktopUa)
 
-        // Retry with desktop UA if mobile UA was blocked or returned an empty/bot-check stub
         if (!preferDesktopUa && customHeaders["User-Agent"].isNullOrBlank() &&
             (page.statusCode in listOf(403, 406, 429, 503) || page.body.length < 400)
         ) {
@@ -219,7 +221,6 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             }
         }
 
-        // Follow <meta http-equiv="refresh"> redirects automatically (up to 2 hops)
         if (followMetaRefresh && page.contentType.contains("html", ignoreCase = true) && page.body.length < 120_000) {
             var hops = 0
             while (hops < 2) {
@@ -233,6 +234,57 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             }
         }
         return page
+    }
+
+    private fun looksLikeChallengeOrEmptySpa(page: FetchedPage): Boolean {
+        if (page.statusCode in listOf(403, 429, 503)) return true
+        val lower = page.body.lowercase()
+        if (lower.contains("just a moment...") ||
+            lower.contains("checking your browser") ||
+            lower.contains("cf-browser-verification") ||
+            lower.contains("ddos-guard") ||
+            lower.contains("turnstile")
+        ) {
+            return true
+        }
+        val strippedLen = lower.replace(Regex("<script[\\s\\S]*?</script>"), "")
+            .replace(Regex("<style[\\s\\S]*?</style>"), "")
+            .replace(Regex("<[^>]+>"), " ")
+            .trim()
+            .length
+        return strippedLen < 220 && (lower.contains("id=\"root\"") || lower.contains("id=\"app\"") || lower.contains("id=\"__next\"") || lower.contains("id=\"__nuxt\""))
+    }
+
+    private suspend fun fetchHtmlWithSpaFallback(
+        rawUrl: String,
+        customHeaders: Map<String, String> = emptyMap(),
+        referer: String? = null,
+        timeoutMs: Long = 11_000L,
+        allowWebViewFallback: Boolean = true
+    ): FetchedPage {
+        val fetched = runCatching {
+            fetchUrl(rawUrl, customHeaders, referer, timeoutMs)
+        }.getOrElse {
+            FetchedPage(normalizeInputUrl(rawUrl), 0, "text/html", "")
+        }
+
+        if (allowWebViewFallback && looksLikeChallengeOrEmptySpa(fetched)) {
+            val rendered = webViewSniffer.renderDomHtml(
+                targetUrl = fetched.finalUrl.ifBlank { normalizeInputUrl(rawUrl) },
+                referer = referer,
+                customHeaders = customHeaders,
+                timeoutMs = minOf(8_500L, timeoutMs)
+            )
+            if (rendered != null && rendered.html.length > fetched.body.length) {
+                return FetchedPage(
+                    finalUrl = rendered.finalUrl,
+                    statusCode = 200,
+                    contentType = "text/html",
+                    body = rendered.html
+                )
+            }
+        }
+        return fetched
     }
 
     private fun executeGet(
@@ -265,13 +317,12 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
 
         val client = okHttpClient.newBuilder()
             .callTimeout(timeoutMs, TimeUnit.MILLISECONDS)
-            .connectTimeout(minOf(timeoutMs, 10_000L), TimeUnit.MILLISECONDS)
+            .connectTimeout(minOf(timeoutMs, 8_000L), TimeUnit.MILLISECONDS)
             .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
             .build()
 
         client.newCall(reqBuilder.build()).execute().use { resp ->
             val contentType = resp.header("Content-Type").orEmpty()
-            // Avoid downloading huge binary video blobs into RAM during HTML scraping
             val isBinaryMedia = contentType.startsWith("video/", ignoreCase = true) ||
                 contentType.startsWith("audio/", ignoreCase = true) ||
                 contentType.contains("octet-stream", ignoreCase = true)
@@ -290,7 +341,7 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         fields: Map<String, String>,
         customHeaders: Map<String, String> = emptyMap(),
         referer: String? = null,
-        timeoutMs: Long = 10_000L
+        timeoutMs: Long = 9_000L
     ): FetchedPage {
         val formBuilder = FormBody.Builder()
         fields.forEach { (k, v) -> formBuilder.add(k, v) }
@@ -332,7 +383,7 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         jsonBody: String,
         customHeaders: Map<String, String> = emptyMap(),
         referer: String? = null,
-        timeoutMs: Long = 12_000L
+        timeoutMs: Long = 10_000L
     ): FetchedPage {
         val ua = customHeaders["User-Agent"]?.takeIf { it.isNotBlank() } ?: DESKTOP_UA
         val reqBuilder = Request.Builder()
@@ -397,12 +448,11 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
     ): UniversalScraperInspectResult {
         val normalizedInput = normalizeInputUrl(rawUrl)
 
-        // Dedicated YouTube fast-path so adding youtube.com / m.youtube.com works immediately
         if (isYouTubeHost(normalizedInput)) {
             return inspectYouTubeSite(normalizedInput, customHeaders)
         }
 
-        var fetched = fetchUrl(normalizedInput, customHeaders)
+        var fetched = fetchHtmlWithSpaFallback(normalizedInput, customHeaders, timeoutMs = 12_000L)
         var baseUrl = normalizeCatalogBaseUrl(fetched.finalUrl)
         var cleaned = UniversalAdBlocker.stripAds(fetched.body, baseUrl)
         var doc = cleaned.document
@@ -416,13 +466,15 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             siteId = "probe",
             siteName = "probe",
             mediaHint = MediaType.MOVIE,
-            stripRedirects = true
+            stripRedirects = true,
+            customHeaders = customHeaders
         )
+
         if (quickProbe.first.size < 4) {
             val gateUrl = detectLandingGateUrl(doc, fetched.finalUrl)
             if (gateUrl != null && gateUrl != fetched.finalUrl) {
                 runCatching {
-                    val gateFetched = fetchUrl(gateUrl, customHeaders, referer = fetched.finalUrl)
+                    val gateFetched = fetchHtmlWithSpaFallback(gateUrl, customHeaders, referer = fetched.finalUrl)
                     if (gateFetched.body.isNotBlank()) {
                         fetched = gateFetched
                         baseUrl = normalizeCatalogBaseUrl(gateFetched.finalUrl)
@@ -431,6 +483,27 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
                         blockedCount += gateCleaned.blockedAdsCount
                         features.add("Auto-bypassed landing splash gate")
                     }
+                }
+            }
+        }
+
+        // If static HTML still yielded < 4 real media items (e.g. FlixHUB / AniRex / JS SPA), hydrate via WebView!
+        val postGateProbe = extractAnyCatalogItems(
+            doc, fetched.body, baseUrl, "probe", "probe", MediaType.MOVIE, true, customHeaders
+        )
+        if (postGateProbe.first.size < 4) {
+            val rendered = webViewSniffer.renderDomHtml(baseUrl, customHeaders = customHeaders, timeoutMs = 8_500L)
+            if (rendered != null && rendered.html.isNotBlank()) {
+                val rCleaned = UniversalAdBlocker.stripAds(rendered.html, rendered.finalUrl)
+                val rProbe = extractAnyCatalogItems(
+                    rCleaned.document, rendered.html, rendered.finalUrl, "probe", "probe", MediaType.MOVIE, true, customHeaders
+                )
+                if (rProbe.first.size > postGateProbe.first.size) {
+                    fetched = FetchedPage(rendered.finalUrl, 200, "text/html", rendered.html)
+                    baseUrl = normalizeCatalogBaseUrl(rendered.finalUrl)
+                    doc = rCleaned.document
+                    blockedCount += rCleaned.blockedAdsCount
+                    features.add("JS SPA WebView Hydration")
                 }
             }
         }
@@ -448,7 +521,11 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
 
         val siteId = "uscraper_${sha1Short(originUrl)}"
         val searchTemplate = detectSearchTemplate(doc, originUrl)
+        val paginationTemplate = detectPaginationTemplate(doc, baseUrl).orEmpty()
         features.add("Search: ${searchTemplate.removePrefix(originUrl)}")
+        if (paginationTemplate.isNotBlank()) {
+            features.add("Pagination: ${paginationTemplate.removePrefix(originUrl)}")
+        }
 
         val mediaHint = inferSiteMediaHint(rawTitle, baseUrl, doc)
         val (bestItems, bestPattern, methodLabel) = extractBestPatternAndItems(
@@ -469,15 +546,14 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             features.add("Detected ${categories.size} genre/category sections")
         }
 
-        // If homepage was thin, pull preview items from the first discovered category
         var finalPreview = bestItems
         if (finalPreview.size < 4 && categories.isNotEmpty()) {
             for (cat in categories.take(3)) {
                 val catItems = runCatching {
-                    val cf = fetchUrl(cat.url, customHeaders, referer = baseUrl, timeoutMs = 9_000L)
+                    val cf = fetchHtmlWithSpaFallback(cat.url, customHeaders, referer = baseUrl, timeoutMs = 8_500L)
                     val cDoc = UniversalAdBlocker.stripAds(cf.body, cf.finalUrl).document
                     extractAnyCatalogItems(
-                        cDoc, cf.body, cf.finalUrl, siteId, rawTitle, mediaHint, true
+                        cDoc, cf.body, cf.finalUrl, siteId, rawTitle, mediaHint, true, customHeaders
                     ).first
                 }.getOrDefault(emptyList())
                 if (catItems.size > finalPreview.size) {
@@ -492,6 +568,7 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             name = rawTitle,
             baseUrl = baseUrl,
             searchUrlTemplate = searchTemplate,
+            paginationTemplate = paginationTemplate,
             iconUrl = iconUrl,
             engineType = bestPattern?.name ?: methodLabel,
             mediaTypeHint = mediaHint,
@@ -516,14 +593,14 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
 
         return UniversalScraperInspectResult(
             site = site,
-            previewItems = finalPreview.take(30),
+            previewItems = finalPreview.take(36),
             blockedAdsCount = blockedCount,
             detectedFeatures = features
         )
     }
 
     // =========================================================================
-    //  CATALOG SCRAPING WITH MULTI-GENRE & MULTI-CATEGORY ROWS
+    //  DEEP MULTI-PAGE & MULTI-GENRE CATALOG SCRAPING
     // =========================================================================
 
     suspend fun scrapeCatalog(site: UniversalScraperSite, page: Int = 1): List<CatalogRow> {
@@ -531,9 +608,9 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             return scrapeYouTubeCatalog(site, page)
         }
 
-        val targetUrl = buildPagedUrl(site.baseUrl, page)
-        val fetched = fetchUrl(targetUrl, site.customHeaders)
-        val doc = if (site.adBlockEnabled) {
+        val targetUrl = resolvePageUrl(site, page, null)
+        var fetched = fetchHtmlWithSpaFallback(targetUrl, site.customHeaders, timeoutMs = 11_000L)
+        var doc = if (site.adBlockEnabled) {
             UniversalAdBlocker.stripAds(fetched.body, fetched.finalUrl).document
         } else {
             Jsoup.parse(fetched.body, fetched.finalUrl)
@@ -542,24 +619,9 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         val rows = mutableListOf<CatalogRow>()
         val usedRowTitles = HashSet<String>()
 
-        // 1. On page 1, try extracting real distinct sections directly from the homepage DOM
-        if (page == 1) {
-            val homepageSections = extractHomepageSections(
-                doc = doc,
-                baseUrl = fetched.finalUrl,
-                site = site
-            )
-            homepageSections.forEach { row ->
-                val norm = row.title.lowercase(Locale.US)
-                if (row.items.size >= 3 && usedRowTitles.add(norm)) {
-                    rows.add(row)
-                }
-            }
-        }
-
-        // 2. Extract main catalog items using configured selectors + all fallbacks
+        // 1. Extract main catalog items on this page
         var mainItems = extractCards(
-            doc, fetched.finalUrl, site.id, site.name, site.mediaTypeHint, site.stripRedirects, site.selectors
+            doc, fetched.finalUrl, site.id, site.name, site.mediaTypeHint, site.stripRedirects, site.selectors, site.customHeaders
         )
         if (mainItems.size < 6) {
             val (better, _, _) = extractBestPatternAndItems(
@@ -577,33 +639,114 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             if (better.size > mainItems.size) mainItems = better
         }
 
-        if (mainItems.isNotEmpty() && rows.isEmpty()) {
-            val latestTitle = "${site.name} · Latest"
-            usedRowTitles.add(latestTitle.lowercase(Locale.US))
-            rows.add(
-                CatalogRow(
-                    id = "${site.id}_latest_$page",
-                    providerId = site.id,
-                    providerName = site.name,
-                    title = latestTitle,
-                    items = mainItems.take(28),
-                    hasNextPage = true
+        // SPA / JS-rendered site fallback (e.g. FlixHUB, AniRex, Aniflix) when static HTML gave < 4 items
+        if (mainItems.size < 4 && page == 1) {
+            val rendered = webViewSniffer.renderDomHtml(fetched.finalUrl, customHeaders = site.customHeaders, timeoutMs = 8_500L)
+            if (rendered != null && rendered.html.isNotBlank()) {
+                val rDoc = if (site.adBlockEnabled) {
+                    UniversalAdBlocker.stripAds(rendered.html, rendered.finalUrl).document
+                } else {
+                    Jsoup.parse(rendered.html, rendered.finalUrl)
+                }
+                val (rItems, _, _) = extractBestPatternAndItems(
+                    doc = rDoc,
+                    rawHtml = rendered.html,
+                    baseUrl = rendered.finalUrl,
+                    originUrl = originOf(site.baseUrl),
+                    siteId = site.id,
+                    siteName = site.name,
+                    mediaHint = site.mediaTypeHint,
+                    isWordPress = site.useWpJsonFallback,
+                    customHeaders = site.customHeaders,
+                    page = page
                 )
-            )
+                if (rItems.size > mainItems.size) {
+                    fetched = FetchedPage(rendered.finalUrl, 200, "text/html", rendered.html)
+                    doc = rDoc
+                    mainItems = rItems
+                }
+            }
         }
 
-        // 3. Multi-Genre / Multi-Category Row Discovery & Concurrent Scraping!
-        //    Works even for sites added before this update because we also inspect `doc` live.
+        val detectedNextUrl = detectNextPageUrl(doc, fetched.finalUrl, page + 1)
+        val detectedPagTemplate = site.paginationTemplate.takeIf { it.isNotBlank() }
+            ?: detectPaginationTemplate(doc, fetched.finalUrl).orEmpty()
+
+        // 2. UNIVERSAL MULTI-PAGE DEEP HARVEST (Pages 1 -> 2 -> 3)
+        //    Because Kestrel Home loads page=1, automatically pulling pages 2 & 3 fills the shelf
+        //    with 45-65+ rich titles just like browsing `[1] [2] [3]` on the real website!
+        if (page == 1 && mainItems.isNotEmpty() && mainItems.size < 48) {
+            val extraPageUrls = buildList {
+                if (detectedNextUrl != null) add(detectedNextUrl)
+                if (detectedPagTemplate.isNotBlank()) {
+                    val p2 = detectedPagTemplate.replace("{page}", "2")
+                    val p3 = detectedPagTemplate.replace("{page}", "3")
+                    if (p2 !in this && p2 != fetched.finalUrl) add(p2)
+                    if (p3 !in this && p3 != fetched.finalUrl) add(p3)
+                }
+            }.distinct().take(2)
+
+            if (extraPageUrls.isNotEmpty()) {
+                val extraItems = coroutineScope {
+                    extraPageUrls.map { pUrl ->
+                        async {
+                            withTimeoutOrNull(6_500L) {
+                                scrapeSinglePageItems(site, pUrl, fetched.finalUrl)
+                            }.orEmpty()
+                        }
+                    }.awaitAll().flatten()
+                }
+                if (extraItems.isNotEmpty()) {
+                    val seen = mainItems.mapTo(HashSet()) { it.url }
+                    val merged = mainItems.toMutableList()
+                    extraItems.forEach { if (seen.add(it.url)) merged.add(it) }
+                    mainItems = merged
+                }
+            }
+        }
+
+        // 3. Extract distinct homepage visual sections (Trending / Latest / Popular / Movies / Series...)
+        if (page == 1) {
+            val homepageSections = extractHomepageSections(doc, fetched.finalUrl, site)
+            homepageSections.forEach { row ->
+                val norm = row.title.lowercase(Locale.US)
+                if (row.items.size >= 3 && usedRowTitles.add(norm)) {
+                    rows.add(row)
+                }
+            }
+        }
+
+        // Always put the rich multi-page Latest / Browse row first if no homepage row already covers it
+        if (mainItems.isNotEmpty()) {
+            val latestTitle = "${site.name} · Latest"
+            if (rows.isEmpty() || mainItems.size > (rows.firstOrNull()?.items?.size ?: 0) + 6) {
+                if (usedRowTitles.add(latestTitle.lowercase(Locale.US))) {
+                    rows.add(
+                        0,
+                        CatalogRow(
+                            id = "${site.id}_latest_$page",
+                            providerId = site.id,
+                            providerName = site.name,
+                            title = latestTitle,
+                            items = mainItems.take(60),
+                            hasNextPage = detectedNextUrl != null || mainItems.size >= 16
+                        )
+                    )
+                }
+            }
+        }
+
+        // 4. Multi-Genre / Multi-Category Row Discovery & Concurrent Scraping (up to 10 rows!)
         if (page == 1) {
             val categories = (site.categories + discoverSiteCategories(doc, fetched.finalUrl))
                 .distinctBy { it.url.trimEnd('/').lowercase() }
                 .filterNot { it.url.trimEnd('/').equals(fetched.finalUrl.trimEnd('/'), ignoreCase = true) }
 
-            val targetExtraRows = (8 - rows.size).coerceIn(0, 7)
+            val targetExtraRows = (10 - rows.size).coerceIn(0, 9)
             if (targetExtraRows > 0 && categories.isNotEmpty()) {
-                val semaphore = Semaphore(4)
+                val semaphore = Semaphore(5)
                 val catRows = coroutineScope {
-                    categories.take(targetExtraRows + 2).map { cat ->
+                    categories.take(targetExtraRows + 3).map { cat ->
                         async {
                             semaphore.withPermit {
                                 withTimeoutOrNull(8_000L) {
@@ -617,13 +760,13 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
                     val norm = catRow.title.lowercase(Locale.US)
                     if (catRow.items.size >= 3 && usedRowTitles.add(norm)) {
                         rows.add(catRow)
-                        if (rows.size >= 9) break
+                        if (rows.size >= 11) break
                     }
                 }
             }
         }
 
-        // 4. Smart fallback grouping rows if the site has no navigable categories
+        // 5. Smart fallback grouping rows if the site has no navigable categories
         if (rows.size <= 1 && mainItems.size >= 6) {
             val movies = mainItems.filter { it.type == MediaType.MOVIE }
             val series = mainItems.filter { it.type == MediaType.TV_SERIES }
@@ -647,7 +790,7 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
                                 providerId = site.id,
                                 providerName = site.name,
                                 title = rowTitle,
-                                items = list.take(20),
+                                items = list.take(36),
                                 hasNextPage = false
                             )
                         )
@@ -665,12 +808,38 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         return rows
     }
 
+    private fun scrapeSinglePageItems(
+        site: UniversalScraperSite,
+        pageUrl: String,
+        referer: String
+    ): List<MediaSummary> {
+        val fetched = runCatching {
+            fetchUrl(pageUrl, site.customHeaders, referer = referer, timeoutMs = 6_000L)
+        }.getOrNull() ?: return emptyList()
+        if (fetched.statusCode !in 200..399 || fetched.body.isBlank()) return emptyList()
+        val doc = if (site.adBlockEnabled) {
+            UniversalAdBlocker.stripAds(fetched.body, fetched.finalUrl).document
+        } else {
+            Jsoup.parse(fetched.body, fetched.finalUrl)
+        }
+        var items = extractCards(
+            doc, fetched.finalUrl, site.id, site.name, site.mediaTypeHint, site.stripRedirects, site.selectors, site.customHeaders
+        )
+        if (items.size < 4) {
+            val (fb, _) = extractAnyCatalogItems(
+                doc, fetched.body, fetched.finalUrl, site.id, site.name, site.mediaTypeHint, site.stripRedirects, site.customHeaders
+            )
+            if (fb.size > items.size) items = fb
+        }
+        return items
+    }
+
     private suspend fun scrapeCategoryRow(
         site: UniversalScraperSite,
         category: UniversalScraperCategory
     ): CatalogRow? {
         return try {
-            val fetched = fetchUrl(category.url, site.customHeaders, referer = site.baseUrl, timeoutMs = 7_500L)
+            val fetched = fetchUrl(category.url, site.customHeaders, referer = site.baseUrl, timeoutMs = 7_000L)
             if (fetched.statusCode !in 200..399 || fetched.body.isBlank()) return null
             val doc = if (site.adBlockEnabled) {
                 UniversalAdBlocker.stripAds(fetched.body, fetched.finalUrl).document
@@ -678,17 +847,27 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
                 Jsoup.parse(fetched.body, fetched.finalUrl)
             }
             var items = extractCards(
-                doc, fetched.finalUrl, site.id, site.name, site.mediaTypeHint, site.stripRedirects, site.selectors
+                doc, fetched.finalUrl, site.id, site.name, site.mediaTypeHint, site.stripRedirects, site.selectors, site.customHeaders
             )
             if (items.size < 4) {
                 val (fallback, _) = extractAnyCatalogItems(
-                    doc, fetched.body, fetched.finalUrl, site.id, site.name, site.mediaTypeHint, site.stripRedirects
+                    doc, fetched.body, fetched.finalUrl, site.id, site.name, site.mediaTypeHint, site.stripRedirects, site.customHeaders
                 )
                 if (fallback.size > items.size) items = fallback
             }
             if (items.size < 3) return null
 
-            val taggedItems = items.take(22).map { item ->
+            // If category page 1 is short (< 16 items) and has a detected page 2 `[1] [2]`, pull page 2 too!
+            val nextUrl = detectNextPageUrl(doc, fetched.finalUrl, 2)
+            if (items.size < 16 && nextUrl != null) {
+                val p2 = runCatching { scrapeSinglePageItems(site, nextUrl, fetched.finalUrl) }.getOrDefault(emptyList())
+                if (p2.isNotEmpty()) {
+                    val seen = items.mapTo(HashSet()) { it.url }
+                    items = items + p2.filter { seen.add(it.url) }
+                }
+            }
+
+            val taggedItems = items.take(36).map { item ->
                 val mergedGenres = (item.genres + category.name).distinct().take(4)
                 item.copy(genres = mergedGenres)
             }
@@ -698,12 +877,102 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
                 providerName = site.name,
                 title = "${site.name} · ${category.name}",
                 items = taggedItems,
-                hasNextPage = false
+                hasNextPage = nextUrl != null
             )
         } catch (ce: CancellationException) {
             throw ce
         } catch (_: Throwable) {
             null
+        }
+    }
+
+    // =========================================================================
+    //  UNIVERSAL PAGINATION ENGINE ([1] [2] [3]..., ?page=N, /page/N/, rel=next)
+    // =========================================================================
+
+    private fun resolvePageUrl(site: UniversalScraperSite, page: Int, doc: Document?): String {
+        if (page <= 1) return site.baseUrl
+        if (site.paginationTemplate.contains("{page}")) {
+            return site.paginationTemplate.replace("{page}", page.toString())
+        }
+        if (doc != null) {
+            detectNextPageUrl(doc, site.baseUrl, page)?.let { return it }
+        }
+        val trimmed = site.baseUrl.trimEnd('/')
+        return when {
+            trimmed.contains("page=", ignoreCase = true) ->
+                trimmed.replace(Regex("""([?&]page=)\d+""", RegexOption.IGNORE_CASE), "$1$page")
+            trimmed.contains("paged=", ignoreCase = true) ->
+                trimmed.replace(Regex("""([?&]paged=)\d+""", RegexOption.IGNORE_CASE), "$1$page")
+            trimmed.contains("?") -> "$trimmed&page=$page"
+            else -> "$trimmed/page/$page/"
+        }
+    }
+
+    private fun detectNextPageUrl(doc: Document, currentUrl: String, targetPageNum: Int): String? {
+        // 1. Explicit semantic rel="next"
+        doc.selectFirst("link[rel='next'][href], a[rel='next'][href]")?.attr("href")?.let { href ->
+            UniversalAdBlocker.resolveAbsoluteUrl(href, currentUrl)?.let { abs ->
+                if (!UniversalAdBlocker.isAdOrTrackerUrl(abs) && abs != currentUrl) return abs
+            }
+        }
+
+        // 2. Numbered pagination containers like `[1] [2] [3] ... [1,638]` (e.mkvking.fans, WP-PageNavi, Bootstrap, Tailwind)
+        val pagContainers = doc.select(
+            ".pagination, .wp-pagenavi, .nav-links, .page-numbers, .pager, ul.pages, " +
+                "nav[aria-label*='pag' i], [class*='paginat'], .pagenav, .pagination-list"
+        )
+        val pagLinks = if (pagContainers.isNotEmpty()) {
+            pagContainers.select("a[href]")
+        } else {
+            doc.select("a.next[href], a.nextpostslink[href], a.page-numbers[href], a[href*='/page/'], a[href*='page='], a[href*='paged=']")
+        }
+
+        val targetStr = targetPageNum.toString()
+        // Pass A: exact match for numbered button [2], [3], etc.
+        for (a in pagLinks) {
+            val txt = cleanText(a.text())
+            if (txt == targetStr) {
+                val abs = UniversalAdBlocker.resolveAbsoluteUrl(a.attr("href"), currentUrl) ?: continue
+                if (!UniversalAdBlocker.isAdOrTrackerUrl(abs) && abs != currentUrl) return abs
+            }
+        }
+
+        // Pass B: explicit Next / » / › button
+        for (a in pagLinks) {
+            val txt = cleanText(a.text()).lowercase()
+            val cls = a.className().lowercase()
+            val aria = a.attr("aria-label").lowercase()
+            val isNext = txt in setOf("next", "next »", "next page", "»", "›", ">", "older", "older posts", "→") ||
+                cls.contains("next") ||
+                aria.contains("next")
+            if (isNext) {
+                val abs = UniversalAdBlocker.resolveAbsoluteUrl(a.attr("href"), currentUrl) ?: continue
+                if (!UniversalAdBlocker.isAdOrTrackerUrl(abs) && abs != currentUrl) return abs
+            }
+        }
+
+        // Pass C: any page URL matching `/page/2` or `?page=2` or `&paged=2`
+        val pageUrlRegex = Regex("""(?:/page/|[?&](?:page|paged|p)=)$targetPageNum(?:/|&|$)""", RegexOption.IGNORE_CASE)
+        for (a in doc.select("a[href]")) {
+            val abs = UniversalAdBlocker.resolveAbsoluteUrl(a.attr("href"), currentUrl) ?: continue
+            if (pageUrlRegex.containsMatchIn(abs) && !UniversalAdBlocker.isAdOrTrackerUrl(abs) && abs != currentUrl) {
+                return abs
+            }
+        }
+        return null
+    }
+
+    private fun detectPaginationTemplate(doc: Document, baseUrl: String): String? {
+        val page2Url = detectNextPageUrl(doc, baseUrl, 2) ?: return null
+        return when {
+            Regex("""/page/2(/|\?|$)""", RegexOption.IGNORE_CASE).containsMatchIn(page2Url) ->
+                page2Url.replace(Regex("""(/page/)2(/|\?|$)""", RegexOption.IGNORE_CASE), "$1{page}$2")
+            Regex("""([?&](?:page|paged|p)=)2(&|$)""", RegexOption.IGNORE_CASE).containsMatchIn(page2Url) ->
+                page2Url.replace(Regex("""([?&](?:page|paged|p)=)2(&|$)""", RegexOption.IGNORE_CASE), "$1{page}$2")
+            Regex("""/2/?$""").containsMatchIn(page2Url) ->
+                page2Url.replace(Regex("""/2(/?)$"""), "/{page}$1")
+            else -> null
         }
     }
 
@@ -732,7 +1001,7 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
 
             val miniDoc = Jsoup.parseBodyFragment(container.outerHtml(), baseUrl)
             var sectionItems = extractCards(
-                miniDoc, baseUrl, site.id, site.name, site.mediaTypeHint, site.stripRedirects, site.selectors
+                miniDoc, baseUrl, site.id, site.name, site.mediaTypeHint, site.stripRedirects, site.selectors, site.customHeaders
             )
             if (sectionItems.size < 3) {
                 for (pat in knownPatterns) {
@@ -745,14 +1014,15 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
                             posterSelector = pat.posterSelector,
                             yearSelector = pat.yearSelector,
                             qualitySelector = pat.qualitySelector
-                        )
+                        ),
+                        site.customHeaders
                     )
                     if (candidate.size > sectionItems.size) sectionItems = candidate
                 }
             }
             if (sectionItems.size < 3) {
                 val fb = extractFallbackAnchorCards(
-                    miniDoc, baseUrl, site.id, site.name, site.mediaTypeHint, site.stripRedirects
+                    miniDoc, baseUrl, site.id, site.name, site.mediaTypeHint, site.stripRedirects, site.customHeaders
                 )
                 if (fb.size > sectionItems.size) sectionItems = fb
             }
@@ -764,14 +1034,14 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
                         providerId = site.id,
                         providerName = site.name,
                         title = "${site.name} · $rawHeading",
-                        items = sectionItems.take(24).map { item ->
+                        items = sectionItems.take(30).map { item ->
                             item.copy(genres = (item.genres + rawHeading).distinct().take(4))
                         },
                         hasNextPage = false
                     )
                 )
             }
-            if (out.size >= 9) break
+            if (out.size >= 10) break
         }
         return out
     }
@@ -786,7 +1056,8 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             "nav a[href], header a[href], .menu a[href], .sub-menu a[href], " +
                 ".genres a[href], .categories a[href], .genre-list a[href], " +
                 ".nav-menu a[href], .main-menu a[href], .cat-item a[href], " +
-                "a[href*='/category/'], a[href*='/genre/']"
+                ".sidebar a[href*='genre'], .sidebar a[href*='category'], " +
+                "a[href*='/category/'], a[href*='/genre/'], a[href*='/genres/']"
         )
 
         val priorityKeywords = listOf(
@@ -795,50 +1066,73 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             "south", "k-drama", "kdrama", "4k", "2160p", "1080p", "action", "adventure",
             "comedy", "drama", "horror", "thriller", "sci-fi", "fantasy", "romance",
             "animation", "dubbed", "subbed", "ongoing", "completed", "top rated",
-            "netflix", "prime", "disney", "marvel", "documentary"
+            "netflix", "prime", "disney", "marvel", "documentary", "crime", "mystery"
         )
 
         data class ScoredCat(val cat: UniversalScraperCategory, val score: Int)
         val scored = mutableListOf<ScoredCat>()
 
-        for (a in navLinks) {
-            val rawHref = a.attr("href")
-            if (rawHref.isBlank() || rawHref.startsWith("#")) continue
-            val resolved = UniversalAdBlocker.resolveAbsoluteUrl(rawHref, baseUrl) ?: continue
-            if (UniversalAdBlocker.isAdOrTrackerUrl(resolved)) continue
+        fun consider(rawLabel: String, rawHref: String, bonus: Int = 0) {
+            if (rawHref.isBlank() || rawHref.startsWith("#")) return
+            val resolved = UniversalAdBlocker.resolveAbsoluteUrl(rawHref, baseUrl) ?: return
+            if (UniversalAdBlocker.isAdOrTrackerUrl(resolved)) return
 
-            val uri = runCatching { URI(resolved) }.getOrNull() ?: continue
+            val uri = runCatching { URI(resolved) }.getOrNull() ?: return
             val host = uri.host?.removePrefix("www.")?.lowercase().orEmpty()
-            if (baseHost.isNotBlank() && host != baseHost) continue
+            if (baseHost.isNotBlank() && host != baseHost) return
 
             val path = uri.path.orEmpty().lowercase()
-            if (path.isBlank() || path == "/") continue
+            if ((path.isBlank() || path == "/") && uri.query.isNullOrBlank()) return
             if (listOf("/wp-login", "/wp-admin", "/privacy", "/dmca", "/terms", "/contact", "/about", "/telegram", "/how-to", "/episode/", "/watch/").any { path.contains(it) }) {
-                continue
+                return
             }
 
-            val label = cleanSectionHeading(a.text().ifBlank { a.attr("title") })
-            if (label.length !in 3..30) continue
+            val label = cleanSectionHeading(rawLabel)
+            if (label.length !in 3..30) return
             val lowerLabel = label.lowercase(Locale.US)
-            if (categoryBlacklist.any { lowerLabel == it || lowerLabel.startsWith("$it ") }) continue
-            if (Regex("""^\d+$""").matches(lowerLabel)) continue
-            if (UniversalAdBlocker.isAdLabel(label)) continue
+            if (categoryBlacklist.any { lowerLabel == it || lowerLabel.startsWith("$it ") }) return
+            if (Regex("""^\d+$""").matches(lowerLabel)) return
+            if (UniversalAdBlocker.isAdLabel(label)) return
 
             val normUrl = resolved.trimEnd('/').lowercase()
-            if (!seenUrls.add(normUrl) || !seenNames.add(lowerLabel)) continue
+            if (!seenUrls.add(normUrl) || !seenNames.add(lowerLabel)) return
 
-            var score = 10
+            var score = 10 + bonus
             if (path.contains("/category/") || path.contains("/genre/") || path.contains("/genres/")) score += 35
             if (priorityKeywords.any { lowerLabel.contains(it) || path.contains(it.replace(" ", "-")) }) score += 50
             if (lowerLabel.split(" ").size <= 3) score += 10
-            // Penalize single-item slugs that look like a movie/year title
             if (Regex("""(19\d{2}|20\d{2})""").containsMatchIn(lowerLabel) && !lowerLabel.contains("202")) score -= 30
 
             scored.add(ScoredCat(UniversalScraperCategory(name = label, url = resolved), score))
         }
 
+        for (a in navLinks) {
+            consider(a.text().ifBlank { a.attr("title") }, a.attr("href"))
+        }
+
+        // Also discover genre filter <select> dropdowns (e.g. e.mkvking.fans `All Genres` / `All Type` form!)
+        doc.select("select[name*='genre' i], select[id*='genre' i], select[name*='cat' i], select[name*='type' i]").forEach { sel ->
+            val form = sel.closest("form")
+            val formAction = form?.attr("action")?.takeIf { it.isNotBlank() } ?: originOf(baseUrl)
+            val paramName = sel.attr("name").takeIf { it.isNotBlank() } ?: return@forEach
+            sel.select("option[value]").take(14).forEach { opt ->
+                val v = opt.attr("value").trim()
+                val label = cleanSectionHeading(opt.text())
+                if (v.isBlank() || v == "0" || v.equals("all", true) || label.isBlank()) return@forEach
+                val url = when {
+                    v.startsWith("http", true) || v.startsWith("/") -> v
+                    else -> {
+                        val absAction = UniversalAdBlocker.resolveAbsoluteUrl(formAction, baseUrl) ?: originOf(baseUrl)
+                        val sep = if (absAction.contains("?")) "&" else "?"
+                        "$absAction$sep$paramName=${URLEncoder.encode(v, "UTF-8")}"
+                    }
+                }
+                consider(label, url, bonus = 15)
+            }
+        }
+
         scored.sortedByDescending { it.score }
-            .take(12)
+            .take(15)
             .forEach { results.add(it.cat) }
         return results
     }
@@ -860,18 +1154,18 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             .replace("{query}", encoded)
 
         var items = runCatching {
-            val fetched = fetchUrl(searchUrl, site.customHeaders, referer = site.baseUrl)
+            val fetched = fetchHtmlWithSpaFallback(searchUrl, site.customHeaders, referer = site.baseUrl)
             val doc = if (site.adBlockEnabled) {
                 UniversalAdBlocker.stripAds(fetched.body, fetched.finalUrl).document
             } else {
                 Jsoup.parse(fetched.body, fetched.finalUrl)
             }
             var found = extractCards(
-                doc, fetched.finalUrl, site.id, site.name, site.mediaTypeHint, site.stripRedirects, site.selectors
+                doc, fetched.finalUrl, site.id, site.name, site.mediaTypeHint, site.stripRedirects, site.selectors, site.customHeaders
             )
             if (found.size < 2) {
                 val (any, _) = extractAnyCatalogItems(
-                    doc, fetched.body, fetched.finalUrl, site.id, site.name, site.mediaTypeHint, site.stripRedirects
+                    doc, fetched.body, fetched.finalUrl, site.id, site.name, site.mediaTypeHint, site.stripRedirects, site.customHeaders
                 )
                 if (any.size > found.size) found = any
             }
@@ -883,7 +1177,7 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
                 originOf(site.baseUrl), site.id, site.name, site.mediaTypeHint, page, q, site.customHeaders
             )
         }
-        return items.take(36)
+        return items.take(40)
     }
 
     // =========================================================================
@@ -895,7 +1189,7 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             return loadYouTubeDetails(site, url)
         }
 
-        val fetched = fetchUrl(url, site.customHeaders, referer = site.baseUrl)
+        val fetched = fetchHtmlWithSpaFallback(url, site.customHeaders, referer = site.baseUrl)
         val doc = if (site.adBlockEnabled) {
             UniversalAdBlocker.stripAds(fetched.body, fetched.finalUrl).document
         } else {
@@ -907,9 +1201,11 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             .ifBlank { doc.title().split(Regex("[|\\-–—]")).firstOrNull()?.trim().orEmpty() }
             .ifBlank { "Untitled" }
 
-        val posterUrl = doc.selectFirst(".poster img, .post-thumbnail img, .thumb img, .wp-post-image, .film-poster img, article img")
+        val posterUrl = doc.selectFirst(".poster img, .post-thumbnail img, .thumb img, .wp-post-image, .film-poster img, .anime-poster img, article img, main img")
             ?.let { resolveImageUrl(it, fetched.finalUrl) }
-            ?: doc.selectFirst("meta[property='og:image']")?.attr("content")?.takeIf { it.isNotBlank() }
+            ?: doc.selectFirst("meta[property='og:image']")?.attr("content")?.let { UniversalAdBlocker.normalizePosterUrl(it, fetched.finalUrl) }
+            ?: doc.selectFirst("meta[name='twitter:image']")?.attr("content")?.let { UniversalAdBlocker.normalizePosterUrl(it, fetched.finalUrl) }
+            ?: doc.selectFirst("link[rel='image_src']")?.attr("href")?.let { UniversalAdBlocker.normalizePosterUrl(it, fetched.finalUrl) }
 
         val plot = cleanText(doc.selectFirst(site.selectors.plotSelector)?.text())
             .ifBlank { cleanText(doc.selectFirst("meta[property='og:description']")?.attr("content")) }
@@ -921,7 +1217,6 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             .distinct()
             .take(10)
 
-        // Extract ALL episodes across ALL seasons (static DOM + AJAX seasons + episode-pack hubs)
         val rawEpisodes = extractAllEpisodes(site, doc, fetched.body, fetched.finalUrl)
         val episodes = normalizeAndSortEpisodes(rawEpisodes)
 
@@ -932,7 +1227,7 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             .map { s -> SeasonInfo(season = s, name = "Season $s") }
 
         val recommendations = extractFallbackAnchorCards(
-            doc, fetched.finalUrl, site.id, site.name, site.mediaTypeHint, site.stripRedirects
+            doc, fetched.finalUrl, site.id, site.name, site.mediaTypeHint, site.stripRedirects, site.customHeaders
         ).filter { it.url != fetched.finalUrl }.take(12)
 
         val inferredType = when {
@@ -953,6 +1248,7 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             plot = plot,
             posterUrl = posterUrl,
             backdropUrl = posterUrl,
+            posterHeaders = buildPosterHeaders(posterUrl, fetched.finalUrl, site.customHeaders),
             year = inferYear(title),
             tags = tags,
             seasons = seasons,
@@ -971,8 +1267,16 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         val collected = mutableListOf<Episode>()
         val origin = originOf(pageUrl)
 
-        // 1. ToroPlay / Torofilm / AnimeSalt multi-season AJAX triggers:
-        //    e.g. <a data-post="1234" data-season="1">Season 1</a> -> POST /wp-admin/admin-ajax.php
+        // 0. AnimePahe JSON API episode list (/anime/{session} -> /api?m=release&id={session}&sort=episode_asc&page=1)
+        if (pageUrl.contains("animepahe", ignoreCase = true) && pageUrl.contains("/anime/", ignoreCase = true)) {
+            val session = pageUrl.substringAfter("/anime/").substringBefore('/').substringBefore('?').trim()
+            if (session.length >= 10) {
+                val paheEps = fetchAnimePaheEpisodes(site, origin, pageUrl, session)
+                if (paheEps.isNotEmpty()) return paheEps
+            }
+        }
+
+        // 1. ToroPlay / Torofilm / AnimeSalt multi-season AJAX triggers
         val seasonTriggers = extractAjaxSeasonTriggers(doc, rawHtml)
         if (seasonTriggers.isNotEmpty()) {
             val sem = Semaphore(4)
@@ -1002,13 +1306,12 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         // 3. Themesia / AnimeStream / AnimeDekho .eplister ul li
         val themesiaLis = doc.select(".eplister ul li, .bxcl ul li")
         if (themesiaLis.isNotEmpty()) {
-            val parsed = themesiaLis.mapNotNull { li ->
+            themesiaLis.mapNotNull { li ->
                 parseEpisodeElement(li, pageUrl, site.stripRedirects, defaultSeason = 1)
-            }
-            collected.addAll(parsed)
+            }.let { collected.addAll(it) }
         }
 
-        // 4. ToroPlay / Torofilm / AnimeSalt static episode list (ul#episode_by_temp li, .post-lst li)
+        // 4. ToroPlay / Torofilm / AnimeSalt static episode list
         val toroLis = doc.select("ul#episode_by_temp li, .episodes-list li, .season-episodes li, .post-lst li:has(a[href*='episode']), article.episodes")
         if (toroLis.isNotEmpty()) {
             toroLis.forEach { el ->
@@ -1016,7 +1319,7 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             }
         }
 
-        // 5. HiAnime / AniWatch / Zoro / FlixHQ / SFlix AJAX episode list
+        // 5. HiAnime / AniRex / AniWatch / Zoro / FlixHQ AJAX episode list
         if (collected.size < 3) {
             val ajaxId = extractStreamingAjaxShowId(doc, pageUrl)
             if (ajaxId != null) {
@@ -1025,12 +1328,12 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             }
         }
 
-        // 6. Configured + generic episode selectors (reads full container text, NEVER drops empty <a class="lnk-blk">!)
+        // 6. Configured + generic episode selectors (reads full container text)
         if (collected.size < 3) {
             val selectors = listOf(
                 site.selectors.episodeSelector,
                 ".episodios li, .eplister li, .episodes-list li, .ss-list a, .ep-item, .episode-item",
-                "a[href*='episode'], a[href*='-ep-'], a[href*='/watch/']"
+                "a[href*='episode'], a[href*='-ep-'], a[href*='/watch/'], a[href*='/play/']"
             ).filter { it.isNotBlank() }
 
             for (sel in selectors) {
@@ -1042,7 +1345,7 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             }
         }
 
-        // 7. BollyFlix / 4KHDHub / MoviesMod / VegaMovies Season & Episode-Pack Hub Links
+        // 7. BollyFlix / 4KHDHub / MKVKing / MoviesMod Season & Episode-Pack Hub Links
         if (collected.size < 3) {
             val packEpisodes = extractMirrorHubEpisodes(site, doc, pageUrl)
             collected.addAll(packEpisodes)
@@ -1051,10 +1354,41 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         return collected
     }
 
+    private fun fetchAnimePaheEpisodes(
+        site: UniversalScraperSite,
+        origin: String,
+        pageUrl: String,
+        animeSession: String
+    ): List<Episode> {
+        return runCatching {
+            val apiUrl = "${origin.trimEnd('/')}/api?m=release&id=$animeSession&sort=episode_asc&page=1"
+            val resp = fetchUrl(apiUrl, site.customHeaders + ("X-Requested-With" to "XMLHttpRequest"), referer = pageUrl, timeoutMs = 8_000L)
+            if (resp.statusCode !in 200..399 || !resp.body.trim().startsWith("{")) return emptyList()
+            val arr = (json.parseToJsonElement(resp.body) as? JsonObject)?.get("data") as? JsonArray ?: return emptyList()
+            arr.mapNotNull { el ->
+                val obj = el as? JsonObject ?: return@mapNotNull null
+                val epSession = (obj["session"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+                val epNum = (obj["episode"] as? JsonPrimitive)?.intOrNull
+                    ?: (obj["episode"] as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull()?.toInt()
+                val title = (obj["title"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+                    ?: "Episode ${epNum ?: ""}".trim()
+                val snap = (obj["snapshot"] as? JsonPrimitive)?.contentOrNull
+                val playUrl = "${origin.trimEnd('/')}/play/$animeSession/$epSession"
+                Episode(
+                    id = sha1Short(playUrl),
+                    name = title,
+                    season = 1,
+                    episodeNumber = epNum,
+                    dataUrl = playUrl,
+                    posterUrl = snap
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
     private fun extractAjaxSeasonTriggers(doc: Document, rawHtml: String): List<Pair<String, Int>> {
         val triggers = LinkedHashSet<Pair<String, Int>>()
 
-        // Direct DOM attributes: data-post + data-season
         doc.select("[data-post][data-season], [data-post-id][data-season], .choose-season a, .aa-cnt a[data-season], li.sel-temp a").forEach { el ->
             val postId = el.attr("data-post")
                 .ifBlank { el.attr("data-post-id") }
@@ -1069,7 +1403,6 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             }
         }
 
-        // Also check <select id="select-season"> or <button class="choose-season">
         val fallbackPostId = doc.selectFirst("[data-post]")?.attr("data-post")
             ?: Regex("""["']?post_?id["']?\s*[:=]\s*["']?(\d+)""").find(rawHtml)?.groupValues?.getOrNull(1)
             ?: Regex("""postid-(\d+)""").find(doc.body()?.className().orEmpty())?.groupValues?.getOrNull(1)
@@ -1107,7 +1440,7 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
                     ),
                     customHeaders = site.customHeaders,
                     referer = pageUrl,
-                    timeoutMs = 9_000L
+                    timeoutMs = 8_000L
                 )
                 if (resp.statusCode in 200..399 && resp.body.length > 40 && resp.body.trim() != "0") {
                     resp.body
@@ -1138,7 +1471,6 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
                 .trim()
             if (id.isNotBlank() && id.all { it.isDigit() }) return id
         }
-        // HiAnime / FlixHQ URL ends with `-12345`
         val slugId = Regex("""-(\d{3,8})(?:/|\?|$)""").find(pageUrl)?.groupValues?.getOrNull(1)
         if (!slugId.isNullOrBlank() && (doc.selectFirst(".ss-list, #episodes-content, .detail_page-watch") != null)) {
             return slugId
@@ -1162,14 +1494,14 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
                     epUrl,
                     site.customHeaders + ("X-Requested-With" to "XMLHttpRequest"),
                     referer = pageUrl,
-                    timeoutMs = 8_000L
+                    timeoutMs = 7_500L
                 )
             }.getOrNull() ?: continue
             if (resp.statusCode !in 200..399 || resp.body.length < 30) continue
 
             val htmlContent = if (resp.body.trim().startsWith("{")) {
                 runCatching {
-                    json.parseToJsonElement(resp.body).jsonObject["html"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    (json.parseToJsonElement(resp.body) as? JsonObject)?.get("html")?.let { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
                 }.getOrDefault("")
             } else {
                 resp.body
@@ -1197,7 +1529,6 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         val contentRoot = doc.selectFirst(".entry-content, .wp-content, .thecontent, main, article") ?: doc.body()
         var currentSeason: Int? = null
 
-        // Walk headings + links inside post content to preserve Season context (BollyFlix / 4KHDHub / MoviesMod)
         val elements = contentRoot?.select("h1, h2, h3, h4, h5, p, div, a[href]") ?: return emptyList()
         for (el in elements) {
             val tag = el.tagName().lowercase()
@@ -1226,7 +1557,6 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             val lowerLabel = label.lowercase()
             val lowerUrl = resolved.lowercase()
 
-            // Detect episode-pack intermediate pages (e.g., fxlinks, episodes.modpro, fastdl, nexdrive)
             val isEpisodePackLink = (lowerLabel.contains("episode") && !Regex("""ep(?:isode)?\s*#?\d+""").containsMatchIn(lowerLabel)) ||
                 lowerLabel.contains("single episode") ||
                 lowerLabel.contains("g-direct") ||
@@ -1264,12 +1594,11 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             }
         }
 
-        // Unpack up to 2 episode-pack hub pages concurrently to get real Episode 1..N links!
         if (packHubLinks.isNotEmpty()) {
             val unpacked = coroutineScope {
                 packHubLinks.take(2).map { (seasonNum, hubUrl) ->
                     async {
-                        withTimeoutOrNull(8_000L) {
+                        withTimeoutOrNull(7_500L) {
                             unpackEpisodeHubPage(site, hubUrl, pageUrl, seasonNum)
                         }.orEmpty()
                     }
@@ -1280,7 +1609,6 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             }
         }
 
-        // Only treat direct mirror buttons as episodes if the page actually looks like a multi-episode series
         val hasNumberedEpisodes = candidates.count { it.episodeNumber != null } >= 2
         return if (hasNumberedEpisodes) candidates else emptyList()
     }
@@ -1292,7 +1620,7 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         defaultSeason: Int?
     ): List<Episode> {
         val fetched = runCatching {
-            fetchUrl(hubUrl, site.customHeaders, referer = referer, timeoutMs = 7_500L)
+            fetchUrl(hubUrl, site.customHeaders, referer = referer, timeoutMs = 7_000L)
         }.getOrNull() ?: return emptyList()
         if (fetched.statusCode !in 200..399 || fetched.body.isBlank()) return emptyList()
 
@@ -1349,7 +1677,6 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         if (UniversalAdBlocker.isAdOrTrackerUrl(resolved)) return null
         if (resolved.trimEnd('/').equals(baseUrl.trimEnd('/'), ignoreCase = true)) return null
 
-        // CRITICAL FIX: Read title/number from the ENTIRE container (<li>/<article>), not just <a> text!
         val container = if (el.tagName().equals("a", ignoreCase = true)) {
             el.closest("li, article, .episode-item, .ep-item") ?: el
         } else {
@@ -1400,17 +1727,14 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
     ): Pair<Int?, Int?> {
         val sources = listOf(text, url)
         for (src in sources) {
-            // S01E24 / S1 E24
             Regex("""\bS0?(\d{1,2})\s*[.\-_ ]?\s*E(?:p)?0?(\d{1,4})\b""", RegexOption.IGNORE_CASE).find(src)?.let { m ->
                 return m.groupValues[1].toIntOrNull() to m.groupValues[2].toIntOrNull()
             }
-            // 1x24 / 2x05 (ToroPlay / AnimeSalt format)
             Regex("""(?:^|[^0-9])(\d{1,2})\s*[xX]\s*0?(\d{1,4})(?:[^0-9]|$)""").find(src)?.let { m ->
                 val s = m.groupValues[1].toIntOrNull()
                 val e = m.groupValues[2].toIntOrNull()
                 if (s != null && s in 1..40 && e != null) return s to e
             }
-            // season-2-episode-5
             Regex("""season[-_ ]?0?(\d{1,2})[-_/ ]+ep(?:isode)?[-_ ]?0?(\d{1,4})""", RegexOption.IGNORE_CASE).find(src)?.let { m ->
                 return m.groupValues[1].toIntOrNull() to m.groupValues[2].toIntOrNull()
             }
@@ -1432,7 +1756,6 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
     private fun normalizeAndSortEpisodes(raw: List<Episode>): List<Episode> {
         if (raw.isEmpty()) return emptyList()
 
-        // Filter out quick-jump shortcut buttons ("First S1E1", "Latest Dub S1E24") when real episodes exist
         val isShortcut: (Episode) -> Boolean = { ep ->
             val lower = ep.name.lowercase(Locale.US)
             lower.startsWith("first ") || lower.startsWith("latest ") || lower == "first" || lower == "latest"
@@ -1440,7 +1763,6 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         val nonShortcuts = raw.filterNot(isShortcut)
         val working = if (nonShortcuts.size >= 2) nonShortcuts else raw
 
-        // Deduplicate by (season, episodeNumber) when numbered, else by dataUrl; prefer richer title/poster
         val byKey = LinkedHashMap<String, Episode>()
         for (ep in working) {
             val key = if (ep.episodeNumber != null) {
@@ -1466,7 +1788,6 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             }
         }
 
-        // Fill missing sequential episode numbers if none were detected, then sort ascending
         val list = byKey.values.toList()
         val sorted = list.sortedWith(
             compareBy<Episode>({ it.season ?: 1 }, { it.episodeNumber ?: Int.MAX_VALUE }, { it.name })
@@ -1480,17 +1801,20 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
     }
 
     // =========================================================================
-    //  ULTIMATE MULTI-HOST STREAM EXTRACTOR & DEEP RESOLVER
+    //  ULTIMATE PARALLEL STREAM RESOLVER + HEADLESS CHROMIUM WEBVIEW SNIFFER
     // =========================================================================
 
     suspend fun resolveCleanLinks(
         site: UniversalScraperSite,
         targetUrl: String,
-        timeoutMs: Long = 28_000L
+        timeoutMs: Long = 24_000L
     ): ResolvedLinks {
-        val deadlineMs = System.currentTimeMillis() + timeoutMs.coerceAtLeast(8_000L)
+        val safeBudgetMs = (timeoutMs - 1_500L).coerceIn(8_000L, 45_000L)
+        val hardDeadlineMs = System.currentTimeMillis() + safeBudgetMs
+        // Reserve ~9.5 seconds at the end for Headless Chromium WebView Sniffing if static fails!
+        val webViewReserveMs = if (webViewSniffer.isWebViewAvailable() && safeBudgetMs >= 14_000L) 9_500L else 0L
+        val staticDeadlineMs = hardDeadlineMs - webViewReserveMs
 
-        // Direct YouTube playback via Innertube
         if (isYouTubeHost(targetUrl)) {
             return resolveYouTubeStreams(site, targetUrl)
         }
@@ -1500,6 +1824,7 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         val seenStreamUrls = Collections.synchronizedSet(HashSet<String>())
         val seenSubUrls = Collections.synchronizedSet(HashSet<String>())
         val visitedPages = Collections.synchronizedSet(HashSet<String>())
+        val externalEmbeds = Collections.synchronizedList(mutableListOf<Pair<String, String>>())
 
         fun addStream(
             url: String,
@@ -1549,386 +1874,373 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
 
         data class QueueNode(val url: String, val depth: Int, val referer: String, val label: String)
 
-        val queue = ArrayDeque<QueueNode>()
-        queue.add(QueueNode(targetUrl, 0, site.baseUrl, site.name))
+        // ---- PHASE 1: ULTRA-FAST PARALLEL WAVE BFS + DEDICATED EXTRACTORS ----
+        var currentWave = listOf(QueueNode(targetUrl, 0, site.baseUrl, site.name))
+        val waveSem = Semaphore(6)
 
-        val externalEmbedsForCs3 = Collections.synchronizedList(mutableListOf<Pair<String, String>>())
+        for (depth in 0..3) {
+            if (currentWave.isEmpty() || System.currentTimeMillis() >= staticDeadlineMs || visitedPages.size >= 22) break
+            val nextWaveRaw = Collections.synchronizedList(mutableListOf<QueueNode>())
 
-        while (queue.isNotEmpty() && visitedPages.size < 24 && System.currentTimeMillis() < deadlineMs) {
-            val current = queue.removeFirst()
-            val cleanTarget = if (site.stripRedirects) {
-                UniversalAdBlocker.unwrapRedirectUrl(current.url, current.referer).url
-            } else {
-                UniversalAdBlocker.resolveAbsoluteUrl(current.url, current.referer) ?: current.url
-            }
+            coroutineScope {
+                currentWave.take(8).map { node ->
+                    async {
+                        waveSem.withPermit {
+                            if (System.currentTimeMillis() >= staticDeadlineMs) return@withPermit
+                            val cleanTarget = if (site.stripRedirects) {
+                                UniversalAdBlocker.unwrapRedirectUrl(node.url, node.referer).url
+                            } else {
+                                UniversalAdBlocker.resolveAbsoluteUrl(node.url, node.referer) ?: node.url
+                            }
+                            if (!visitedPages.add(cleanTarget) || UniversalAdBlocker.isAdOrTrackerUrl(cleanTarget)) return@withPermit
 
-            if (!visitedPages.add(cleanTarget) || UniversalAdBlocker.isAdOrTrackerUrl(cleanTarget)) continue
+                            // 1. Direct media shortcut
+                            if (isDirectMediaUrl(cleanTarget)) {
+                                addStream(cleanTarget, node.label, node.referer)
+                                return@withPermit
+                            }
 
-            // Direct media URL shortcut
-            if (isDirectMediaUrl(cleanTarget)) {
-                addStream(cleanTarget, current.label, current.referer)
-                continue
-            }
+                            // 2. YouTube embed
+                            if (isYouTubeHost(cleanTarget)) {
+                                val yt = resolveYouTubeStreams(site, cleanTarget)
+                                yt.streams.forEach { s -> if (seenStreamUrls.add(s.url)) streams.add(s) }
+                                yt.subtitles.forEach { sub -> if (seenSubUrls.add(sub.url)) subtitles.add(sub) }
+                                return@withPermit
+                            }
 
-            // Dedicated YouTube embed inside another website
-            if (isYouTubeHost(cleanTarget)) {
-                val yt = resolveYouTubeStreams(site, cleanTarget)
-                yt.streams.forEach { s ->
-                    if (seenStreamUrls.add(s.url)) streams.add(s)
-                }
-                yt.subtitles.forEach { sub ->
-                    if (seenSubUrls.add(sub.url)) subtitles.add(sub)
-                }
-                continue
-            }
+                            // 3. PixelDrain instant API
+                            extractPixelDrainId(cleanTarget)?.let { pdId ->
+                                addStream(
+                                    url = "https://pixeldrain.com/api/file/$pdId?download",
+                                    extractorName = "PixelDrain Direct",
+                                    referer = "https://pixeldrain.com/",
+                                    qualityHint = inferQuality(node.label) ?: "HD",
+                                    explicitFormat = StreamFormat.MP4
+                                )
+                                return@withPermit
+                            }
 
-            // Dedicated PixelDrain instant API shortcut
-            extractPixelDrainId(cleanTarget)?.let { pdId ->
-                addStream(
-                    url = "https://pixeldrain.com/api/file/$pdId?download",
-                    extractorName = "PixelDrain Direct",
-                    referer = "https://pixeldrain.com/",
-                    qualityHint = inferQuality(current.label) ?: "HD",
-                    explicitFormat = StreamFormat.MP4
-                )
-                continue
-            }
+                            // 4. GoFile API
+                            extractGoFileId(cleanTarget)?.let { gfId ->
+                                extractGoFileStreams(gfId).forEach { (u, cookie, q) ->
+                                    addStream(
+                                        url = u,
+                                        extractorName = "GoFile Direct",
+                                        referer = "https://gofile.io/",
+                                        qualityHint = q,
+                                        explicitFormat = StreamFormat.MP4,
+                                        extraHeaders = mapOf("Cookie" to cookie)
+                                    )
+                                }
+                                return@withPermit
+                            }
 
-            // Dedicated GoFile API extractor
-            extractGoFileId(cleanTarget)?.let { gfId ->
-                extractGoFileStreams(gfId).forEach { (u, cookie, q) ->
-                    addStream(
-                        url = u,
-                        extractorName = "GoFile Direct",
-                        referer = "https://gofile.io/",
-                        qualityHint = q,
-                        explicitFormat = StreamFormat.MP4,
-                        extraHeaders = mapOf("Cookie" to cookie)
-                    )
-                }
-                continue
-            }
+                            // 5. Dailymotion / Vimeo
+                            if (cleanTarget.contains("dailymotion.com", true) || cleanTarget.contains("dai.ly", true)) {
+                                extractDailymotionStreams(cleanTarget).forEach { (u, q) ->
+                                    addStream(u, "Dailymotion", "https://www.dailymotion.com/", q, StreamFormat.HLS)
+                                }
+                                return@withPermit
+                            }
+                            if (cleanTarget.contains("vimeo.com", true)) {
+                                extractVimeoStreams(cleanTarget, node.referer).forEach { (u, q, fmt) ->
+                                    addStream(u, "Vimeo", "https://player.vimeo.com/", q, fmt)
+                                }
+                                return@withPermit
+                            }
 
-            // Dedicated Dailymotion / Vimeo metadata API extractors
-            if (cleanTarget.contains("dailymotion.com", ignoreCase = true) || cleanTarget.contains("dai.ly", ignoreCase = true)) {
-                extractDailymotionStreams(cleanTarget).forEach { (u, q) ->
-                    addStream(u, "Dailymotion", "https://www.dailymotion.com/", q, StreamFormat.HLS)
-                }
-                continue
-            }
-            if (cleanTarget.contains("vimeo.com", ignoreCase = true)) {
-                extractVimeoStreams(cleanTarget, current.referer).forEach { (u, q, fmt) ->
-                    addStream(u, "Vimeo", "https://player.vimeo.com/", q, fmt)
-                }
-                continue
-            }
+                            if (depth >= 1 && !sameHost(cleanTarget, site.baseUrl)) {
+                                externalEmbeds.add(cleanTarget to node.referer)
+                            }
 
-            // Remember third-party embed hosts for CloudStream's 100+ built-in extractors too
-            if (current.depth >= 1 && !sameHost(cleanTarget, site.baseUrl)) {
-                externalEmbedsForCs3.add(cleanTarget to current.referer)
-            }
+                            val rem = (staticDeadlineMs - System.currentTimeMillis()).coerceIn(2_500L, 6_500L)
+                            val fetched = runCatching {
+                                fetchUrl(
+                                    rawUrl = cleanTarget,
+                                    customHeaders = site.customHeaders,
+                                    referer = node.referer,
+                                    timeoutMs = rem,
+                                    preferDesktopUa = depth >= 1
+                                )
+                            }.getOrNull() ?: return@withPermit
 
-            // Fetch the page
-            val remaining = (deadlineMs - System.currentTimeMillis()).coerceAtLeast(3_000L)
-            val fetched = runCatching {
-                fetchUrl(
-                    rawUrl = cleanTarget,
-                    customHeaders = site.customHeaders,
-                    referer = current.referer,
-                    timeoutMs = minOf(10_000L, remaining),
-                    preferDesktopUa = current.depth >= 1
-                )
-            }.getOrNull() ?: continue
+                            val ct = fetched.contentType.lowercase()
+                            if (ct.contains("mpegurl") || ct.startsWith("video/") || ct.contains("dash+xml") ||
+                                fetched.body.trimStart().startsWith("#EXTM3U")
+                            ) {
+                                val fmt = when {
+                                    ct.contains("mpegurl") || fetched.body.trimStart().startsWith("#EXTM3U") -> StreamFormat.HLS
+                                    ct.contains("dash") -> StreamFormat.DASH
+                                    else -> StreamFormat.MP4
+                                }
+                                addStream(fetched.finalUrl, node.label, node.referer, explicitFormat = fmt)
+                                return@withPermit
+                            }
 
-            // Check if the response ITSELF is a direct media stream (extensionless MP4/MKV/M3U8!)
-            val ct = fetched.contentType.lowercase()
-            if (ct.contains("mpegurl") || ct.startsWith("video/") || ct.contains("dash+xml") ||
-                fetched.body.trimStart().startsWith("#EXTM3U")
-            ) {
-                val fmt = when {
-                    ct.contains("mpegurl") || fetched.body.trimStart().startsWith("#EXTM3U") -> StreamFormat.HLS
-                    ct.contains("dash") -> StreamFormat.DASH
-                    else -> StreamFormat.MP4
-                }
-                addStream(fetched.finalUrl, current.label, current.referer, explicitFormat = fmt)
-                continue
-            }
+                            if (isDirectMediaUrl(fetched.finalUrl)) {
+                                addStream(fetched.finalUrl, node.label, node.referer)
+                                return@withPermit
+                            }
 
-            // If finalUrl redirected to a direct media file
-            if (isDirectMediaUrl(fetched.finalUrl)) {
-                addStream(fetched.finalUrl, current.label, current.referer)
-                continue
-            }
+                            val rawBody = fetched.body
+                            if (rawBody.isBlank()) return@withPermit
 
-            val rawBody = fetched.body
-            if (rawBody.isBlank()) continue
-
-            // ---- Dedicated Host Extractors on Fetched HTML ----
-
-            // A) FirePlayer / As-CDN / Zephyrflick / WatchX / Crytpo (/video/{hash} -> POST /player/index.php?data={hash}&do=getVideo)
-            val fireStreams = tryExtractFirePlayer(fetched.finalUrl, rawBody, site.customHeaders)
-            fireStreams.forEach { (u, ref, label) ->
-                addStream(u, label, ref, explicitFormat = classifyFormat(u).takeIf { it != StreamFormat.OTHER } ?: StreamFormat.HLS)
-            }
-
-            // B) DoodStream / Ds2Play / D000d
-            if (rawBody.contains("/pass_md5/", ignoreCase = true)) {
-                tryExtractDoodStream(fetched.finalUrl, rawBody, site.customHeaders)?.let { (u, ref) ->
-                    addStream(u, "DoodStream", ref, explicitFormat = StreamFormat.MP4)
-                }
-            }
-
-            // C) StreamTape
-            if (fetched.finalUrl.contains("streamtape", true) || rawBody.contains("robotlink", true)) {
-                tryExtractStreamTape(fetched.finalUrl, rawBody)?.let { u ->
-                    addStream(u, "StreamTape", fetched.finalUrl, explicitFormat = StreamFormat.MP4)
-                }
-            }
-
-            // D) VOE (voe.sx & mirrors)
-            if (rawBody.contains("voe", true) || rawBody.contains("prompt(", true) && rawBody.contains("hls", true)) {
-                tryExtractVoe(fetched.finalUrl, rawBody).forEach { u ->
-                    addStream(u, "VOE", fetched.finalUrl, explicitFormat = classifyFormat(u))
-                }
-            }
-
-            // E) OK.ru embedded player
-            if (fetched.finalUrl.contains("ok.ru", true) || fetched.finalUrl.contains("odnoklassniki", true)) {
-                tryExtractOkRu(rawBody).forEach { (u, q) ->
-                    addStream(u, "OK.ru", "https://ok.ru/", q, classifyFormat(u))
-                }
-            }
-
-            // F) Scan raw HTML + unpacked Packer JS + Base64 + Hex/Unicode escapes for direct M3U8/MP4/MKV/subtitles
-            val scanned = scanTextForDirectMediaUrls(
-                rawText = rawBody,
-                providerId = site.id,
-                providerName = site.name,
-                extractorName = hostOf(fetched.finalUrl),
-                referer = fetched.finalUrl,
-                userAgent = site.customHeaders["User-Agent"]?.takeIf { it.isNotBlank() } ?: DESKTOP_UA
-            )
-            scanned.streams.forEach { s ->
-                if (seenStreamUrls.add(s.url)) streams.add(s)
-            }
-            scanned.subtitles.forEach { sub ->
-                if (seenSubUrls.add(sub.url)) subtitles.add(sub)
-            }
-
-            // G) Parse DOM for <video>, <track>, <iframe>, DooPlay AJAX options, Themesia mirror selects,
-            //    ToroPlay trembed tabs, HubCloud/VCloud/GDFlix/FastDL direct buttons & hidden forms!
-            val doc = Jsoup.parse(rawBody, fetched.finalUrl)
-
-            doc.select("video source[src], video[src]").forEach { el ->
-                val abs = UniversalAdBlocker.resolveAbsoluteUrl(el.attr("src"), fetched.finalUrl) ?: return@forEach
-                addStream(abs, "HTML5 Video", fetched.finalUrl, qualityHint = el.attr("label").ifBlank { el.attr("size") })
-            }
-
-            doc.select("track[src]").forEach { el ->
-                val abs = UniversalAdBlocker.resolveAbsoluteUrl(el.attr("src"), fetched.finalUrl) ?: return@forEach
-                addSubtitle(abs, el.attr("srclang").ifBlank { "en" }, el.attr("label").ifBlank { "Subtitle" })
-            }
-
-            if (current.depth < 4) {
-                val nextNodes = mutableListOf<QueueNode>()
-
-                fun enqueue(rawUrl: String?, label: String = "") {
-                    if (rawUrl.isNullOrBlank()) return
-                    val unwrapped = UniversalAdBlocker.unwrapRedirectUrl(rawUrl, fetched.finalUrl).url
-                    if (UniversalAdBlocker.isAdOrTrackerUrl(unwrapped)) return
-                    if (unwrapped !in visitedPages && queue.none { it.url == unwrapped }) {
-                        nextNodes.add(QueueNode(unwrapped, current.depth + 1, fetched.finalUrl, label.ifBlank { hostOf(unwrapped) }))
-                    }
-                }
-
-                // 1. Iframes (src, data-src, data-lazy-src, data-litespeed-src, base64 src)
-                doc.select("iframe").forEach { el ->
-                    val rawSrc = el.attr("src")
-                        .ifBlank { el.attr("data-src") }
-                        .ifBlank { el.attr("data-lazy-src") }
-                        .ifBlank { el.attr("data-litespeed-src") }
-                    if (rawSrc.isNotBlank()) {
-                        val decoded = UniversalAdBlocker.tryDecodeBase64Url(rawSrc) ?: rawSrc
-                        enqueue(decoded, hostOf(decoded))
-                    }
-                    // Inline srcdoc iframe
-                    val srcdoc = el.attr("srcdoc")
-                    if (srcdoc.isNotBlank()) {
-                        val subDoc = Jsoup.parse(srcdoc, fetched.finalUrl)
-                        subDoc.select("iframe[src], iframe[data-src]").forEach { inner ->
-                            enqueue(inner.attr("src").ifBlank { inner.attr("data-src") })
-                        }
-                    }
-                }
-
-                // 2. ToroPlay / AnimeSalt player tabs & trembed links (div.TPlayerTb, ul.aa-tbs, [id^=options-])
-                Regex("""https?://[^\s"'<>]+?[?&]trembed=\d+[^\s"'<>]*""", RegexOption.IGNORE_CASE)
-                    .findAll(rawBody.replace("&amp;", "&").replace("\\/", "/"))
-                    .forEach { m -> enqueue(m.value, "Player Mirror") }
-
-                // 3. DooPlay AJAX player options (li.dooplay_player_option[data-post][data-nume][data-type])
-                val dooOptions = doc.select(".dooplay_player_option[data-post][data-nume], li[data-post][data-nume][data-type]")
-                if (dooOptions.isNotEmpty() && current.depth <= 1) {
-                    val ajaxUrl = "${originOf(fetched.finalUrl)}/wp-admin/admin-ajax.php"
-                    val sem = Semaphore(4)
-                    val dooEmbeds = coroutineScope {
-                        dooOptions.take(6).map { opt ->
-                            async {
-                                sem.withPermit {
-                                    runCatching {
-                                        val r = postForm(
-                                            url = ajaxUrl,
-                                            fields = mapOf(
-                                                "action" to "doo_player_ajax",
-                                                "post" to opt.attr("data-post"),
-                                                "nume" to opt.attr("data-nume"),
-                                                "type" to opt.attr("data-type").ifBlank { "movie" }
-                                            ),
-                                            customHeaders = site.customHeaders,
-                                            referer = fetched.finalUrl,
-                                            timeoutMs = 7_000L
-                                        )
-                                        extractEmbedUrlFromAjaxBody(r.body, fetched.finalUrl)
-                                    }.getOrNull()
+                            // Dedicated host extractors on fetched HTML
+                            tryExtractFirePlayer(fetched.finalUrl, rawBody, site.customHeaders).forEach { (u, ref, lbl) ->
+                                addStream(u, lbl, ref, explicitFormat = classifyFormat(u).takeIf { it != StreamFormat.OTHER } ?: StreamFormat.HLS)
+                            }
+                            if (fetched.finalUrl.contains("kwik.", true) || rawBody.contains("owocdn", true)) {
+                                tryExtractKwikStream(fetched.finalUrl, rawBody).forEach { u ->
+                                    addStream(u, "Kwik ${inferQuality(node.label).orEmpty()}".trim(), fetched.finalUrl, inferQuality(node.label), StreamFormat.HLS)
                                 }
                             }
-                        }.awaitAll().filterNotNull()
-                    }
-                    dooEmbeds.forEach { embed -> enqueue(embed, hostOf(embed)) }
-                }
-
-                // 4. Themesia / AnimeDekho base64 mirror <select> options & server buttons
-                doc.select("select.mirror option[value], select#mirror option[value], [data-embed], [data-video], [data-iframe], [data-player], [data-server-url]").forEach { el ->
-                    val rawVal = el.attr("data-embed")
-                        .ifBlank { el.attr("data-video") }
-                        .ifBlank { el.attr("data-iframe") }
-                        .ifBlank { el.attr("data-player") }
-                        .ifBlank { el.attr("data-server-url") }
-                        .ifBlank { el.attr("value") }
-                        .trim()
-                    if (rawVal.length < 6) return@forEach
-                    val label = cleanText(el.text()).ifBlank { "Mirror" }
-                    val decoded = UniversalAdBlocker.tryDecodeBase64Text(rawVal)
-                    if (decoded != null) {
-                        val iframeSrc = Jsoup.parseBodyFragment(decoded, fetched.finalUrl)
-                            .selectFirst("iframe")?.let { it.attr("src").ifBlank { it.attr("data-src") } }
-                        if (!iframeSrc.isNullOrBlank()) {
-                            enqueue(iframeSrc, label)
-                        } else if (decoded.trim().startsWith("http", ignoreCase = true)) {
-                            enqueue(decoded.trim(), label)
-                        }
-                    } else if (rawVal.startsWith("http", true) || rawVal.startsWith("//")) {
-                        enqueue(rawVal, label)
-                    }
-                }
-
-                // 5. Base64-decoded <iframe ...> hidden inside scripts
-                UniversalAdBlocker.extractBase64DecodedStrings(rawBody).forEach { decoded ->
-                    if (decoded.contains("<iframe", ignoreCase = true)) {
-                        Jsoup.parseBodyFragment(decoded, fetched.finalUrl)
-                            .select("iframe[src], iframe[data-src]")
-                            .forEach { ifr ->
-                                enqueue(ifr.attr("src").ifBlank { ifr.attr("data-src") }, "Decoded Embed")
+                            if (rawBody.contains("/pass_md5/", true)) {
+                                tryExtractDoodStream(fetched.finalUrl, rawBody, site.customHeaders)?.let { (u, ref) ->
+                                    addStream(u, "DoodStream", ref, explicitFormat = StreamFormat.MP4)
+                                }
                             }
-                    } else if (decoded.trim().startsWith("http://", true) || decoded.trim().startsWith("https://", true)) {
-                        val u = decoded.trim().split(Regex("\\s")).first()
-                        if (isDirectMediaUrl(u)) {
-                            addStream(u, "Decoded Stream", fetched.finalUrl)
-                        } else if (looksLikeEmbedOrMirrorHost(u)) {
-                            enqueue(u, hostOf(u))
-                        }
-                    }
-                }
+                            if (fetched.finalUrl.contains("streamtape", true) || rawBody.contains("robotlink", true)) {
+                                tryExtractStreamTape(fetched.finalUrl, rawBody)?.let { u ->
+                                    addStream(u, "StreamTape", fetched.finalUrl, explicitFormat = StreamFormat.MP4)
+                                }
+                            }
+                            if (rawBody.contains("voe", true) || (rawBody.contains("prompt(", true) && rawBody.contains("hls", true))) {
+                                tryExtractVoe(fetched.finalUrl, rawBody).forEach { u ->
+                                    addStream(u, "VOE", fetched.finalUrl, explicitFormat = classifyFormat(u))
+                                }
+                            }
+                            if (fetched.finalUrl.contains("ok.ru", true) || fetched.finalUrl.contains("odnoklassniki", true)) {
+                                tryExtractOkRu(rawBody).forEach { (u, q) ->
+                                    addStream(u, "OK.ru", "https://ok.ru/", q, classifyFormat(u))
+                                }
+                            }
 
-                // 6. JS redirects & timer bypasses (HubCloud, VCloud, FastDL, VOE, BollyFlix shorteners)
-                val jsRedirectPatterns = listOf(
-                    Regex("""(?:window\.)?location(?:\.href|\.replace)?\s*(?:=|\()\s*['"](https?://[^'"]+)['"]""", RegexOption.IGNORE_CASE),
-                    Regex("""var\s+url\s*=\s*['"](https?://[^'"]+)['"]""", RegexOption.IGNORE_CASE),
-                    Regex("""["']embed_url["']\s*:\s*["'](https?:\\?/\\?/[^"']+)["']""", RegexOption.IGNORE_CASE)
-                )
-                for (rx in jsRedirectPatterns) {
-                    rx.findAll(rawBody).take(3).forEach { m ->
-                        val target = m.groupValues[1].replace("\\/", "/")
-                        if (target != fetched.finalUrl && !UniversalAdBlocker.isAdOrTrackerUrl(target)) {
-                            if (isDirectMediaUrl(target)) {
-                                addStream(target, hostOf(target), fetched.finalUrl)
-                            } else {
-                                enqueue(target, hostOf(target))
+                            // Scan raw HTML + unpacked Packer JS + Base64 + JS escapes
+                            val scanned = scanTextForDirectMediaUrls(
+                                rawText = rawBody,
+                                providerId = site.id,
+                                providerName = site.name,
+                                extractorName = node.label.ifBlank { hostOf(fetched.finalUrl) },
+                                referer = fetched.finalUrl,
+                                userAgent = site.customHeaders["User-Agent"]?.takeIf { it.isNotBlank() } ?: DESKTOP_UA
+                            )
+                            scanned.streams.forEach { s -> if (seenStreamUrls.add(s.url)) streams.add(s) }
+                            scanned.subtitles.forEach { sub -> if (seenSubUrls.add(sub.url)) subtitles.add(sub) }
+
+                            val doc = Jsoup.parse(rawBody, fetched.finalUrl)
+                            doc.select("video source[src], video[src]").forEach { el ->
+                                val abs = UniversalAdBlocker.resolveAbsoluteUrl(el.attr("src"), fetched.finalUrl) ?: return@forEach
+                                addStream(abs, "HTML5 Video", fetched.finalUrl, qualityHint = el.attr("label").ifBlank { el.attr("size") })
+                            }
+                            doc.select("track[src]").forEach { el ->
+                                val abs = UniversalAdBlocker.resolveAbsoluteUrl(el.attr("src"), fetched.finalUrl) ?: return@forEach
+                                addSubtitle(abs, el.attr("srclang").ifBlank { "en" }, el.attr("label").ifBlank { "Subtitle" })
+                            }
+
+                            if (depth < 3) {
+                                fun enqueue(rawUrl: String?, lbl: String = "") {
+                                    if (rawUrl.isNullOrBlank()) return
+                                    val unwrapped = UniversalAdBlocker.unwrapRedirectUrl(rawUrl, fetched.finalUrl).url
+                                    if (UniversalAdBlocker.isAdOrTrackerUrl(unwrapped)) return
+                                    if (unwrapped !in visitedPages) {
+                                        nextWaveRaw.add(QueueNode(unwrapped, depth + 1, fetched.finalUrl, lbl.ifBlank { hostOf(unwrapped) }))
+                                    }
+                                }
+
+                                // A) AnimePahe resolution selector buttons (#resolutionMenu button[data-src])
+                                doc.select("#resolutionMenu button[data-src], button[data-src*='kwik'], [data-src*='kwik.']").forEach { btn ->
+                                    val src = btn.attr("data-src").trim()
+                                    val res = btn.attr("data-resolution").takeIf { it.isNotBlank() }?.let { "${it}p" }.orEmpty()
+                                    val audio = btn.attr("data-audio").takeIf { it.isNotBlank() }?.uppercase().orEmpty()
+                                    enqueue(src, listOf("Kwik", res, audio).filter { it.isNotBlank() }.joinToString(" "))
+                                }
+
+                                // B) HiAnime / AniRex / Zoro AJAX episode servers -> sources
+                                if (depth == 0) {
+                                    val epId = Regex("""[?&]ep=(\d+)""").find(fetched.finalUrl)?.groupValues?.getOrNull(1)
+                                        ?: doc.selectFirst("[data-episode-id], .ep-item.active[data-id]")
+                                            ?.let { it.attr("data-episode-id").ifBlank { it.attr("data-id") } }
+                                    if (!epId.isNullOrBlank()) {
+                                        resolveModernAjaxEpisodeServers(site, originOf(fetched.finalUrl), fetched.finalUrl, epId)
+                                            .forEach { (embedUrl, srvName) -> enqueue(embedUrl, srvName) }
+                                    }
+                                }
+
+                                // C) Iframes (src, data-src, data-lazy-src, srcdoc)
+                                doc.select("iframe").forEach { el ->
+                                    val rawSrc = el.attr("src")
+                                        .ifBlank { el.attr("data-src") }
+                                        .ifBlank { el.attr("data-lazy-src") }
+                                        .ifBlank { el.attr("data-litespeed-src") }
+                                    if (rawSrc.isNotBlank()) {
+                                        val decoded = UniversalAdBlocker.tryDecodeBase64Url(rawSrc) ?: rawSrc
+                                        enqueue(decoded, hostOf(decoded))
+                                    }
+                                    val srcdoc = el.attr("srcdoc")
+                                    if (srcdoc.isNotBlank()) {
+                                        Jsoup.parse(srcdoc, fetched.finalUrl).select("iframe[src], iframe[data-src]").forEach { inner ->
+                                            enqueue(inner.attr("src").ifBlank { inner.attr("data-src") })
+                                        }
+                                    }
+                                }
+
+                                // D) ToroPlay / AnimeSalt trembed mirrors
+                                Regex("""https?://[^\s"'<>]+?[?&]trembed=\d+[^\s"'<>]*""", RegexOption.IGNORE_CASE)
+                                    .findAll(rawBody.replace("&amp;", "&").replace("\\/", "/"))
+                                    .forEach { m -> enqueue(m.value, "Player Mirror") }
+
+                                // E) DooPlay AJAX player options
+                                val dooOptions = doc.select(".dooplay_player_option[data-post][data-nume], li[data-post][data-nume][data-type]")
+                                if (dooOptions.isNotEmpty() && depth <= 1) {
+                                    val ajaxUrl = "${originOf(fetched.finalUrl)}/wp-admin/admin-ajax.php"
+                                    dooOptions.take(5).forEach { opt ->
+                                        runCatching {
+                                            val r = postForm(
+                                                url = ajaxUrl,
+                                                fields = mapOf(
+                                                    "action" to "doo_player_ajax",
+                                                    "post" to opt.attr("data-post"),
+                                                    "nume" to opt.attr("data-nume"),
+                                                    "type" to opt.attr("data-type").ifBlank { "movie" }
+                                                ),
+                                                customHeaders = site.customHeaders,
+                                                referer = fetched.finalUrl,
+                                                timeoutMs = 5_500L
+                                            )
+                                            extractEmbedUrlFromAjaxBody(r.body, fetched.finalUrl)?.let { embed ->
+                                                enqueue(embed, hostOf(embed))
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // F) Themesia base64 mirror <select> & data-* attributes
+                                doc.select("select.mirror option[value], select#mirror option[value], [data-embed], [data-video], [data-iframe], [data-player], [data-server-url]").forEach { el ->
+                                    val rawVal = el.attr("data-embed")
+                                        .ifBlank { el.attr("data-video") }
+                                        .ifBlank { el.attr("data-iframe") }
+                                        .ifBlank { el.attr("data-player") }
+                                        .ifBlank { el.attr("data-server-url") }
+                                        .ifBlank { el.attr("value") }
+                                        .trim()
+                                    if (rawVal.length < 6) return@forEach
+                                    val label = cleanText(el.text()).ifBlank { "Mirror" }
+                                    val decoded = UniversalAdBlocker.tryDecodeBase64Text(rawVal)
+                                    if (decoded != null) {
+                                        val iframeSrc = Jsoup.parseBodyFragment(decoded, fetched.finalUrl)
+                                            .selectFirst("iframe")?.let { it.attr("src").ifBlank { it.attr("data-src") } }
+                                        if (!iframeSrc.isNullOrBlank()) {
+                                            enqueue(iframeSrc, label)
+                                        } else if (decoded.trim().startsWith("http", true)) {
+                                            enqueue(decoded.trim(), label)
+                                        }
+                                    } else if (rawVal.startsWith("http", true) || rawVal.startsWith("//")) {
+                                        enqueue(rawVal, label)
+                                    }
+                                }
+
+                                // G) Base64-decoded <iframe ...> inside scripts
+                                UniversalAdBlocker.extractBase64DecodedStrings(rawBody).forEach { decoded ->
+                                    if (decoded.contains("<iframe", true)) {
+                                        Jsoup.parseBodyFragment(decoded, fetched.finalUrl)
+                                            .select("iframe[src], iframe[data-src]")
+                                            .forEach { ifr -> enqueue(ifr.attr("src").ifBlank { ifr.attr("data-src") }, "Decoded Embed") }
+                                    } else if (decoded.trim().startsWith("http://", true) || decoded.trim().startsWith("https://", true)) {
+                                        val u = decoded.trim().split(Regex("\\s")).first()
+                                        if (isDirectMediaUrl(u)) addStream(u, "Decoded Stream", fetched.finalUrl)
+                                        else if (looksLikeEmbedOrMirrorHost(u)) enqueue(u, hostOf(u))
+                                    }
+                                }
+
+                                // H) JS redirects & embed_url JSON fields
+                                listOf(
+                                    Regex("""(?:window\.)?location(?:\.href|\.replace)?\s*(?:=|\()\s*['"](https?://[^'"]+)['"]""", RegexOption.IGNORE_CASE),
+                                    Regex("""var\s+url\s*=\s*['"](https?://[^'"]+)['"]""", RegexOption.IGNORE_CASE),
+                                    Regex("""["']embed_url["']\s*:\s*["'](https?:\\?/\\?/[^"']+)["']""", RegexOption.IGNORE_CASE)
+                                ).forEach { rx ->
+                                    rx.findAll(rawBody).take(3).forEach { m ->
+                                        val target = m.groupValues[1].replace("\\/", "/")
+                                        if (target != fetched.finalUrl && !UniversalAdBlocker.isAdOrTrackerUrl(target)) {
+                                            if (isDirectMediaUrl(target)) addStream(target, hostOf(target), fetched.finalUrl)
+                                            else enqueue(target, hostOf(target))
+                                        }
+                                    }
+                                }
+
+                                // I) HubCloud / VCloud / GDFlix / MKVKing / BollyFlix / 4KHDHub buttons
+                                doc.select("a[href]").forEach { a ->
+                                    val rawHref = a.attr("href")
+                                    if (rawHref.isBlank() || rawHref.startsWith("#")) return@forEach
+                                    val resolved = UniversalAdBlocker.unwrapRedirectUrl(rawHref, fetched.finalUrl).url
+                                    if (UniversalAdBlocker.isAdOrTrackerUrl(resolved)) return@forEach
+                                    val txt = cleanText(a.text()).lowercase()
+
+                                    val isDirectButton = txt.contains("fsl") ||
+                                        txt.contains("pixelserver") ||
+                                        txt.contains("pixeldrain") ||
+                                        txt.contains("10gbps") ||
+                                        txt.contains("instant download") ||
+                                        txt.contains("direct download") ||
+                                        txt.contains("direct link") ||
+                                        txt.contains("fast cloud") ||
+                                        txt.contains("cloud resume") ||
+                                        txt.contains("generate direct") ||
+                                        txt.contains("download file") ||
+                                        txt.contains("zipdisk") ||
+                                        txt.contains("g-direct") ||
+                                        txt.contains("watch online") ||
+                                        txt == "watch" ||
+                                        txt.contains("server 1") ||
+                                        txt.contains("server 2")
+
+                                    val isKnownHost = looksLikeEmbedOrMirrorHost(resolved)
+
+                                    if (isDirectMediaUrl(resolved) ||
+                                        resolved.contains("r2.dev", true) ||
+                                        resolved.contains("workers.dev", true) ||
+                                        resolved.contains("googleusercontent.com", true) ||
+                                        resolved.contains("hubcdn", true) ||
+                                        resolved.contains("fsl.", true)
+                                    ) {
+                                        addStream(
+                                            url = resolved,
+                                            extractorName = cleanText(a.text()).ifBlank { hostOf(resolved) }.take(28),
+                                            referer = fetched.finalUrl,
+                                            qualityHint = inferQuality("$txt $resolved")
+                                        )
+                                    } else if (isDirectButton || (isKnownHost && (depth == 0 || txt.length in 2..60))) {
+                                        enqueue(resolved, cleanText(a.text()).ifBlank { hostOf(resolved) }.take(28))
+                                    }
+                                }
                             }
                         }
                     }
-                }
-
-                // 7. HubCloud / VCloud / GDFlix / BollyFlix / 4KHDHub direct & mirror buttons
-                doc.select("a[href]").forEach { a ->
-                    val rawHref = a.attr("href")
-                    if (rawHref.isBlank() || rawHref.startsWith("#")) return@forEach
-                    val resolved = UniversalAdBlocker.unwrapRedirectUrl(rawHref, fetched.finalUrl).url
-                    if (UniversalAdBlocker.isAdOrTrackerUrl(resolved)) return@forEach
-                    val txt = cleanText(a.text()).lowercase()
-
-                    val isDirectButton = txt.contains("fsl") ||
-                        txt.contains("pixelserver") ||
-                        txt.contains("pixeldrain") ||
-                        txt.contains("10gbps") ||
-                        txt.contains("instant download") ||
-                        txt.contains("direct download") ||
-                        txt.contains("direct link") ||
-                        txt.contains("fast cloud") ||
-                        txt.contains("cloud resume") ||
-                        txt.contains("generate direct") ||
-                        txt.contains("download file") ||
-                        txt.contains("zipdisk") ||
-                        txt.contains("g-direct") ||
-                        txt.contains("watch online") ||
-                        txt.contains("server 1") ||
-                        txt.contains("server 2")
-
-                    val isKnownHost = looksLikeEmbedOrMirrorHost(resolved)
-
-                    if (isDirectMediaUrl(resolved) ||
-                        resolved.contains("r2.dev", true) ||
-                        resolved.contains("workers.dev", true) ||
-                        resolved.contains("googleusercontent.com", true) ||
-                        resolved.contains("hubcdn", true) ||
-                        resolved.contains("fsl.", true)
-                    ) {
-                        addStream(
-                            url = resolved,
-                            extractorName = cleanText(a.text()).ifBlank { hostOf(resolved) }.take(28),
-                            referer = fetched.finalUrl,
-                            qualityHint = inferQuality("$txt $resolved")
-                        )
-                    } else if (isDirectButton || (isKnownHost && (current.depth == 0 || txt.length in 2..60))) {
-                        enqueue(resolved, cleanText(a.text()).ifBlank { hostOf(resolved) }.take(28))
-                    }
-                }
-
-                // Prioritize known video hosts / direct embeds first, cap fanout to stay fast
-                nextNodes
-                    .distinctBy { it.url }
-                    .sortedByDescending { node ->
-                        when {
-                            node.url.contains("trembed=", true) -> 100
-                            looksLikeEmbedOrMirrorHost(node.url) -> 90
-                            node.url.contains("embed", true) || node.url.contains("player", true) -> 80
-                            else -> 40
-                        }
-                    }
-                    .take(8)
-                    .forEach { queue.addLast(it) }
+                }.awaitAll()
             }
 
-            // Early exit once we already have strong playable streams and checked initial servers
-            if (streams.size >= 4 && current.depth >= 1) break
+            if (streams.size >= 3) break
+
+            currentWave = nextWaveRaw
+                .distinctBy { it.url }
+                .filter { it.url !in visitedPages }
+                .sortedByDescending { node ->
+                    when {
+                        node.url.contains("kwik.", true) -> 110
+                        node.url.contains("trembed=", true) -> 100
+                        looksLikeEmbedOrMirrorHost(node.url) -> 90
+                        node.url.contains("embed", true) || node.url.contains("player", true) -> 80
+                        else -> 40
+                    }
+                }
+                .take(8)
         }
 
-        // Fallback power-boost: run CloudStream's 100+ built-in host extractors on discovered embed URLs!
-        if (streams.size < 2 && externalEmbedsForCs3.isNotEmpty() && System.currentTimeMillis() < deadlineMs) {
-            val remaining = (deadlineMs - System.currentTimeMillis()).coerceIn(2_500L, 10_000L)
-            withTimeoutOrNull(remaining) {
+        // ---- PHASE 1B: CLOUDSTREAM 100+ BUILT-IN EXTRACTORS IN PARALLEL ----
+        if (streams.size < 2 && externalEmbeds.isNotEmpty() && System.currentTimeMillis() < staticDeadlineMs + 1_500L) {
+            val csBudget = ((staticDeadlineMs + 1_500L) - System.currentTimeMillis()).coerceIn(2_000L, 5_500L)
+            withTimeoutOrNull(csBudget) {
                 coroutineScope {
-                    externalEmbedsForCs3.distinctBy { it.first }.take(6).map { (embedUrl, ref) ->
+                    externalEmbeds.distinctBy { it.first }.take(6).map { (embedUrl, ref) ->
                         async {
                             try {
                                 loadExtractor(
@@ -1948,10 +2260,78 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
                             } catch (ce: CancellationException) {
                                 throw ce
                             } catch (_: Throwable) {
-                                // Ignore unrecognized hosts
+                                // Ignore unsupported host
                             }
                         }
                     }.awaitAll()
+                }
+            }
+        }
+
+        // ---- PHASE 2: HEADLESS CHROMIUM WEBVIEW LIVE STREAM SNIFFER ----
+        // Automatically activates whenever static + CloudStream found 0 streams!
+        // Executes real JS, solves Cloudflare/turnstile/obfuscated players, auto-clicks play,
+        // and captures the exact `.m3u8`/`.mp4`/`.mpd` network request + Chromium headers & cookies!
+        if (streams.isEmpty() && webViewSniffer.isWebViewAvailable() && System.currentTimeMillis() < hardDeadlineMs - 2_500L) {
+            val sniffTargets = buildList {
+                // Prioritize discovered player embed iframes first (faster to play than full wrapper page!)
+                externalEmbeds.distinctBy { it.first }
+                    .sortedByDescending { (u, _) -> if (looksLikeEmbedOrMirrorHost(u)) 100 else 50 }
+                    .take(1)
+                    .forEach { add(it) }
+                add(targetUrl to site.baseUrl)
+            }.distinctBy { it.first }
+
+            for ((sniffUrl, sniffRef) in sniffTargets) {
+                val remainingMs = hardDeadlineMs - System.currentTimeMillis()
+                if (remainingMs < 3_000L || streams.isNotEmpty()) break
+
+                val sniffBudget = minOf(remainingMs - 400L, if (sniffTargets.size > 1) 6_000L else 9_000L)
+                val sniffResult = webViewSniffer.sniffMediaStreams(
+                    targetUrl = sniffUrl,
+                    referer = sniffRef,
+                    customHeaders = site.customHeaders,
+                    timeoutMs = sniffBudget
+                )
+                sniffResult.media.forEach { cand ->
+                    addStream(
+                        url = cand.url,
+                        extractorName = "WebView · ${hostOf(cand.url)}",
+                        referer = cand.referer,
+                        explicitFormat = classifyFormat(cand.url).takeIf { it != StreamFormat.OTHER } ?: StreamFormat.HLS,
+                        extraHeaders = cand.headers
+                    )
+                }
+                sniffResult.subtitles.forEach { sub ->
+                    addSubtitle(sub.url, "en", "Subtitle", sub.headers)
+                }
+
+                // If main watch page only revealed a nested player iframe inside Chromium, sniff that iframe too!
+                if (streams.isEmpty() && sniffResult.discoveredIframes.isNotEmpty()) {
+                    val nestedIframe = sniffResult.discoveredIframes.firstOrNull {
+                        !UniversalAdBlocker.isAdOrTrackerUrl(it) && it != sniffUrl
+                    }
+                    val leftMs = hardDeadlineMs - System.currentTimeMillis()
+                    if (nestedIframe != null && leftMs >= 3_500L) {
+                        val innerSniff = webViewSniffer.sniffMediaStreams(
+                            targetUrl = nestedIframe,
+                            referer = sniffResult.finalUrl.ifBlank { sniffUrl },
+                            customHeaders = site.customHeaders,
+                            timeoutMs = leftMs - 400L
+                        )
+                        innerSniff.media.forEach { cand ->
+                            addStream(
+                                url = cand.url,
+                                extractorName = "WebView · ${hostOf(cand.url)}",
+                                referer = cand.referer,
+                                explicitFormat = classifyFormat(cand.url).takeIf { it != StreamFormat.OTHER } ?: StreamFormat.HLS,
+                                extraHeaders = cand.headers
+                            )
+                        }
+                        innerSniff.subtitles.forEach { sub ->
+                            addSubtitle(sub.url, "en", "Subtitle", sub.headers)
+                        }
+                    }
                 }
             }
         }
@@ -1971,10 +2351,63 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
     //  DEDICATED HOST EXTRACTOR HELPERS
     // =========================================================================
 
-    /**
-     * Handles FirePlayer / Crytpo / As-CDN (`as-cdn21.top`, `zephyrflick.top`, `watchx.top`,
-     * `rpmhub`, `upns`, `abyss`, etc.) used heavily by AnimeSalt and AnimeDekho.
-     */
+    private fun tryExtractKwikStream(pageUrl: String, rawHtml: String): List<String> {
+        val out = mutableListOf<String>()
+        val unpacked = UniversalAdBlocker.unpackPackerJs(rawHtml)
+        val rx = Regex("""https?://[^\s"'<>\\`]+?\.m3u8(?:\?[^\s"'<>\\`]*)?""", RegexOption.IGNORE_CASE)
+        for (chunk in listOf(rawHtml) + unpacked) {
+            rx.findAll(chunk.replace("\\/", "/")).forEach { m -> out.add(m.value) }
+        }
+        return out.distinct()
+    }
+
+    private fun resolveModernAjaxEpisodeServers(
+        site: UniversalScraperSite,
+        origin: String,
+        referer: String,
+        episodeId: String
+    ): List<Pair<String, String>> {
+        val out = mutableListOf<Pair<String, String>>()
+        val endpoints = listOf(
+            "${origin.trimEnd('/')}/ajax/v2/episode/servers?episodeId=$episodeId",
+            "${origin.trimEnd('/')}/ajax/episode/servers?episodeId=$episodeId"
+        )
+        for (srvUrl in endpoints) {
+            val resp = runCatching {
+                fetchUrl(srvUrl, site.customHeaders + ("X-Requested-With" to "XMLHttpRequest"), referer = referer, timeoutMs = 5_000L)
+            }.getOrNull() ?: continue
+            if (resp.statusCode !in 200..399 || resp.body.length < 20) continue
+            val html = if (resp.body.trim().startsWith("{")) {
+                runCatching {
+                    (json.parseToJsonElement(resp.body) as? JsonObject)?.get("html")?.let { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+                }.getOrDefault("")
+            } else resp.body
+            if (html.isBlank()) continue
+
+            val frag = Jsoup.parseBodyFragment(html, origin)
+            val serverItems = frag.select(".server-item[data-id], a[data-id]")
+            for (srv in serverItems.take(4)) {
+                val sid = srv.attr("data-id").trim()
+                if (sid.isBlank()) continue
+                val srvLabel = cleanText(srv.text()).ifBlank { "Server" }
+                val srcEndpoint = if (srvUrl.contains("/v2/")) {
+                    "${origin.trimEnd('/')}/ajax/v2/episode/sources?id=$sid"
+                } else {
+                    "${origin.trimEnd('/')}/ajax/episode/sources?id=$sid"
+                }
+                runCatching {
+                    val srcResp = fetchUrl(srcEndpoint, site.customHeaders + ("X-Requested-With" to "XMLHttpRequest"), referer = referer, timeoutMs = 4_500L)
+                    val link = (json.parseToJsonElement(srcResp.body) as? JsonObject)?.get("link")?.let { (it as? JsonPrimitive)?.contentOrNull }
+                    if (!link.isNullOrBlank() && link.startsWith("http", true)) {
+                        out.add(link to srvLabel)
+                    }
+                }
+            }
+            if (out.isNotEmpty()) break
+        }
+        return out
+    }
+
     private fun tryExtractFirePlayer(
         pageUrl: String,
         rawHtml: String,
@@ -1994,7 +2427,7 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
                 fields = mapOf("hash" to hash, "r" to origin),
                 customHeaders = customHeaders,
                 referer = pageUrl,
-                timeoutMs = 8_000L
+                timeoutMs = 6_500L
             )
         }.getOrNull() ?: return emptyList()
 
@@ -2003,9 +2436,9 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         val label = hostOf(pageUrl)
 
         runCatching {
-            val obj = json.parseToJsonElement(resp.body).jsonObject
+            val obj = json.parseToJsonElement(resp.body) as? JsonObject ?: return@runCatching
             listOf("securedLink", "videoSource", "hls", "file", "url").forEach { key ->
-                val v = obj[key]?.jsonPrimitive?.contentOrNull?.replace("\\/", "/")?.trim()
+                val v = (obj[key] as? JsonPrimitive)?.contentOrNull?.replace("\\/", "/")?.trim()
                 if (!v.isNullOrBlank() && (v.startsWith("http://", true) || v.startsWith("https://", true))) {
                     out.add(Triple(v, pageUrl, label))
                 }
@@ -2025,7 +2458,7 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         val origin = runCatching { originOf(pageUrl) }.getOrNull() ?: return null
         val md5Url = "$origin$md5Path"
         val res = runCatching {
-            fetchUrl(md5Url, customHeaders, referer = pageUrl, timeoutMs = 7_000L)
+            fetchUrl(md5Url, customHeaders, referer = pageUrl, timeoutMs = 6_000L)
         }.getOrNull() ?: return null
         val baseStream = res.body.trim()
         if (!baseStream.startsWith("http", ignoreCase = true)) return null
@@ -2084,35 +2517,34 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         return out
     }
 
-    private fun extractPixelDrainId(url: String): String? {
-        return Regex("""pixeldrain\.(?:com|dev|net)/(?:u|l)/([A-Za-z0-9_-]{6,})""", RegexOption.IGNORE_CASE)
+    private fun extractPixelDrainId(url: String): String? =
+        Regex("""pixeldrain\.(?:com|dev|net)/(?:u|l)/([A-Za-z0-9_-]{6,})""", RegexOption.IGNORE_CASE)
             .find(url)?.groupValues?.getOrNull(1)
-    }
 
-    private fun extractGoFileId(url: String): String? {
-        return Regex("""gofile\.io/d/([A-Za-z0-9_-]{4,})""", RegexOption.IGNORE_CASE)
+    private fun extractGoFileId(url: String): String? =
+        Regex("""gofile\.io/d/([A-Za-z0-9_-]{4,})""", RegexOption.IGNORE_CASE)
             .find(url)?.groupValues?.getOrNull(1)
-    }
 
     private fun extractGoFileStreams(contentId: String): List<Triple<String, String, String>> {
         return runCatching {
             val accResp = postJson("https://api.gofile.io/accounts", "{}")
-            val token = json.parseToJsonElement(accResp.body).jsonObject["data"]?.jsonObject?.get("token")?.jsonPrimitive?.contentOrNull
-                ?: return emptyList()
+            val token = (json.parseToJsonElement(accResp.body) as? JsonObject)
+                ?.get("data")?.let { (it as? JsonObject)?.get("token") }
+                ?.let { (it as? JsonPrimitive)?.contentOrNull } ?: return emptyList()
             val contentResp = fetchUrl(
                 "https://api.gofile.io/contents/$contentId?wt=4fd6sg89d7s6",
                 customHeaders = mapOf("Authorization" to "Bearer $token"),
-                timeoutMs = 8_000L
+                timeoutMs = 7_000L
             )
-            val data = json.parseToJsonElement(contentResp.body).jsonObject["data"]?.jsonObject ?: return emptyList()
-            val children = data["children"]?.jsonObject ?: return emptyList()
+            val children = (json.parseToJsonElement(contentResp.body) as? JsonObject)
+                ?.get("data")?.let { (it as? JsonObject)?.get("children") as? JsonObject } ?: return emptyList()
             val out = mutableListOf<Triple<String, String, String>>()
             children.values.forEach { childEl ->
-                val obj = childEl.jsonObject
-                val link = obj["link"]?.jsonPrimitive?.contentOrNull ?: return@forEach
-                val name = obj["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val obj = childEl as? JsonObject ?: return@forEach
+                val link = (obj["link"] as? JsonPrimitive)?.contentOrNull ?: return@forEach
+                val name = (obj["name"] as? JsonPrimitive)?.contentOrNull.orEmpty()
                 if (Regex("""\.(mp4|mkv|webm|mov|avi)$""", RegexOption.IGNORE_CASE).containsMatchIn(name) ||
-                    obj["mimetype"]?.jsonPrimitive?.contentOrNull?.startsWith("video/") == true
+                    (obj["mimetype"] as? JsonPrimitive)?.contentOrNull?.startsWith("video/") == true
                 ) {
                     out.add(Triple(link, "accountToken=$token", inferQuality(name) ?: "HD"))
                 }
@@ -2125,16 +2557,13 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         val id = Regex("""(?:dailymotion\.com/(?:video|embed/video)/|dai\.ly/)([A-Za-z0-9]+)""", RegexOption.IGNORE_CASE)
             .find(url)?.groupValues?.getOrNull(1) ?: return emptyList()
         return runCatching {
-            val resp = fetchUrl("https://www.dailymotion.com/player/metadata/video/$id", timeoutMs = 8_000L)
-            val obj = json.parseToJsonElement(resp.body).jsonObject
-            val qualities = obj["qualities"]?.jsonObject ?: return emptyList()
+            val resp = fetchUrl("https://www.dailymotion.com/player/metadata/video/$id", timeoutMs = 7_000L)
+            val qualities = (json.parseToJsonElement(resp.body) as? JsonObject)?.get("qualities") as? JsonObject ?: return emptyList()
             val out = mutableListOf<Pair<String, String>>()
             qualities.forEach { (qKey, arrEl) ->
-                arrEl.jsonArray.forEach { item ->
-                    val u = item.jsonObject["url"]?.jsonPrimitive?.contentOrNull
-                    if (!u.isNullOrBlank()) {
-                        out.add(u to if (qKey == "auto") "Auto" else "${qKey}p")
-                    }
+                (arrEl as? JsonArray)?.forEach { item ->
+                    val u = (item as? JsonObject)?.get("url")?.let { (it as? JsonPrimitive)?.contentOrNull }
+                    if (!u.isNullOrBlank()) out.add(u to if (qKey == "auto") "Auto" else "${qKey}p")
                 }
             }
             out
@@ -2145,19 +2574,19 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         val id = Regex("""vimeo\.com/(?:video/)?(\d+)""", RegexOption.IGNORE_CASE)
             .find(url)?.groupValues?.getOrNull(1) ?: return emptyList()
         return runCatching {
-            val resp = fetchUrl("https://player.vimeo.com/video/$id/config", referer = referer, timeoutMs = 8_000L)
-            val files = json.parseToJsonElement(resp.body).jsonObject["request"]?.jsonObject?.get("files")?.jsonObject
-                ?: return emptyList()
+            val resp = fetchUrl("https://player.vimeo.com/video/$id/config", referer = referer, timeoutMs = 7_000L)
+            val files = (json.parseToJsonElement(resp.body) as? JsonObject)
+                ?.get("request")?.let { (it as? JsonObject)?.get("files") as? JsonObject } ?: return emptyList()
             val out = mutableListOf<Triple<String, String, StreamFormat>>()
-            files["hls"]?.jsonObject?.get("cdns")?.jsonObject?.values?.forEach { cdn ->
-                cdn.jsonObject["url"]?.jsonPrimitive?.contentOrNull?.let { u ->
+            ((files["hls"] as? JsonObject)?.get("cdns") as? JsonObject)?.values?.forEach { cdn ->
+                (cdn as? JsonObject)?.get("url")?.let { (it as? JsonPrimitive)?.contentOrNull }?.let { u ->
                     out.add(Triple(u, "Auto HLS", StreamFormat.HLS))
                 }
             }
-            files["progressive"]?.jsonArray?.forEach { p ->
-                val po = p.jsonObject
-                val u = po["url"]?.jsonPrimitive?.contentOrNull ?: return@forEach
-                val q = po["quality"]?.jsonPrimitive?.contentOrNull ?: "HD"
+            (files["progressive"] as? JsonArray)?.forEach { p ->
+                val po = p as? JsonObject ?: return@forEach
+                val u = (po["url"] as? JsonPrimitive)?.contentOrNull ?: return@forEach
+                val q = (po["quality"] as? JsonPrimitive)?.contentOrNull ?: "HD"
                 out.add(Triple(u, q, StreamFormat.MP4))
             }
             out
@@ -2169,10 +2598,10 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         if (trimmed.isBlank() || trimmed == "0") return null
         if (trimmed.startsWith("{")) {
             runCatching {
-                val obj = json.parseToJsonElement(trimmed).jsonObject
-                val raw = obj["embed_url"]?.jsonPrimitive?.contentOrNull
-                    ?: obj["url"]?.jsonPrimitive?.contentOrNull
-                    ?: obj["html"]?.jsonPrimitive?.contentOrNull
+                val obj = json.parseToJsonElement(trimmed) as? JsonObject ?: return@runCatching
+                val raw = (obj["embed_url"] as? JsonPrimitive)?.contentOrNull
+                    ?: (obj["url"] as? JsonPrimitive)?.contentOrNull
+                    ?: (obj["html"] as? JsonPrimitive)?.contentOrNull
                 if (!raw.isNullOrBlank()) {
                     if (raw.contains("<iframe", ignoreCase = true)) {
                         return Jsoup.parseBodyFragment(raw, baseUrl).selectFirst("iframe")
@@ -2189,7 +2618,7 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
     }
 
     // =========================================================================
-    //  YOUTUBE FULL ENGINE (CATALOG, MULTI-GENRE, SEARCH, DETAILS, PLAYBACK)
+    //  YOUTUBE 10-GENRE ENGINE (LOCALIZED + GLOBAL MULTI-GENRE + PLAYBACK)
     // =========================================================================
 
     private fun isYouTubeHost(url: String): Boolean {
@@ -2208,6 +2637,9 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         return null
     }
 
+    private fun currentRegionCode(): String =
+        Locale.getDefault().country.uppercase(Locale.US).takeIf { it.length == 2 } ?: "US"
+
     private suspend fun inspectYouTubeSite(
         rawUrl: String,
         customHeaders: Map<String, String>
@@ -2215,10 +2647,16 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         val originUrl = "https://www.youtube.com"
         val siteId = "uscraper_${sha1Short(originUrl)}"
         val categories = listOf(
-            UniversalScraperCategory("Trending", "https://www.youtube.com/feed/trending"),
-            UniversalScraperCategory("Music", "https://www.youtube.com/feed/trending?bp=4gINGgt5dG1hX2NoYXJ0cw%3D%3D"),
-            UniversalScraperCategory("Gaming", "https://www.youtube.com/feed/trending?bp=4gIcGhpnYW1pbmdfY29ycHVzX21vc3RfcG9wdWxhcg%3D%3D"),
-            UniversalScraperCategory("Movies & Trailers", "https://www.youtube.com/feed/trending?bp=4gIKGgh0cmFpbGVycw%3D%3D")
+            UniversalScraperCategory("Trending Now", "https://www.youtube.com/feed/trending"),
+            UniversalScraperCategory("Music", "https://www.youtube.com/channel/UC-9-kyTW8ZkZNDHQJ6FgpwQ"),
+            UniversalScraperCategory("Gaming", "https://www.youtube.com/gaming"),
+            UniversalScraperCategory("Movies & Trailers", "https://www.youtube.com/feed/storefront"),
+            UniversalScraperCategory("News & Live", "https://www.youtube.com/channel/UCYfdidRxbB8Qhf0Nx7ioOYw"),
+            UniversalScraperCategory("Anime & Animation", "https://www.youtube.com/results?search_query=anime"),
+            UniversalScraperCategory("Shorts & Viral", "https://www.youtube.com/shorts"),
+            UniversalScraperCategory("Sports", "https://www.youtube.com/channel/UCEgdi0XIXXZ-qJOFPf4JSKw"),
+            UniversalScraperCategory("Tech & Reviews", "https://www.youtube.com/results?search_query=tech+review"),
+            UniversalScraperCategory("Comedy", "https://www.youtube.com/results?search_query=comedy")
         )
         val site = UniversalScraperSite(
             id = siteId,
@@ -2239,70 +2677,72 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             lastTestedEpochMs = System.currentTimeMillis()
         )
         val rows = scrapeYouTubeCatalog(site, 1)
-        val preview = rows.flatMap { it.items }.distinctBy { it.url }.take(24)
+        val preview = rows.flatMap { it.items }.distinctBy { it.url }.take(36)
         return UniversalScraperInspectResult(
             site = site.copy(lastItemCount = preview.size),
             previewItems = preview,
             blockedAdsCount = 0,
             detectedFeatures = listOf(
-                "YouTube Innertube Engine",
-                "Multi-category feeds (${rows.size} rows)",
-                "Direct HLS/MP4 stream playback"
+                "YouTube Innertube 10-Genre Engine",
+                "Loaded ${rows.size} genre rows (${preview.size}+ videos)",
+                "Direct HLS/MP4 adaptive playback"
             )
         )
     }
 
+    private data class YouTubeGenreSpec(
+        val title: String,
+        val browseId: String?,
+        val params: String?,
+        val fallbackQuery: String
+    )
+
     private suspend fun scrapeYouTubeCatalog(site: UniversalScraperSite, page: Int): List<CatalogRow> {
         if (page > 1) return emptyList()
-        val feeds = listOf(
-            "Trending" to ("FEtrending" to null),
-            "Music" to ("FEtrending" to "4gINGgt5dG1hX2NoYXJ0cw%3D%3D"),
-            "Gaming" to ("FEtrending" to "4gIcGhpnYW1pbmdfY29ycHVzX21vc3RfcG9wdWxhcg%3D%3D"),
-            "Movies & Trailers" to ("FEtrending" to "4gIKGgh0cmFpbGVycw%3D%3D")
+        val region = currentRegionCode()
+
+        // 10 distinct rich YouTube genres — EVERY row has BOTH Innertube Browse AND resilient Search fallback
+        // so YouTube ALWAYS populates 8–10 rich shelves (never just 1 genre!).
+        val genres = listOf(
+            YouTubeGenreSpec("Trending Now", "FEwhat_to_watch", null, "trending viral video today 2026"),
+            YouTubeGenreSpec("Music", "UC-9-kyTW8ZkZNDHQJ6FgpwQ", null, "official music video hit songs 2026"),
+            YouTubeGenreSpec("Gaming", "FEtrending", "4gIcGhpnYW1pbmdfY29ycHVzX21vc3RfcG9wdWxhcg%3D%3D", "gaming gameplay trailer 4k 2026"),
+            YouTubeGenreSpec("Movies & Trailers", "FEtrending", "4gIKGgh0cmFpbGVycw%3D%3D", "official movie trailer 2026 4k"),
+            YouTubeGenreSpec("News & Live", "UCYfdidRxbB8Qhf0Nx7ioOYw", null, "breaking news today live"),
+            YouTubeGenreSpec("Anime & Animation", null, null, "official anime episode trailer 2026"),
+            YouTubeGenreSpec("Shorts & Viral", null, null, "viral shorts funny trending 2026"),
+            YouTubeGenreSpec("Sports", "UCEgdi0XIXXZ-qJOFPf4JSKw", null, "sports highlights cricket football 2026"),
+            YouTubeGenreSpec("Tech & Reviews", null, null, "smartphone tech review 2026 4k"),
+            YouTubeGenreSpec("Comedy & Entertainment", null, null, "standup comedy funny video 2026")
         )
 
-        val rows = coroutineScope {
-            feeds.map { (title, spec) ->
-                async {
-                    val (browseId, params) = spec
-                    val items = fetchYouTubeBrowseFeed(site, browseId, params, title)
-                    if (items.isNotEmpty()) {
-                        CatalogRow(
-                            id = "${site.id}_yt_${sha1Short(title)}",
-                            providerId = site.id,
-                            providerName = site.name,
-                            title = "${site.name} · $title",
-                            items = items.take(24),
-                            hasNextPage = false
-                        )
-                    } else null
-                }
-            }.awaitAll().filterNotNull()
-        }
-
-        if (rows.isNotEmpty()) return rows
-
-        // Secondary fallback: Innertube search for popular trending queries so YouTube NEVER shows 0 items!
-        val fallbackQueries = listOf(
-            "Trending Movies & Trailers" to "official trailer 2025 2026 4k",
-            "Popular Music Videos" to "official music video 2026",
-            "Trending Anime & Clips" to "official anime trailer",
-            "Gaming Highlights" to "official game trailer 4k"
-        )
+        val sem = Semaphore(5)
         return coroutineScope {
-            fallbackQueries.map { (rowTitle, q) ->
+            genres.map { spec ->
                 async {
-                    val items = searchYouTube(site, q)
-                    if (items.isNotEmpty()) {
-                        CatalogRow(
-                            id = "${site.id}_yt_fb_${sha1Short(rowTitle)}",
-                            providerId = site.id,
-                            providerName = site.name,
-                            title = "${site.name} · $rowTitle",
-                            items = items.take(20),
-                            hasNextPage = false
-                        )
-                    } else null
+                    sem.withPermit {
+                        withTimeoutOrNull(8_000L) {
+                            var items = if (spec.browseId != null) {
+                                fetchYouTubeBrowseFeed(site, spec.browseId, spec.params, spec.title, region)
+                            } else {
+                                emptyList()
+                            }
+                            if (items.size < 6) {
+                                val searched = searchYouTube(site, spec.fallbackQuery, spec.title, region)
+                                if (searched.size > items.size) items = searched
+                            }
+                            if (items.isNotEmpty()) {
+                                CatalogRow(
+                                    id = "${site.id}_yt_${sha1Short(spec.title)}",
+                                    providerId = site.id,
+                                    providerName = site.name,
+                                    title = "${site.name} · ${spec.title}",
+                                    items = items.take(28),
+                                    hasNextPage = false
+                                )
+                            } else null
+                        }
+                    }
                 }
             }.awaitAll().filterNotNull()
         }
@@ -2312,77 +2752,65 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         site: UniversalScraperSite,
         browseId: String,
         params: String?,
-        genreName: String
+        genreName: String,
+        region: String
     ): List<MediaSummary> {
-        // 1. Try YouTube Innertube browse JSON API
-        val innertubeItems = runCatching {
+        return runCatching {
             val paramsField = if (params != null) {
                 val decodedParam = URLDecoder.decode(params, "UTF-8")
                 ",\"params\":\"$decodedParam\""
             } else ""
-            val payload = """{"context":{"client":{"clientName":"WEB","clientVersion":"2.20250301.00.00","hl":"en","gl":"US"}},"browseId":"$browseId"$paramsField}"""
+            val payload = """{"context":{"client":{"clientName":"WEB","clientVersion":"2.20250301.00.00","hl":"en","gl":"$region"}},"browseId":"$browseId"$paramsField}"""
             val resp = postJson(
                 url = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false",
                 jsonBody = payload,
                 customHeaders = site.customHeaders + mapOf("User-Agent" to DESKTOP_UA),
                 referer = "https://www.youtube.com/",
-                timeoutMs = 9_000L
+                timeoutMs = 7_500L
+            )
+            if (resp.statusCode in 200..399 && resp.body.startsWith("{")) {
+                parseYouTubeVideosFromJson(json.parseToJsonElement(resp.body), site.id, site.name, genreName)
+            } else emptyList()
+        }.getOrDefault(emptyList())
+    }
+
+    private fun searchYouTube(
+        site: UniversalScraperSite,
+        query: String,
+        genreName: String = "YouTube",
+        region: String = currentRegionCode()
+    ): List<MediaSummary> {
+        val apiItems = runCatching {
+            val safeQ = query.replace("\\", "\\\\").replace("\"", "\\\"")
+            val payload = """{"context":{"client":{"clientName":"WEB","clientVersion":"2.20250301.00.00","hl":"en","gl":"$region"}},"query":"$safeQ"}"""
+            val resp = postJson(
+                url = "https://www.youtube.com/youtubei/v1/search?prettyPrint=false",
+                jsonBody = payload,
+                customHeaders = site.customHeaders + mapOf("User-Agent" to DESKTOP_UA),
+                referer = "https://www.youtube.com/",
+                timeoutMs = 7_500L
             )
             if (resp.statusCode in 200..399 && resp.body.startsWith("{")) {
                 parseYouTubeVideosFromJson(json.parseToJsonElement(resp.body), site.id, site.name, genreName)
             } else emptyList()
         }.getOrDefault(emptyList())
 
-        if (innertubeItems.isNotEmpty()) return innertubeItems
-
-        // 2. Fallback: scrape Desktop YouTube HTML and parse ytInitialData
-        return runCatching {
-            val url = if (params != null) {
-                "https://www.youtube.com/feed/trending?bp=$params"
-            } else {
-                "https://www.youtube.com/feed/trending"
-            }
-            val resp = fetchUrl(url, site.customHeaders, preferDesktopUa = true, timeoutMs = 9_000L)
-            val dataJson = extractYtInitialDataJson(resp.body) ?: return emptyList()
-            parseYouTubeVideosFromJson(json.parseToJsonElement(dataJson), site.id, site.name, genreName)
-        }.getOrDefault(emptyList())
-    }
-
-    private fun searchYouTube(site: UniversalScraperSite, query: String): List<MediaSummary> {
-        // 1. Innertube Search API
-        val apiItems = runCatching {
-            val safeQ = query.replace("\\", "\\\\").replace("\"", "\\\"")
-            val payload = """{"context":{"client":{"clientName":"WEB","clientVersion":"2.20250301.00.00","hl":"en","gl":"US"}},"query":"$safeQ"}"""
-            val resp = postJson(
-                url = "https://www.youtube.com/youtubei/v1/search?prettyPrint=false",
-                jsonBody = payload,
-                customHeaders = site.customHeaders + mapOf("User-Agent" to DESKTOP_UA),
-                referer = "https://www.youtube.com/",
-                timeoutMs = 9_000L
-            )
-            if (resp.statusCode in 200..399 && resp.body.startsWith("{")) {
-                parseYouTubeVideosFromJson(json.parseToJsonElement(resp.body), site.id, site.name, "YouTube")
-            } else emptyList()
-        }.getOrDefault(emptyList())
-
         if (apiItems.isNotEmpty()) return apiItems
 
-        // 2. Desktop HTML fallback
         return runCatching {
             val encoded = URLEncoder.encode(query, "UTF-8")
             val resp = fetchUrl(
                 "https://www.youtube.com/results?search_query=$encoded",
                 site.customHeaders,
                 preferDesktopUa = true,
-                timeoutMs = 9_000L
+                timeoutMs = 7_500L
             )
             val dataJson = extractYtInitialDataJson(resp.body) ?: return emptyList()
-            parseYouTubeVideosFromJson(json.parseToJsonElement(dataJson), site.id, site.name, "YouTube")
+            parseYouTubeVideosFromJson(json.parseToJsonElement(dataJson), site.id, site.name, genreName)
         }.getOrDefault(emptyList())
     }
 
     private fun extractYtInitialDataJson(html: String): String? {
-        // Desktop format: var ytInitialData = {...};
         val markers = listOf("var ytInitialData = ", "window[\"ytInitialData\"] = ", "ytInitialData = ")
         for (marker in markers) {
             val idx = html.indexOf(marker)
@@ -2390,7 +2818,6 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             val start = idx + marker.length
             if (start >= html.length) continue
             if (html[start] == '\'') {
-                // Mobile m.youtube.com hex-escaped single-quoted string
                 val end = html.indexOf("';", start + 1)
                 if (end > start) {
                     return UniversalAdBlocker.decodeJsEscapes(html.substring(start + 1, end))
@@ -2416,16 +2843,16 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             if (el == null) return ""
             if (el is JsonPrimitive) return el.contentOrNull.orEmpty()
             if (el is JsonObject) {
-                el["simpleText"]?.jsonPrimitive?.contentOrNull?.let { return it }
-                el["runs"]?.jsonArray?.let { runs ->
-                    return runs.mapNotNull { it.jsonObject["text"]?.jsonPrimitive?.contentOrNull }.joinToString("")
+                (el["simpleText"] as? JsonPrimitive)?.contentOrNull?.let { return it }
+                (el["runs"] as? JsonArray)?.let { runs ->
+                    return runs.mapNotNull { (it as? JsonObject)?.get("text")?.let { t -> (t as? JsonPrimitive)?.contentOrNull } }.joinToString("")
                 }
             }
             return ""
         }
 
         fun walk(el: JsonElement) {
-            if (results.size >= 40) return
+            if (results.size >= 36) return
             when (el) {
                 is JsonObject -> {
                     val videoId = (el["videoId"] as? JsonPrimitive)?.contentOrNull
@@ -2485,14 +2912,14 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         runCatching {
             val payload = """{"context":{"client":{"clientName":"ANDROID_VR","clientVersion":"1.60.19","androidSdkVersion":32,"hl":"en","gl":"US"}},"videoId":"$videoId"}"""
             val resp = postJson("https://www.youtube.com/youtubei/v1/player?prettyPrint=false", payload, timeoutMs = 8_000L)
-            val vd = json.parseToJsonElement(resp.body).jsonObject["videoDetails"]?.jsonObject
+            val vd = (json.parseToJsonElement(resp.body) as? JsonObject)?.get("videoDetails") as? JsonObject
             if (vd != null) {
-                vd["title"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }?.let { title = it }
-                vd["shortDescription"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }?.let { plot = it.take(600) }
-                vd["author"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }?.let { author = it }
-                vd["lengthSeconds"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()?.let { durationMin = (it / 60).coerceAtLeast(1) }
-                vd["thumbnail"]?.jsonObject?.get("thumbnails")?.jsonArray?.lastOrNull()
-                    ?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull?.let { poster = it }
+                (vd["title"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }?.let { title = it }
+                (vd["shortDescription"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }?.let { plot = it.take(600) }
+                (vd["author"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }?.let { author = it }
+                (vd["lengthSeconds"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()?.let { durationMin = (it / 60).coerceAtLeast(1) }
+                (((vd["thumbnail"] as? JsonObject)?.get("thumbnails") as? JsonArray)?.lastOrNull() as? JsonObject)
+                    ?.get("url")?.let { (it as? JsonPrimitive)?.contentOrNull }?.let { poster = it }
             }
         }
 
@@ -2544,14 +2971,13 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
                     url = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
                     jsonBody = profile.body,
                     customHeaders = mapOf("User-Agent" to profile.ua),
-                    timeoutMs = 8_000L
+                    timeoutMs = 7_500L
                 )
                 if (resp.statusCode !in 200..399) return@runCatching
-                val root = json.parseToJsonElement(resp.body).jsonObject
-                val sd = root["streamingData"]?.jsonObject ?: return@runCatching
+                val root = json.parseToJsonElement(resp.body) as? JsonObject ?: return@runCatching
+                val sd = root["streamingData"] as? JsonObject ?: return@runCatching
 
-                // HLS Manifest (adaptive multi-quality with audio!)
-                sd["hlsManifestUrl"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }?.let { hls ->
+                (sd["hlsManifestUrl"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }?.let { hls ->
                     if (seen.add(hls)) {
                         streams.add(
                             StreamSource(
@@ -2569,14 +2995,13 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
                     }
                 }
 
-                // Muxed progressive MP4 streams (video + audio together)
-                sd["formats"]?.jsonArray?.forEach { fEl ->
-                    val fo = fEl.jsonObject
-                    val streamUrl = fo["url"]?.jsonPrimitive?.contentOrNull ?: return@forEach
-                    val mime = fo["mimeType"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                (sd["formats"] as? JsonArray)?.forEach { fEl ->
+                    val fo = fEl as? JsonObject ?: return@forEach
+                    val streamUrl = (fo["url"] as? JsonPrimitive)?.contentOrNull ?: return@forEach
+                    val mime = (fo["mimeType"] as? JsonPrimitive)?.contentOrNull.orEmpty()
                     if (!mime.startsWith("video/", ignoreCase = true)) return@forEach
-                    val qLabel = fo["qualityLabel"]?.jsonPrimitive?.contentOrNull
-                        ?: fo["height"]?.jsonPrimitive?.intOrNull?.let { "${it}p" }
+                    val qLabel = (fo["qualityLabel"] as? JsonPrimitive)?.contentOrNull
+                        ?: (fo["height"] as? JsonPrimitive)?.intOrNull?.let { "${it}p" }
                         ?: "HD"
                     if (seen.add(streamUrl)) {
                         streams.add(
@@ -2595,14 +3020,13 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
                     }
                 }
 
-                // Captions
-                root["captions"]?.jsonObject
-                    ?.get("playerCaptionsTracklistRenderer")?.jsonObject
-                    ?.get("captionTracks")?.jsonArray
+                (((root["captions"] as? JsonObject)
+                    ?.get("playerCaptionsTracklistRenderer") as? JsonObject)
+                    ?.get("captionTracks") as? JsonArray)
                     ?.forEach { cEl ->
-                        val co = cEl.jsonObject
-                        val base = co["baseUrl"]?.jsonPrimitive?.contentOrNull ?: return@forEach
-                        val lang = co["languageCode"]?.jsonPrimitive?.contentOrNull ?: "en"
+                        val co = cEl as? JsonObject ?: return@forEach
+                        val base = (co["baseUrl"] as? JsonPrimitive)?.contentOrNull ?: return@forEach
+                        val lang = (co["languageCode"] as? JsonPrimitive)?.contentOrNull ?: "en"
                         val vttUrl = if (base.contains("fmt=")) base else "$base&fmt=vtt"
                         subtitles.add(SubtitleTrack(url = vttUrl, language = lang, label = lang.uppercase()))
                     }
@@ -2648,7 +3072,7 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
                 }
                 val playTarget = details.episodes.firstOrNull()?.dataUrl ?: details.playDataUrl ?: first.url
 
-                val links = resolveCleanLinks(site, playTarget, 18_000L)
+                val links = resolveCleanLinks(site, playTarget, 20_000L)
                 streamsCount = links.streams.size
                 sampleStreamUrl = links.streams.firstOrNull()?.url
                 notes.add("Clean stream extractor found $streamsCount stream(s).")
@@ -2677,7 +3101,7 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
     }
 
     // =========================================================================
-    //  CARD / STRUCTURED DATA / SCRIPT EXTRACTION PIPELINE
+    //  CARD / STRUCTURED DATA / POSTER / SCRIPT EXTRACTION PIPELINE
     // =========================================================================
 
     private fun extractBestPatternAndItems(
@@ -2711,7 +3135,8 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
                     posterSelector = pat.posterSelector,
                     yearSelector = pat.yearSelector,
                     qualitySelector = pat.qualitySelector
-                )
+                ),
+                customHeaders = customHeaders
             )
             if (found.size > bestItems.size) {
                 bestItems = found
@@ -2721,7 +3146,7 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         }
 
         if (bestItems.size < 4) {
-            val structured = extractStructuredDataItems(doc, rawHtml, baseUrl, siteId, siteName, mediaHint)
+            val structured = extractStructuredDataItems(doc, rawHtml, baseUrl, siteId, siteName, mediaHint, customHeaders)
             if (structured.size > bestItems.size) {
                 bestItems = structured
                 method = "Structured JSON-LD / Hydration"
@@ -2737,7 +3162,7 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         }
 
         if (bestItems.size < 4) {
-            val fallback = extractFallbackAnchorCards(doc, baseUrl, siteId, siteName, mediaHint, true)
+            val fallback = extractFallbackAnchorCards(doc, baseUrl, siteId, siteName, mediaHint, true, customHeaders)
             if (fallback.size > bestItems.size) {
                 bestItems = fallback
                 method = "Semantic Poster-Link Heuristic"
@@ -2754,7 +3179,8 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         siteId: String,
         siteName: String,
         mediaHint: MediaType,
-        stripRedirects: Boolean
+        stripRedirects: Boolean,
+        customHeaders: Map<String, String>
     ): Pair<List<MediaSummary>, String> {
         var best = emptyList<MediaSummary>()
         var label = "Universal Heuristic"
@@ -2769,7 +3195,8 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
                     posterSelector = pat.posterSelector,
                     yearSelector = pat.yearSelector,
                     qualitySelector = pat.qualitySelector
-                )
+                ),
+                customHeaders
             )
             if (c.size > best.size) {
                 best = c
@@ -2777,14 +3204,14 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             }
         }
         if (best.size < 4) {
-            val sd = extractStructuredDataItems(doc, rawHtml, baseUrl, siteId, siteName, mediaHint)
+            val sd = extractStructuredDataItems(doc, rawHtml, baseUrl, siteId, siteName, mediaHint, customHeaders)
             if (sd.size > best.size) {
                 best = sd
                 label = "Structured Data"
             }
         }
         if (best.size < 4) {
-            val fb = extractFallbackAnchorCards(doc, baseUrl, siteId, siteName, mediaHint, stripRedirects)
+            val fb = extractFallbackAnchorCards(doc, baseUrl, siteId, siteName, mediaHint, stripRedirects, customHeaders)
             if (fb.size > best.size) {
                 best = fb
                 label = "Semantic Heuristic"
@@ -2793,17 +3220,14 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         return best to label
     }
 
-    /**
-     * Extracts catalog items from JSON-LD (`application/ld+json`), Next.js (`__NEXT_DATA__`),
-     * and embedded JSON payloads so modern React/Next/SPA websites NEVER return 0 items.
-     */
     private fun extractStructuredDataItems(
         doc: Document,
         rawHtml: String,
         baseUrl: String,
         siteId: String,
         siteName: String,
-        mediaHint: MediaType
+        mediaHint: MediaType,
+        customHeaders: Map<String, String>
     ): List<MediaSummary> {
         val items = mutableListOf<MediaSummary>()
         val seen = HashSet<String>()
@@ -2813,7 +3237,7 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             val resolvedUrl = rawUrl?.let { UniversalAdBlocker.resolveAbsoluteUrl(it, baseUrl) } ?: return
             if (cleanTitle.length !in 2..160 || isLikelyNavOrNoise(resolvedUrl, cleanTitle, baseUrl)) return
             if (!seen.add(resolvedUrl)) return
-            val poster = rawPoster?.let { UniversalAdBlocker.resolveAbsoluteUrl(it, baseUrl) }
+            val poster = rawPoster?.let { UniversalAdBlocker.normalizePosterUrl(it, baseUrl) }
             items.add(
                 MediaSummary(
                     id = "${siteId}_${sha1Short(resolvedUrl)}",
@@ -2823,6 +3247,7 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
                     url = resolvedUrl,
                     type = inferMediaType(cleanTitle, mediaHint),
                     posterUrl = poster,
+                    posterHeaders = buildPosterHeaders(poster, baseUrl, customHeaders),
                     year = inferYear(cleanTitle),
                     qualityLabel = inferQuality(cleanTitle)
                 )
@@ -2830,7 +3255,7 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         }
 
         fun walkJson(el: JsonElement) {
-            if (items.size >= 40) return
+            if (items.size >= 48) return
             when (el) {
                 is JsonObject -> {
                     val title = (el["title"] as? JsonPrimitive)?.contentOrNull
@@ -2838,9 +3263,11 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
                     val link = (el["url"] as? JsonPrimitive)?.contentOrNull
                         ?: (el["href"] as? JsonPrimitive)?.contentOrNull
                         ?: (el["link"] as? JsonPrimitive)?.contentOrNull
-                    val imgEl = el["image"] ?: el["poster"] ?: el["thumbnailUrl"] ?: el["thumbnail"] ?: el["cover"]
+                    val imgEl = el["image"] ?: el["poster"] ?: el["poster_path"] ?: el["thumbnailUrl"] ?: el["thumbnail"] ?: el["cover"]
                     val poster = when (imgEl) {
-                        is JsonPrimitive -> imgEl.contentOrNull
+                        is JsonPrimitive -> imgEl.contentOrNull?.let { p ->
+                            if (p.startsWith("/") && p.endsWith(".jpg") && p.length < 40) "https://image.tmdb.org/t/p/w500$p" else p
+                        }
                         is JsonObject -> (imgEl["url"] as? JsonPrimitive)?.contentOrNull
                         is JsonArray -> imgEl.firstOrNull()?.let { first ->
                             when (first) {
@@ -2969,7 +3396,8 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         siteName: String,
         mediaHint: MediaType,
         stripRedirects: Boolean,
-        selectors: UniversalScraperSelectors
+        selectors: UniversalScraperSelectors,
+        customHeaders: Map<String, String>
     ): List<MediaSummary> {
         val cardSel = selectors.cardSelector.trim()
         if (cardSel.isEmpty()) return emptyList()
@@ -3005,10 +3433,8 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
 
             if (isLikelyNavOrNoise(resolved, title, baseUrl)) return@forEach
 
-            val imgEl = selectors.posterSelector.takeIf { it.isNotBlank() }?.let { card.selectFirst(it) }
-                ?: card.selectFirst("img")
-            val posterUrl = imgEl?.let { resolveImageUrl(it, baseUrl) }
-                ?: resolveBackgroundImageUrl(card, baseUrl)
+            // Bulletproof multi-pass poster lookup inside card (handles lazy-load, <picture>, Next.js, CSS bg, parent)
+            val posterUrl = findBestPosterInContainer(card, selectors.posterSelector, baseUrl)
 
             val cardText = cleanText(card.text())
             val yearText = selectors.yearSelector.takeIf { it.isNotBlank() }?.let { cleanText(card.select(it).text()) }.orEmpty()
@@ -3023,7 +3449,7 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
                     url = resolved,
                     type = inferMediaType("$title $cardText", mediaHint),
                     posterUrl = posterUrl,
-                    posterHeaders = mapOf("Referer" to baseUrl),
+                    posterHeaders = buildPosterHeaders(posterUrl, baseUrl, customHeaders),
                     year = inferYear("$yearText $title $cardText"),
                     qualityLabel = inferQuality("$qualityText $title $cardText")
                 )
@@ -3032,17 +3458,14 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         return items
     }
 
-    /**
-     * Sibling-aware semantic fallback: handles BOTH `<a><img/></a>` AND sibling structures like
-     * `<article><figure><img/></figure><h2>Title</h2><a class="lnk-blk" href="..."></a></article>`.
-     */
     private fun extractFallbackAnchorCards(
         doc: Document,
         baseUrl: String,
         siteId: String,
         siteName: String,
         mediaHint: MediaType,
-        stripRedirects: Boolean
+        stripRedirects: Boolean,
+        customHeaders: Map<String, String>
     ): List<MediaSummary> {
         val items = mutableListOf<MediaSummary>()
         val seen = HashSet<String>()
@@ -3056,14 +3479,11 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             }
             if (!seen.add(resolved)) return
 
-            val img = a.selectFirst("img") ?: container.selectFirst("img")
-            val posterUrl = img?.let { resolveImageUrl(it, baseUrl) }
-                ?: resolveBackgroundImageUrl(container, baseUrl)
-                ?: return
+            val posterUrl = findBestPosterInContainer(container, "", baseUrl) ?: return
 
             val title = cleanText(container.selectFirst("h1,h2,h3,h4,.entry-title,.title,.tt,.film-name")?.text())
                 .ifBlank { cleanText(a.attr("title")) }
-                .ifBlank { cleanText(img?.attr("alt")) }
+                .ifBlank { cleanText(container.selectFirst("img")?.attr("alt")) }
                 .ifBlank { cleanText(a.text()) }
 
             if (isLikelyNavOrNoise(resolved, title, baseUrl)) return
@@ -3077,14 +3497,13 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
                     url = resolved,
                     type = inferMediaType(title, mediaHint),
                     posterUrl = posterUrl,
-                    posterHeaders = mapOf("Referer" to baseUrl),
+                    posterHeaders = buildPosterHeaders(posterUrl, baseUrl, customHeaders),
                     year = inferYear(title),
                     qualityLabel = inferQuality(title)
                 )
             )
         }
 
-        // Pass 1: Anchors containing images
         doc.select("main a[href], #content a[href], .content a[href], body a[href]").forEach { a ->
             if (a.closest("header, nav, footer, .menu, .navbar, .sidebar") != null) return@forEach
             if (a.selectFirst("img") != null) {
@@ -3092,18 +3511,17 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             }
         }
 
-        // Pass 2: Sibling card containers (<article>, <li>, <div class*="card|item|post">)
         if (items.size < 6) {
             doc.select("article, li, [class*='card'], [class*='item'], [class*='post']").forEach { box ->
                 if (box.closest("header, nav, footer, .menu, .navbar, .sidebar") != null) return@forEach
                 val a = box.selectFirst("a.lnk-blk[href], a[href]") ?: return@forEach
-                if (box.selectFirst("img") != null || resolveBackgroundImageUrl(box, baseUrl) != null) {
+                if (findBestPosterInContainer(box, "", baseUrl) != null) {
                     processAnchorAndContainer(a, box)
                 }
             }
         }
 
-        return items.take(48)
+        return items.take(60)
     }
 
     private fun tryWordPressJson(
@@ -3118,7 +3536,7 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         val endpoints = listOf("posts", "movies", "tvshows", "anime", "series")
         for (ep in endpoints) {
             val found = runCatching {
-                val sb = StringBuilder("${originUrl.trimEnd('/')}/wp-json/wp/v2/$ep?_embed=1&per_page=20&page=$page")
+                val sb = StringBuilder("${originUrl.trimEnd('/')}/wp-json/wp/v2/$ep?_embed=1&per_page=24&page=$page")
                 if (!searchQuery.isNullOrBlank()) {
                     sb.append("&search=").append(URLEncoder.encode(searchQuery, "UTF-8"))
                 }
@@ -3126,17 +3544,18 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
                 if (res.statusCode != 200 || !res.contentType.contains("json", ignoreCase = true)) {
                     return@runCatching emptyList()
                 }
-                val arr = json.parseToJsonElement(res.body).jsonArray
+                val arr = json.parseToJsonElement(res.body) as? JsonArray ?: return@runCatching emptyList()
                 arr.mapNotNull { el ->
-                    val obj = el.jsonObject
-                    val link = obj["link"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                    val rawTitleHtml = obj["title"]?.jsonObject?.get("rendered")?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                    val obj = el as? JsonObject ?: return@mapNotNull null
+                    val link = (obj["link"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+                    val rawTitleHtml = (obj["title"] as? JsonObject)?.get("rendered")?.let { (it as? JsonPrimitive)?.contentOrNull } ?: return@mapNotNull null
                     val title = cleanText(Jsoup.parse(rawTitleHtml).text())
                     if (title.isBlank()) return@mapNotNull null
-                    val poster = obj["_embedded"]?.jsonObject
-                        ?.get("wp:featuredmedia")?.jsonArray
-                        ?.firstOrNull()?.jsonObject
-                        ?.get("source_url")?.jsonPrimitive?.contentOrNull
+                    val poster = (((obj["_embedded"] as? JsonObject)
+                        ?.get("wp:featuredmedia") as? JsonArray)
+                        ?.firstOrNull() as? JsonObject)
+                        ?.get("source_url")?.let { (it as? JsonPrimitive)?.contentOrNull }
+                        ?.let { UniversalAdBlocker.normalizePosterUrl(it, originUrl) }
                     MediaSummary(
                         id = "${siteId}_${sha1Short(link)}",
                         providerId = siteId,
@@ -3145,6 +3564,7 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
                         url = link,
                         type = inferMediaType(title, mediaHint),
                         posterUrl = poster,
+                        posterHeaders = buildPosterHeaders(poster, originUrl, customHeaders),
                         year = inferYear(title),
                         qualityLabel = inferQuality(title)
                     )
@@ -3153,6 +3573,159 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             if (found.isNotEmpty()) return found
         }
         return emptyList()
+    }
+
+    // =========================================================================
+    //  BULLETPROOF POSTER RESOLUTION & SMART IMAGE HEADERS
+    // =========================================================================
+
+    private fun findBestPosterInContainer(
+        container: Element,
+        posterSelector: String,
+        baseUrl: String
+    ): String? {
+        if (posterSelector.isNotBlank()) {
+            runCatching {
+                container.select(posterSelector).forEach { el ->
+                    resolveImageUrl(el, baseUrl)?.let { return it }
+                }
+            }
+        }
+        // Scan all <img> elements in container (preferring first real non-SVG non-placeholder image)
+        container.select("img").forEach { img ->
+            resolveImageUrl(img, baseUrl)?.let { return it }
+        }
+        // Scan <picture><source>
+        container.select("picture source[srcset], picture source[data-srcset]").forEach { src ->
+            val best = extractBestSrcsetUrl(src.attr("data-srcset").ifBlank { src.attr("srcset") })
+            if (!best.isNullOrBlank()) {
+                UniversalAdBlocker.normalizePosterUrl(best, baseUrl)?.let { return it }
+            }
+        }
+        // Scan CSS background-image / data-bg / data-poster / data-image
+        resolveBackgroundImageUrl(container, baseUrl)?.let { return it }
+
+        // If container itself is an <a> with no nested img, inspect its immediate parent box
+        if (container.tagName().equals("a", ignoreCase = true)) {
+            val parent = container.parent()
+            if (parent != null && parent.select("a[href]").size <= 3) {
+                parent.selectFirst("img")?.let { resolveImageUrl(it, baseUrl) }?.let { return it }
+                resolveBackgroundImageUrl(parent, baseUrl)?.let { return it }
+            }
+        }
+        return null
+    }
+
+    private fun resolveImageUrl(el: Element, baseUrl: String): String? {
+        if (!el.tagName().equals("img", ignoreCase = true) && !el.tagName().equals("source", ignoreCase = true)) {
+            resolveBackgroundImageUrl(el, baseUrl)?.let { return it }
+        }
+
+        val srcsetUrl = extractBestSrcsetUrl(el.attr("data-srcset").ifBlank { el.attr("srcset") })
+        val pictureSrcset = el.parent()?.takeIf { it.tagName().equals("picture", ignoreCase = true) }
+            ?.selectFirst("source[srcset], source[data-srcset]")
+            ?.let { extractBestSrcsetUrl(it.attr("data-srcset").ifBlank { it.attr("srcset") }) }
+
+        val candidates = listOfNotNull(
+            el.attr("data-src").takeIf { it.isNotBlank() },
+            el.attr("data-lazy-src").takeIf { it.isNotBlank() },
+            el.attr("data-lazy").takeIf { it.isNotBlank() },
+            el.attr("data-original").takeIf { it.isNotBlank() },
+            el.attr("data-src-retina").takeIf { it.isNotBlank() },
+            el.attr("data-cfsrc").takeIf { it.isNotBlank() },
+            el.attr("data-img").takeIf { it.isNotBlank() },
+            el.attr("data-image").takeIf { it.isNotBlank() },
+            el.attr("data-poster").takeIf { it.isNotBlank() },
+            el.attr("data-cover").takeIf { it.isNotBlank() },
+            el.attr("data-thumb").takeIf { it.isNotBlank() },
+            el.attr("data-url").takeIf { it.isNotBlank() },
+            el.attr("data-echo").takeIf { it.isNotBlank() },
+            el.attr("data-ll-src").takeIf { it.isNotBlank() },
+            el.attr("data-b-src").takeIf { it.isNotBlank() },
+            el.attr("lazy-src").takeIf { it.isNotBlank() },
+            el.attr("data-bg").takeIf { it.isNotBlank() },
+            el.attr("data-background").takeIf { it.isNotBlank() },
+            pictureSrcset,
+            srcsetUrl,
+            el.attr("src").takeIf { it.isNotBlank() }
+        )
+
+        for (c in candidates) {
+            val normalized = UniversalAdBlocker.normalizePosterUrl(c, baseUrl) ?: continue
+            return normalized
+        }
+        return null
+    }
+
+    private fun resolveBackgroundImageUrl(el: Element, baseUrl: String): String? {
+        val directAttrs = listOf("data-bg", "data-background", "data-background-image", "data-poster", "data-image", "poster")
+        for (attr in directAttrs) {
+            val v = el.attr(attr).trim()
+            if (v.isNotBlank()) {
+                UniversalAdBlocker.normalizePosterUrl(v, baseUrl)?.let { return it }
+            }
+        }
+        val styled = if (el.attr("style").contains("url(", ignoreCase = true)) {
+            el
+        } else {
+            el.selectFirst("[style*='url('], [data-bg], [data-background], [data-poster]")
+        } ?: return null
+
+        val styleAttr = styled.attr("style")
+        val m = Regex("""url\(\s*['"]?([^'")]+)['"]?\s*\)""", RegexOption.IGNORE_CASE).find(styleAttr)
+        val raw = m?.groupValues?.getOrNull(1)?.trim()
+            ?: styled.attr("data-bg").ifBlank { styled.attr("data-background") }.ifBlank { styled.attr("data-poster") }.trim()
+        if (raw.isBlank()) return null
+        return UniversalAdBlocker.normalizePosterUrl(raw, baseUrl)
+    }
+
+    /**
+     * Builds reliable headers for Coil image loading:
+     * - Always includes Chrome User-Agent + image Accept header (fixes Cloudflare/CDN 403 blank posters!)
+     * - Sends Referer ONLY when poster shares the site's root domain or is a hotlink-checked host
+     *   (avoids cross-origin Referer 403 blocks on AniList / TMDB / MAL / external CDNs!)
+     * - Attaches live WebView Cookie if available for the poster's host
+     */
+    private fun buildPosterHeaders(
+        posterUrl: String?,
+        pageBaseUrl: String,
+        customHeaders: Map<String, String>
+    ): Map<String, String> {
+        if (posterUrl.isNullOrBlank()) return emptyMap()
+        val headers = LinkedHashMap<String, String>()
+        headers["User-Agent"] = customHeaders["User-Agent"]?.takeIf { it.isNotBlank() } ?: DESKTOP_UA
+        headers["Accept"] = "image/webp,image/apng,image/jpeg,image/png,image/*,*/*;q=0.8"
+
+        val posterHost = hostOf(posterUrl).lowercase()
+        val pageHost = hostOf(pageBaseUrl).lowercase()
+        val sameRoot = posterHost == pageHost ||
+            posterHost.endsWith(".$pageHost") ||
+            pageHost.endsWith(".$posterHost") ||
+            rootDomainOf(posterHost) == rootDomainOf(pageHost)
+
+        val needsReferer = sameRoot ||
+            posterHost.contains("animepahe") ||
+            posterHost.contains("kwik") ||
+            posterHost.contains("gogocdn") ||
+            posterHost.contains("aniflix") ||
+            posterHost.contains("anirex") ||
+            posterHost.contains("bollyflix") ||
+            posterHost.contains("animesalt")
+
+        if (needsReferer) {
+            headers["Referer"] = originOf(pageBaseUrl) + "/"
+        }
+
+        runCatching {
+            val cookie = CookieManager.getInstance()?.getCookie(posterUrl)
+            if (!cookie.isNullOrBlank()) headers["Cookie"] = cookie
+        }
+        return headers
+    }
+
+    private fun rootDomainOf(host: String): String {
+        val parts = host.split('.').filter { it.isNotBlank() }
+        return if (parts.size >= 2) "${parts[parts.size - 2]}.${parts.last()}" else host
     }
 
     // =========================================================================
@@ -3218,66 +3791,11 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
     private fun inferSiteMediaHint(title: String, baseUrl: String, doc: Document): MediaType {
         val combined = "$title $baseUrl ${doc.selectFirst("meta[name='description']")?.attr("content").orEmpty()}".lowercase()
         return when {
-            combined.contains("anime") || combined.contains("cartoon") || combined.contains("donghua") -> MediaType.ANIME
+            combined.contains("anime") || combined.contains("cartoon") || combined.contains("donghua") || combined.contains("anirex") || combined.contains("aniflix") -> MediaType.ANIME
             combined.contains("series") && !combined.contains("movie") -> MediaType.TV_SERIES
-            combined.contains("movie") || combined.contains("flix") || combined.contains("hdhub") || combined.contains("film") -> MediaType.MOVIE
+            combined.contains("movie") || combined.contains("flix") || combined.contains("hdhub") || combined.contains("film") || combined.contains("mkv") -> MediaType.MOVIE
             else -> MediaType.MOVIE
         }
-    }
-
-    private fun resolveImageUrl(el: Element, baseUrl: String): String? {
-        if (!el.tagName().equals("img", ignoreCase = true)) {
-            resolveBackgroundImageUrl(el, baseUrl)?.let { return it }
-        }
-        val srcsetUrl = extractBestSrcsetUrl(el.attr("data-srcset").ifBlank { el.attr("srcset") })
-        val pictureSrcset = el.parent()?.takeIf { it.tagName().equals("picture", ignoreCase = true) }
-            ?.selectFirst("source[srcset]")?.attr("srcset")?.let { extractBestSrcsetUrl(it) }
-
-        val candidates = listOfNotNull(
-            el.attr("data-src").takeIf { it.isNotBlank() },
-            el.attr("data-lazy-src").takeIf { it.isNotBlank() },
-            el.attr("data-original").takeIf { it.isNotBlank() },
-            el.attr("data-cfsrc").takeIf { it.isNotBlank() },
-            el.attr("data-url").takeIf { it.isNotBlank() },
-            el.attr("data-thumb").takeIf { it.isNotBlank() },
-            el.attr("data-bg").takeIf { it.isNotBlank() },
-            el.attr("data-background").takeIf { it.isNotBlank() },
-            pictureSrcset,
-            srcsetUrl,
-            el.attr("src").takeIf { it.isNotBlank() }
-        )
-
-        for (c in candidates) {
-            val trimmed = c.trim()
-            val lower = trimmed.lowercase()
-            if (lower.startsWith("data:image/svg") ||
-                lower.startsWith("data:image/gif") ||
-                lower.contains("blank.gif") ||
-                lower.contains("loading.gif") ||
-                lower.contains("placeholder.") ||
-                lower.endsWith("1x1.png")
-            ) continue
-            val abs = UniversalAdBlocker.resolveAbsoluteUrl(trimmed, baseUrl) ?: continue
-            if ((abs.startsWith("http://", true) || abs.startsWith("https://", true)) &&
-                !UniversalAdBlocker.isAdOrTrackerUrl(abs)
-            ) {
-                return abs
-            }
-        }
-        return null
-    }
-
-    private fun resolveBackgroundImageUrl(el: Element, baseUrl: String): String? {
-        val direct = el.attr("data-bg").ifBlank { el.attr("data-background") }
-        if (direct.isNotBlank()) {
-            UniversalAdBlocker.resolveAbsoluteUrl(direct, baseUrl)?.let { return it }
-        }
-        val styled = if (el.hasAttr("style")) el else el.selectFirst("[style*='background-image'], [data-bg]")
-        val styleAttr = styled?.attr("style").orEmpty()
-        val m = Regex("""url\(\s*['"]?([^'")]+)['"]?\s*\)""", RegexOption.IGNORE_CASE).find(styleAttr)
-        val raw = m?.groupValues?.getOrNull(1)?.trim() ?: styled?.attr("data-bg")?.trim()
-        if (raw.isNullOrBlank() || raw.startsWith("data:image/svg")) return null
-        return UniversalAdBlocker.resolveAbsoluteUrl(raw, baseUrl)
     }
 
     private fun extractBestSrcsetUrl(srcset: String): String? {
@@ -3333,19 +3851,14 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
     private fun isLikelyNavOrNoise(url: String, title: String, baseUrl: String): Boolean {
         if (title.length < 2 || title.length > 180) return true
         if (UniversalAdBlocker.isAdOrTrackerUrl(url) || UniversalAdBlocker.isAdLabel(title)) return true
+        if (UniversalAdBlocker.isStreamingBrandFilterCard(url, title)) return true
         val u = runCatching { URI(url) }.getOrNull() ?: return true
         val b = runCatching { URI(baseUrl) }.getOrNull()
         val path = u.path.orEmpty().lowercase()
         if (path.isEmpty() || path == "/" || (b != null && path == b.path?.lowercase() && u.query == null)) return true
         if (navBlacklist.any { path.contains(it) }) return true
         val lt = title.lowercase()
-        return lt in setOf("home", "movies", "series", "anime", "login", "sign in", "next", "previous", "read more", "view all", "see more")
-    }
-
-    private fun buildPagedUrl(baseUrl: String, page: Int): String {
-        if (page <= 1) return baseUrl
-        val trimmed = baseUrl.trimEnd('/')
-        return if (trimmed.contains("?")) "$trimmed&paged=$page" else "$trimmed/page/$page/"
+        return lt in setOf("home", "movies", "series", "anime", "login", "sign in", "next", "previous", "read more", "view all", "see more", "trailer", "watch")
     }
 
     private fun cleanSectionHeading(raw: String?): String =
@@ -3404,7 +3917,7 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             combined.contains("360") -> 15
             else -> 20
         }
-        if (combined.contains("pixeldrain") || combined.contains("r2.dev") || combined.contains("workers.dev")) {
+        if (combined.contains("pixeldrain") || combined.contains("r2.dev") || combined.contains("workers.dev") || combined.contains("owocdn")) {
             score += 25
         }
         return score
