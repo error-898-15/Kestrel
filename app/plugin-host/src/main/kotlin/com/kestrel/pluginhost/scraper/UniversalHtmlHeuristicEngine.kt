@@ -1597,7 +1597,7 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             val resp = runCatching {
                 postForm(
                     url = ajaxUrl,
-                    form = mapOf(
+                    fields = mapOf(
                         "action" to action,
                         "season" to seasonNum.toString(),
                         "post" to postId
@@ -2151,11 +2151,26 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
                             val pageUrl = fetched.finalUrl
 
                             // 6. Scan raw HTML + unpacked Packer JS + decoded base64 for direct streams & subtitles
-                            val directScan = scanTextForDirectMediaUrls(rawBody, pageUrl)
-                            directScan.first.forEach { u ->
-                                addStream(u, "${node.label} · ${hostOf(u)}", pageUrl)
+                            val directScan = scanTextForDirectMediaUrls(
+                                rawText = rawBody,
+                                providerId = site.id,
+                                providerName = site.name,
+                                extractorName = node.label.ifBlank { hostOf(pageUrl) },
+                                referer = pageUrl,
+                                userAgent = site.customHeaders["User-Agent"]?.takeIf { it.isNotBlank() } ?: DESKTOP_UA
+                            )
+                            directScan.streams.forEach { st ->
+                                addStream(
+                                    url = st.url,
+                                    extractorName = "${node.label} · ${hostOf(st.url)}",
+                                    referer = pageUrl,
+                                    qualityHint = st.qualityLabel,
+                                    explicitFormat = st.format
+                                )
                             }
-                            directScan.second.forEach { subUrl -> addSubtitle(subUrl) }
+                            directScan.subtitles.forEach { sub ->
+                                addSubtitle(sub.url, sub.language, sub.label ?: "Subtitle", sub.headers)
+                            }
 
                             // 7. AnimePahe + Kwik.cx / Kwik.si dedicated extractor
                             if (pageUrl.contains("kwik.", true)) {
@@ -2205,6 +2220,7 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
                             val origin = originOf(pageUrl)
 
                             fun enqueue(rawUrl: String?, lbl: String = "") {
+                                if (rawUrl.isNullOrBlank()) return
                                 val resolved = UniversalAdBlocker.resolveAbsoluteUrl(rawUrl, pageUrl) ?: return
                                 if (UniversalAdBlocker.isAdOrTrackerUrl(resolved)) return
                                 if (resolved in visitedPages) return
@@ -2309,7 +2325,7 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
                                     runCatching {
                                         val ajaxResp = postForm(
                                             url = ajaxUrl,
-                                            form = mapOf("action" to "doo_player_ajax", "post" to post, "nume" to nume, "type" to type),
+                                            fields = mapOf("action" to "doo_player_ajax", "post" to post, "nume" to nume, "type" to type),
                                             customHeaders = site.customHeaders + ("X-Requested-With" to "XMLHttpRequest"),
                                             referer = pageUrl,
                                             timeoutMs = 4_500L
@@ -2764,7 +2780,7 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
 
     private fun tryExtractKwikStream(pageUrl: String, rawHtml: String): List<String> {
         val out = mutableListOf<String>()
-        val unpacked = UniversalAdBlocker.unpackPackerJs(rawHtml)
+        val unpacked = UniversalAdBlocker.unpackPackerJs(rawHtml).joinToString("\n") + "\n" + rawHtml
         Regex("""https?://[^\s"'<>\\]+\.m3u8[^\s"'<>\\]*""", RegexOption.IGNORE_CASE)
             .findAll(unpacked)
             .forEach { out.add(it.value) }
