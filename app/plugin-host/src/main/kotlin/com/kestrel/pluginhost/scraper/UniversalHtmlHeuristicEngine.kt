@@ -2553,7 +2553,7 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
      *   4. Stream host's own origin as `Referer` + `User-Agent`
      *
      * Validates the first 2 KB for `#EXTM3U` (setting `StreamFormat.HLS` + parsing resolution),
-     * `<MPD` (`StreamFormat.DASH`), or genuine `video/*` / binary media (`StreamFormat.MP4`).
+     * `<MPD` (`StreamFormat.DASH`), or genuine `video/...` / binary media (`StreamFormat.MP4`).
      * Drops dead 403/404/HTML error URLs whenever at least 1 live verified stream exists.
      */
     private suspend fun verifyAndNegotiateStreams(

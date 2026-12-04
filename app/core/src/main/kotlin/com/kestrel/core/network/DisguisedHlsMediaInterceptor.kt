@@ -16,7 +16,7 @@ import okio.buffer
  * modern anime & movie CDNs (e.g., MegaVid, MegaCloud, VidPlay, AniWaves, GogoAnime, HiAnime):
  *
  * 1. Disguised `#EXTM3U` playlists served with `.txt`/`.jpg`/`.png`/`.html`/extensionless URLs
- *    and misleading `text/plain` or `image/*` Content-Types -> rewritten to `application/vnd.apple.mpegurl`.
+ *    and misleading `text/plain` or `image/...` Content-Types -> rewritten to `application/vnd.apple.mpegurl`.
  * 2. Disguised MPEG-TS chunks served with fake `.jpg`/`.png`/`.html`/`.ico`/`.css`/`.js` extensions
  *    and/or fake leading PNG/GIF/JPEG/BMP header bytes prepended before the MPEG-TS `0x47` sync byte
  *    -> skips the exact fake header offset (verified by a strict 3-packet `0x47` sync triad at
@@ -109,7 +109,7 @@ object DisguisedHlsMediaInterceptor : Interceptor {
             }
 
             response
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
             response
         }
     }
