@@ -61,11 +61,13 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kestrel.core.designsystem.KestrelTheme
+import com.kestrel.core.designsystem.ProviderLogoBadge
 import com.kestrel.core.designsystem.kestrelNavClearance
 import com.kestrel.core.designsystem.kestrelSettingsGlass
 import com.kestrel.domain.model.UniversalScraperPresets
 import com.kestrel.domain.model.UniversalScraperSite
 import com.kestrel.domain.model.UniversalScraperTestResult
+import java.net.URI
 
 @Composable
 fun UniversalScraperPage(
@@ -179,17 +181,18 @@ fun UniversalScraperPage(
                 OutlinedTextField(
                     value = state.urlInput,
                     onValueChange = viewModel::onUrlInputChanged,
-                    placeholder = { Text("https://animesalt.cx/ or any website link", color = colors.textMuted) },
+                    placeholder = { Text("https://animesalt.cx/ or any website link") },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Uri,
+                        imeAction = ImeAction.Done
+                    ),
                     keyboardActions = KeyboardActions(onDone = { viewModel.inspectAndAdd() }),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedTextColor = colors.textPrimary,
                         unfocusedTextColor = colors.textPrimary,
                         focusedBorderColor = colors.accent,
-                        unfocusedBorderColor = colors.borderSubtle,
-                        focusedContainerColor = colors.surface,
-                        unfocusedContainerColor = colors.surface
+                        unfocusedBorderColor = colors.borderSubtle
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -197,15 +200,13 @@ fun UniversalScraperPage(
                 OutlinedTextField(
                     value = state.userAgentInput,
                     onValueChange = viewModel::onUserAgentChanged,
-                    placeholder = { Text("Optional User-Agent override", color = colors.textMuted) },
+                    placeholder = { Text("Optional User-Agent override") },
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedTextColor = colors.textPrimary,
                         unfocusedTextColor = colors.textPrimary,
                         focusedBorderColor = colors.accent,
-                        unfocusedBorderColor = colors.borderSubtle,
-                        focusedContainerColor = colors.surface,
-                        unfocusedContainerColor = colors.surface
+                        unfocusedBorderColor = colors.borderSubtle
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -243,6 +244,9 @@ fun UniversalScraperPage(
                 )
 
                 UniversalScraperPresets.referenceSites.forEach { preset ->
+                    val presetLogo = remember(preset.url, preset.iconUrl) {
+                        preset.iconUrl ?: resolveFallbackFavicon(preset.url)
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -254,8 +258,14 @@ fun UniversalScraperPage(
                             }
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        ProviderLogoBadge(
+                            name = preset.name,
+                            iconUrl = presetLogo,
+                            size = 34.dp,
+                            cornerRadius = 9.dp
+                        )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = preset.name,
@@ -271,7 +281,6 @@ fun UniversalScraperPage(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Spacer(Modifier.width(8.dp))
                         Text(
                             text = "Add",
                             style = MaterialTheme.typography.labelMedium,
@@ -348,6 +357,9 @@ private fun ScraperSiteCard(
     val colors = KestrelTheme.colors
     val liquid = KestrelTheme.liquidGlass
     val corner = if (liquid.enabled) liquid.cardCornerDp else 22.dp
+    val logoUrl = remember(site.iconUrl, site.baseUrl) {
+        site.iconUrl?.takeIf { it.isNotBlank() } ?: resolveFallbackFavicon(site.baseUrl)
+    }
 
     Column(
         modifier = Modifier
@@ -360,8 +372,14 @@ private fun ScraperSiteCard(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            ProviderLogoBadge(
+                name = site.name,
+                iconUrl = logoUrl,
+                size = 42.dp,
+                cornerRadius = 12.dp
+            )
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = site.name,
@@ -378,21 +396,33 @@ private fun ScraperSiteCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     Icon(
                         imageVector = Icons.Outlined.Shield,
                         contentDescription = null,
                         tint = colors.statusSuccess,
-                        modifier = Modifier.size(14.dp)
+                        modifier = Modifier.size(13.dp)
                     )
                     Text(
-                        text = if (site.adBlockEnabled) "Ads & redirects blocked" else "Ad-block disabled",
+                        text = buildString {
+                            append(if (site.adBlockEnabled) "Ads blocked" else "Ad-block off")
+                            if (site.categories.isNotEmpty()) {
+                                append(" • ${site.categories.size} genres")
+                            }
+                            if (site.lastItemCount > 0) {
+                                append(" • ${site.lastItemCount} items")
+                            }
+                        },
                         style = MaterialTheme.typography.labelSmall,
-                        color = colors.statusSuccess
+                        color = colors.statusSuccess,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
-
             Switch(
                 checked = site.enabled,
                 onCheckedChange = onToggleEnabled,
@@ -483,6 +513,7 @@ private fun SelectorEditorBlock(
 ) {
     val colors = KestrelTheme.colors
     var name by remember(site) { mutableStateOf(site.name) }
+    var iconUrl by remember(site) { mutableStateOf(site.iconUrl.orEmpty()) }
     var searchTemplate by remember(site) { mutableStateOf(site.searchUrlTemplate) }
     var cardSelector by remember(site) { mutableStateOf(site.selectors.cardSelector) }
     var titleSelector by remember(site) { mutableStateOf(site.selectors.titleSelector) }
@@ -501,6 +532,7 @@ private fun SelectorEditorBlock(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         ScraperField("Display Name", name) { name = it }
+        ScraperField("Website Logo URL", iconUrl) { iconUrl = it }
         ScraperField("Search URL ({query})", searchTemplate) { searchTemplate = it }
         ScraperField("Card CSS Selector", cardSelector) { cardSelector = it }
         ScraperField("Title CSS Selector", titleSelector) { titleSelector = it }
@@ -530,6 +562,7 @@ private fun SelectorEditorBlock(
                 onSave(
                     site.copy(
                         name = name.trim().ifBlank { site.name },
+                        iconUrl = iconUrl.trim().takeIf { it.isNotBlank() },
                         searchUrlTemplate = searchTemplate.trim(),
                         adBlockEnabled = adBlockEnabled,
                         stripRedirects = stripRedirects,
@@ -570,4 +603,16 @@ private fun ScraperField(
         ),
         modifier = Modifier.fillMaxWidth()
     )
+}
+
+private fun resolveFallbackFavicon(rawUrl: String): String? {
+    val host = runCatching {
+        val normalized = if (rawUrl.startsWith("http://", true) || rawUrl.startsWith("https://", true)) {
+            rawUrl
+        } else {
+            "https://$rawUrl"
+        }
+        URI(normalized).host?.lowercase()?.trim()
+    }.getOrNull()?.takeIf { it.isNotBlank() } ?: return null
+    return "https://www.google.com/s2/favicons?sz=128&domain=$host"
 }

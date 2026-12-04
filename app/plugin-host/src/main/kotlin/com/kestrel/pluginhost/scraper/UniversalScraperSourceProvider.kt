@@ -23,12 +23,30 @@ class UniversalScraperSourceProvider(
     override val name: String = site.name
     override val language: String = site.language
     override val repoType: RepoType = RepoType.VEGA
-    override val supportedTypes: Set<MediaType> = setOf(
-        site.mediaTypeHint,
-        MediaType.MOVIE,
-        MediaType.TV_SERIES,
-        MediaType.ANIME
-    )
+
+    override val iconUrl: String? = site.iconUrl?.takeIf { it.isNotBlank() }
+        ?: UniversalAdBlocker.fallbackFaviconUrl(site.baseUrl)
+
+    override val supportedTypes: Set<MediaType> = buildSet {
+        add(site.mediaTypeHint)
+        val combined = "${site.name} ${site.baseUrl}".lowercase()
+        val isAnimeFocused = site.mediaTypeHint == MediaType.ANIME ||
+            combined.contains("anime") ||
+            combined.contains("hentai") ||
+            combined.contains("donghua") ||
+            combined.contains("cartoon")
+        if (isAnimeFocused) {
+            add(MediaType.ANIME)
+            add(MediaType.TV_SERIES)
+            add(MediaType.MOVIE)
+        } else if (combined.contains("youtube.com") || combined.contains("youtu.be")) {
+            add(MediaType.OTHER)
+        } else {
+            add(MediaType.MOVIE)
+            add(MediaType.TV_SERIES)
+        }
+    }
+
     override val hasCatalog: Boolean = true
 
     override suspend fun getCatalog(page: Int): Result<List<CatalogRow>> =
@@ -47,7 +65,7 @@ class UniversalScraperSourceProvider(
         }
 
     override suspend fun getLinks(data: String): Result<ResolvedLinks> =
-        getLinks(data, 20_000L)
+        getLinks(data, 28_000L)
 
     override suspend fun getLinks(data: String, timeoutMs: Long): Result<ResolvedLinks> =
         withContext(ioDispatcher) {

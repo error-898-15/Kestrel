@@ -149,14 +149,15 @@ class HomeViewModel @Inject constructor(
                         MediaType.OVA in provider.supportedTypes ||
                         provider.name.contains("anime", ignoreCase = true) ||
                         (meta?.tvTypes?.any { it.contains("anime", ignoreCase = true) } == true)
+                    val isUniversalScraper = provider.providerId.startsWith("uscraper_")
                     ProviderOption(
                         providerId = provider.providerId,
                         pluginId = provider.pluginId,
                         name = provider.name,
-                        iconUrl = meta?.iconUrl,
+                        iconUrl = meta?.iconUrl ?: provider.iconUrl,
                         repoType = provider.repoType,
                         language = provider.language.ifBlank { meta?.language ?: "en" },
-                        authors = meta?.authors.orEmpty(),
+                        authors = if (isUniversalScraper) listOf("Web Scraper") else meta?.authors.orEmpty(),
                         supportedTypes = provider.supportedTypes,
                         isAnimeSource = animeFlag
                     )

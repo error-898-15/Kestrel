@@ -7,6 +7,7 @@ import com.kestrel.domain.model.UniversalScraperInspectResult
 import com.kestrel.domain.model.UniversalScraperSite
 import com.kestrel.domain.model.UniversalScraperTestResult
 import com.kestrel.domain.repository.UniversalScraperRepository
+import com.kestrel.pluginhost.scraper.UniversalAdBlocker
 import com.kestrel.pluginhost.scraper.UniversalHtmlHeuristicEngine
 import com.kestrel.pluginhost.scraper.UniversalScraperRuntimeManager
 import kotlinx.coroutines.CoroutineDispatcher
@@ -26,8 +27,23 @@ class UniversalScraperRepositoryImpl @Inject constructor(
     override val sites: Flow<List<UniversalScraperSite>> = store.sites
 
     override suspend fun syncActiveScrapers() = withContext(ioDispatcher) {
-        val all = store.getAll()
-        runtimeManager.syncSites(all, notifyHome = false)
+        val existing = store.getAll()
+        // Auto-backfill crisp website logos for sites added prior to this upgrade
+        val migrated = existing.map { site ->
+            if (site.iconUrl.isNullOrBlank()) {
+                val fallback = UniversalAdBlocker.fallbackFaviconUrl(site.baseUrl)
+                if (!fallback.isNullOrBlank()) {
+                    val updated = site.copy(iconUrl = fallback)
+                    runCatching { store.upsert(updated) }
+                    updated
+                } else {
+                    site
+                }
+            } else {
+                site
+            }
+        }
+        runtimeManager.syncSites(migrated, notifyHome = false)
     }
 
     override suspend fun inspectAndAddSite(
@@ -44,7 +60,12 @@ class UniversalScraperRepositoryImpl @Inject constructor(
 
     override suspend fun saveSite(site: UniversalScraperSite): Result<Unit> = withContext(ioDispatcher) {
         runCatching {
-            store.upsert(site)
+            val normalized = if (site.iconUrl.isNullOrBlank()) {
+                site.copy(iconUrl = UniversalAdBlocker.fallbackFaviconUrl(site.baseUrl))
+            } else {
+                site
+            }
+            store.upsert(normalized)
             runtimeManager.syncSites(store.getAll(), notifyHome = true)
         }
     }
@@ -70,10 +91,13 @@ class UniversalScraperRepositoryImpl @Inject constructor(
             val result = engine.runDiagnosticTest(site)
             store.upsert(
                 site.copy(
+                    iconUrl = site.iconUrl?.takeIf { it.isNotBlank() }
+                        ?: UniversalAdBlocker.fallbackFaviconUrl(site.baseUrl),
                     lastTestedEpochMs = System.currentTimeMillis(),
                     lastItemCount = result.catalogCount
                 )
             )
+            runtimeManager.syncSites(store.getAll(), notifyHome = false)
             result
         }
     }
