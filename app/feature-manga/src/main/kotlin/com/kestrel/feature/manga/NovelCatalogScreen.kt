@@ -31,16 +31,24 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Coffee
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.material.icons.filled.HistoryEdu
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SentimentVerySatisfied
+import androidx.compose.material.icons.filled.SportsMartialArts
+import androidx.compose.material.icons.filled.Spa
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.TheaterComedy
+import androidx.compose.material.icons.filled.Theaters
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.FavoriteBorder
@@ -716,8 +724,16 @@ private fun NovelCategoryTile(
         NovelCategoryChip.FANTASY -> Icons.Filled.AutoAwesome
         NovelCategoryChip.ROMANCE -> Icons.Outlined.FavoriteBorder
         NovelCategoryChip.ACTION -> Icons.Filled.LocalFireDepartment
+        NovelCategoryChip.ADVENTURE -> Icons.Filled.Explore
         NovelCategoryChip.MYSTERY -> Icons.Filled.TheaterComedy
         NovelCategoryChip.SCI_FI -> Icons.Filled.Public
+        NovelCategoryChip.MARTIAL_ARTS -> Icons.Filled.SportsMartialArts
+        NovelCategoryChip.XIANXIA -> Icons.Filled.Spa
+        NovelCategoryChip.COMEDY -> Icons.Filled.SentimentVerySatisfied
+        NovelCategoryChip.DRAMA -> Icons.Filled.Theaters
+        NovelCategoryChip.HORROR -> Icons.Filled.Warning
+        NovelCategoryChip.HISTORICAL -> Icons.Filled.HistoryEdu
+        NovelCategoryChip.SLICE_OF_LIFE -> Icons.Filled.Coffee
     }
     val tileBg = if (selected) NovelPurple.copy(alpha = 0.22f) else cardBg
     val tileBorder = if (selected) NovelPurpleBright.copy(alpha = 0.55f) else cardBorder

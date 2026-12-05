@@ -548,9 +548,7 @@ class LoadedNovelSource(
                     return@runCatching MangaDetails(
                         summary = summary,
                         description = description,
-                        author = author,
                         artist = artist,
-                        status = status,
                         genres = genres,
                         chapters = chapters
                     )
@@ -1165,14 +1163,17 @@ class RealKotatsuMangaSourceProvider(
                 ?.let { Jsoup.parse(it).wholeText().replace(Regex("\\n{3,}"), "\n\n").trim() }
                 .orEmpty()
 
-            val summary = mapKtManga(detailed, hdrs).copy(
-                description = cleanDesc
+            val ktAuthor = detailed.authors.joinToString(", ").takeIf { it.isNotBlank() }
+            val ktStatus = detailed.state?.name?.lowercase(Locale.US)?.replaceFirstChar { it.uppercase() }
+            val baseSummary = mapKtManga(detailed, hdrs)
+            val summary = baseSummary.copy(
+                description = cleanDesc,
+                author = ktAuthor ?: baseSummary.author,
+                status = ktStatus ?: baseSummary.status
             )
             MangaDetails(
                 summary = summary,
                 description = cleanDesc,
-                author = detailed.authors.joinToString(", ").takeIf { it.isNotBlank() },
-                status = detailed.state?.name?.lowercase(Locale.US)?.replaceFirstChar { it.uppercase() },
                 genres = detailed.tags.map { it.title }.distinct(),
                 chapters = chapters
             )

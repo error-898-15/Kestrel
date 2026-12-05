@@ -68,12 +68,10 @@ import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.POSTER_REQUEST_HEIGHT
 import com.kestrel.core.designsystem.POSTER_REQUEST_WIDTH
 import com.kestrel.core.designsystem.PosterSkeletonRows
-import com.kestrel.core.designsystem.ScrollActivityGate
 import com.kestrel.core.designsystem.WithoutPlatformOverscroll
 import com.kestrel.core.designsystem.kestrelNavClearance
 import com.kestrel.core.designsystem.rememberDynamicBackdropColor
 import com.kestrel.core.designsystem.rememberKestrelFadeRequest
-import com.kestrel.core.designsystem.rememberSettledValue
 import com.kestrel.domain.model.AppCustomizeSettings
 import com.kestrel.domain.model.CatalogRow
 import com.kestrel.domain.model.MediaSummary
@@ -116,7 +114,7 @@ fun SpotlightHomeScreen(
     val settledRows = rememberSettledValue(state.rows, scrollGate, listState)
 
     var derived by remember { mutableStateOf(SpotlightDerivedData()) }
-    LaunchedEffect(settledRows, feedFilter, state.heroItems) {
+    LaunchedEffect(settledRows, feedFilter) {
         derived = withContext(Dispatchers.Default) {
             val base = when (feedFilter) {
                 HomeFeedFilter.ALL -> settledRows
@@ -132,6 +130,12 @@ fun SpotlightHomeScreen(
                     }
                     if (filtered.isEmpty()) null else row.copy(items = filtered)
                 }
+                HomeFeedFilter.ANIME -> settledRows.mapNotNull { row ->
+                    val filtered = row.items.filter {
+                        it.type == MediaType.ANIME || it.type == MediaType.OVA
+                    }
+                    if (filtered.isEmpty()) null else row.copy(items = filtered)
+                }
             }
             val heroes = buildList {
                 val seen = HashSet<String>()
@@ -141,9 +145,6 @@ fun SpotlightHomeScreen(
                     if (norm.isNotBlank() && !item.posterUrl.isNullOrBlank() && seen.add(norm)) {
                         add(item)
                     }
-                }
-                if (feedFilter == HomeFeedFilter.ALL) {
-                    state.heroItems.forEach(::addIfFresh)
                 }
                 base.forEach { row -> row.items.take(4).forEach(::addIfFresh) }
             }
