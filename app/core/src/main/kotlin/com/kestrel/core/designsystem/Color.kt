@@ -85,7 +85,7 @@ fun kestrelColorTokensFor(
 ): KestrelColorTokens {
     val resolvedMode = when (appearance.themeMode) {
         AppThemeMode.SYSTEM -> if (systemInDarkTheme) AppThemeMode.BLACK else AppThemeMode.WHITE
-        other -> other
+        else -> appearance.themeMode
     }
     val userAccent = when (appearance.themePreset) {
         AppThemePreset.CUSTOM -> parseAccentHex(appearance.customAccentHex)

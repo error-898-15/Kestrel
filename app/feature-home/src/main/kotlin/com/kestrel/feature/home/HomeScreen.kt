@@ -1139,7 +1139,7 @@ private fun computeHomeDerivedState(
             if (items.isEmpty()) null else row.copy(items = items)
         }
         HomeFeedFilter.SERIES -> baseRows.mapNotNull { row ->
-            val items = row.items.filter { it.type == MediaType.SERIES || it.type == MediaType.ANIME }
+            val items = row.items.filter { it.type == MediaType.TV_SERIES || it.type == MediaType.ANIME }
             if (items.isEmpty()) null else row.copy(items = items)
         }
         HomeFeedFilter.ANIME -> baseRows.mapNotNull { row ->

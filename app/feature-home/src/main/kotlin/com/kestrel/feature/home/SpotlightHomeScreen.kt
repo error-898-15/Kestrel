@@ -131,7 +131,7 @@ fun SpotlightHomeScreen(
                     if (items.isEmpty()) null else r.copy(items = items)
                 }
                 HomeFeedFilter.SERIES -> settledRows.mapNotNull { r ->
-                    val items = r.items.filter { it.type == MediaType.SERIES || it.type == MediaType.ANIME }
+                    val items = r.items.filter { it.type == MediaType.TV_SERIES || it.type == MediaType.ANIME }
                     if (items.isEmpty()) null else r.copy(items = items)
                 }
                 else -> settledRows
@@ -351,13 +351,13 @@ fun SpotlightHomeScreen(
                             val featured = activeHero ?: heroes.first()
                             val mediaKindLabel = when (featured.type) {
                                 MediaType.MOVIE -> "Movie"
-                                MediaType.SERIES -> "Series"
+                                MediaType.TV_SERIES -> "Series"
                                 MediaType.ANIME -> "Anime"
                                 MediaType.OVA -> "OVA"
                                 MediaType.LIVE -> "Live"
                                 else -> "Title"
                             }
-                            val eyebrowText = if (featured.type == MediaType.SERIES) "NEW EPISODE" else "SPOTLIGHT"
+                            val eyebrowText = if (featured.type == MediaType.TV_SERIES) "NEW EPISODE" else "SPOTLIGHT"
 
                             Text(
                                 text = eyebrowText,
@@ -648,7 +648,7 @@ private fun SpotlightPosterCard(
     val badgeLabel = remember(item.type) {
         when (item.type) {
             MediaType.MOVIE -> "Movie"
-            MediaType.SERIES -> "Series"
+            MediaType.TV_SERIES -> "Series"
             MediaType.ANIME -> "Anime"
             else -> ""
         }
