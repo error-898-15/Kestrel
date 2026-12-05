@@ -412,9 +412,9 @@ class KotatsuMangaSourceProvider(
         }
     }
 
-    override suspend fun getDetails(mangaUrl: String): Result<MangaDetails> = withContext(ioDispatcher) {
+    override suspend fun getDetails(manga: MangaSummary): Result<MangaDetails> = withContext(ioDispatcher) {
         runCatching {
-            val fullUrl = resolveUrl(baseUrl, mangaUrl)
+            val fullUrl = resolveUrl(baseUrl, manga.url)
             val doc = fetchDoc(fullUrl) ?: error("Failed to load $fullUrl")
             val title = doc.selectFirst("h1, .post-title h1, .entry-title")?.text()?.trim()
                 .orEmpty().ifBlank { doc.title() }
@@ -456,7 +456,10 @@ class KotatsuMangaSourceProvider(
         }
     }
 
-    override suspend fun getChapterPages(chapter: MangaChapter): Result<List<MangaPage>> = withContext(ioDispatcher) {
+    override suspend fun getChapters(manga: MangaSummary): Result<List<MangaChapter>> =
+        getDetails(manga).map { it.chapters }
+
+    override suspend fun getPages(chapter: MangaChapter): Result<List<MangaPage>> = withContext(ioDispatcher) {
         runCatching {
             val fullUrl = resolveUrl(baseUrl, chapter.url)
             val doc = fetchDoc(fullUrl) ?: error("Failed to load chapter $fullUrl")

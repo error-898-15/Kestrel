@@ -631,7 +631,15 @@ class MangaRepositoryImpl @Inject constructor(
         ensureInstalledExtensionsLoadedInternal()
         val provider = findMangaProvider(extensionId, sourceId)
             ?: return Result.failure(IllegalStateException("Manga source is not loaded"))
-        val res = provider.getDetails(mangaUrl)
+        val seed = MangaSummary(
+            id = "$sourceId:$mangaUrl",
+            extensionId = extensionId,
+            sourceId = sourceId,
+            sourceName = provider.name,
+            title = "",
+            url = mangaUrl
+        )
+        val res = provider.getDetails(seed)
         return res.map { details ->
             val saved = mangaLibraryDao.getById(details.summary.id)
             details.copy(isFavorite = saved?.isFavorite == true)
@@ -646,7 +654,7 @@ class MangaRepositoryImpl @Inject constructor(
         ensureInstalledExtensionsLoadedInternal()
         val provider = findMangaProvider(extensionId, sourceId)
             ?: return Result.failure(IllegalStateException("Manga source is not loaded"))
-        return provider.getChapterPages(chapter)
+        return provider.getPages(chapter)
     }
 
     // ==================== NOVELS (LNREADER) ====================

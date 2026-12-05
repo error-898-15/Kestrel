@@ -170,7 +170,7 @@ class TmdbServiceCatalog @Inject constructor(
         if (clean.isEmpty()) return@withContext emptyList()
         val endpoint = when (category) {
             SearchContentCategory.MOVIES -> "/search/movie"
-            SearchContentCategory.TV_SERIES,
+            SearchContentCategory.SERIES,
             SearchContentCategory.ANIME,
             SearchContentCategory.ASIAN_DRAMA -> "/search/tv"
         }
@@ -225,7 +225,7 @@ class TmdbServiceCatalog @Inject constructor(
         }
         val (kind, isMovie, extraQuery) = when (category) {
             SearchContentCategory.MOVIES -> Triple("movie", true, "&with_genres=$genreId")
-            SearchContentCategory.TV_SERIES -> Triple("tv", false, "&with_genres=$genreId")
+            SearchContentCategory.SERIES -> Triple("tv", false, "&with_genres=$genreId")
             SearchContentCategory.ANIME -> Triple("tv", false, "&with_genres=16,$genreId&with_original_language=ja")
             SearchContentCategory.ASIAN_DRAMA -> Triple("tv", false, "&with_genres=$genreId&with_original_language=ko|zh|ja|th")
         }

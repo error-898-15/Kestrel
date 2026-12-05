@@ -133,7 +133,7 @@ internal fun NovelsAndMangaInstallsPage(
     val filteredInstalled = remember(installedPlugins, q) {
         if (q.isEmpty()) installedPlugins
         else installedPlugins.filter {
-            it.name.lowercase(Locale.US).contains(q) || it.language.lowercase(Locale.US).contains(q)
+            it.name.lowercase(Locale.US).contains(q) || it.lang.lowercase(Locale.US).contains(q)
         }
     }
     val countByRepo = remember(state.extensions) {
@@ -398,7 +398,7 @@ internal fun NovelsAndMangaInstallsPage(
 
         // Repository Cards (LNReader v3, Kotatsu Parsers, Aniyomi / Keiyoushi)
         items(filteredRepos, key = { "nm_repo_${it.id}" }) { repo ->
-            val pluginCount = countByRepo[repo.id] ?: repo.extensionCount
+            val pluginCount = countByRepo[repo.id] ?: 0
             val isRefreshing = repo.id in state.refreshingRepoIds
             NovelsRepoRowCard(
                 repo = repo,
@@ -618,9 +618,9 @@ internal fun NovelsAndMangaDownloadPage(
             }
             val qOk = q.isEmpty() ||
                 ext.name.lowercase(Locale.US).contains(q) ||
-                ext.language.lowercase(Locale.US).contains(q) ||
+                ext.lang.lowercase(Locale.US).contains(q) ||
                 ext.packageName.lowercase(Locale.US).contains(q) ||
-                ext.baseUrls.any { it.lowercase(Locale.US).contains(q) }
+                ext.sources.any { it.baseUrl.lowercase(Locale.US).contains(q) }
             repoOk && catOk && qOk
         }
     }
@@ -1089,7 +1089,7 @@ private fun InstalledNovelMangaRowCard(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = "${extension.pluginKind.displayLabel} • ${extension.language.uppercase(Locale.US)}",
+                text = "${extension.pluginKind.badge} • ${extension.lang.uppercase(Locale.US)}",
                 color = colors.textSecondary,
                 fontSize = 11.5.sp,
                 maxLines = 1
@@ -1174,15 +1174,15 @@ private fun NovelsPluginDownloadCard(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = extension.baseUrls.firstOrNull()?.removePrefix("https://")?.removePrefix("http://")
-                    ?: repoName.ifBlank { extension.pluginKind.displayLabel },
+                text = extension.sources.firstOrNull { it.baseUrl.isNotBlank() }?.baseUrl?.removePrefix("https://")?.removePrefix("http://")
+                    ?: repoName.ifBlank { extension.pluginKind.badge },
                 color = colors.textSecondary,
                 fontSize = 12.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = "${extension.language.uppercase(Locale.US)} • v${extension.versionName.ifBlank { "1.0" }} • ${extension.pluginKind.displayLabel}",
+                text = "${extension.lang.uppercase(Locale.US)} • v${extension.versionName.ifBlank { "1.0" }} • ${extension.pluginKind.badge}",
                 color = colors.textMuted,
                 fontSize = 11.sp,
                 maxLines = 1,

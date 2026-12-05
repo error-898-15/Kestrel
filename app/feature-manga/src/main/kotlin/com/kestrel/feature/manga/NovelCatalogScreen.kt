@@ -261,13 +261,14 @@ fun NovelCatalogScreen(
                     activeDot = bannerIndex % maxOf(3, state.continueReading.size.coerceAtMost(4)),
                     onSelectDot = { bannerIndex = it },
                     onContinueClick = {
+                        val continueChapterId = activeEntry?.lastChapterId
                         when {
-                            activeEntry != null && !activeEntry.lastChapterId.isNullOrBlank() -> {
+                            activeEntry != null && !continueChapterId.isNullOrBlank() -> {
                                 onContinueChapter(
                                     activeEntry.extensionId,
                                     activeEntry.sourceId,
                                     activeEntry.url,
-                                    activeEntry.lastChapterId
+                                    continueChapterId
                                 )
                             }
                             activeEntry != null -> {

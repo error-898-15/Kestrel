@@ -566,7 +566,7 @@ class SearchViewModel @Inject constructor(
                 "best thrillers",
                 "best crime movies"
             )
-            SearchContentCategory.TV_SERIES -> listOf(
+            SearchContentCategory.SERIES -> listOf(
                 "Drama",
                 "Crime",
                 "Sci-Fi & Fantasy",

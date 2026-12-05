@@ -86,7 +86,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kestrel.core.designsystem.EmptyStateView
 import com.kestrel.core.designsystem.GlassChip
 import com.kestrel.core.designsystem.GlassCircleButton
-import com.kestrel.core.designsystem.KestrelBackdrop
 import com.kestrel.core.designsystem.KestrelBackground
 import com.kestrel.core.designsystem.KestrelCard
 import com.kestrel.core.designsystem.KestrelFadeImage
@@ -332,7 +331,7 @@ fun HomeScreen(
         modifier = modifier
             .fillMaxSize()
             .then(if (isModern) Modifier.background(colors.canvas) else Modifier),
-        backdropTint = dynamicBgState
+        baseColorProvider = { dynamicBgState.value }
     ) {
         WithoutPlatformOverscroll {
             LazyColumn(
@@ -348,12 +347,10 @@ fun HomeScreen(
                         if (plugState.isSoloSpotlightHeaderActive) {
                             PlugSplitSpotlightHeader(
                                 heroItems = heroItems,
-                                pagerState = pagerState,
-                                heroHeight = heroHeight,
-                                watchlistKeys = homeWatchlistKeys,
                                 heroDetails = state.heroDetails,
-                                onOpenMedia = onOpenMedia,
-                                onToggleWatchlist = { item -> viewModel.toggleWatchlist(item) },
+                                watchlistKeys = homeWatchlistKeys,
+                                onWatchNow = onOpenMedia,
+                                onToggleWatchlist = { item, details -> viewModel.toggleWatchlist(item, details) },
                                 onRequestHeroDetails = { item -> viewModel.requestHeroDetails(item) }
                             )
                         } else {
@@ -375,9 +372,14 @@ fun HomeScreen(
                                             .fillMaxSize()
                                             .clickable { onOpenMedia(item) }
                                     ) {
-                                        KestrelBackdrop(
-                                            url = item.backdropUrl ?: item.posterUrl,
-                                            headers = item.posterHeaders,
+                                        KestrelFadeImage(
+                                            model = rememberKestrelFadeRequest(
+                                                url = item.backdropUrl ?: item.posterUrl,
+                                                headers = item.posterHeaders,
+                                                width = HERO_REQUEST_WIDTH,
+                                                height = HERO_REQUEST_HEIGHT
+                                            ),
+                                            contentDescription = null,
                                             modifier = Modifier
                                                 .fillMaxSize()
                                                 .graphicsLayer {
@@ -388,7 +390,7 @@ fun HomeScreen(
                                                 }
                                         )
                                         TrailerVideoLayer(
-                                            trailerUrl = trailerUrl,
+                                            trailerUrls = listOfNotNull(trailerUrl),
                                             active = pagerState.currentPage == page && heroNearTop && !listState.isScrollInProgress,
                                             muted = heroMuted,
                                             modifier = Modifier.fillMaxSize(),
@@ -540,8 +542,9 @@ fun HomeScreen(
                 if (isModern && customizeSettings.showStreamingServices) {
                     item(key = "streaming_services", contentType = "services_bar") {
                         StreamingServicesGlassBar(
-                            selected = selectedService,
-                            onSelect = { svc ->
+                            services = StreamingServiceFilter.values().toList(),
+                            selectedService = selectedService,
+                            onSelectService = { svc ->
                                 selectedService = svc
                                 if (svc != StreamingServiceFilter.ALL) {
                                     viewModel.loadServiceRows(svc)
@@ -728,6 +731,8 @@ fun HomeScreen(
 }
 
 private const val HERO_TRAILER_MAX_SCROLL_PX = 420
+private const val HERO_REQUEST_WIDTH = 720
+private const val HERO_REQUEST_HEIGHT = 960
 private const val LANDSCAPE_REQUEST_WIDTH = 440
 private const val LANDSCAPE_REQUEST_HEIGHT = 248
 private const val ROW_PREFETCH_FROM = 3
@@ -763,10 +768,26 @@ private fun CatalogRowSection(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        val providerLabel = row.providerName.takeIf { it.isNotBlank() }
         SectionHeader(
             title = row.title,
-            actionLabel = row.providerName.takeIf { it.isNotBlank() },
-            onActionClick = openThisProvider
+            trailing = if (providerLabel != null) {
+                {
+                    Text(
+                        text = providerLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = KestrelTheme.colors.accent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = openThisProvider)
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            } else {
+                null
+            }
         )
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
