@@ -23,7 +23,7 @@ data class KestrelSpacingTokens(
     val md: Dp = 16.dp,
     val lg: Dp = 24.dp,
     val xl: Dp = 32.dp,
-    val posterWidth: Dp = 128.dp,
+    val posterWidth: Dp = 146.dp,
     val posterCorner: Dp = 10.dp
 )
 

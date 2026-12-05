@@ -542,22 +542,6 @@ private fun PlugPackCard(
     modifier: Modifier = Modifier
 ) {
     val swatch = Color(pack.swatchHex)
-    val iconBg = Color(pack.iconContainerHex)
-    val icon: ImageVector = when (pack.category) {
-        KestrelPlugCategory.UI_PACK -> when (pack.uiPack?.slot) {
-            KestrelUiSlot.HOME_LAYOUT -> Icons.Outlined.DashboardCustomize
-            KestrelUiSlot.HEADER_UI -> Icons.Outlined.ViewCarousel
-            KestrelUiSlot.PLAYER_UI -> Icons.Outlined.PlayCircleOutline
-            KestrelUiSlot.PLAYER_CONTROL_UI -> Icons.Outlined.Tune
-            KestrelUiSlot.BUFFERING_UI -> Icons.Outlined.HourglassTop
-            null -> Icons.Outlined.DashboardCustomize
-        }
-        KestrelPlugCategory.LIQUID_GLASS ->
-            if (pack.colorPack == LiquidGlassColorPack.WHITE) Icons.Outlined.WaterDrop
-            else Icons.Outlined.Palette
-        KestrelPlugCategory.LOOK_AND_ROUNDING -> Icons.Outlined.RoundedCorner
-        KestrelPlugCategory.DOCK_PRESET -> Icons.Outlined.Dock
-    }
 
     Column(
         modifier = modifier
@@ -576,30 +560,6 @@ private fun PlugPackCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(iconBg, swatch.copy(alpha = 0.34f))
-                        )
-                    )
-                    .border(
-                        1.dp,
-                        swatch.copy(alpha = 0.55f),
-                        RoundedCornerShape(14.dp)
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = if (pack.colorPack == LiquidGlassColorPack.BLACK) Color(0xFFE4E4E7) else swatch,
-                    modifier = Modifier.size(24.dp)
-                )
-            }
-
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = pack.title,

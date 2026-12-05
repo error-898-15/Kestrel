@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.feature.home
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kestrel.domain.model.CatalogRow
@@ -15,6 +16,7 @@ import com.kestrel.domain.repository.LibraryRepository
 import androidx.compose.runtime.Immutable
 import com.kestrel.core.designsystem.KestrelPerfGuards
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -33,6 +35,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 
@@ -88,8 +91,16 @@ fun heroKey(item: MediaSummary): String = "${item.providerId}:${item.id}"
 class HomeViewModel @Inject constructor(
     private val catalogRepository: CatalogRepository,
     private val extensionRepository: ExtensionRepository,
-    private val libraryRepository: LibraryRepository
+    private val libraryRepository: LibraryRepository,
+    @ApplicationContext private val appContext: Context
 ) : ViewModel() {
+
+    // Remembers the provider the user used last, so the app reopens on it.
+    private val homePrefs by lazy(LazyThreadSafetyMode.NONE) {
+        appContext.getSharedPreferences(HOME_PREFS_NAME, Context.MODE_PRIVATE)
+    }
+    private var userPickedProvider = false
+    private var providerRestored = false
 
     private val _uiState = MutableStateFlow(HomeUiState())
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
@@ -171,6 +182,23 @@ class HomeViewModel @Inject constructor(
                 }
                 .collectLatest { options ->
                     val optionIds = options.map { it.providerId }.toSet()
+
+                    // Restore the last used provider (e.g. AnimePahe) before the first catalog load.
+                    if (!userPickedProvider && !providerRestored && optionIds.isNotEmpty()) {
+                        val saved = withContext(Dispatchers.IO) {
+                            homePrefs.getString(KEY_LAST_PROVIDER, null)
+                        }
+                        when {
+                            saved.isNullOrBlank() -> providerRestored = true
+                            saved in optionIds -> {
+                                providerRestored = true
+                                if (!userPickedProvider) {
+                                    _uiState.update { it.copy(selectedProviderId = saved) }
+                                }
+                            }
+                        }
+                    }
+
                     val currentSelected = _uiState.value.selectedProviderId
                         ?.takeIf { it in optionIds }
 
@@ -225,6 +253,12 @@ class HomeViewModel @Inject constructor(
      * catalog rows if not yet loaded or if an earlier global pass failed.
      */
     fun chooseProvider(providerId: String?) {
+        userPickedProvider = true
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                homePrefs.edit().putString(KEY_LAST_PROVIDER, providerId ?: "").apply()
+            }
+        }
         if (providerId != null) {
             allCachedErrors = allCachedErrors - providerId
         }
@@ -757,6 +791,8 @@ class HomeViewModel @Inject constructor(
 
     private companion object {
         const val PUBLISH_INTERVAL_MS = 450L
+        const val HOME_PREFS_NAME = "kestrel_home_state"
+        const val KEY_LAST_PROVIDER = "last_selected_provider_id"
     }
 
     private fun filterRows(rows: List<CatalogRow>, providerId: String?): List<CatalogRow> =

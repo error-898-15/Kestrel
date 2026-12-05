@@ -103,6 +103,7 @@ internal fun AmbientCinemaHomeScreen(
     onOpenMedia: (MediaSummary) -> Unit,
     onToggleWatchlist: (MediaSummary, MediaDetails?) -> Unit,
     onRequestHeroDetails: (MediaSummary) -> Unit,
+    onResumeMedia: ((MediaSummary) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val liquid = KestrelTheme.liquidGlass
@@ -331,7 +332,7 @@ internal fun AmbientCinemaHomeScreen(
                                     AmbientContinueWatchingCard(
                                         entry = entry,
                                         onClick = {
-                                            onOpenMedia(
+                                            (onResumeMedia ?: onOpenMedia)(
                                                 MediaSummary(
                                                     id = entry.mediaId,
                                                     providerId = entry.providerId,

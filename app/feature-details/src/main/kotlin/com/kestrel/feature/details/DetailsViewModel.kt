@@ -27,9 +27,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.net.URLDecoder
 import javax.inject.Inject
 
@@ -66,6 +68,14 @@ class DetailsViewModel @Inject constructor(
 
     private val providerId: String = decodeArg(savedStateHandle["providerId"])
     private val mediaUrl: String = decodeArg(savedStateHandle["url"])
+
+    /** True when opened from Home "Continue watching": ask for the server right away and resume. */
+    private val autoResume: Boolean = when (val raw = savedStateHandle.get<Any?>("resume")) {
+        is Boolean -> raw
+        is String -> raw.toBoolean()
+        else -> false
+    }
+    private var autoResumeTriggered = false
 
     private val serverSettings: StateFlow<ServerSearchSettings> = settingsRepository.serverSearchSettings
         .stateIn(viewModelScope, SharingStarted.Eagerly, ServerSearchSettings())
@@ -110,6 +120,17 @@ class DetailsViewModel @Inject constructor(
                     }
                     observeLibrary(details.id)
                     enrichInBackground(details)
+                    if (autoResume && !autoResumeTriggered) {
+                        autoResumeTriggered = true
+                        viewModelScope.launch {
+                            val entry = withTimeoutOrNull(2_500L) {
+                                _uiState.first { it.libraryEntry != null }.libraryEntry
+                            }
+                            val resumeEpisode = details.episodes.firstOrNull { it.id == entry?.lastEpisodeId }
+                                ?: details.episodes.firstOrNull()
+                            resolveForPlay(resumeEpisode)
+                        }
+                    }
                 }
                 .onFailure { err ->
                     _uiState.update {

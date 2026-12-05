@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
@@ -33,6 +35,8 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Tune
@@ -62,6 +66,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.kestrel.core.designsystem.EmptyStateView
 import com.kestrel.core.designsystem.KestrelFadeImage
 import com.kestrel.core.designsystem.KestrelTheme
@@ -74,6 +80,7 @@ import com.kestrel.core.designsystem.rememberDynamicBackdropColor
 import com.kestrel.core.designsystem.rememberKestrelFadeRequest
 import com.kestrel.domain.model.AppCustomizeSettings
 import com.kestrel.domain.model.CatalogRow
+import com.kestrel.domain.model.LibraryEntry
 import com.kestrel.domain.model.MediaSummary
 import com.kestrel.domain.model.MediaType
 import kotlinx.coroutines.Dispatchers
@@ -105,6 +112,9 @@ fun SpotlightHomeScreen(
     onOpenExtensions: () -> Unit,
     onOpenMedia: (MediaSummary) -> Unit,
     onRefresh: () -> Unit,
+    continueWatching: List<LibraryEntry> = emptyList(),
+    activeProfileName: String = "Guest",
+    onResumeMedia: ((MediaSummary) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val colors = KestrelTheme.colors
@@ -326,6 +336,17 @@ fun SpotlightHomeScreen(
                     }
                 }
 
+                // 2b. Big "Continue watching" row (tap -> choose server -> resumes where it stopped)
+                if (continueWatching.isNotEmpty()) {
+                    item(key = "spotlight_continue_watching", contentType = "spotlight_continue_watching") {
+                        HomeContinueWatchingRow(
+                            title = "Continue watching for $activeProfileName",
+                            entries = continueWatching,
+                            onResume = onResumeMedia ?: onOpenMedia
+                        )
+                    }
+                }
+
                 // 3. Smooth Zero-Jank Catalog Poster Rows Underneath
                 if (state.providers.isEmpty() && !state.isLoading) {
                     item(key = "spotlight_no_providers") {
@@ -414,6 +435,15 @@ private fun SpotlightCatalogRow(
 ) {
     val colors = KestrelTheme.colors
     val itemKeys = remember(row.items) { buildUniqueSpotlightKeys(row.items) { it.id } }
+    var showAll by remember { mutableStateOf(false) }
+
+    if (showAll) {
+        SpotlightShowAllDialog(
+            row = row,
+            onDismiss = { showAll = false },
+            onOpenMedia = onOpenMedia
+        )
+    }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -435,14 +465,16 @@ private fun SpotlightCatalogRow(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
-            if (row.providerName.isNotBlank()) {
-                Text(
-                    text = row.providerName,
-                    color = colors.textMuted,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Medium
-                )
-            }
+            Text(
+                text = "Show all",
+                color = colors.accent,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { showAll = true }
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            )
         }
         LazyRow(
             contentPadding = PaddingValues(horizontal = 18.dp),
@@ -465,7 +497,8 @@ private fun SpotlightCatalogRow(
 @Composable
 private fun SpotlightPosterCard(
     item: MediaSummary,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier.width(146.dp)
 ) {
     val colors = KestrelTheme.colors
     val request = rememberKestrelFadeRequest(
@@ -474,18 +507,12 @@ private fun SpotlightPosterCard(
         width = POSTER_REQUEST_WIDTH,
         height = POSTER_REQUEST_HEIGHT
     )
-    val badgeLabel = remember(item.type) {
-        when (item.type) {
-            MediaType.MOVIE -> "Movie"
-            MediaType.TV_SERIES -> "Series"
-            MediaType.ANIME -> "Anime"
-            else -> ""
-        }
+    val ratingText = remember(item.rating) {
+        item.rating?.takeIf { it > 0.0 }?.let { String.format(Locale.US, "%.1f", it) }
     }
 
     Column(
-        modifier = Modifier
-            .width(124.dp)
+        modifier = modifier
             .clickable(onClick = onClick),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
@@ -507,20 +534,29 @@ private fun SpotlightPosterCard(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
-            if (badgeLabel.isNotEmpty()) {
-                Box(
+            if (ratingText != null) {
+                Row(
                     modifier = Modifier
-                        .align(Alignment.TopStart)
+                        .align(Alignment.TopEnd)
                         .padding(7.dp)
                         .clip(BadgePillShape)
-                        .background(Color.Black.copy(alpha = 0.68f))
-                        .padding(horizontal = 7.dp, vertical = 3.dp)
+                        .background(Color.Black.copy(alpha = 0.72f))
+                        .padding(horizontal = 7.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
+                    Icon(
+                        imageVector = Icons.Filled.Star,
+                        contentDescription = null,
+                        tint = Color(0xFFF5C518),
+                        modifier = Modifier.size(11.dp)
+                    )
                     Text(
-                        text = badgeLabel,
-                        color = Color(0xFFF6D379),
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.Bold
+                        text = ratingText,
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
                     )
                 }
             }
@@ -534,6 +570,81 @@ private fun SpotlightPosterCard(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+/** Full-screen grid with every title of one catalog row ("Show all"). */
+@Composable
+private fun SpotlightShowAllDialog(
+    row: CatalogRow,
+    onDismiss: () -> Unit,
+    onOpenMedia: (MediaSummary) -> Unit
+) {
+    val colors = KestrelTheme.colors
+    val keys = remember(row.items) { buildUniqueSpotlightKeys(row.items) { it.id } }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(colors.canvas)
+                .statusBarsPadding()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 18.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = row.title,
+                    color = colors.textPrimary,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onDismiss),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = "Close",
+                        tint = colors.textPrimary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(minSize = 146.dp),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 28.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                items(
+                    count = row.items.size,
+                    key = { idx -> keys.getOrElse(idx) { "all_$idx" } }
+                ) { idx ->
+                    val item = row.items[idx]
+                    SpotlightPosterCard(
+                        item = item,
+                        onClick = {
+                            onDismiss()
+                            onOpenMedia(item)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
     }
 }
 

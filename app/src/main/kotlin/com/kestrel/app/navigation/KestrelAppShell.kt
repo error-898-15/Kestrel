@@ -255,8 +255,8 @@ private fun searchRoute(providerId: String? = null, singleProvider: Boolean = fa
     return "search?providerId=$encoded&singleProvider=$singleProvider"
 }
 
-private fun detailsRoute(providerId: String, url: String): String =
-    "details?providerId=${URLEncoder.encode(providerId, "UTF-8")}&url=${URLEncoder.encode(url, "UTF-8")}"
+private fun detailsRoute(providerId: String, url: String, resume: Boolean = false): String =
+    "details?providerId=${URLEncoder.encode(providerId, "UTF-8")}&url=${URLEncoder.encode(url, "UTF-8")}&resume=$resume"
 
 private fun mangaDetailsRoute(extensionId: String, sourceId: String, mangaUrl: String): String =
     "manga_details?extensionId=${URLEncoder.encode(extensionId, "UTF-8")}&sourceId=${URLEncoder.encode(sourceId, "UTF-8")}&mangaUrl=${URLEncoder.encode(mangaUrl, "UTF-8")}"
@@ -401,11 +401,7 @@ fun KestrelAppShell(
                 modifier = Modifier.fillMaxSize()
             ) {
                 composable(KestrelRoute.Home.route) {
-                    val libraryState = if (isSpotlightSimple) {
-                        null
-                    } else {
-                        libraryViewModel.uiState.collectAsStateWithLifecycle().value
-                    }
+                    val libraryState = libraryViewModel.uiState.collectAsStateWithLifecycle().value
                     HomeScreen(
                         feedFilter = if (customize.uiLayoutMode != UiLayoutMode.CLASSIC_KESTREL) modernFeedTab else HomeFeedFilter.ALL,
                         customizeSettings = customize,
@@ -420,6 +416,9 @@ fun KestrelAppShell(
                         onOpenProviders = { showProviderSheet = true },
                         onOpenExtensions = { openSettingsAt(SettingsDestination.REPO_INSTALLS) },
                         onOpenMedia = { media -> navController.navigate(detailsRoute(media.providerId, media.url)) },
+                        onResumeMedia = { media ->
+                            navController.navigate(detailsRoute(media.providerId, media.url, resume = true))
+                        },
                         viewModel = homeViewModel
                     )
                 }
@@ -497,10 +496,11 @@ fun KestrelAppShell(
                 }
 
                 composable(
-                    route = "details?providerId={providerId}&url={url}",
+                    route = "details?providerId={providerId}&url={url}&resume={resume}",
                     arguments = listOf(
                         navArgument("providerId") { type = NavType.StringType; defaultValue = "" },
-                        navArgument("url") { type = NavType.StringType; defaultValue = "" }
+                        navArgument("url") { type = NavType.StringType; defaultValue = "" },
+                        navArgument("resume") { type = NavType.BoolType; defaultValue = false }
                     )
                 ) {
                     DetailsScreen(

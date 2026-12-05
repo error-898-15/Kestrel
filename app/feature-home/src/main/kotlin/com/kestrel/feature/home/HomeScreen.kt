@@ -149,6 +149,7 @@ fun HomeScreen(
     onOpenProviders: () -> Unit = {},
     onOpenExtensions: () -> Unit,
     onOpenMedia: (MediaSummary) -> Unit = {},
+    onResumeMedia: ((MediaSummary) -> Unit)? = null,
     modifier: Modifier = Modifier,
     viewModel: HomeViewModel = hiltViewModel()
 ) {
@@ -186,6 +187,7 @@ fun HomeScreen(
             onOpenMedia = onOpenMedia,
             onToggleWatchlist = viewModel::toggleWatchlist,
             onRequestHeroDetails = viewModel::requestHeroDetails,
+            onResumeMedia = onResumeMedia,
             modifier = modifier
         )
         return
@@ -204,6 +206,9 @@ fun HomeScreen(
             onOpenExtensions = onOpenExtensions,
             onOpenMedia = onOpenMedia,
             onRefresh = viewModel::refreshCatalogs,
+            continueWatching = continueWatching,
+            activeProfileName = activeProfileName,
+            onResumeMedia = onResumeMedia,
             modifier = modifier
         )
         return
@@ -555,6 +560,17 @@ fun HomeScreen(
                     }
                 }
 
+                if (continueWatching.isNotEmpty() && selectedService == StreamingServiceFilter.ALL) {
+                    item(key = "continue_watching", contentType = "continue_watching") {
+                        HomeContinueWatchingRow(
+                            title = "Continue watching for $activeProfileName",
+                            entries = continueWatching,
+                            onResume = onResumeMedia ?: onOpenMedia,
+                            horizontalPadding = 16.dp
+                        )
+                    }
+                }
+
                 if (state.providerErrors.isNotEmpty() && filteredRows.isEmpty()) {
                     item(key = "errors") {
                         KestrelCard(
@@ -768,7 +784,7 @@ private fun CatalogRowSection(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        val providerLabel = row.providerName.takeIf { it.isNotBlank() }
+        val providerLabel = row.providerName.takeIf { it.isNotBlank() }?.let { "Show all" }
         SectionHeader(
             title = row.title,
             trailing = if (providerLabel != null) {
