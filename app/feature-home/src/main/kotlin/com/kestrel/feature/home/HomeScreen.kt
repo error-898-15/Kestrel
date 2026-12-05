@@ -104,6 +104,7 @@ import com.kestrel.core.designsystem.kestrelNavClearance
 import com.kestrel.core.designsystem.rememberDynamicBackdropColor
 import com.kestrel.core.designsystem.rememberIsTvLayout
 import com.kestrel.core.designsystem.rememberKestrelFadeRequest
+import com.kestrel.core.designsystem.rememberKestrelFling
 import com.kestrel.domain.model.AppCustomizeSettings
 import com.kestrel.domain.model.CatalogRow
 import com.kestrel.domain.model.LibraryEntry
@@ -345,7 +346,8 @@ fun HomeScreen(
                     .fillMaxSize()
                     .nestedScroll(scrollGate.connection),
                 contentPadding = PaddingValues(bottom = navClearance + 24.dp),
-                verticalArrangement = Arrangement.spacedBy(22.dp)
+                verticalArrangement = Arrangement.spacedBy(22.dp),
+                flingBehavior = rememberKestrelFling()
             ) {
                 if (heroItems.isNotEmpty()) {
                     item(key = "hero_banner", contentType = "hero") {
@@ -764,20 +766,8 @@ private fun CatalogRowSection(
     onOpenProvider: (String) -> Unit
 ) {
     val itemKeys = remember(row.items) { uniqueKeys(row.items) { it.id } }
-    val context = LocalContext.current
     val openThisProvider = remember(row.providerId, onOpenProvider) {
         { onOpenProvider(row.providerId) }
-    }
-    LaunchedEffect(row.items, useLandscapeCards) {
-        row.items.drop(ROW_PREFETCH_FROM).take(ROW_PREFETCH_COUNT).forEach { item ->
-            KestrelImageLoading.prefetchImage(
-                context = context,
-                url = if (useLandscapeCards) (item.backdropUrl ?: item.posterUrl) else item.posterUrl,
-                headers = item.posterHeaders,
-                width = if (useLandscapeCards) LANDSCAPE_REQUEST_WIDTH else POSTER_REQUEST_WIDTH,
-                height = if (useLandscapeCards) LANDSCAPE_REQUEST_HEIGHT else POSTER_REQUEST_HEIGHT
-            )
-        }
     }
 
     Column(
@@ -807,7 +797,8 @@ private fun CatalogRowSection(
         )
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            flingBehavior = rememberKestrelFling()
         ) {
             itemsIndexed(
                 items = row.items,

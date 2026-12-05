@@ -17,6 +17,7 @@ import com.kestrel.data.notifications.SmartNotificationManagerImpl
 import com.kestrel.data.preferences.AppPreferences
 import com.kestrel.data.repository.CatalogRepositoryImpl
 import com.kestrel.data.repository.ExtensionRepositoryImpl
+import com.kestrel.data.repository.IptvRepositoryImpl
 import com.kestrel.data.repository.LibraryRepositoryImpl
 import com.kestrel.data.repository.MangaRepositoryImpl
 import com.kestrel.data.repository.UniversalScraperRepositoryImpl
@@ -24,6 +25,7 @@ import com.kestrel.data.update.AppUpdateManagerImpl
 import com.kestrel.domain.repository.AppUpdateRepository
 import com.kestrel.domain.repository.CatalogRepository
 import com.kestrel.domain.repository.ExtensionRepository
+import com.kestrel.domain.repository.IptvRepository
 import com.kestrel.domain.repository.LibraryRepository
 import com.kestrel.domain.repository.MangaRepository
 import com.kestrel.domain.repository.SettingsRepository
@@ -71,6 +73,10 @@ abstract class DataBindModule {
     @Binds
     @Singleton
     abstract fun bindUniversalScraperRepository(impl: UniversalScraperRepositoryImpl): UniversalScraperRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindIptvRepository(impl: IptvRepositoryImpl): IptvRepository
 }
 
 @Module

@@ -57,6 +57,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kestrel.core.designsystem.KestrelImageLoading
 import com.kestrel.core.designsystem.KestrelTheme
+import com.kestrel.core.designsystem.WithoutPlatformOverscroll
+import com.kestrel.core.designsystem.rememberKestrelFling
 import com.kestrel.core.designsystem.tvFocusable
 import com.kestrel.domain.model.AppThemePreset
 import com.kestrel.domain.model.TvAppFont
@@ -235,7 +237,8 @@ fun TvSettingsScreen(
 
                         LazyColumn(
                             modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            flingBehavior = rememberKestrelFling()
                         ) {
                             items(visibleCategories, key = { it.name }) { cat ->
                                 val selected = cat == selectedCategory
@@ -377,11 +380,13 @@ fun TvSettingsScreen(
 
                     Spacer(modifier = Modifier.height(16.dp))
 
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        contentPadding = PaddingValues(bottom = 28.dp)
-                    ) {
+                    WithoutPlatformOverscroll {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            contentPadding = PaddingValues(bottom = 28.dp),
+                            flingBehavior = rememberKestrelFling()
+                        ) {
                         when (selectedCategory) {
                             TvSettingsCategory.PROFILE -> {
                                 item(key = "tv_profile_card") {
@@ -1304,6 +1309,7 @@ fun TvSettingsScreen(
                                 }
                             }
                         }
+                    }
                     }
                 }
             }

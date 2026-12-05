@@ -56,23 +56,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
-// ---------------------------------------------------------------------------------------------
-// Poster loading animation
-//
-//  * While a poster downloads / decodes a soft shimmer sweeps over the card (it only appears if the
-//    poster takes longer than ~140 ms, so fast loads never flash).
-//  * When the poster arrives it fades in with a tiny "settle" zoom (1.05 -> 1.0).
-//  * Posters that are already in the memory cache are shown instantly (no animation), so scrolling
-//    back over rows never flickers.
-//  * Every animated value is read inside draw / graphicsLayer lambdas only, so the animation never
-//    triggers recomposition and stays smooth while scrolling.
-// ---------------------------------------------------------------------------------------------
-
 private const val SHIMMER_DELAY_MS = 140L
 private const val SHIMMER_PERIOD_MS = 1250
 private const val REVEAL_MS = 300
 
-/** One looping 0..1 phase. Share one state between many placeholders so they sweep in sync. */
 @Composable
 fun rememberShimmerPhase(): State<Float> {
     val transition = rememberInfiniteTransition(label = "kestrelShimmer")
@@ -84,15 +71,6 @@ fun rememberShimmerPhase(): State<Float> {
     )
 }
 
-/**
- * PERF: ONE shimmer clock shared by every poster placeholder on the screen.
- *
- * Before, every poster that was still loading started its own infinite animation. While a provider
- * is loading, dozens of cards wait for their artwork at the same time, which meant dozens of
- * animations (and dozens of gradient allocations per frame) competing with scrolling. Now there is
- * a single clock, and it only ticks while at least one placeholder is actually on screen (so an
- * idle screen costs nothing and the display can drop to a low refresh rate).
- */
 @Stable
 class ShimmerClock {
     internal val phaseState = mutableFloatStateOf(0f)
@@ -131,7 +109,6 @@ fun rememberShimmerClock(): ShimmerClock {
     return clock
 }
 
-/** Flat surface colour with a light band sweeping across it. */
 @Composable
 fun ShimmerSurface(
     phase: State<Float>,
@@ -142,8 +119,6 @@ fun ShimmerSurface(
         modifier = modifier.drawWithCache {
             val w = size.width
             val band = w * 0.85f
-            // PERF: the gradient is built once per size and only translated every frame
-            // (it used to allocate a new gradient shader on every single frame).
             val bandBrush = Brush.linearGradient(
                 colors = listOf(Color.Transparent, Color.White.copy(alpha = 0.10f), Color.Transparent),
                 start = Offset.Zero,
@@ -152,7 +127,6 @@ fun ShimmerSurface(
             val bandSize = Size(band, size.height)
             onDrawBehind {
                 drawRect(base)
-                // the band travels from fully left of the card to fully right of it
                 val x = -band + (w + band) * phase.value
                 translate(left = x) {
                     drawRect(brush = bandBrush, size = bandSize)
@@ -183,15 +157,6 @@ private fun DelayedShimmer(modifier: Modifier = Modifier) {
     }
 }
 
-/**
- * Lightweight, scroll-friendly drop-in replacement for AsyncImage.
- *
- * PERF: Previously allocated a [rememberCoroutineScope], an [Animatable], a `LaunchedEffect`
- * shimmer timer, and a 300ms scale+alpha graphicsLayer animation on EVERY single poster card
- * entering the viewport, causing severe frame drops during vertical/horizontal flings.
- * Now renders directly with Coil's built-in crossfade (zero overhead on memory-cache hits,
- * zero per-card coroutines or Animatables).
- */
 @Composable
 fun KestrelFadeImage(
     model: ImageRequest?,
@@ -214,10 +179,6 @@ fun KestrelFadeImage(
         modifier = modifier
     )
 }
-
-// ---------------------------------------------------------------------------------------------
-// Skeleton rows (shown instead of a spinner while the first catalog rows are still loading)
-// ---------------------------------------------------------------------------------------------
 
 @Composable
 fun PosterSkeletonCard(
@@ -258,17 +219,18 @@ fun PosterSkeletonRow(
     modifier: Modifier = Modifier,
     cardCount: Int = 6
 ) {
+    val placeholderColor = KestrelTheme.colors.surface
     Column(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        ShimmerSurface(
-            phase = phase,
+        Box(
             modifier = Modifier
                 .padding(horizontal = 16.dp)
                 .width(140.dp)
                 .height(18.dp)
                 .clip(RoundedCornerShape(6.dp))
+                .background(placeholderColor)
         )
         LazyRow(
             userScrollEnabled = false,
@@ -276,25 +238,30 @@ fun PosterSkeletonRow(
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             items(cardCount) {
-                PosterSkeletonCard(phase = phase)
+                Box(
+                    modifier = Modifier
+                        .width(120.dp)
+                        .height(180.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(placeholderColor)
+                )
             }
         }
     }
 }
 
-/** A few shimmering poster rows, all driven by a single animation. */
 @Composable
 fun PosterSkeletonRows(
     modifier: Modifier = Modifier,
     rowCount: Int = 3
 ) {
-    val phase = rememberShimmerPhase()
+    val staticPhase = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
         repeat(rowCount) {
-            PosterSkeletonRow(phase = phase)
+            PosterSkeletonRow(phase = staticPhase)
         }
     }
 }

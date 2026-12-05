@@ -72,9 +72,9 @@ data class GlassDockItem(
 )
 
 private val DockHeight = 64.dp
-private val DockInnerPadding = 6.dp
-private val LensVerticalInset = 5.dp
-private val LensHorizontalInset = 3.dp
+private val DockInnerPadding = 4.dp
+private val LensVerticalInset = 3.dp
+private val LensHorizontalInset = 2.dp
 
 @Composable
 fun KestrelGlassDock(
@@ -94,10 +94,10 @@ fun KestrelGlassDock(
     val count = items.size
 
     val inactiveColor = if (light) Color(0xFF1B1B20).copy(alpha = 0.62f) else Color.White.copy(alpha = 0.74f)
-    val lensTop = if (light) Color.Black.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.26f)
-    val lensBottom = if (light) Color.Black.copy(alpha = 0.04f) else Color.White.copy(alpha = 0.11f)
-    val lensRimTop = if (light) Color.White.copy(alpha = 0.90f) else Color.White.copy(alpha = 0.60f)
-    val lensRimBottom = if (light) Color.Black.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.16f)
+    val lensTop = if (light) Color.Black.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.30f)
+    val lensBottom = if (light) Color.Black.copy(alpha = 0.05f) else Color.White.copy(alpha = 0.14f)
+    val lensRimTop = if (light) Color.White.copy(alpha = 0.94f) else Color.White.copy(alpha = 0.70f)
+    val lensRimBottom = if (light) Color.Black.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.20f)
 
     BoxWithConstraints(
         modifier = modifier

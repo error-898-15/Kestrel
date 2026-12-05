@@ -7,6 +7,9 @@ import android.content.ContextWrapper
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -20,6 +23,7 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -53,11 +57,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -65,6 +75,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -77,19 +88,23 @@ import com.kestrel.core.designsystem.LocalTvFastNavigation
 import com.kestrel.core.designsystem.LocalTvOpenSidebar
 import com.kestrel.core.designsystem.ProfileAvatarBadge
 import com.kestrel.core.designsystem.TvModalFocusScope
+import com.kestrel.core.designsystem.iosLiquidGlass
 import com.kestrel.core.designsystem.rememberKestrelImageRequest
 import com.kestrel.core.designsystem.tvBlockFocus
 import com.kestrel.core.designsystem.tvFocusable
 import com.kestrel.domain.model.AppCustomizeSettings
 import com.kestrel.domain.model.TvUiLayout
 import com.kestrel.domain.model.UserProfile
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 private val TvSidebarRoutes = listOf(
     KestrelRoute.Home,
+    KestrelRoute.LiveTv,
     KestrelRoute.Search,
     KestrelRoute.Manga,
     KestrelRoute.Library,
@@ -125,6 +140,7 @@ fun TvNavigationChrome(
     val activity = remember(context) { context.findActivityOrNull() }
 
     val isTopLevel = currentRoute == KestrelRoute.Home.route ||
+        currentRoute == KestrelRoute.LiveTv.route ||
         currentRoute?.startsWith("search") == true ||
         currentRoute == KestrelRoute.Manga.route ||
         currentRoute == KestrelRoute.Library.route ||
@@ -801,45 +817,159 @@ private fun TvClassicTopNavBar(
             )
         }
 
-        // Center: All Tabs (Search, Discover, Manga, Library)
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        // Center: Large Frosted Sliding Glass Top Nav (Search, Home, Live TV, Manga, Library)
+        val topTabs = remember {
             listOf(
                 KestrelRoute.Search,
                 KestrelRoute.Home,
+                KestrelRoute.LiveTv,
                 KestrelRoute.Manga,
                 KestrelRoute.Library
-            ).forEach { route ->
-                val selected = isRouteActive(currentRoute, route)
-                Row(
-                    modifier = Modifier
-                        .tvFocusable(
-                            shape = CircleShape,
-                            focusedScale = 1.05f,
-                            focusedBorderColor = Color.White,
-                            unfocusedBorderColor = Color.Transparent,
-                            focusedBackground = colors.surfaceHigh,
-                            unfocusedBackground = if (selected) colors.surface else Color.Transparent,
-                            onClick = { onNavigateRoute(route) }
+            )
+        }
+        val selectedTopIndex = remember(currentRoute) {
+            topTabs.indexOfFirst { isRouteActive(currentRoute, it) }
+        }
+        val liquid = KestrelTheme.liquidGlass
+        val density = LocalDensity.current
+        BoxWithConstraints(
+            modifier = Modifier
+                .width(548.dp)
+                .height(48.dp)
+                .clip(CircleShape)
+                .then(
+                    if (liquid.enabled) {
+                        Modifier.iosLiquidGlass(tokens = liquid, cornerRadius = 24.dp, elevated = true)
+                    } else {
+                        Modifier
+                            .background(Color(0xD8121318))
+                            .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                    }
+                )
+        ) {
+            val dockPadPx = with(density) { 4.dp.toPx() }
+            val hInsetPx = with(density) { 2.dp.toPx() }
+            val barWidthPx = with(density) { maxWidth.toPx() }
+            val slotPx = ((barWidthPx - dockPadPx * 2f) / topTabs.size).coerceAtLeast(1f)
+            val lensLeft = remember { Animatable(0f) }
+            val lensRight = remember { Animatable(0f) }
+            var placed by remember { mutableStateOf(false) }
+            val lensAlpha by animateFloatAsState(
+                targetValue = if (selectedTopIndex in topTabs.indices) 1f else 0f,
+                animationSpec = tween(durationMillis = 150),
+                label = "tvTopLensAlpha"
+            )
+
+            LaunchedEffect(selectedTopIndex, slotPx) {
+                if (selectedTopIndex !in topTabs.indices) return@LaunchedEffect
+                val targetLeft = dockPadPx + selectedTopIndex * slotPx + hInsetPx
+                val targetRight = dockPadPx + (selectedTopIndex + 1) * slotPx - hInsetPx
+                if (!placed) {
+                    lensLeft.snapTo(targetLeft)
+                    lensRight.snapTo(targetRight)
+                    placed = true
+                    return@LaunchedEffect
+                }
+                val movingRight = targetLeft > lensLeft.value
+                val fast = spring<Float>(dampingRatio = 0.80f, stiffness = 1100f)
+                val slow = spring<Float>(dampingRatio = 0.85f, stiffness = 460f)
+                coroutineScope {
+                    launch { lensLeft.animateTo(targetLeft, if (movingRight) slow else fast) }
+                    launch { lensRight.animateTo(targetRight, if (movingRight) fast else slow) }
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawBehind {
+                        val a = lensAlpha
+                        if (a <= 0.01f) return@drawBehind
+                        val l = lensLeft.value
+                        val r = lensRight.value
+                        val w = (r - l).coerceAtLeast(1f)
+                        val restW = (slotPx - hInsetPx * 2f).coerceAtLeast(1f)
+                        val stretch = ((w - restW) / restW).coerceIn(0f, 1.2f)
+                        val vInset = 3.dp.toPx()
+                        val h = (size.height - vInset * 2f) * (1f - 0.08f * stretch)
+                        val top = (size.height - h) / 2f
+                        val corner = CornerRadius(h / 2f, h / 2f)
+
+                        val glowPad = 3.dp.toPx()
+                        drawRoundRect(
+                            color = colors.accent.copy(alpha = 0.14f * a),
+                            topLeft = Offset(l - glowPad, top - glowPad),
+                            size = Size(w + glowPad * 2f, h + glowPad * 2f),
+                            cornerRadius = CornerRadius(h / 2f + glowPad)
                         )
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)
-                ) {
-                    Icon(
-                        imageVector = if (selected) route.selectedIcon else route.icon,
-                        contentDescription = route.label,
-                        tint = if (selected) colors.textPrimary else colors.textSecondary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = if (route == KestrelRoute.Home) "Home" else route.label,
-                        fontSize = 13.sp,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        color = if (selected) colors.textPrimary else colors.textSecondary
-                    )
+                        drawRoundRect(
+                            brush = Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = 0.30f * a),
+                                    colors.accent.copy(alpha = 0.18f * a),
+                                    Color.White.copy(alpha = 0.12f * a)
+                                ),
+                                startY = top,
+                                endY = top + h
+                            ),
+                            topLeft = Offset(l, top),
+                            size = Size(w, h),
+                            cornerRadius = corner
+                        )
+                        val rim = 1.15.dp.toPx()
+                        drawRoundRect(
+                            brush = Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = 0.72f * a),
+                                    colors.accent.copy(alpha = 0.36f * a),
+                                    Color.White.copy(alpha = 0.20f * a)
+                                ),
+                                startY = top,
+                                endY = top + h
+                            ),
+                            topLeft = Offset(l + rim / 2f, top + rim / 2f),
+                            size = Size(w - rim, h - rim),
+                            cornerRadius = CornerRadius(h / 2f - rim / 2f),
+                            style = Stroke(width = rim)
+                        )
+                    }
+                    .padding(horizontal = 4.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                topTabs.forEach { route ->
+                    val selected = isRouteActive(currentRoute, route)
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .tvFocusable(
+                                shape = CircleShape,
+                                focusedScale = 1.04f,
+                                focusedBorderColor = Color.White,
+                                unfocusedBorderColor = Color.Transparent,
+                                focusedBackground = Color.White.copy(alpha = 0.16f),
+                                unfocusedBackground = Color.Transparent,
+                                onClick = { onNavigateRoute(route) }
+                            )
+                            .padding(horizontal = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+                    ) {
+                        Icon(
+                            imageVector = if (selected) route.selectedIcon else route.icon,
+                            contentDescription = route.label,
+                            tint = if (selected) Color.White else colors.textSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = if (route == KestrelRoute.Home) "Home" else route.label,
+                            fontSize = 12.5.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) Color.White else colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }

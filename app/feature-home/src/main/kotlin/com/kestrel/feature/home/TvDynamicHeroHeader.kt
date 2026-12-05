@@ -1,14 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.feature.home
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -36,12 +32,9 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.VolumeOff
-import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -73,8 +66,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.kestrel.core.designsystem.KestrelTheme
-import com.kestrel.core.designsystem.TvNativeTrailerSurface
-import com.kestrel.core.designsystem.TvTrailerHandler
 import com.kestrel.core.designsystem.rememberKestrelImageRequest
 import com.kestrel.core.designsystem.rememberKestrelTvImageRequest
 import com.kestrel.core.designsystem.tvFocusable
@@ -82,7 +73,6 @@ import com.kestrel.domain.model.MediaDetails
 import com.kestrel.domain.model.MediaSummary
 import com.kestrel.domain.model.MediaType
 import java.util.Locale
-import kotlinx.coroutines.delay
 
 /**
  * Redesigned Full-Bleed Dynamic TV Home Header (Option 2: "New Dynamic Header").
@@ -114,7 +104,6 @@ import kotlinx.coroutines.delay
 internal fun TvDynamicHeroHeader(
     media: MediaSummary,
     enrichedDetails: MediaDetails?,
-    tvTrailerUrls: List<String>,
     headerHeight: Dp,
     headerScale: Float,
     rootBg: Color,
@@ -131,16 +120,7 @@ internal fun TvDynamicHeroHeader(
     inWatchlist: Boolean = false,
     spotlightCount: Int = 0,
     activeSpotlightIndex: Int = 0,
-    trailerHandler: TvTrailerHandler,
-    isHeroVisible: Boolean = true,
-    trailerDelaySec: Int = 7,
-    isScrolling: Boolean = false,
-    trailerMuted: Boolean = false,
-    onToggleTrailerMute: () -> Unit = {},
-    onTrailerPlayingChanged: (Boolean) -> Unit = {},
     onRequestMetadata: () -> Unit = {},
-    onRequestTrailer: () -> Unit = {},
-    onCancelTrailerRequest: () -> Unit = {},
     onStepSpotlight: (Int) -> Unit = {},
     onSelectSpotlight: (Int) -> Unit = {},
     onPlayClick: () -> Unit,
@@ -154,129 +134,10 @@ internal fun TvDynamicHeroHeader(
     val mediaKey = heroKey(media)
 
     val latestRequestMetadata by rememberUpdatedState(onRequestMetadata)
-    val latestRequestTrailer by rememberUpdatedState(onRequestTrailer)
-    val latestCancelTrailer by rememberUpdatedState(onCancelTrailerRequest)
-    val latestTrailerPlayingChanged by rememberUpdatedState(onTrailerPlayingChanged)
 
     // Enrich metadata immediately when the focused title changes (parallel provider + addons).
     LaunchedEffect(mediaKey) {
         latestRequestMetadata()
-    }
-
-    var trailerDwellReady by remember(mediaKey) { mutableStateOf(false) }
-    var trailerPrewarmReady by remember(mediaKey) { mutableStateOf(false) }
-    var trailerRequestedForKey by remember(mediaKey) { mutableStateOf(false) }
-
-    val candidateTrailerUrls = remember(enrichedDetails?.trailers, tvTrailerUrls) {
-        buildList {
-            enrichedDetails?.trailers?.forEach { t ->
-                val url = t.url.trim()
-                if (url.isNotEmpty()) add(url)
-            }
-            tvTrailerUrls.forEach { raw ->
-                val url = raw.trim()
-                if (url.isNotEmpty()) add(url)
-            }
-        }.distinct()
-    }
-
-    val trailerFinished = trailerHandler.finishedMediaKey == mediaKey
-    val trailerPlaying = trailerHandler.isVideoVisible &&
-        trailerHandler.activeMediaKey == mediaKey &&
-        isHeroVisible &&
-        !isScrolling &&
-        !trailerFinished
-
-    // 7-second D-pad dwell timer with background pre-warming:
-    // - At ~2.2s of steady focus: pre-fetches trailer add-on URL + resolves direct H.264/HLS stream
-    //   on Dispatchers.IO so zero network stall happens when playback starts.
-    // - At trailerDelaySec (7s default): hands the hot cached stream to the recycled ExoPlayer,
-    //   rendering the first video frame onto TextureView in ~0.3-0.6s with zero UI lag.
-    LaunchedEffect(mediaKey, isScrolling, isHeroVisible, trailerDelaySec, trailerFinished) {
-        if (isScrolling || !isHeroVisible || trailerFinished) {
-            trailerPrewarmReady = false
-            trailerDwellReady = false
-            trailerHandler.stop()
-            return@LaunchedEffect
-        }
-        trailerPrewarmReady = false
-        trailerDwellReady = false
-        val totalDelayMs = trailerDelaySec.coerceIn(2, 20) * 1000L
-        val prewarmAtMs = (totalDelayMs - 4_500L).coerceIn(1_200L, 2_500L).coerceAtMost(totalDelayMs)
-        if (prewarmAtMs > 0L) {
-            delay(prewarmAtMs)
-        }
-        trailerPrewarmReady = true
-        val remainingDelayMs = (totalDelayMs - prewarmAtMs).coerceAtLeast(0L)
-        if (remainingDelayMs > 0L) {
-            delay(remainingDelayMs)
-        }
-        trailerDwellReady = true
-    }
-
-    // Trigger trailer add-on lookup once pre-warm window begins (or when dwell finishes) — once per focus.
-    LaunchedEffect(mediaKey, trailerPrewarmReady, trailerDwellReady, candidateTrailerUrls.isEmpty(), trailerFinished, isHeroVisible) {
-        if (isHeroVisible &&
-            (trailerPrewarmReady || trailerDwellReady) &&
-            candidateTrailerUrls.isEmpty() &&
-            !trailerFinished &&
-            !trailerRequestedForKey
-        ) {
-            trailerRequestedForKey = true
-            latestRequestTrailer()
-        }
-    }
-
-    // Silently pre-resolve direct playable ExoPlayer stream on Dispatchers.IO while waiting for dwell.
-    LaunchedEffect(mediaKey, trailerPrewarmReady, candidateTrailerUrls, isScrolling, isHeroVisible, trailerFinished) {
-        if (trailerPrewarmReady &&
-            !trailerDwellReady &&
-            isHeroVisible &&
-            !isScrolling &&
-            !trailerFinished &&
-            candidateTrailerUrls.isNotEmpty()
-        ) {
-            trailerHandler.prefetch(mediaKey, candidateTrailerUrls)
-        }
-    }
-
-    // Drive native ExoPlayer playback once 7s dwell completes and candidates are ready.
-    LaunchedEffect(mediaKey, trailerDwellReady, candidateTrailerUrls, isScrolling, isHeroVisible, trailerFinished) {
-        if (trailerDwellReady &&
-            isHeroVisible &&
-            !isScrolling &&
-            !trailerFinished &&
-            candidateTrailerUrls.isNotEmpty()
-        ) {
-            trailerHandler.play(
-                mediaKey = mediaKey,
-                candidateUrls = candidateTrailerUrls,
-                muted = trailerMuted
-            )
-        } else {
-            if (trailerHandler.activeMediaKey == mediaKey) {
-                trailerHandler.stop()
-            }
-        }
-    }
-
-    // Sync mute toggle without restarting ExoPlayer.
-    LaunchedEffect(trailerMuted) {
-        trailerHandler.setMuted(trailerMuted)
-    }
-
-    LaunchedEffect(trailerPlaying, mediaKey) {
-        latestTrailerPlayingChanged(trailerPlaying)
-    }
-
-    // Immediately stop any active trailer playback and cancel stale requests on item switch/dispose.
-    DisposableEffect(mediaKey) {
-        onDispose {
-            trailerHandler.stop()
-            trailerHandler.resetFinished(mediaKey)
-            latestTrailerPlayingChanged(false)
-            latestCancelTrailer()
-        }
     }
 
     val headers = enrichedDetails?.posterHeaders?.takeIf { it.isNotEmpty() } ?: media.posterHeaders
@@ -286,21 +147,6 @@ internal fun TvDynamicHeroHeader(
         ?: media.posterUrl
     val resolvedTitle = enrichedDetails?.title?.takeIf { it.isNotBlank() } ?: media.title
     val badgeIconUrl = activeProvider?.takeIf { it.providerId == media.providerId }?.iconUrl
-
-    // Fade the static backdrop cover ABOVE the WebView (instead of fading the WebView itself)
-    // so Android TV GPUs never allocate a nested hardware alpha FBO over Chromium's surface.
-    val backdropCoverAlpha by animateFloatAsState(
-        targetValue = if (trailerPlaying) 0f else 1f,
-        animationSpec = tween(durationMillis = 450),
-        label = "tvDynamicHeroBackdropCoverAlpha"
-    )
-
-    // Smoothly deepen the left scrim slightly while video is playing so text stays razor-sharp.
-    val scrimBoost by animateFloatAsState(
-        targetValue = if (trailerPlaying) 1f else 0f,
-        animationSpec = tween(durationMillis = 360),
-        label = "tvDynamicHeroVideoScrimBoost"
-    )
 
     val textShadow = remember {
         Shadow(
@@ -322,61 +168,41 @@ internal fun TvDynamicHeroHeader(
             .height(headerHeight)
             .background(rootBg)
     ) {
-        // 1. Persistent native ExoPlayer TextureView surface behind the static backdrop cover.
-        // Never recreated on focus changes -> zero inflation lag, zero WebView RAM bloat, and
-        // 100% GPU composited under Compose LazyColumn scrims (video never goes black).
-        TvNativeTrailerSurface(
-            handler = trailerHandler,
+        // 1. Full-bleed static backdrop artwork (zero background video decoder overhead on TV)
+        Crossfade(
+            targetState = backdropUrl,
+            animationSpec = tween(durationMillis = 240),
+            label = "tvDynamicHeroBackdrop",
             modifier = Modifier.fillMaxSize()
-        )
-
-        // 2. Full-bleed static backdrop cover (100% opaque while loading/idle, dissolves cleanly when trailer plays)
-        if (backdropCoverAlpha > 0.01f) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { alpha = backdropCoverAlpha }
-                    .background(rootBg)
-            ) {
-                Crossfade(
-                    targetState = backdropUrl,
-                    animationSpec = tween(durationMillis = 260),
-                    label = "tvDynamicHeroBackdrop",
+        ) { targetUrl ->
+            val req = rememberKestrelTvImageRequest(
+                url = targetUrl,
+                headers = headers,
+                width = 1280,
+                height = 720,
+                fastScroll = false
+            )
+            if (req != null) {
+                AsyncImage(
+                    model = req,
+                    contentDescription = resolvedTitle,
+                    contentScale = ContentScale.Crop,
+                    alignment = Alignment.TopEnd,
                     modifier = Modifier.fillMaxSize()
-                ) { targetUrl ->
-                    val req = rememberKestrelTvImageRequest(
-                        url = targetUrl,
-                        headers = headers,
-                        width = 1280,
-                        height = 720,
-                        fastScroll = false
-                    )
-                    if (req != null) {
-                        AsyncImage(
-                            model = req,
-                            contentDescription = resolvedTitle,
-                            contentScale = ContentScale.Crop,
-                            alignment = Alignment.TopEnd,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                }
+                )
             }
         }
 
-        // 3. Left-to-right cinematic scrim: protects metadata legibility while leaving right artwork vivid
-        val leftBaseAlpha = 0.94f + (0.04f * scrimBoost)
-        val midLeftAlpha = 0.78f + (0.08f * scrimBoost)
-        val centerAlpha = 0.34f + (0.12f * scrimBoost)
+        // 2. Left-to-right cinematic scrim: protects metadata legibility while leaving right artwork vivid
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.horizontalGradient(
                         colorStops = arrayOf(
-                            0.0f to Color(0xFF06070B).copy(alpha = leftBaseAlpha),
-                            0.30f to Color(0xFF06070B).copy(alpha = midLeftAlpha),
-                            0.52f to Color(0xFF06070B).copy(alpha = centerAlpha),
+                            0.0f to Color(0xFF06070B).copy(alpha = 0.94f),
+                            0.30f to Color(0xFF06070B).copy(alpha = 0.78f),
+                            0.52f to Color(0xFF06070B).copy(alpha = 0.34f),
                             0.76f to Color(0xFF06070B).copy(alpha = 0.08f),
                             1.0f to Color.Transparent
                         )
@@ -384,7 +210,7 @@ internal fun TvDynamicHeroHeader(
                 )
         )
 
-        // 4. Vertical scrim: soft top vignette + seamless fade into the first content row below
+        // 3. Vertical scrim: soft top vignette + seamless fade into the first content row below
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -401,8 +227,8 @@ internal fun TvDynamicHeroHeader(
                 )
         )
 
-        // 5. Top bar: `< Home` breadcrumb pill (left) + Trailer audio toggle & Provider selector (right)
-        if (onOpenSidebar != null || showTopProvider || trailerPlaying) {
+        // 4. Top bar: `< Home` breadcrumb pill (left) + Provider selector (right)
+        if (onOpenSidebar != null || showTopProvider) {
             Row(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -421,57 +247,14 @@ internal fun TvDynamicHeroHeader(
                     Spacer(modifier = Modifier.width(1.dp))
                 }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    AnimatedVisibility(
-                        visible = trailerPlaying,
-                        enter = fadeIn(tween(220)),
-                        exit = fadeOut(tween(180))
-                    ) {
-                        var muteFocused by remember { mutableStateOf(false) }
-                        Row(
-                            modifier = Modifier
-                                .onFocusChanged { muteFocused = it.isFocused || it.hasFocus }
-                                .tvFocusable(
-                                    shape = CircleShape,
-                                    focusedScale = 1.06f,
-                                    focusedBorderColor = Color.White,
-                                    unfocusedBorderColor = Color.White.copy(alpha = 0.24f),
-                                    focusedBackground = Color.White,
-                                    unfocusedBackground = Color.Black.copy(alpha = 0.56f),
-                                    onClick = onToggleTrailerMute
-                                )
-                                .padding(horizontal = 12.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (trailerMuted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp,
-                                contentDescription = if (trailerMuted) "Unmute trailer" else "Mute trailer",
-                                tint = if (muteFocused) Color(0xFF111216) else Color.White,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = if (trailerMuted) "Muted" else "Trailer",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (muteFocused) Color(0xFF111216) else Color.White,
-                                maxLines = 1
-                            )
-                        }
-                    }
-
-                    if (showTopProvider) {
-                        TvTopProviderSelectorPill(
-                            activeProvider = activeProvider,
-                            providerCount = providerCount,
-                            isLoading = providerLoading,
-                            onClick = onOpenProviderPicker,
-                            focusRequester = providerButtonFocusRequester
-                        )
-                    }
+                if (showTopProvider) {
+                    TvTopProviderSelectorPill(
+                        activeProvider = activeProvider,
+                        providerCount = providerCount,
+                        isLoading = providerLoading,
+                        onClick = onOpenProviderPicker,
+                        focusRequester = providerButtonFocusRequester
+                    )
                 }
             }
         }
@@ -824,10 +607,7 @@ internal fun TvDynamicHeroHeader(
                             focusedBackground = Color.White,
                             unfocusedBackground = Color.White,
                             focusRequester = playFocusRequester,
-                            onClick = {
-                                trailerHandler.stop()
-                                onPlayClick()
-                            }
+                            onClick = onPlayClick
                         )
                         .padding(horizontal = 28.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -897,10 +677,7 @@ internal fun TvDynamicHeroHeader(
                             unfocusedBorderColor = Color.White.copy(alpha = 0.24f),
                             focusedBackground = Color.White,
                             unfocusedBackground = Color(0x8A2B181E),
-                            onClick = {
-                                trailerHandler.stop()
-                                onInfoClick()
-                            }
+                            onClick = onInfoClick
                         ),
                     contentAlignment = Alignment.Center
                 ) {

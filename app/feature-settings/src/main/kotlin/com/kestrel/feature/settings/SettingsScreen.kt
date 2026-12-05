@@ -81,8 +81,9 @@ import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
-import com.kestrel.core.designsystem.NextFramePage
+import com.kestrel.core.designsystem.WithoutPlatformOverscroll
 import com.kestrel.core.designsystem.kestrelSettingsGlass
+import com.kestrel.core.designsystem.rememberKestrelFling
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -265,15 +266,8 @@ fun SettingsScreen(
 
     val liquid = KestrelTheme.liquidGlass
     val settingsRootContent: @Composable () -> Unit = {
-        AnimatedContent(
-            targetState = currentPage,
-            transitionSpec = {
-                fadeIn(animationSpec = tween(90)) togetherWith fadeOut(animationSpec = tween(70))
-            },
-            label = "settingsPageTransition"
-        ) { page ->
-            NextFramePage(key = page, enabled = page != SettingsDestination.HUB) {
-                when (page) {
+        WithoutPlatformOverscroll {
+            when (val page = currentPage) {
                 SettingsDestination.HUB -> {
                     if (isTvLayout) {
                         TvSettingsScreen(
@@ -674,7 +668,6 @@ fun SettingsScreen(
                         )
                     }
                 }
-                }
             }
         }
     }
@@ -878,7 +871,8 @@ private fun SettingsHubPage(
             .fillMaxSize()
             .statusBarsPadding(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = navClearance + 24.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        flingBehavior = rememberKestrelFling()
     ) {
         // FlixHUB-inspired Settings Header
         item(key = "hub_title") {
@@ -1306,7 +1300,8 @@ private fun PlayerSettingsPage(
             .fillMaxSize()
             .statusBarsPadding(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = navClearance + 24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        flingBehavior = rememberKestrelFling()
     ) {
         item(key = "player_header") {
             OledSubPageHeader(
@@ -1428,7 +1423,8 @@ private fun AddonsPage(
             .fillMaxSize()
             .statusBarsPadding(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = navClearance + 24.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        flingBehavior = rememberKestrelFling()
     ) {
         item(key = "addons_header") {
             OledSubPageHeader(title = "Addons", onBack = onBack)
@@ -1695,7 +1691,8 @@ private fun PluginsPage(
             .fillMaxSize()
             .statusBarsPadding(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = navClearance + 24.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        flingBehavior = rememberKestrelFling()
     ) {
         item(key = "plugins_header") {
             OledSubPageHeader(title = "Plugins", onBack = onBack)
@@ -2246,7 +2243,8 @@ private fun PlaybackAndServersPage(
             .fillMaxSize()
             .statusBarsPadding(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = navClearance + 24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        flingBehavior = rememberKestrelFling()
     ) {
         item(key = "servers_header") {
             OledSubPageHeader(
@@ -3455,7 +3453,8 @@ private fun ServerExtensionPickerDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(max = 360.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        flingBehavior = rememberKestrelFling()
                     ) {
                         itemsIndexed(filtered, key = { idx, ext -> "${ext.id}_$idx" }) { _, ext ->
                             val isSelected = ext.id in selectedIds
@@ -4226,7 +4225,8 @@ private fun MangaSourcePage(
             .fillMaxSize()
             .statusBarsPadding(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = navClearance + 24.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        flingBehavior = rememberKestrelFling()
     ) {
         item(key = "manga_header") {
             OledSubPageHeader(title = "Manga Source", onBack = onBack)
@@ -4467,7 +4467,8 @@ private fun MangaRepoDetailPage(
             .fillMaxSize()
             .statusBarsPadding(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = navClearance + 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        flingBehavior = rememberKestrelFling()
     ) {
         item(key = "repo_header") {
             OledSubPageHeader(title = repo.name, onBack = onBack)

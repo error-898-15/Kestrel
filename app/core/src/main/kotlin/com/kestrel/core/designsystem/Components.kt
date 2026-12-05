@@ -268,13 +268,6 @@ private val PosterBottomGradientBrush = Brush.verticalGradient(
     startY = 180f
 )
 
-/**
- * Poster card displaying clean artwork and a crisp ★ Rating badge
- * (suppressing raw MOVIE / TV_SERIES / ANIME type badges so ratings are clearly visible).
- *
- * PERF: Zero per-card coroutines, Animatables, or InteractionSource collectors so vertical
- * and horizontal LazyColumn/LazyRow flings compose cleanly at 60-120fps.
- */
 @Composable
 fun MediaPosterCard(
     title: String,
@@ -308,7 +301,6 @@ fun MediaPosterCard(
     Column(
         modifier = modifier
             .width(spacing.posterWidth)
-            .posterReveal()
             .clickable(onClick = onClick)
     ) {
         Box(

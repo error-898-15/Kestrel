@@ -92,8 +92,10 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.LocalKestrelColors
+import com.kestrel.core.designsystem.WithoutPlatformOverscroll
 import com.kestrel.core.designsystem.kestrelNavClearance
 import com.kestrel.core.designsystem.kestrelSettingsGlass
+import com.kestrel.core.designsystem.rememberKestrelFling
 import com.kestrel.core.designsystem.rememberKestrelImageRequest
 import com.kestrel.domain.model.PluginInstallState
 import com.kestrel.domain.model.PluginMetadata
@@ -238,13 +240,15 @@ private fun RepoInstallsPageContent(
     val filteredRepos = derivedInstalls.filteredRepos
     val filteredInstalled = derivedInstalls.filteredInstalled
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = navClearance + 28.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
+    WithoutPlatformOverscroll {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = navClearance + 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            flingBehavior = rememberKestrelFling()
+        ) {
         item(key = "installs_header") {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
@@ -782,6 +786,7 @@ private fun RepoInstallsPageContent(
             }
         }
     }
+    }
 
     if (showAddRepoDialog) {
         AlertDialog(
@@ -941,7 +946,8 @@ private fun RepoDetailPageContent(
             .fillMaxSize()
             .statusBarsPadding(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = navClearance + 28.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        flingBehavior = rememberKestrelFling()
     ) {
         item(key = "repo_detail_header") {
             Row(
@@ -1136,7 +1142,7 @@ private fun PluginDownloadPageContent(
         selectedLanguage,
         state.actions.selectedPluginRepoId
     ) {
-        mutableIntStateOf(36)
+        mutableIntStateOf(24)
     }
     val visibleRows = remember(rows, visibleLimit) {
         if (rows.size <= visibleLimit) rows else rows.take(visibleLimit)
@@ -1144,12 +1150,12 @@ private fun PluginDownloadPageContent(
     val shouldLoadMore by remember {
         derivedStateOf {
             val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            lastVisible >= (visibleLimit - 10)
+            lastVisible >= (visibleLimit - 8)
         }
     }
     LaunchedEffect(shouldLoadMore, rows.size) {
         if (shouldLoadMore && visibleLimit < rows.size) {
-            visibleLimit += 40
+            visibleLimit += 24
         }
     }
     LaunchedEffect(selectedCategory, selectedLanguage, state.actions.selectedPluginRepoId) {
@@ -1164,7 +1170,8 @@ private fun PluginDownloadPageContent(
             .fillMaxSize()
             .statusBarsPadding(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = navClearance + 28.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        flingBehavior = rememberKestrelFling()
     ) {
         // Header: Circular Back Orb + "Plugin Download" + Circular Search Orb
         item(key = "pd_header") {

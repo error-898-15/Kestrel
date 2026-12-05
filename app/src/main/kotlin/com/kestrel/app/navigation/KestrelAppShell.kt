@@ -3,17 +3,23 @@ package com.kestrel.app.navigation
 
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,7 +27,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -29,15 +35,17 @@ import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.MenuBook
-import androidx.compose.material.icons.filled.Subscriptions
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Subscriptions
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.Bookmarks
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.List
+import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Search
@@ -58,8 +66,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -78,11 +93,11 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.kestrel.core.designsystem.GlassDockItem
 import com.kestrel.core.designsystem.GlassNavBar
-import com.kestrel.core.designsystem.KestrelGlassDock
 import com.kestrel.core.designsystem.GlassNavItem
 import com.kestrel.core.designsystem.HubBottomDock
 import com.kestrel.core.designsystem.HubNavTab
 import com.kestrel.core.designsystem.HubTopBar
+import com.kestrel.core.designsystem.KestrelGlassDock
 import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.ProfileAvatarBadge
 import com.kestrel.core.designsystem.ProviderLogoBadge
@@ -112,11 +127,17 @@ import com.kestrel.feature.manga.NovelCatalogScreen
 import com.kestrel.feature.manga.NovelDetailsScreen
 import com.kestrel.feature.manga.NovelReaderScreen
 import com.kestrel.feature.player.PlayerScreen
+import com.kestrel.feature.player.iptv.IptvManageScreen
+import com.kestrel.feature.player.iptv.IptvPlayerScreen
+import com.kestrel.feature.player.iptv.IptvScreen
+import com.kestrel.feature.player.iptv.IptvViewModel
+import com.kestrel.feature.player.iptv.TvIptvScreen
 import com.kestrel.feature.search.SearchScreen
 import com.kestrel.feature.settings.InAppUpdateDialog
 import com.kestrel.feature.settings.SettingsDestination
 import com.kestrel.feature.settings.SettingsScreen
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -232,6 +253,7 @@ sealed class KestrelRoute(
     val selectedIcon: ImageVector
 ) {
     data object Home : KestrelRoute("home", "Discover", Icons.Outlined.Explore, Icons.Filled.Explore)
+    data object LiveTv : KestrelRoute("livetv", "Live TV", Icons.Outlined.LiveTv, Icons.Filled.LiveTv)
     data object Search : KestrelRoute(
         "search?providerId={providerId}&singleProvider={singleProvider}",
         "Search",
@@ -246,12 +268,16 @@ sealed class KestrelRoute(
 
 private val ClassicTopLevelRoutes = listOf(
     KestrelRoute.Home,
+    KestrelRoute.LiveTv,
     KestrelRoute.Search,
     KestrelRoute.Manga,
     KestrelRoute.Novels,
     KestrelRoute.Library,
     KestrelRoute.Settings
 )
+
+private fun iptvPlayerRoute(channelId: String): String =
+    "iptv_player?channelId=${URLEncoder.encode(channelId, "UTF-8")}"
 
 private fun searchRoute(providerId: String? = null, singleProvider: Boolean = false): String {
     val encoded = URLEncoder.encode(providerId.orEmpty(), "UTF-8")
@@ -279,7 +305,8 @@ fun KestrelAppShell(
     onConsumeNavTarget: () -> Unit = {},
     shellViewModel: AppShellPreferencesViewModel = hiltViewModel(),
     homeViewModel: HomeViewModel = hiltViewModel(),
-    libraryViewModel: LibraryViewModel = hiltViewModel()
+    libraryViewModel: LibraryViewModel = hiltViewModel(),
+    iptvViewModel: IptvViewModel = hiltViewModel()
 ) {
     val colors = KestrelTheme.colors
     val liquid = KestrelTheme.liquidGlass
@@ -322,6 +349,7 @@ fun KestrelAppShell(
     val isSearchRoute = currentRoute?.startsWith("search") == true
     val isTopLevelModern = isSearchRoute || currentRoute in setOf(
         KestrelRoute.Home.route,
+        KestrelRoute.LiveTv.route,
         KestrelRoute.Library.route,
         KestrelRoute.Manga.route,
         KestrelRoute.Novels.route
@@ -375,12 +403,13 @@ fun KestrelAppShell(
         onConsumeNavTarget()
     }
 
-    // Bottom dock tabs including dedicated Novels tab
+    // Bottom dock tabs including dedicated Live TV and Novels tabs
     val hubTabs = remember {
         listOf(
             HubNavTab("all", "Home", Icons.Outlined.Home),
             HubNavTab("movies", "Movies", Icons.Outlined.Movie),
             HubNavTab("series", "Series", Icons.Outlined.Tv),
+            HubNavTab("livetv", "Live TV", Icons.Outlined.LiveTv),
             HubNavTab("manga", "Manga", Icons.Outlined.AutoStories),
             HubNavTab("novels", "Novels", Icons.Outlined.MenuBook),
             HubNavTab("library", "Library", Icons.Outlined.VideoLibrary)
@@ -468,6 +497,22 @@ fun KestrelAppShell(
                             navController.navigate(novelReaderRoute(extId, srcId, nUrl, chUrl))
                         }
                     )
+                }
+
+                composable(KestrelRoute.LiveTv.route) {
+                    if (isTvLayout) {
+                        TvIptvScreen(
+                            viewModel = iptvViewModel,
+                            onOpenChannel = { chId -> navController.navigate(iptvPlayerRoute(chId)) },
+                            onOpenManage = { navController.navigate("iptv_manage") }
+                        )
+                    } else {
+                        IptvScreen(
+                            viewModel = iptvViewModel,
+                            onOpenChannel = { chId -> navController.navigate(iptvPlayerRoute(chId)) },
+                            onOpenManage = { navController.navigate("iptv_manage") }
+                        )
+                    }
                 }
 
                 composable(KestrelRoute.Library.route) {
@@ -574,6 +619,34 @@ fun KestrelAppShell(
                     )
                 }
 
+                composable("iptv_manage") {
+                    IptvManageScreen(
+                        viewModel = iptvViewModel,
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+
+                composable(
+                    route = "iptv_player?channelId={channelId}",
+                    arguments = listOf(
+                        navArgument("channelId") { type = NavType.StringType; defaultValue = "" }
+                    ),
+                    enterTransition = {
+                        if (isTvLayout) EnterTransition.None else fadeIn(animationSpec = tween(180))
+                    },
+                    exitTransition = {
+                        if (isTvLayout) ExitTransition.None else fadeOut(animationSpec = tween(150))
+                    }
+                ) { entry ->
+                    val channelId = entry.arguments?.getString("channelId").orEmpty()
+                    IptvPlayerScreen(
+                        initialChannelId = channelId,
+                        viewModel = iptvViewModel,
+                        appDeviceMode = customize.appDeviceMode,
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+
                 composable(
                     route = "player",
                     enterTransition = {
@@ -647,19 +720,20 @@ fun KestrelAppShell(
                 activeProfile = activeProfile,
                 onSelectHome = { navigateToTopTab(KestrelRoute.Home.route) },
                 onSelectSearch = { navigateToTopTab(searchRoute(providerId = null, singleProvider = false)) },
-                onSelectProfile = { showAmbientProfileMenu = true },
                 onSelectLibrary = { navigateToTopTab(KestrelRoute.Library.route) },
+                onSelectLiveTv = { navigateToTopTab(KestrelRoute.LiveTv.route) },
+                onSelectProfile = { showAmbientProfileMenu = true },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
                     .padding(bottom = 14.dp)
             )
         } else if (isSpotlightSimple && isTopLevelModern) {
-            // Liquid-glass floating dock: icons only (Home, Manga, Novels, Settings, Library) with a
-            // glass lens that slides + stretches between icons at the display's native refresh rate.
+            // Liquid-glass floating dock with Live TV, Manga, Novels, Settings, Library and sliding glass lens.
             val dockItems = remember {
                 listOf(
                     GlassDockItem("home", "Home", Icons.Outlined.Home, Icons.Filled.Home),
+                    GlassDockItem("livetv", "Live TV", Icons.Outlined.LiveTv, Icons.Filled.LiveTv),
                     GlassDockItem("manga", "Manga", Icons.Outlined.AutoStories, Icons.Filled.AutoStories),
                     GlassDockItem("novels", "Novels", Icons.Outlined.MenuBook, Icons.Filled.MenuBook),
                     GlassDockItem("settings", "Settings", Icons.Outlined.Settings, Icons.Filled.Settings),
@@ -669,10 +743,11 @@ fun KestrelAppShell(
             val dockSelectedIndex = when {
                 isSearchRoute -> -1
                 currentRoute == KestrelRoute.Home.route -> 0
-                currentRoute == KestrelRoute.Manga.route -> 1
-                currentRoute == KestrelRoute.Novels.route -> 2
-                currentRoute == KestrelRoute.Settings.route -> 3
-                currentRoute == KestrelRoute.Library.route -> 4
+                currentRoute == KestrelRoute.LiveTv.route -> 1
+                currentRoute == KestrelRoute.Manga.route -> 2
+                currentRoute == KestrelRoute.Novels.route -> 3
+                currentRoute == KestrelRoute.Settings.route -> 4
+                currentRoute == KestrelRoute.Library.route -> 5
                 else -> -1
             }
             KestrelGlassDock(
@@ -681,10 +756,11 @@ fun KestrelAppShell(
                 onSelect = { index ->
                     when (index) {
                         0 -> navigateToTopTab(KestrelRoute.Home.route)
-                        1 -> navigateToTopTab(KestrelRoute.Manga.route)
-                        2 -> navigateToTopTab(KestrelRoute.Novels.route)
-                        3 -> openSettingsAt(SettingsDestination.HUB)
-                        4 -> navigateToTopTab(KestrelRoute.Library.route)
+                        1 -> navigateToTopTab(KestrelRoute.LiveTv.route)
+                        2 -> navigateToTopTab(KestrelRoute.Manga.route)
+                        3 -> navigateToTopTab(KestrelRoute.Novels.route)
+                        4 -> openSettingsAt(SettingsDestination.HUB)
+                        5 -> navigateToTopTab(KestrelRoute.Library.route)
                     }
                 },
                 modifier = Modifier
@@ -747,6 +823,7 @@ fun KestrelAppShell(
                 }
 
                 val selectedDockId = when (currentRoute) {
+                    KestrelRoute.LiveTv.route -> "livetv"
                     KestrelRoute.Library.route -> "library"
                     KestrelRoute.Manga.route -> "manga"
                     KestrelRoute.Novels.route -> "novels"
@@ -764,6 +841,7 @@ fun KestrelAppShell(
                     glassGlow = customize.navBarGlassGlow,
                     onSelectTab = { id ->
                         when (id) {
+                            "livetv" -> navigateToTopTab(KestrelRoute.LiveTv.route)
                             "library" -> navigateToTopTab(KestrelRoute.Library.route)
                             "manga" -> navigateToTopTab(KestrelRoute.Manga.route)
                             "novels" -> navigateToTopTab(KestrelRoute.Novels.route)
@@ -984,92 +1062,226 @@ private fun AmbientCinemaBottomCapsuleDock(
     activeProfile: UserProfile,
     onSelectHome: () -> Unit,
     onSelectSearch: () -> Unit,
-    onSelectProfile: () -> Unit,
     onSelectLibrary: () -> Unit,
+    onSelectLiveTv: () -> Unit,
+    onSelectProfile: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val liquid = KestrelTheme.liquidGlass
-    val mintActive = Color(0xFF2EE59D)
-    val isHome = currentRoute == KestrelRoute.Home.route && !isSearchRoute
-    val isLibrary = currentRoute == KestrelRoute.Library.route
+    val colors = KestrelTheme.colors
+    val density = LocalDensity.current
 
-    Row(
+    val selectedIndex = when {
+        isSearchRoute -> 1
+        currentRoute == KestrelRoute.Library.route -> 2
+        currentRoute == KestrelRoute.LiveTv.route -> 3
+        currentRoute == KestrelRoute.Home.route -> 0
+        else -> -1
+    }
+
+    BoxWithConstraints(
         modifier = modifier
-            .width(308.dp)
-            .height(64.dp)
+            .padding(horizontal = 18.dp)
+            .widthIn(max = 396.dp)
+            .fillMaxWidth()
+            .height(66.dp)
             .clip(CircleShape)
             .then(
                 if (liquid.enabled) {
-                    Modifier.iosLiquidGlass(tokens = liquid, cornerRadius = 32.dp, elevated = true)
+                    Modifier.iosLiquidGlass(tokens = liquid, cornerRadius = 33.dp, elevated = true)
                 } else {
                     Modifier
-                        .background(Color(0xB8212A30))
+                        .background(Color(0xCC181B20))
                         .border(1.1.dp, Color.White.copy(alpha = 0.28f), CircleShape)
                 }
             )
-            .padding(horizontal = 8.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            modifier = Modifier
-                .size(width = 68.dp, height = 52.dp)
-                .clip(CircleShape)
-                .background(if (isHome) Color.White.copy(alpha = 0.16f) else Color.Transparent)
-                .clickable(onClick = onSelectHome),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = if (isHome) Icons.Filled.Home else Icons.Outlined.Home,
-                contentDescription = "Home",
-                tint = if (isHome) mintActive else Color.White.copy(alpha = 0.72f),
-                modifier = Modifier.size(26.dp)
-            )
+        val barWidthPx = with(density) { maxWidth.toPx() }
+        val padPx = with(density) { 4.dp.toPx() }
+        val insetPx = with(density) { 2.dp.toPx() }
+        val slotCount = 5
+        val slotPx = ((barWidthPx - padPx * 2f) / slotCount).coerceAtLeast(1f)
+
+        val lensLeft = remember { Animatable(0f) }
+        val lensRight = remember { Animatable(0f) }
+        var placed by remember { mutableStateOf(false) }
+        val lensAlpha by animateFloatAsState(
+            targetValue = if (selectedIndex in 0 until slotCount) 1f else 0f,
+            animationSpec = tween(durationMillis = 150),
+            label = "ambientLensAlpha"
+        )
+
+        LaunchedEffect(selectedIndex, slotPx) {
+            if (selectedIndex !in 0 until slotCount) return@LaunchedEffect
+            val targetLeft = padPx + selectedIndex * slotPx + insetPx
+            val targetRight = padPx + (selectedIndex + 1) * slotPx - insetPx
+            if (!placed) {
+                lensLeft.snapTo(targetLeft)
+                lensRight.snapTo(targetRight)
+                placed = true
+                return@LaunchedEffect
+            }
+            val movingRight = targetLeft > lensLeft.value
+            val fast = spring<Float>(dampingRatio = 0.80f, stiffness = 1150f)
+            val slow = spring<Float>(dampingRatio = 0.85f, stiffness = 460f)
+            coroutineScope {
+                launch { lensLeft.animateTo(targetLeft, if (movingRight) slow else fast) }
+                launch { lensRight.animateTo(targetRight, if (movingRight) fast else slow) }
+            }
         }
-        Box(
+
+        Row(
             modifier = Modifier
-                .size(width = 62.dp, height = 52.dp)
-                .clip(CircleShape)
-                .background(if (isSearchRoute) Color.White.copy(alpha = 0.16f) else Color.Transparent)
-                .clickable(onClick = onSelectSearch),
-            contentAlignment = Alignment.Center
+                .fillMaxSize()
+                .drawBehind {
+                    val a = lensAlpha
+                    if (a <= 0.01f) return@drawBehind
+                    val l = lensLeft.value
+                    val r = lensRight.value
+                    val w = (r - l).coerceAtLeast(1f)
+                    val restW = (slotPx - insetPx * 2f).coerceAtLeast(1f)
+                    val stretch = ((w - restW) / restW).coerceIn(0f, 1.2f)
+                    val vInset = 3.dp.toPx()
+                    val h = (size.height - vInset * 2f) * (1f - 0.08f * stretch)
+                    val top = (size.height - h) / 2f
+                    val corner = CornerRadius(h / 2f, h / 2f)
+
+                    val glowPad = 3.dp.toPx()
+                    drawRoundRect(
+                        color = colors.accent.copy(alpha = 0.14f * a),
+                        topLeft = Offset(l - glowPad, top - glowPad),
+                        size = Size(w + glowPad * 2f, h + glowPad * 2f),
+                        cornerRadius = CornerRadius(h / 2f + glowPad)
+                    )
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.30f * a),
+                                colors.accent.copy(alpha = 0.16f * a),
+                                Color.White.copy(alpha = 0.14f * a)
+                            ),
+                            startY = top,
+                            endY = top + h
+                        ),
+                        topLeft = Offset(l, top),
+                        size = Size(w, h),
+                        cornerRadius = corner
+                    )
+                    val rim = 1.15.dp.toPx()
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.72f * a),
+                                Color.White.copy(alpha = 0.28f * a),
+                                Color.White.copy(alpha = 0.18f * a)
+                            ),
+                            startY = top,
+                            endY = top + h
+                        ),
+                        topLeft = Offset(l + rim / 2f, top + rim / 2f),
+                        size = Size(w - rim, h - rim),
+                        cornerRadius = CornerRadius(h / 2f - rim / 2f),
+                        style = Stroke(width = rim)
+                    )
+                }
+                .padding(horizontal = 4.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                imageVector = Icons.Outlined.Search,
-                contentDescription = "Search",
-                tint = if (isSearchRoute) mintActive else Color.White.copy(alpha = 0.72f),
-                modifier = Modifier.size(25.dp)
+            AmbientDockSlot(
+                label = "Home",
+                icon = if (selectedIndex == 0) Icons.Filled.Home else Icons.Outlined.Home,
+                selected = selectedIndex == 0,
+                modifier = Modifier.weight(1f),
+                onClick = onSelectHome
             )
-        }
-        Box(
-            modifier = Modifier
-                .size(width = 62.dp, height = 52.dp)
-                .clip(CircleShape)
-                .clickable(onClick = onSelectProfile),
-            contentAlignment = Alignment.Center
-        ) {
-            ProfileAvatarBadge(
-                name = activeProfile.name,
-                avatarUrl = activeProfile.avatarUrl,
-                avatarColorHex = activeProfile.avatarColorHex,
-                size = 34.dp,
-                borderColor = Color.White.copy(alpha = 0.45f)
+            AmbientDockSlot(
+                label = "Search",
+                icon = if (selectedIndex == 1) Icons.Filled.Search else Icons.Outlined.Search,
+                selected = selectedIndex == 1,
+                modifier = Modifier.weight(1f),
+                onClick = onSelectSearch
             )
-        }
-        Box(
-            modifier = Modifier
-                .size(width = 62.dp, height = 52.dp)
-                .clip(CircleShape)
-                .background(if (isLibrary) Color.White.copy(alpha = 0.16f) else Color.Transparent)
-                .clickable(onClick = onSelectLibrary),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.Subscriptions,
-                contentDescription = "Library",
-                tint = if (isLibrary) mintActive else Color.White.copy(alpha = 0.72f),
-                modifier = Modifier.size(24.dp)
+            AmbientDockSlot(
+                label = "Library",
+                icon = if (selectedIndex == 2) Icons.Filled.Subscriptions else Icons.Outlined.Subscriptions,
+                selected = selectedIndex == 2,
+                modifier = Modifier.weight(1f),
+                onClick = onSelectLibrary
             )
+            AmbientDockSlot(
+                label = "Live TV",
+                icon = if (selectedIndex == 3) Icons.Filled.LiveTv else Icons.Outlined.LiveTv,
+                selected = selectedIndex == 3,
+                modifier = Modifier.weight(1f),
+                onClick = onSelectLiveTv
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .clip(CircleShape)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onSelectProfile
+                    ),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                ProfileAvatarBadge(
+                    name = activeProfile.name,
+                    avatarUrl = activeProfile.avatarUrl,
+                    avatarColorHex = activeProfile.avatarColorHex,
+                    size = 24.dp,
+                    borderColor = Color.White.copy(alpha = 0.55f)
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "Profile",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color.White.copy(alpha = 0.72f),
+                    maxLines = 1
+                )
+            }
         }
+    }
+}
+
+@Composable
+private fun AmbientDockSlot(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = modifier
+            .fillMaxHeight()
+            .clip(CircleShape)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            ),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = if (selected) Color.White else Color.White.copy(alpha = 0.72f),
+            modifier = Modifier.size(22.dp)
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = label,
+            fontSize = 10.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (selected) Color.White else Color.White.copy(alpha = 0.72f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }

@@ -37,6 +37,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
+import java.io.File
 import javax.inject.Inject
 
 @Immutable
@@ -127,7 +130,17 @@ class HomeViewModel @Inject constructor(
         val tvTypes: List<String>
     )
 
+    private var snapshotFallbackRows: List<CatalogRow> = emptyList()
+    private val snapshotJson = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = false
+        explicitNulls = false
+    }
+
     init {
+        viewModelScope.launch(Dispatchers.IO) {
+            loadCatalogSnapshotFromDisk()
+        }
         if (KestrelPerfGuards.shouldRunHomeInitialSync()) {
             viewModelScope.launch(Dispatchers.IO) {
                 catalogRepository.syncEnabledPlugins(force = false)
@@ -175,7 +188,7 @@ class HomeViewModel @Inject constructor(
                 }
             }
                 .distinctUntilChanged()
-                .debounce(320L)
+                .debounce(30L)
                 .flowOn(Dispatchers.Default)
                 .catch { _ ->
                     _uiState.update { it.copy(isLoading = false) }
@@ -727,9 +740,12 @@ class HomeViewModel @Inject constructor(
             }
 
             _uiState.update {
+                val initialRows = filterRows(allCachedRows, selectedAtStart).ifEmpty {
+                    filterRows(snapshotFallbackRows, selectedAtStart)
+                }
                 it.copy(
-                    isLoading = true,
-                    rows = filterRows(allCachedRows, selectedAtStart),
+                    isLoading = initialRows.isEmpty(),
+                    rows = initialRows,
                     providerErrors = filterErrors(allCachedErrors, selectedAtStart)
                 )
             }
@@ -751,11 +767,10 @@ class HomeViewModel @Inject constructor(
                     } else {
                         allCachedErrors - result.providerId
                     }
-                    // PERF: providers answer one by one. Publishing every answer made the whole Home
-                    // screen recompose (filter + hero + every row) once per provider while the app
-                    // was still opening. Publish at most every PUBLISH_INTERVAL_MS instead.
+                    // Publish the first arriving batch immediately, then batch at 160ms
+                    // so startup shows rows fast without per-provider full-screen churn.
                     val now = System.currentTimeMillis()
-                    if (now - lastPublishAt >= PUBLISH_INTERVAL_MS) {
+                    if (lastPublishAt == 0L || now - lastPublishAt >= PUBLISH_INTERVAL_MS) {
                         publishJob?.cancel()
                         publishRows()
                     } else if (publishJob?.isActive != true) {
@@ -768,10 +783,19 @@ class HomeViewModel @Inject constructor(
             publishJob?.cancel()
 
             val finalFilter = _uiState.value.selectedProviderId
+            val finalRows = filterRows(allCachedRows, finalFilter).ifEmpty {
+                filterRows(snapshotFallbackRows, finalFilter)
+            }
+            if (allCachedRows.isNotEmpty()) {
+                snapshotFallbackRows = allCachedRows
+                launch(Dispatchers.IO) {
+                    saveCatalogSnapshotToDisk(allCachedRows)
+                }
+            }
             _uiState.update {
                 it.copy(
                     isLoading = false,
-                    rows = filterRows(allCachedRows, finalFilter),
+                    rows = finalRows,
                     providerErrors = filterErrors(allCachedErrors, finalFilter)
                 )
             }
@@ -786,13 +810,53 @@ class HomeViewModel @Inject constructor(
         val currentFilter = _uiState.value.selectedProviderId
         val rows = filterRows(allCachedRows, currentFilter)
         val errors = filterErrors(allCachedErrors, currentFilter)
-        _uiState.update { it.copy(rows = rows, providerErrors = errors) }
+        _uiState.update { it.copy(isLoading = false, rows = rows, providerErrors = errors) }
+    }
+
+    private fun loadCatalogSnapshotFromDisk() {
+        runCatching {
+            val file = File(appContext.filesDir, HOME_CATALOG_CACHE_FILE)
+            if (!file.exists() || file.length() <= 2L) return
+            val decoded = snapshotJson.decodeFromString(
+                ListSerializer(CatalogRow.serializer()),
+                file.readText()
+            )
+            if (decoded.isNotEmpty() && allCachedRows.isEmpty()) {
+                snapshotFallbackRows = decoded
+                val currentFilter = _uiState.value.selectedProviderId
+                val visible = filterRows(decoded, currentFilter)
+                if (visible.isNotEmpty()) {
+                    _uiState.update { state ->
+                        if (state.rows.isEmpty()) {
+                            state.copy(isLoading = false, rows = visible)
+                        } else {
+                            state
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun saveCatalogSnapshotToDisk(rows: List<CatalogRow>) {
+        runCatching {
+            val trimmed = rows.take(MAX_SNAPSHOT_ROWS).map { row ->
+                row.copy(items = row.items.take(MAX_SNAPSHOT_ITEMS_PER_ROW))
+            }
+            val file = File(appContext.filesDir, HOME_CATALOG_CACHE_FILE)
+            val temp = File(appContext.filesDir, "$HOME_CATALOG_CACHE_FILE.tmp")
+            temp.writeText(snapshotJson.encodeToString(ListSerializer(CatalogRow.serializer()), trimmed))
+            temp.renameTo(file)
+        }
     }
 
     private companion object {
-        const val PUBLISH_INTERVAL_MS = 450L
+        const val PUBLISH_INTERVAL_MS = 160L
         const val HOME_PREFS_NAME = "kestrel_home_state"
         const val KEY_LAST_PROVIDER = "last_selected_provider_id"
+        const val HOME_CATALOG_CACHE_FILE = "home_catalog_cache_v1.json"
+        const val MAX_SNAPSHOT_ROWS = 16
+        const val MAX_SNAPSHOT_ITEMS_PER_ROW = 20
     }
 
     private fun filterRows(rows: List<CatalogRow>, providerId: String?): List<CatalogRow> =

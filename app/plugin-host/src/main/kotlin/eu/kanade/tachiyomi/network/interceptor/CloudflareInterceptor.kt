@@ -13,20 +13,19 @@ import android.webkit.WebViewClient
 import okhttp3.Interceptor
 import okhttp3.Response
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 
-/**
- * Required by Keiyoushi / Tachiyomi 1.6 extensions in NetworkHelper's default client.
- * Passes normal responses through unchanged, and attempts headless WebView cookie clearance
- * when Cloudflare returns an interactive challenge (403/503 + cf-mitigated: challenge).
- */
 class CloudflareInterceptor(
     private val context: Context,
     private val defaultUserAgentProvider: () -> String = { DEFAULT_UA },
 ) : Interceptor {
 
     private val handler = Handler(Looper.getMainLooper())
+    private val webViewSemaphore = Semaphore(1)
+    private val failedHosts = ConcurrentHashMap<String, Long>()
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
@@ -43,9 +42,28 @@ class CloudflareInterceptor(
 
         response.close()
 
+        val host = request.url.host
+        val now = System.currentTimeMillis()
+        val failedUntil = failedHosts[host]
+        if (failedUntil != null && now < failedUntil) {
+            throw IOException("Cloudflare cooldown active for $host")
+        }
+
         val url = request.url.toString()
-        val solvedCookies = solveWithWebView(url, request.header("User-Agent") ?: defaultUserAgentProvider())
-            ?: throw IOException("Cloudflare protection blocked ${request.url.host}")
+        if (!webViewSemaphore.tryAcquire(5, TimeUnit.SECONDS)) {
+            throw IOException("Cloudflare challenge queue busy for $host")
+        }
+        val solvedCookies = try {
+            solveWithWebView(url, request.header("User-Agent") ?: defaultUserAgentProvider())
+        } finally {
+            webViewSemaphore.release()
+        }
+
+        if (solvedCookies == null) {
+            failedHosts[host] = System.currentTimeMillis() + FAILED_HOST_COOLDOWN_MS
+            throw IOException("Cloudflare protection blocked $host")
+        }
+        failedHosts.remove(host)
 
         val retryRequest = request.newBuilder()
             .header("Cookie", mergeCookies(request.header("Cookie"), solvedCookies))
@@ -90,7 +108,7 @@ class CloudflareInterceptor(
             }
         }
 
-        latch.await(12, TimeUnit.SECONDS)
+        latch.await(5, TimeUnit.SECONDS)
 
         handler.post {
             runCatching {
@@ -111,6 +129,7 @@ class CloudflareInterceptor(
     }
 
     companion object {
+        private const val FAILED_HOST_COOLDOWN_MS = 60_000L
         private const val DEFAULT_UA =
             "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
     }

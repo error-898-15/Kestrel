@@ -826,14 +826,14 @@ fun HubBottomDock(
                         }
                     }
                 )
-                .padding(5.dp)
+                .padding(3.dp)
         ) {
             val innerWidthPx = with(density) { maxWidth.toPx() }
             val itemWidth = maxWidth / count
             val itemWidthPx = innerWidthPx / count
             val clampedSlide = slidePosition.coerceIn(0f, (count - 1).toFloat())
 
-            // Sliding liquid-glass pill indicator with subtle stretch during slide
+            // Large frosted sliding liquid-glass lens with bright specular rim and liquid stretch
             if (!isSearchSelected) {
                 Box(
                     modifier = Modifier
@@ -842,7 +842,7 @@ fun HubBottomDock(
                         .graphicsLayer {
                             val travel = kotlin.math.min(kotlin.math.abs(clampedSlide - targetPos), 1f)
                             translationX = clampedSlide * itemWidthPx
-                            scaleX = 1f + 0.12f * travel
+                            scaleX = 1f + 0.16f * travel
                             scaleY = 1f - 0.04f * travel
                         }
                         .clip(CircleShape)
@@ -856,18 +856,26 @@ fun HubBottomDock(
                             val radius = CornerRadius(r, r)
                             val fillBrush = Brush.verticalGradient(
                                 colors = listOf(
-                                    accent.copy(alpha = 0.28f),
-                                    accent.copy(alpha = 0.14f),
-                                    Color.White.copy(alpha = 0.07f)
+                                    Color.White.copy(alpha = 0.28f),
+                                    accent.copy(alpha = 0.22f),
+                                    Color.White.copy(alpha = 0.12f)
                                 )
                             )
-                            val strokePx = 1.dp.toPx()
-                            val strokeStyle = Stroke(width = strokePx)
-                            val rimBrush = Brush.linearGradient(
+                            val sheenBrush = Brush.verticalGradient(
                                 colors = listOf(
-                                    accent.copy(alpha = 0.62f),
-                                    Color.White.copy(alpha = 0.14f),
-                                    accent.copy(alpha = 0.34f)
+                                    Color.White.copy(alpha = 0.24f),
+                                    Color.Transparent
+                                ),
+                                startY = 0f,
+                                endY = h * 0.55f
+                            )
+                            val strokePx = 1.15.dp.toPx()
+                            val strokeStyle = Stroke(width = strokePx)
+                            val rimBrush = Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = 0.72f),
+                                    accent.copy(alpha = 0.42f),
+                                    Color.White.copy(alpha = 0.22f)
                                 )
                             )
                             val strokeTopLeft = Offset(strokePx / 2f, strokePx / 2f)
@@ -876,6 +884,7 @@ fun HubBottomDock(
 
                             onDrawBehind {
                                 drawRoundRect(brush = fillBrush, cornerRadius = radius)
+                                drawRoundRect(brush = sheenBrush, cornerRadius = radius)
                                 drawRoundRect(
                                     brush = rimBrush,
                                     topLeft = strokeTopLeft,
@@ -952,10 +961,11 @@ fun HubBottomDock(
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
                                 text = tab.label,
-                                fontSize = 10.sp,
+                                fontSize = 9.5.sp,
                                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                                 color = if (active) Color.White else Color.White.copy(alpha = 0.62f),
-                                maxLines = 1
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }

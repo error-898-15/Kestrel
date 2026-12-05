@@ -543,7 +543,7 @@ fun GlassNavBar(
     val count = items.size
     if (count == 0) return
     val density = LocalDensity.current
-    val inset = 6.dp
+    val inset = 3.5.dp
     val maxIndex = (count - 1).toFloat()
 
     val colors = KestrelTheme.colors
@@ -636,7 +636,7 @@ fun GlassNavBar(
                             drawRoundRect(
                                 brush = Brush.verticalGradient(
                                     colors = listOf(
-                                        Color.White.copy(alpha = 0.09f),
+                                        Color.White.copy(alpha = 0.11f),
                                         Color.Transparent,
                                         Color.Black.copy(alpha = 0.20f)
                                     ),
@@ -649,10 +649,10 @@ fun GlassNavBar(
                             drawRoundRect(
                                 brush = Brush.linearGradient(
                                     colors = listOf(
-                                        Color.White.copy(alpha = 0.24f),
-                                        Color.White.copy(alpha = 0.06f),
-                                        Color.White.copy(alpha = 0.06f),
-                                        Color.White.copy(alpha = 0.16f)
+                                        Color.White.copy(alpha = 0.28f),
+                                        Color.White.copy(alpha = 0.08f),
+                                        Color.White.copy(alpha = 0.08f),
+                                        Color.White.copy(alpha = 0.18f)
                                     ),
                                     start = Offset.Zero,
                                     end = Offset(w, h)
@@ -676,10 +676,10 @@ fun GlassNavBar(
                     .size(width = itemWidth, height = indicatorHeight)
                     .graphicsLayer {
                         val stretch = min(abs(position - target), 1f)
-                        val lens = if (dragPos != null) 1.06f else 1f
+                        val lens = if (dragPos != null) 1.07f else 1f
                         translationX = insetPx + position * itemWidthPx
                         translationY = insetPx
-                        scaleX = (1f + 0.18f * stretch) * lens
+                        scaleX = (1f + 0.20f * stretch) * lens
                         scaleY = (1f - 0.05f * stretch) * lens
                     }
                     .drawBehind {
@@ -688,32 +688,38 @@ fun GlassNavBar(
                         if (w <= 0f || h <= 0f) return@drawBehind
                         val r = h / 2f
                         val radius = CornerRadius(r, r)
-                        val fillAlpha = if (dragPos != null) 0.96f else 0.90f
+                        val fillAlpha = if (dragPos != null) 0.96f else 0.92f
                         drawRoundRect(
-                            color = indicatorFill.copy(alpha = fillAlpha),
+                            brush = Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = 0.28f * fillAlpha),
+                                    indicatorFill.copy(alpha = 0.24f * fillAlpha),
+                                    Color.White.copy(alpha = 0.12f * fillAlpha)
+                                )
+                            ),
                             cornerRadius = radius
                         )
                         drawRoundRect(
                             brush = Brush.verticalGradient(
                                 colors = listOf(
-                                    Color.White.copy(alpha = 0.12f),
+                                    Color.White.copy(alpha = 0.26f),
                                     Color.Transparent
                                 ),
                                 startY = 0f,
-                                endY = h * 0.65f
+                                endY = h * 0.58f
                             ),
                             cornerRadius = radius
                         )
-                        val stroke = 1.dp.toPx()
+                        val stroke = 1.15.dp.toPx()
                         drawRoundRect(
-                            brush = Brush.linearGradient(
+                            brush = Brush.verticalGradient(
                                 colors = listOf(
-                                    crimsonAccent.copy(alpha = 0.50f),
-                                    crimsonAccent.copy(alpha = 0.12f),
-                                    crimsonAccent.copy(alpha = 0.35f)
+                                    Color.White.copy(alpha = 0.70f),
+                                    crimsonAccent.copy(alpha = 0.42f),
+                                    Color.White.copy(alpha = 0.20f)
                                 ),
-                                start = Offset.Zero,
-                                end = Offset(w, h)
+                                startY = 0f,
+                                endY = h
                             ),
                             topLeft = Offset(stroke / 2f, stroke / 2f),
                             size = Size(w - stroke, h - stroke),

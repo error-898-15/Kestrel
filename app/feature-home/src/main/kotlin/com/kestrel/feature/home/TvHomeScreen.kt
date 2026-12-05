@@ -104,11 +104,9 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.kestrel.core.designsystem.KestrelTheme
-import com.kestrel.core.designsystem.TvTrailerHandler
-import com.kestrel.core.designsystem.rememberTvTrailerHandler
 import com.kestrel.core.designsystem.LocalTvOpenSidebar
-import com.kestrel.core.designsystem.TrailerVideoLayer
 import com.kestrel.core.designsystem.TvModalFocusScope
+import com.kestrel.core.designsystem.rememberKestrelFling
 import com.kestrel.core.designsystem.rememberKestrelImageRequest
 import com.kestrel.core.designsystem.rememberKestrelTvImageRequest
 import com.kestrel.core.designsystem.tvBlockFocus
@@ -217,10 +215,7 @@ fun TvHomeScreen(
             state
         } else {
             state.copy(
-                heroDetails = if (vmState.heroDetails.isNotEmpty()) state.heroDetails + vmState.heroDetails else state.heroDetails,
-                tvHeroTrailers = if (vmState.tvHeroTrailers.isNotEmpty()) state.tvHeroTrailers + vmState.tvHeroTrailers else state.tvHeroTrailers,
-                heroTrailers = if (vmState.heroTrailers.isNotEmpty()) state.heroTrailers + vmState.heroTrailers else state.heroTrailers,
-                tvHeroTrailerLoadingKey = vmState.tvHeroTrailerLoadingKey ?: state.tvHeroTrailerLoadingKey
+                heroDetails = if (vmState.heroDetails.isNotEmpty()) state.heroDetails + vmState.heroDetails else state.heroDetails
             )
         }
     }
@@ -329,23 +324,8 @@ fun TvHomeScreen(
         }
         list
     }
-    var isHeroTrailerPlaying by remember { mutableStateOf(false) }
-    var heroTrailerMuted by rememberSaveable { mutableStateOf(false) }
-    // Single recycled native Media3 ExoPlayer trailer handler shared across TV hero transitions.
-    val trailerHandler = rememberTvTrailerHandler()
-
-    // Dedicated TV Home Screen Manager: isolates focus & hero state so D-Pad browsing
-    // never recomposes the entire Home tree or sibling catalog rows, throttles rapid
-    // scrolling, cancels stale scrapes, and prefetches upcoming row posters.
-    // Enrich metadata immediately on focus; trailer lookup runs ONLY after 7s dwell inside TvDynamicHeroHeader
     val requestHeroMetadataOnly: (MediaSummary) -> Unit = { item ->
         homeViewModel.requestHeroDetailsForTv(item)
-    }
-    val requestHeroTrailerOnDwell: (MediaSummary) -> Unit = { item ->
-        homeViewModel.requestTvHeroTrailer(item)
-    }
-    val cancelHeroTrailerRequest: () -> Unit = {
-        homeViewModel.cancelTvHeroTrailerRequest()
     }
     val homeManager = rememberTvHomeScreenManager(
         onRequestHeroDetails = requestHeroMetadataOnly
@@ -354,31 +334,10 @@ fun TvHomeScreen(
         derivedStateOf { homeListState.firstVisibleItemIndex == 0 }
     }
 
-    val isHeroSurfaceVisible = isAtTop &&
-        !providerPickerOpen &&
-        selectedService == StreamingServiceFilter.ALL &&
-        customizeSettings.tvHomeHeaderStyle == TvHomeHeaderStyle.CINEMATIC_HERO
-
-    val openMediaStoppingTrailer: (MediaSummary) -> Unit = { item ->
-        trailerHandler.stop()
-        homeViewModel.cancelTvHeroTrailerRequest()
-        onOpenMedia(item)
-    }
-
     val chooseCatalogProvider: (String?) -> Unit = { providerId ->
         providerPickerOpen = false
-        trailerHandler.stop()
-        homeViewModel.cancelTvHeroTrailerRequest()
         homeManager.resetForProviderSwitch()
         onSelectProvider(providerId)
-    }
-
-    LaunchedEffect(isHeroSurfaceVisible) {
-        if (!isHeroSurfaceVisible) {
-            trailerHandler.stop()
-            isHeroTrailerPlaying = false
-            homeViewModel.cancelTvHeroTrailerRequest()
-        }
     }
 
     LaunchedEffect(spotlightItems) {
@@ -391,15 +350,14 @@ fun TvHomeScreen(
         }
     }
 
-    // Gently rotate spotlight hero when user hasn't focused a card below and no trailer is playing
+    // Gently rotate spotlight hero when user hasn't focused a card below
     LaunchedEffect(
         homeManager.userLockedHero,
         selectedService,
         homeManager.focusedServiceBrand,
         providerPickerOpen,
         spotlightItems.size,
-        isAtTop,
-        isHeroTrailerPlaying
+        isAtTop
     ) {
         while (
             !homeManager.userLockedHero &&
@@ -407,8 +365,7 @@ fun TvHomeScreen(
             selectedService == StreamingServiceFilter.ALL &&
             homeManager.focusedServiceBrand == null &&
             spotlightItems.size > 1 &&
-            isAtTop &&
-            !isHeroTrailerPlaying
+            isAtTop
         ) {
             delay(9000L)
             homeManager.advanceSpotlight(spotlightItems.size)
@@ -596,20 +553,10 @@ fun TvHomeScreen(
                         homeManager = homeManager,
                         rootBg = rootBg,
                         providerButtonFocusRequester = providerButtonFocusRequester,
-                        trailerHandler = trailerHandler,
-                        isHeroVisible = isHeroSurfaceVisible,
-                        heroTrailerMuted = heroTrailerMuted,
-                        onToggleHeroTrailerMute = { heroTrailerMuted = !heroTrailerMuted },
-                        onHeroTrailerPlayingChanged = { isHeroTrailerPlaying = it },
                         onRequestHeroMetadata = requestHeroMetadataOnly,
-                        onRequestHeroTrailer = requestHeroTrailerOnDwell,
-                        onCancelHeroTrailer = cancelHeroTrailerRequest,
                         onToggleWatchlist = { media, det -> homeViewModel.toggleWatchlist(media, det) },
-                        onOpenProviderPicker = {
-                            trailerHandler.stop()
-                            providerPickerOpen = true
-                        },
-                        onOpenMedia = openMediaStoppingTrailer
+                        onOpenProviderPicker = { providerPickerOpen = true },
+                        onOpenMedia = onOpenMedia
                     )
                 }
 
@@ -632,26 +579,13 @@ fun TvHomeScreen(
                         heroPlayFocusRequester = heroPlayFocusRequester,
                         firstRowFocusRequester = firstRowFocusRequester,
                         providerButtonFocusRequester = providerButtonFocusRequester,
-                        trailerHandler = trailerHandler,
-                        isHeroVisible = isHeroSurfaceVisible,
-                        heroTrailerMuted = heroTrailerMuted,
-                        onToggleHeroTrailerMute = { heroTrailerMuted = !heroTrailerMuted },
-                        onHeroTrailerPlayingChanged = { isHeroTrailerPlaying = it },
                         onRequestHeroMetadata = requestHeroMetadataOnly,
-                        onRequestHeroTrailer = requestHeroTrailerOnDwell,
-                        onCancelHeroTrailer = cancelHeroTrailerRequest,
                         onToggleWatchlist = { media, det -> homeViewModel.toggleWatchlist(media, det) },
-                        onOpenProviderPicker = {
-                            trailerHandler.stop()
-                            providerPickerOpen = true
-                        },
+                        onOpenProviderPicker = { providerPickerOpen = true },
                         onLoadMoreService = { if (selectedService.usesFeed()) onLoadMoreService(selectedService) },
                         onRetryService = { onSelectService(selectedService) },
-                        onClickServiceBrand = { brand ->
-                            trailerHandler.stop()
-                            openService(brand.filter)
-                        },
-                        onOpenMedia = openMediaStoppingTrailer
+                        onClickServiceBrand = { brand -> openService(brand.filter) },
+                        onOpenMedia = onOpenMedia
                     )
                 }
             }
@@ -1163,14 +1097,7 @@ private fun TvHomeModernSidebarLayout(
     heroPlayFocusRequester: FocusRequester,
     firstRowFocusRequester: FocusRequester,
     providerButtonFocusRequester: FocusRequester,
-    trailerHandler: TvTrailerHandler,
-    isHeroVisible: Boolean,
-    heroTrailerMuted: Boolean,
-    onToggleHeroTrailerMute: () -> Unit,
-    onHeroTrailerPlayingChanged: (Boolean) -> Unit,
     onRequestHeroMetadata: (MediaSummary) -> Unit,
-    onRequestHeroTrailer: (MediaSummary) -> Unit,
-    onCancelHeroTrailer: () -> Unit,
     onToggleWatchlist: (MediaSummary, MediaDetails?) -> Unit,
     onOpenProviderPicker: () -> Unit,
     onLoadMoreService: () -> Unit,
@@ -1193,7 +1120,8 @@ private fun TvHomeModernSidebarLayout(
             .fillMaxSize()
             .background(rootBg),
         contentPadding = PaddingValues(bottom = 44.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
+        verticalArrangement = Arrangement.spacedBy(18.dp),
+        flingBehavior = rememberKestrelFling()
     ) {
         item(key = "tv_modern_hero") {
             val focusedServiceBrand = homeManager.focusedServiceBrand
@@ -1203,10 +1131,6 @@ private fun TvHomeModernSidebarLayout(
                 filteredRows = rows
             )
             val focusedDetails = activeHeroMedia?.let { state.heroDetails[heroKey(it)] }
-            val tvTrailerUrls = activeHeroMedia?.let { mediaItem ->
-                val k = heroKey(mediaItem)
-                state.tvHeroTrailers[k] ?: state.heroTrailers[k]?.let { listOf(it) }
-            }.orEmpty()
             val focusedRemainingMs = homeManager.resolveEffectiveRemainingMs(
                 activeHeroMedia = activeHeroMedia,
                 defaultContinueEntry = defaultContinueEntry
@@ -1231,7 +1155,6 @@ private fun TvHomeModernSidebarLayout(
                 TvDynamicHeroHeader(
                     media = activeHeroMedia,
                     enrichedDetails = focusedDetails,
-                    tvTrailerUrls = tvTrailerUrls,
                     headerHeight = cinematicHeight,
                     headerScale = headerScale,
                     rootBg = rootBg,
@@ -1248,16 +1171,7 @@ private fun TvHomeModernSidebarLayout(
                     inWatchlist = inWatchlist,
                     spotlightCount = spotlightItems.size,
                     activeSpotlightIndex = activeDotIndex,
-                    trailerHandler = trailerHandler,
-                    isHeroVisible = isHeroVisible,
-                    trailerDelaySec = customizeSettings.tvTrailerDelaySec,
-                    isScrolling = homeManager.isRapidScrolling,
-                    trailerMuted = heroTrailerMuted,
-                    onToggleTrailerMute = onToggleHeroTrailerMute,
-                    onTrailerPlayingChanged = onHeroTrailerPlayingChanged,
                     onRequestMetadata = { onRequestHeroMetadata(activeHeroMedia) },
-                    onRequestTrailer = { onRequestHeroTrailer(activeHeroMedia) },
-                    onCancelTrailerRequest = onCancelHeroTrailer,
                     onStepSpotlight = { delta ->
                         homeManager.stepSpotlight(delta, spotlightItems.size)
                         spotlightItems.getOrNull(homeManager.spotlightIndex)?.let { nextItem ->
@@ -2000,14 +1914,7 @@ private fun TvHomeClassicBillboardLayout(
     homeManager: TvHomeScreenManager,
     rootBg: Color,
     providerButtonFocusRequester: FocusRequester,
-    trailerHandler: TvTrailerHandler,
-    isHeroVisible: Boolean,
-    heroTrailerMuted: Boolean,
-    onToggleHeroTrailerMute: () -> Unit,
-    onHeroTrailerPlayingChanged: (Boolean) -> Unit,
     onRequestHeroMetadata: (MediaSummary) -> Unit,
-    onRequestHeroTrailer: (MediaSummary) -> Unit,
-    onCancelHeroTrailer: () -> Unit,
     onToggleWatchlist: (MediaSummary, MediaDetails?) -> Unit,
     onOpenProviderPicker: () -> Unit,
     onOpenMedia: (MediaSummary) -> Unit,
@@ -2017,9 +1924,6 @@ private fun TvHomeClassicBillboardLayout(
     var activeRowFocusedItem by remember { mutableStateOf<MediaSummary?>(null) }
     val headerScale = customizeSettings.tvHeaderScale.coerceIn(0.70f, 1.50f)
     val classicListState = rememberLazyListState()
-    val classicAtTop by remember(classicListState) {
-        derivedStateOf { classicListState.firstVisibleItemIndex == 0 }
-    }
 
     LazyColumn(
         state = classicListState,
@@ -2027,7 +1931,8 @@ private fun TvHomeClassicBillboardLayout(
             .fillMaxSize()
             .background(rootBg),
         contentPadding = PaddingValues(top = 8.dp, bottom = 42.dp),
-        verticalArrangement = Arrangement.spacedBy(24.dp)
+        verticalArrangement = Arrangement.spacedBy(24.dp),
+        flingBehavior = rememberKestrelFling()
     ) {
         if (customizeSettings.tvNetflixStyleHome) {
             item(key = "tv_classic_billboard") {
@@ -2037,10 +1942,6 @@ private fun TvHomeClassicBillboardLayout(
                     filteredRows = rows
                 )
                 val focusedDetails = activeHeroMedia?.let { state.heroDetails[heroKey(it)] }
-                val tvTrailerUrls = activeHeroMedia?.let { mediaItem ->
-                    val k = heroKey(mediaItem)
-                    state.tvHeroTrailers[k] ?: state.heroTrailers[k]?.let { listOf(it) }
-                }.orEmpty()
                 val focusedRemainingMs = homeManager.resolveEffectiveRemainingMs(
                     activeHeroMedia = activeHeroMedia,
                     defaultContinueEntry = defaultContinueEntry
@@ -2055,7 +1956,6 @@ private fun TvHomeClassicBillboardLayout(
                     TvDynamicHeroHeader(
                         media = activeHeroMedia,
                         enrichedDetails = focusedDetails,
-                        tvTrailerUrls = tvTrailerUrls,
                         headerHeight = ((LocalConfiguration.current.screenHeightDp.dp - 56.dp) * 0.70f)
                             .coerceIn(370.dp, 640.dp) * headerScale.coerceIn(0.75f, 1.30f),
                         headerScale = headerScale,
@@ -2073,16 +1973,7 @@ private fun TvHomeClassicBillboardLayout(
                         inWatchlist = inWatchlist,
                         spotlightCount = spotlightItems.size,
                         activeSpotlightIndex = activeDotIndex,
-                        trailerHandler = trailerHandler,
-                        isHeroVisible = isHeroVisible && classicAtTop,
-                        trailerDelaySec = customizeSettings.tvTrailerDelaySec,
-                        isScrolling = homeManager.isRapidScrolling,
-                        trailerMuted = heroTrailerMuted,
-                        onToggleTrailerMute = onToggleHeroTrailerMute,
-                        onTrailerPlayingChanged = onHeroTrailerPlayingChanged,
                         onRequestMetadata = { onRequestHeroMetadata(activeHeroMedia) },
-                        onRequestTrailer = { onRequestHeroTrailer(activeHeroMedia) },
-                        onCancelTrailerRequest = onCancelHeroTrailer,
                         onStepSpotlight = { delta ->
                             homeManager.stepSpotlight(delta, spotlightItems.size)
                             spotlightItems.getOrNull(homeManager.spotlightIndex)?.let { nextItem ->

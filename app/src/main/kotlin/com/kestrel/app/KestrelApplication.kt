@@ -14,6 +14,8 @@ import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
@@ -41,32 +43,30 @@ class KestrelApplication : HikariApp() {
         super.onCreate()
         HikariApp.instance = this
 
-        // PERF: Zero blocking work on Application.onCreate() main thread.
         KestrelImageLoading.install(this) { okHttpClient.get() }
         BackgroundThreadPriority.install(this)
 
-        // PERF: Stagger cold-start background tasks sequentially with background thread priority
-        // so first-open UI hydration and 160Hz Home scroll never fight CPU/IO locks.
         appScope.launch {
             runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
             val client = okHttpClient.get()
             Http.init(this@KestrelApplication, client)
             InjektRegistry.ensureInitialized(this@KestrelApplication, client)
 
-            // Wait until Home screen has settled its first frame batch before seeding repos.
-            delay(2_200L)
-            runCatching { extensionRepository.get().ensureDefaultRepositoriesSeeded() }
+            delay(120L)
+            listOf(
+                async { runCatching { extensionRepository.get().ensureDefaultRepositoriesSeeded() } },
+                async {
+                    runCatching {
+                        val mangaRepo = mangaRepository.get()
+                        mangaRepo.ensureDefaultMangaRepositoriesSeeded()
+                        mangaRepo.ensureInstalledExtensionsLoaded()
+                    }
+                }
+            ).awaitAll()
 
-            delay(1_800L)
-            runCatching {
-                val mangaRepo = mangaRepository.get()
-                mangaRepo.ensureDefaultMangaRepositoriesSeeded()
-                mangaRepo.ensureInstalledExtensionsLoaded()
-            }
-
-            delay(2_800L)
+            delay(1_200L)
             runCatching { smartNotificationRepository.get().scheduleDailySync() }
-            delay(3_200L)
+            delay(800L)
             runCatching { smartNotificationRepository.get().runAutoCheckIfDue() }
         }
     }

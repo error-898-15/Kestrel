@@ -123,7 +123,6 @@ class CatalogRepositoryImpl @Inject constructor(
                 }
             }
 
-            // PERF: Load enabled plugins in parallel (bounded) instead of serially during cold start.
             if (toLoad.isNotEmpty()) {
                 val loadSemaphore = Semaphore(MAX_CONCURRENT_PLUGIN_LOADS)
                 supervisorScope {
@@ -183,7 +182,9 @@ class CatalogRepositoryImpl @Inject constructor(
             providers.forEach { provider ->
                 launch {
                     val item = semaphore.withPermit {
-                        val result = provider.getCatalog(page)
+                        val result = withTimeoutOrNull(PROVIDER_CATALOG_TIMEOUT_MS) {
+                            provider.getCatalog(page)
+                        } ?: Result.failure(IllegalStateException("Provider timed out"))
                         ProviderCatalogResult(
                             providerId = provider.providerId,
                             providerName = provider.name,
@@ -248,7 +249,6 @@ class CatalogRepositoryImpl @Inject constructor(
                 detailsCache[cacheKey]?.takeIf { now - it.storedAtMs < DETAILS_CACHE_TTL_MS }?.value
             }?.let { return@withContext Result.success(it) }
 
-            // Titles opened from a streaming-service catalog are owned by no installed provider.
             val result = if (providerId == MetaAddons.PROVIDER_ID) {
                 metaAddonHub.loadVirtualDetails(url)
             } else {
@@ -454,7 +454,6 @@ class CatalogRepositoryImpl @Inject constructor(
         val originProvider = allActive.firstOrNull { it.providerId == target.originProviderId }
             ?: runtimeLoader.getProvider(target.originProviderId)
 
-        // Catalog titles have no origin provider, so "origin only" falls back to the normal search.
         val candidates = if (onlyOriginProvider && originProvider != null) {
             listOfNotNull(originProvider)
         } else {
@@ -568,8 +567,6 @@ class CatalogRepositoryImpl @Inject constructor(
         val semaphore = Semaphore(MAX_CONCURRENT_SERVER_SEARCH)
 
         supervisorScope {
-            // PERF: Resolve external TMDB/IMDb IDs IN PARALLEL so origin & non-Nuvio/Stremio providers
-            // (4KHD, Anikage, CloudStream, Hikari, etc.) start immediately at T=0 without waiting.
             val externalIdsDeferred = if (needsIdResolution) {
                 val tmdbKey = findConfiguredTmdbKey(candidates)
                 async {
@@ -651,8 +648,6 @@ class CatalogRepositoryImpl @Inject constructor(
         externalIds: ResolvedExternalIds,
         timeoutMs: Long
     ): Result<ResolvedLinks> {
-        // 1. Originating provider uses its exact dataUrl directly unless it is a Nuvio provider whose
-        //    playDataUrl fell back to an IMDb ID (`tmdb:tt...`) when numeric TMDB ID is now resolved.
         if (provider.providerId == target.originProviderId) {
             val resolvedTmdbId = externalIds.tmdbId?.takeIf { it.isNotBlank() }
             val effectiveOriginData = if (
@@ -797,9 +792,10 @@ class CatalogRepositoryImpl @Inject constructor(
     }
 
     companion object {
-        private const val MAX_CONCURRENT_PROVIDERS = 8
+        private const val MAX_CONCURRENT_PROVIDERS = 10
         private const val MAX_CONCURRENT_SERVER_SEARCH = 6
-        private const val MAX_CONCURRENT_PLUGIN_LOADS = 4
+        private const val MAX_CONCURRENT_PLUGIN_LOADS = 6
+        private const val PROVIDER_CATALOG_TIMEOUT_MS = 8_500L
         private const val MAX_DETAILS_CACHE = 64
         private const val MAX_LINKS_CACHE = 48
         private const val DETAILS_CACHE_TTL_MS = 10L * 60L * 1000L
