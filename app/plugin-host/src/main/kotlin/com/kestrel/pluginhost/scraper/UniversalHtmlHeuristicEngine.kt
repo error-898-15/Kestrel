@@ -123,13 +123,49 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             qualitySelector = ".tick-item, .tick-quality, .film-poster-quality"
         ),
         PatternPreset(
+            name = "WordPress HAZ (HindiAnimeZone)",
+            cardSelector = ".haz-card, .haz-grid > article, .haz-grid > div",
+            titleSelector = ".haz-card-title, h2, h3, a[title]",
+            linkSelector = "a.haz-card-link[href], a[href]",
+            posterSelector = "img[data-src], img, picture source",
+            yearSelector = ".haz-card-year, .year, span",
+            qualitySelector = ".haz-card-badge, .badge, .quality"
+        ),
+        PatternPreset(
+            name = "DooPlay Child (MovieLandBD)",
+            cardSelector = ".mp-movie-card, .mp-grid > article, .mp-grid > div",
+            titleSelector = ".mp-movie-title, h2, h3, a[title]",
+            linkSelector = "a.mp-movie-link[href], a[href]",
+            posterSelector = ".mp-movie-poster img, img, picture source",
+            yearSelector = ".mp-movie-year, .year, span",
+            qualitySelector = ".mp-movie-quality, .quality, .badge"
+        ),
+        PatternPreset(
+            name = "WordPress Kadence Grid",
+            cardSelector = "article.loop-entry, article.entry, .content-wrap article.post",
+            titleSelector = "h2.entry-title a, h2.entry-title, h3.entry-title, a[title]",
+            linkSelector = "a.post-thumbnail[href], h2.entry-title a[href], a[href]",
+            posterSelector = ".post-thumbnail img, img, picture source",
+            yearSelector = "time, .posted-on",
+            qualitySelector = ".entry-taxonomies a, .badge"
+        ),
+        PatternPreset(
+            name = "Blogger Post Grid",
+            cardSelector = ".blog-posts .post-outer, .post-outer-container, article.post-outer, .blog-post",
+            titleSelector = "h3.post-title a, h2.post-title a, .post-title, h3, h2",
+            linkSelector = "h3.post-title a[href], h2.post-title a[href], a[href]",
+            posterSelector = ".post-thumbnail img, .post-body img, img",
+            yearSelector = ".published, time",
+            qualitySelector = ".post-labels a, .label"
+        ),
+        PatternPreset(
             name = "GogoAnime / Classic List",
-            cardSelector = "ul.items li, .last_episodes .items li, .anime_list_body li, .video-list li, .episode-wrap",
-            titleSelector = "p.name a, .name a, .name, .episode-title a, h3, h2, a[title]",
+            cardSelector = "ul.items li, .last_episodes .items li, .anime_list_body li, .video-list li, .episode-wrap, a.card, .card",
+            titleSelector = "p.name a, .name a, .name, .episode-title a, .card-title, h3, h2, a[title]",
             linkSelector = "a[href]",
             posterSelector = ".img img, .episode-snapshot img, img, picture source",
-            yearSelector = "p.episode, p.released, .year",
-            qualitySelector = ".type, .ic-SUB, .ic-DUB"
+            yearSelector = "p.episode, p.released, .year, .card-meta",
+            qualitySelector = ".type, .ic-SUB, .ic-DUB, .card-badge"
         ),
         PatternPreset(
             name = "Modern SPA / Tailwind Card Grid",
@@ -145,7 +181,7 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
     private val navBlacklist = listOf(
         "/category/", "/tag/", "/genre/", "/author/", "/page/",
         "/wp-login", "/wp-admin", "/privacy", "/dmca", "/terms",
-        "/contact", "/about", "/how-to-download", "/telegram",
+        "/contact", "/about", "/how-to-download", "/guide", "/tutorial", "save-player-old", "streaming.html", "/telegram",
         "/disclaimer", "/request", "/faq", "/login", "/register",
         "/signup", "/account", "/profile", "/feed", "/comments",
         "/sitemap", "/cookie", "/advertise", "/#", "/provider/",
@@ -451,6 +487,9 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         if (isYouTubeHost(normalizedInput)) {
             return inspectYouTubeSite(normalizedInput, customHeaders)
         }
+        if (isBilibiliHost(normalizedInput)) {
+            return inspectBilibiliSite(normalizedInput, customHeaders)
+        }
 
         var fetched = fetchHtmlWithSpaFallback(normalizedInput, customHeaders, timeoutMs = 12_000L)
         var baseUrl = normalizeCatalogBaseUrl(fetched.finalUrl)
@@ -528,7 +567,7 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         }
 
         val mediaHint = inferSiteMediaHint(rawTitle, baseUrl, doc)
-        val (bestItems, bestPattern, methodLabel) = extractBestPatternAndItems(
+        var (bestItems, bestPattern, methodLabel) = extractBestPatternAndItems(
             doc = doc,
             rawHtml = fetched.body,
             baseUrl = baseUrl,
@@ -539,6 +578,24 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             isWordPress = isWordPress,
             customHeaders = customHeaders
         )
+        if (bestItems.size < 4) {
+            val (spItems, spMethod) = trySpecializedSiteCatalog(
+                rawHtml = fetched.body,
+                doc = doc,
+                baseUrl = baseUrl,
+                originUrl = originUrl,
+                siteId = siteId,
+                siteName = rawTitle,
+                mediaHint = mediaHint,
+                customHeaders = customHeaders,
+                page = 1,
+                query = null
+            )
+            if (spItems.size > bestItems.size) {
+                bestItems = spItems
+                methodLabel = spMethod
+            }
+        }
         features.add(methodLabel)
 
         val categories = discoverSiteCategories(doc, baseUrl)
@@ -607,6 +664,21 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         if (isYouTubeHost(site.baseUrl)) {
             return scrapeYouTubeCatalog(site, page)
         }
+        if (isBilibiliHost(site.baseUrl)) {
+            val bilibiliItems = fetchBilibiliCatalog(site.id, site.name, site.customHeaders)
+            if (bilibiliItems.isNotEmpty()) {
+                return listOf(
+                    CatalogRow(
+                        id = "${site.id}_bilibili_p$page",
+                        providerId = site.id,
+                        providerName = site.name,
+                        title = "${site.name} · Anime Catalog",
+                        items = bilibiliItems,
+                        hasNextPage = false
+                    )
+                )
+            }
+        }
 
         val targetUrl = resolvePageUrl(site, page, null)
         var fetched = fetchHtmlWithSpaFallback(targetUrl, site.customHeaders, timeoutMs = 11_000L)
@@ -637,6 +709,22 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
                 page = page
             )
             if (better.size > mainItems.size) mainItems = better
+        }
+
+        if (mainItems.size < 4) {
+            val (spItems, _) = trySpecializedSiteCatalog(
+                rawHtml = fetched.body,
+                doc = doc,
+                baseUrl = fetched.finalUrl,
+                originUrl = originOf(site.baseUrl),
+                siteId = site.id,
+                siteName = site.name,
+                mediaHint = site.mediaTypeHint,
+                customHeaders = site.customHeaders,
+                page = page,
+                query = null
+            )
+            if (spItems.size > mainItems.size) mainItems = spItems
         }
 
         // SPA / JS-rendered site fallback (e.g. FlixHUB, AniRex, Aniflix) when static HTML gave < 4 items
@@ -1148,6 +1236,11 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         if (isYouTubeHost(site.baseUrl)) {
             return searchYouTube(site, q)
         }
+        if (isBilibiliHost(site.baseUrl)) {
+            val allBili = fetchBilibiliCatalog(site.id, site.name, site.customHeaders)
+            val matched = allBili.filter { it.title.contains(q, ignoreCase = true) }
+            if (matched.isNotEmpty()) return matched.take(40)
+        }
 
         val encoded = URLEncoder.encode(q, "UTF-8")
         val searchUrl = site.searchUrlTemplate.ifBlank { "${originOf(site.baseUrl)}/?s={query}" }
@@ -1172,6 +1265,21 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             found
         }.getOrDefault(emptyList())
 
+        if (items.isEmpty()) {
+            val (spSearch, _) = trySpecializedSiteCatalog(
+                rawHtml = "",
+                doc = Document(site.baseUrl),
+                baseUrl = site.baseUrl,
+                originUrl = originOf(site.baseUrl),
+                siteId = site.id,
+                siteName = site.name,
+                mediaHint = site.mediaTypeHint,
+                customHeaders = site.customHeaders,
+                page = page,
+                query = q
+            )
+            if (spSearch.isNotEmpty()) items = spSearch
+        }
         if (items.isEmpty() && site.useWpJsonFallback) {
             items = tryWordPressJson(
                 originOf(site.baseUrl), site.id, site.name, site.mediaTypeHint, page, q, site.customHeaders
@@ -1187,6 +1295,15 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
     suspend fun loadDetails(site: UniversalScraperSite, url: String): MediaDetails {
         if (isYouTubeHost(url) || isYouTubeHost(site.baseUrl)) {
             return loadYouTubeDetails(site, url)
+        }
+        if (url.contains("bilibili.tv", ignoreCase = true) || isBilibiliHost(site.baseUrl)) {
+            loadBilibiliDetails(site, url)?.let { return it }
+        }
+        if (url.contains("?anime=", ignoreCase = true) || site.baseUrl.contains("animeverse-web.github.io", ignoreCase = true)) {
+            loadFirebaseAnimeVerseDetails(site, url)?.let { return it }
+        }
+        if (url.contains("blakite_key=", ignoreCase = true)) {
+            loadBlakiteApiDetails(site, url)?.let { return it }
         }
 
         val fetched = fetchHtmlWithSpaFallback(url, site.customHeaders, referer = site.baseUrl)
@@ -1219,8 +1336,13 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             .distinct()
             .take(10)
 
+        // Clone DOM and strip sidebar/related-post blocks so cross-anime recommendations
+        // (e.g. Naruto links inside Classroom of the Elite) NEVER leak into episodes/seasons!
+        val scopedEpisodeDoc = doc.clone().apply {
+            select("aside, #sidebar, .sidebar, .related, .related-posts, .haz-related, .more-like-this, .yarpp-related, .widget, footer, nav, .post-navigation, .comments-area").remove()
+        }
         var playUrl = activeUrl
-        var rawEpisodes = extractAllEpisodes(site, doc, activeHtml, activeUrl)
+        var rawEpisodes = extractAllEpisodes(site, scopedEpisodeDoc, activeHtml, activeUrl)
 
         // If info/category page has a "Watch Now" / "Watch Episode 1" CTA pointing to /watch/...,
         // follow it automatically so both episodes and playDataUrl point to the real player page!
@@ -1692,7 +1814,11 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         val packHubLinks = mutableListOf<Pair<Int?, String>>()
         val seen = HashSet<String>()
 
-        val contentRoot = doc.selectFirst(".entry-content, .wp-content, .thecontent, main, article") ?: doc.body()
+        val rawRoot = doc.selectFirst(".entry-content, .wp-content, .thecontent, .post-body, main, article") ?: doc.body()
+        val contentRoot = rawRoot?.clone()?.apply {
+            select("aside, #sidebar, .sidebar, .related, .related-posts, .haz-related, .more-like-this, .yarpp-related, .sharedaddy, .post-navigation, .comments-area, nav, footer").remove()
+        }
+        val pageTitle = cleanText(doc.selectFirst("h1.entry-title, h1.title, h1")?.text()).ifBlank { doc.title() }
         var currentSeason: Int? = null
 
         val elements = contentRoot?.select("h1, h2, h3, h4, h5, p, div, a[href]") ?: return emptyList()
@@ -1716,9 +1842,16 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
                 UniversalAdBlocker.resolveAbsoluteUrl(rawHref, pageUrl) ?: continue
             }
             if (UniversalAdBlocker.isAdOrTrackerUrl(resolved) || !seen.add(resolved)) continue
+            if (resolved.contains("how-to-download", true) || resolved.contains("/guide", true)) continue
+            val isSameHostPost = sameHost(resolved, pageUrl) &&
+                !resolved.contains("download", true) &&
+                !resolved.contains("?ep=", true) &&
+                !resolved.contains("/watch/", true)
+            if (isSameHostPost && !matchesShowSlug(resolved, pageUrl, pageTitle)) continue
 
             val label = cleanText(el.text()).ifBlank { cleanText(el.attr("title")) }
             if (label.isBlank() || UniversalAdBlocker.isAdLabel(label)) continue
+            if (label.contains("how to download", true) || label.contains("guide video", true)) continue
 
             val lowerLabel = label.lowercase()
             val lowerUrl = resolved.lowercase()
@@ -2599,13 +2732,9 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
 
         val live = outcomes.filter { it.verified }.map { it.source }
         return if (live.isNotEmpty()) {
-            // Keep verified live streams first (+ any non-dead unprobed backups below them)
-            val backups = outcomes.filter { !it.verified && !it.hardDead }.map { it.source }
-            live + backups
+            live
         } else {
-            // If every single probe timed out / was blocked by IP quirk, preserve non-HTML candidates
-            val soft = outcomes.filter { !it.hardDead }.map { it.source }
-            soft.ifEmpty { candidates }
+            outcomes.filter { !it.hardDead }.map { it.source }
         }
     }
 
@@ -2688,7 +2817,7 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             val reqBuilder = Request.Builder()
                 .url(url)
                 .header("Accept", "*/*")
-                .header("Range", "bytes=0-2047")
+                .header("Range", "bytes=0-8191")
             headers.forEach { (k, v) ->
                 if (k.isNotBlank() && v.isNotBlank() && !k.equals("Range", true)) {
                     reqBuilder.header(k, v)
@@ -2716,16 +2845,20 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         val ct = resp.header("Content-Type").orEmpty().lowercase()
         val peekBytes = runCatching {
             val source = resp.body?.source() ?: return@runCatching ByteArray(0)
-            source.request(2048L)
-            val avail = minOf(source.buffer.size, 2048L)
+            source.request(8192L)
+            val avail = minOf(source.buffer.size, 8192L)
             if (avail > 0L) source.buffer.clone().readByteArray(avail) else ByteArray(0)
         }.getOrDefault(ByteArray(0))
 
-        val headText = String(peekBytes, Charsets.UTF_8).trimStart()
+        val headText = String(peekBytes, Charsets.UTF_8).trimStart('\uFEFF', ' ', '\t', '\r', '\n')
         val headLower = headText.lowercase()
+        val totalLen = parseTotalContentLength(resp)
 
-        // 1. Genuine HLS playlist (#EXTM3U) — even on fake .txt/.jpg/.png/extensionless URLs!
-        if (headText.startsWith("#EXTM3U") || ct.contains("mpegurl")) {
+        // 1. Genuine HLS playlist (#EXTM3U) — reject short < 45s decoy loops!
+        if (headText.startsWith("#EXTM3U") || headText.take(256).contains("#EXTM3U") || ct.contains("mpegurl")) {
+            if (isShortHlsDecoy(headText)) {
+                return HeaderProbeOutcome(alive = false, isHtmlOrGone = true)
+            }
             val quality = parseHlsMasterMaxQuality(headText)
             return HeaderProbeOutcome(alive = true, detectedFormat = StreamFormat.HLS, detectedQuality = quality)
         }
@@ -2753,6 +2886,13 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         if (ct.startsWith("video/") || looksLikeMp4Box || looksLikeEbml ||
             (ct.contains("octet-stream") && peekBytes.size >= 256)
         ) {
+            if (totalLen != null && totalLen in 1L until 850_000L) {
+                return HeaderProbeOutcome(alive = false, isHtmlOrGone = true)
+            }
+            val mp4Dur = parseMp4MvhdDurationSeconds(peekBytes)
+            if (mp4Dur != null && mp4Dur > 0.5 && mp4Dur < 45.0) {
+                return HeaderProbeOutcome(alive = false, isHtmlOrGone = true)
+            }
             return HeaderProbeOutcome(alive = true, detectedFormat = StreamFormat.MP4)
         }
 
@@ -4402,5 +4542,510 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
     private fun sha1Short(input: String): String {
         val digest = MessageDigest.getInstance("SHA-1").digest(input.toByteArray())
         return digest.joinToString("") { "%02x".format(it) }.take(12)
+    }
+
+    // =========================================================================
+    //  STRUCTURE-FIRST PLATFORM ADAPTERS & 8-SECOND DECOY DURATION FILTERS
+    // =========================================================================
+
+    private fun isBilibiliHost(rawUrl: String): Boolean =
+        rawUrl.contains("bilibili.tv", ignoreCase = true)
+
+    private fun parseTotalContentLength(resp: okhttp3.Response): Long? {
+        val contentRange = resp.header("Content-Range")
+        if (!contentRange.isNullOrBlank()) {
+            val slash = contentRange.substringAfterLast('/', "").trim().toLongOrNull()
+            if (slash != null && slash > 0L) return slash
+        }
+        return resp.header("Content-Length")?.trim()?.toLongOrNull()?.takeIf { it > 0L }
+    }
+
+    private fun isShortHlsDecoy(m3u8Text: String): Boolean {
+        if (!m3u8Text.contains("#EXTINF:", ignoreCase = true)) return false
+        if (m3u8Text.contains("#EXT-X-STREAM-INF", ignoreCase = true)) return false
+        val durations = Regex("""#EXTINF:\s*([0-9]+(?:\.[0-9]+)?)""")
+            .findAll(m3u8Text)
+            .mapNotNull { it.groupValues[1].toDoubleOrNull() }
+            .toList()
+        if (durations.isEmpty()) return false
+        val total = durations.sum()
+        val hasEndList = m3u8Text.contains("#EXT-X-ENDLIST", ignoreCase = true)
+        return (hasEndList && total in 0.5..44.9) || (durations.size <= 3 && total in 0.5..18.0)
+    }
+
+    private fun parseMp4MvhdDurationSeconds(bytes: ByteArray): Double? {
+        for (i in 0..(bytes.size - 28)) {
+            if (bytes[i] == 'm'.code.toByte() && bytes[i + 1] == 'v'.code.toByte() &&
+                bytes[i + 2] == 'h'.code.toByte() && bytes[i + 3] == 'd'.code.toByte()
+            ) {
+                if (i + 24 >= bytes.size) return null
+                val version = bytes[i + 4].toInt() and 0xFF
+                fun readU32(off: Int): Long =
+                    ((bytes[off].toLong() and 0xFF) shl 24) or
+                        ((bytes[off + 1].toLong() and 0xFF) shl 16) or
+                        ((bytes[off + 2].toLong() and 0xFF) shl 8) or
+                        (bytes[off + 3].toLong() and 0xFF)
+                return if (version == 1 && i + 32 < bytes.size) {
+                    val timescale = readU32(i + 24)
+                    val durHigh = readU32(i + 28)
+                    val durLow = readU32(i + 32)
+                    val dur = (durHigh shl 32) or durLow
+                    if (timescale > 0L) dur.toDouble() / timescale.toDouble() else null
+                } else {
+                    val timescale = readU32(i + 16)
+                    val dur = readU32(i + 20)
+                    if (timescale > 0L) dur.toDouble() / timescale.toDouble() else null
+                }
+            }
+        }
+        return null
+    }
+
+    private suspend fun trySpecializedSiteCatalog(
+        rawHtml: String,
+        doc: Document,
+        baseUrl: String,
+        originUrl: String,
+        siteId: String,
+        siteName: String,
+        mediaHint: MediaType,
+        customHeaders: Map<String, String>,
+        page: Int,
+        query: String?
+    ): Pair<List<MediaSummary>, String> {
+        val firebaseDb = extractFirebaseDatabaseUrl(rawHtml, baseUrl)
+        if (firebaseDb != null) {
+            val fbItems = fetchFirebaseRtdbCatalog(firebaseDb, originUrl, siteId, siteName, customHeaders, query)
+            if (fbItems.isNotEmpty()) return fbItems to "Firebase RTDB Adapter"
+        }
+
+        val isBlogger = rawHtml.contains("blogger.com/static", true) ||
+            rawHtml.contains("feeds/posts/default", true) ||
+            baseUrl.contains("blakiteanime", true) ||
+            baseUrl.contains("blogspot.", true)
+        if (rawHtml.contains("blakiteapi.xyz", true) || baseUrl.contains("blakiteanime", true)) {
+            val bkItems = fetchBlakiteApiCatalog(originUrl, siteId, siteName, customHeaders, query)
+            if (bkItems.isNotEmpty()) return bkItems to "BlakiteAPI JSON Adapter"
+        }
+
+        if (isBlogger) {
+            val blItems = fetchBloggerJsonCatalog(originUrl, siteId, siteName, mediaHint, customHeaders, page, query)
+            if (blItems.isNotEmpty()) return blItems to "Google Blogger JSON Feed"
+        }
+
+        if (baseUrl.contains("animixstream", true) || rawHtml.contains("skel-grid", true)) {
+            val ssrPath = if (!query.isNullOrBlank()) {
+                "${originUrl.trimEnd('/')}/search?q=${URLEncoder.encode(query, "UTF-8")}"
+            } else {
+                "${originUrl.trimEnd('/')}/browse/trending"
+            }
+            val resp = runCatching { fetchUrl(ssrPath, customHeaders, referer = baseUrl, timeoutMs = 8_000L) }.getOrNull()
+            if (resp != null && resp.statusCode in 200..399 && resp.body.length > 500) {
+                val ssrDoc = Jsoup.parse(resp.body, resp.finalUrl)
+                val items = extractCards(
+                    ssrDoc, resp.finalUrl, siteId, siteName, MediaType.ANIME, true,
+                    UniversalScraperSelectors(
+                        cardSelector = "a.card, .card, .anime-card",
+                        titleSelector = ".card-title, h3, h2, p",
+                        linkSelector = "a[href]",
+                        posterSelector = "img"
+                    ),
+                    customHeaders
+                )
+                if (items.isNotEmpty()) return items to "Express SSR Browse Adapter"
+            }
+        }
+        return emptyList<MediaSummary>() to "Universal Heuristic"
+    }
+
+    private fun extractFirebaseDatabaseUrl(rawHtml: String, baseUrl: String): String? {
+        Regex("""https://[a-z0-9-]+\.firebaseio\.com""", RegexOption.IGNORE_CASE)
+            .find(rawHtml)?.value?.let { return it }
+        if (baseUrl.contains("animeverse-web.github.io", true)) {
+            return "https://animeverse-9eada-default-rtdb.firebaseio.com"
+        }
+        return null
+    }
+
+    private fun fetchFirebaseRtdbCatalog(
+        firebaseDb: String,
+        originUrl: String,
+        siteId: String,
+        siteName: String,
+        customHeaders: Map<String, String>,
+        query: String?
+    ): List<MediaSummary> {
+        val resp = runCatching {
+            fetchUrl("${firebaseDb.trimEnd('/')}/all_anime.json", customHeaders, timeoutMs = 9_000L)
+        }.getOrNull() ?: return emptyList()
+        if (resp.statusCode !in 200..399 || !resp.body.trim().startsWith("{")) return emptyList()
+        val obj = runCatching { json.parseToJsonElement(resp.body) as? JsonObject }.getOrNull() ?: return emptyList()
+        val items = mutableListOf<MediaSummary>()
+        for ((rawKey, el) in obj.entries) {
+            val rec = el as? JsonObject ?: continue
+            val title = (rec["title"] as? JsonPrimitive)?.contentOrNull
+                ?: (rec["name"] as? JsonPrimitive)?.contentOrNull
+                ?: rawKey
+            if (!query.isNullOrBlank() && !title.contains(query, ignoreCase = true)) continue
+            val poster = (rec["poster"] as? JsonPrimitive)?.contentOrNull
+                ?: (rec["image"] as? JsonPrimitive)?.contentOrNull
+                ?: (rec["thumbnail"] as? JsonPrimitive)?.contentOrNull
+            val slug = rawKey.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
+            val detailUrl = "${originUrl.trimEnd('/')}/?anime=${URLEncoder.encode(slug, "UTF-8")}&title=${URLEncoder.encode(title, "UTF-8")}"
+            items.add(
+                MediaSummary(
+                    id = "${siteId}_${sha1Short(detailUrl)}",
+                    providerId = siteId,
+                    providerName = siteName,
+                    title = cleanText(title),
+                    url = detailUrl,
+                    type = MediaType.ANIME,
+                    posterUrl = poster,
+                    posterHeaders = buildPosterHeaders(poster, originUrl, customHeaders),
+                    qualityLabel = (rec["quality"] as? JsonPrimitive)?.contentOrNull ?: "HD"
+                )
+            )
+        }
+        return items.take(48)
+    }
+
+    private fun loadFirebaseAnimeVerseDetails(site: UniversalScraperSite, url: String): MediaDetails? {
+        val rawSlug = Regex("""[?&]anime=([^&]+)""").find(url)?.groupValues?.getOrNull(1)
+            ?.let { runCatching { URLDecoder.decode(it, "UTF-8") }.getOrDefault(it) }
+            ?: return null
+        val slug = rawSlug.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
+        val paramTitle = Regex("""[?&]title=([^&]+)""").find(url)?.groupValues?.getOrNull(1)
+            ?.let { runCatching { URLDecoder.decode(it, "UTF-8") }.getOrDefault(it) }
+        val db = "https://animeverse-9eada-default-rtdb.firebaseio.com"
+        val linksObj = runCatching {
+            val r = fetchUrl("$db/anime_links/$slug.json", site.customHeaders, timeoutMs = 8_500L)
+            json.parseToJsonElement(r.body) as? JsonObject
+        }.getOrNull() ?: return null
+
+        val title = paramTitle ?: slug.replace('-', ' ')
+        val poster: String? = null
+        val eps = mutableListOf<Episode>()
+        val seasons = mutableListOf<SeasonInfo>()
+        for ((sKey, sVal) in linksObj.entries) {
+            val sNum = Regex("""\d+""").find(sKey)?.value?.toIntOrNull() ?: 1
+            val sObj = sVal as? JsonObject ?: continue
+            seasons.add(SeasonInfo(season = sNum, name = "Season $sNum"))
+            for ((eKey, _) in sObj.entries) {
+                val eNum = Regex("""\d+""").find(eKey)?.value?.toIntOrNull() ?: continue
+                val epDataUrl = "$db/anime_links/$slug/$sKey/$eKey.json"
+                eps.add(
+                    Episode(
+                        id = sha1Short(epDataUrl),
+                        name = "S${sNum}E${eNum} · Episode $eNum",
+                        season = sNum,
+                        episodeNumber = eNum,
+                        dataUrl = epDataUrl
+                    )
+                )
+            }
+        }
+        val sortedEps = normalizeAndSortEpisodes(eps)
+        return MediaDetails(
+            id = "${site.id}_${sha1Short(url)}",
+            providerId = site.id,
+            providerName = site.name,
+            title = cleanText(title),
+            url = url,
+            type = MediaType.ANIME,
+            posterUrl = poster,
+            backdropUrl = poster,
+            seasons = seasons.sortedBy { it.season },
+            episodes = sortedEps,
+            playDataUrl = sortedEps.firstOrNull()?.dataUrl ?: url
+        )
+    }
+
+    private fun fetchBloggerJsonCatalog(
+        originUrl: String,
+        siteId: String,
+        siteName: String,
+        mediaHint: MediaType,
+        customHeaders: Map<String, String>,
+        page: Int,
+        query: String?
+    ): List<MediaSummary> {
+        val startIndex = ((page - 1).coerceAtLeast(0) * 24) + 1
+        val qParam = if (!query.isNullOrBlank()) "&q=${URLEncoder.encode(query, "UTF-8")}" else ""
+        val feedUrl = "${originUrl.trimEnd('/')}/feeds/posts/default?alt=json&max-results=36&start-index=$startIndex$qParam"
+        val resp = runCatching { fetchUrl(feedUrl, customHeaders, timeoutMs = 9_000L) }.getOrNull() ?: return emptyList()
+        if (resp.statusCode !in 200..399 || !resp.body.trim().startsWith("{")) return emptyList()
+        val entries = (((runCatching { json.parseToJsonElement(resp.body) as? JsonObject }.getOrNull()
+            ?.get("feed") as? JsonObject)?.get("entry")) as? JsonArray) ?: return emptyList()
+
+        val items = mutableListOf<MediaSummary>()
+        for (el in entries) {
+            val obj = el as? JsonObject ?: continue
+            val rawTitle = ((obj["title"] as? JsonObject)?.get("$" + "t") as? JsonPrimitive)?.contentOrNull.orEmpty()
+            val title = cleanText(rawTitle)
+            if (title.isBlank()) continue
+            val linkArr = obj["link"] as? JsonArray
+            val altUrl = linkArr?.firstNotNullOfOrNull { lk ->
+                val lo = lk as? JsonObject ?: return@firstNotNullOfOrNull null
+                if ((lo["rel"] as? JsonPrimitive)?.contentOrNull == "alternate") {
+                    (lo["href"] as? JsonPrimitive)?.contentOrNull
+                } else null
+            } ?: continue
+            val lowerUrl = altUrl.lowercase()
+            if (lowerUrl.contains("save-player-old") || lowerUrl.contains("streaming.html") ||
+                lowerUrl.contains("how-to-download") || lowerUrl.contains("privacy") || lowerUrl.contains("dmca")
+            ) continue
+            val bodyHtml = ((obj["content"] as? JsonObject)?.get("$" + "t") as? JsonPrimitive)?.contentOrNull.orEmpty()
+            var poster = ((obj["media" + "$" + "thumbnail"] as? JsonObject)?.get("url") as? JsonPrimitive)?.contentOrNull
+                ?.replace(Regex("""/s72[^/]*/"""), "/w800/")
+            if (poster.isNullOrBlank() && bodyHtml.isNotBlank()) {
+                poster = Jsoup.parseBodyFragment(bodyHtml, originUrl).selectFirst("img")?.let { resolveImageUrl(it, originUrl) }
+            }
+            items.add(
+                MediaSummary(
+                    id = "${siteId}_${sha1Short(altUrl)}",
+                    providerId = siteId,
+                    providerName = siteName,
+                    title = title,
+                    url = altUrl,
+                    type = inferMediaType(title, mediaHint),
+                    posterUrl = poster,
+                    posterHeaders = buildPosterHeaders(poster, originUrl, customHeaders),
+                    year = inferYear(title),
+                    qualityLabel = inferQuality(title)
+                )
+            )
+        }
+        return items
+    }
+
+    private fun inspectBilibiliSite(url: String, customHeaders: Map<String, String>): UniversalScraperInspectResult {
+        val origin = "https://www.bilibili.tv"
+        val siteId = "uscraper_${sha1Short(origin)}"
+        val items = fetchBilibiliCatalog(siteId, "Bilibili.tv", customHeaders)
+        val site = UniversalScraperSite(
+            id = siteId,
+            name = "Bilibili.tv",
+            baseUrl = "https://www.bilibili.tv/en",
+            iconUrl = "https://www.google.com/s2/favicons?sz=128&domain=bilibili.tv",
+            engineType = "Bilibili OGV Gateway v2",
+            mediaTypeHint = MediaType.ANIME,
+            enabled = true,
+            adBlockEnabled = true,
+            stripRedirects = true,
+            useWpJsonFallback = false,
+            customHeaders = customHeaders,
+            lastTestedEpochMs = System.currentTimeMillis(),
+            lastItemCount = items.size
+        )
+        return UniversalScraperInspectResult(
+            site = site,
+            previewItems = items.take(36),
+            blockedAdsCount = 0,
+            detectedFeatures = listOf("Bilibili OGV Gateway v2", "Official Anime Timeline")
+        )
+    }
+
+    private fun fetchBilibiliCatalog(
+        siteId: String,
+        siteName: String,
+        customHeaders: Map<String, String>
+    ): List<MediaSummary> {
+        val apiHeaders = customHeaders + mapOf(
+            "User-Agent" to DESKTOP_UA,
+            "Referer" to "https://www.bilibili.tv/",
+            "Origin" to "https://www.bilibili.tv",
+            "Accept" to "application/json, text/plain, */*"
+        )
+        val resp = runCatching {
+            fetchUrl("https://api.bilibili.tv/intl/gateway/web/v2/ogv/timeline?platform=web&s_locale=en_US", apiHeaders, timeoutMs = 9_000L)
+        }.getOrNull() ?: return emptyList()
+        if (resp.statusCode !in 200..399 || !resp.body.trim().startsWith("{")) return emptyList()
+        val dataObj = (runCatching { json.parseToJsonElement(resp.body) as? JsonObject }.getOrNull()
+            ?.get("data") as? JsonObject) ?: return emptyList()
+        val days = (dataObj["items"] as? JsonArray) ?: (dataObj["list"] as? JsonArray) ?: return emptyList()
+        val out = mutableListOf<MediaSummary>()
+        val seen = HashSet<String>()
+        for (dayEl in days) {
+            val cards = ((dayEl as? JsonObject)?.get("cards") as? JsonArray) ?: continue
+            for (cEl in cards) {
+                val card = cEl as? JsonObject ?: continue
+                val sid = (card["season_id"] as? JsonPrimitive)?.contentOrNull ?: continue
+                val title = (card["title"] as? JsonPrimitive)?.contentOrNull ?: continue
+                val playUrl = "https://www.bilibili.tv/en/play/$sid"
+                if (!seen.add(playUrl)) continue
+                val cover = (card["cover"] as? JsonPrimitive)?.contentOrNull
+                out.add(
+                    MediaSummary(
+                        id = "${siteId}_${sha1Short(playUrl)}",
+                        providerId = siteId,
+                        providerName = siteName,
+                        title = cleanText(title),
+                        url = playUrl,
+                        type = MediaType.ANIME,
+                        posterUrl = cover,
+                        posterHeaders = mapOf("User-Agent" to DESKTOP_UA, "Referer" to "https://www.bilibili.tv/"),
+                        qualityLabel = "Official HD"
+                    )
+                )
+            }
+        }
+        return out.take(40)
+    }
+
+    private fun loadBilibiliDetails(site: UniversalScraperSite, url: String): MediaDetails? {
+        val sid = Regex("""/play/(\d+)""").find(url)?.groupValues?.getOrNull(1) ?: return null
+        val apiHeaders = site.customHeaders + mapOf(
+            "User-Agent" to DESKTOP_UA,
+            "Referer" to "https://www.bilibili.tv/",
+            "Origin" to "https://www.bilibili.tv"
+        )
+        val resp = runCatching {
+            fetchUrl("https://api.bilibili.tv/intl/gateway/web/v2/ogv/play/season?season_id=$sid&platform=web&s_locale=en_US", apiHeaders, timeoutMs = 8_000L)
+        }.getOrNull() ?: return null
+        val data = (runCatching { json.parseToJsonElement(resp.body) as? JsonObject }.getOrNull()
+            ?.get("data") as? JsonObject) ?: return null
+        val title = (data["title"] as? JsonPrimitive)?.contentOrNull ?: "Bilibili Anime $sid"
+        val cover = (data["cover"] as? JsonPrimitive)?.contentOrNull
+        val sections = (data["sections"] as? JsonObject)?.get("section") as? JsonArray
+        val eps = mutableListOf<Episode>()
+        sections?.forEach { secEl ->
+            val epList = ((secEl as? JsonObject)?.get("ep_details") as? JsonArray) ?: return@forEach
+            epList.forEachIndexed { idx, epEl ->
+                val eo = epEl as? JsonObject ?: return@forEachIndexed
+                val epId = (eo["episode_id"] as? JsonPrimitive)?.contentOrNull ?: return@forEachIndexed
+                val epTitle = (eo["title"] as? JsonPrimitive)?.contentOrNull ?: (idx + 1).toString()
+                val epNum = epTitle.toIntOrNull() ?: (idx + 1)
+                val epUrl = "https://www.bilibili.tv/en/play/$sid/$epId"
+                eps.add(
+                    Episode(
+                        id = sha1Short(epUrl),
+                        name = "Episode $epTitle",
+                        season = 1,
+                        episodeNumber = epNum,
+                        dataUrl = epUrl
+                    )
+                )
+            }
+        }
+        return MediaDetails(
+            id = "${site.id}_${sha1Short(url)}",
+            providerId = site.id,
+            providerName = site.name,
+            title = cleanText(title),
+            url = url,
+            type = MediaType.ANIME,
+            posterUrl = cover,
+            backdropUrl = cover,
+            seasons = if (eps.isNotEmpty()) listOf(SeasonInfo(1, "Season 1")) else emptyList(),
+            episodes = eps,
+            playDataUrl = eps.firstOrNull()?.dataUrl ?: url
+        )
+    }
+
+    private fun fetchBlakiteApiCatalog(
+        originUrl: String,
+        siteId: String,
+        siteName: String,
+        customHeaders: Map<String, String>,
+        query: String?
+    ): List<MediaSummary> {
+        val resp = runCatching {
+            fetchUrl(
+                "https://blakiteapi.xyz/api/getAllAnime.php",
+                customHeaders + mapOf("Referer" to "$originUrl/", "Origin" to originUrl),
+                timeoutMs = 9_500L
+            )
+        }.getOrNull() ?: return emptyList()
+        if (resp.statusCode !in 200..399 || !resp.body.trim().startsWith("{")) return emptyList()
+        val dataObj = (runCatching { json.parseToJsonElement(resp.body) as? JsonObject }.getOrNull()
+            ?.get("data") as? JsonObject) ?: return emptyList()
+
+        val out = mutableListOf<MediaSummary>()
+        for ((bucket, groupEl) in dataObj.entries) {
+            val group = groupEl as? JsonObject ?: continue
+            for ((itemKey, itemEl) in group.entries) {
+                val obj = itemEl as? JsonObject ?: continue
+                val title = cleanText((obj["title"] as? JsonPrimitive)?.contentOrNull)
+                if (title.isBlank()) continue
+                if (!query.isNullOrBlank() && !title.contains(query, ignoreCase = true)) continue
+                val imgs = obj["IMAGES"] as? JsonObject
+                val poster = (imgs?.get("poster") as? JsonPrimitive)?.contentOrNull
+                    ?: (imgs?.get("backdrop") as? JsonPrimitive)?.contentOrNull
+                val detailUrl = "${originUrl.trimEnd('/')}/?blakite_bucket=${URLEncoder.encode(bucket, "UTF-8")}&blakite_key=${URLEncoder.encode(itemKey, "UTF-8")}"
+                val lang = (obj["language"] as? JsonPrimitive)?.contentOrNull ?: "HD"
+                out.add(
+                    MediaSummary(
+                        id = "${siteId}_${sha1Short(detailUrl)}",
+                        providerId = siteId,
+                        providerName = siteName,
+                        title = title,
+                        url = detailUrl,
+                        type = if (bucket.equals("movies", true)) MediaType.MOVIE else MediaType.ANIME,
+                        posterUrl = poster,
+                        posterHeaders = buildPosterHeaders(poster, originUrl, customHeaders),
+                        qualityLabel = lang
+                    )
+                )
+            }
+        }
+        return out.take(48)
+    }
+
+    private fun loadBlakiteApiDetails(site: UniversalScraperSite, url: String): MediaDetails? {
+        val bucket = Regex("""[?&]blakite_bucket=([^&]+)""").find(url)?.groupValues?.getOrNull(1)
+            ?.let { runCatching { URLDecoder.decode(it, "UTF-8") }.getOrDefault(it) } ?: "series"
+        val itemKey = Regex("""[?&]blakite_key=([^&]+)""").find(url)?.groupValues?.getOrNull(1)
+            ?.let { runCatching { URLDecoder.decode(it, "UTF-8") }.getOrDefault(it) } ?: return null
+
+        val resp = runCatching {
+            fetchUrl("https://blakiteapi.xyz/api/getAllAnime.php", site.customHeaders + mapOf("Referer" to "${originOf(site.baseUrl)}/"), timeoutMs = 9_500L)
+        }.getOrNull() ?: return null
+        val item = ((runCatching { json.parseToJsonElement(resp.body) as? JsonObject }.getOrNull()
+            ?.get("data") as? JsonObject)?.get(bucket) as? JsonObject)?.get(itemKey) as? JsonObject ?: return null
+
+        val title = cleanText((item["title"] as? JsonPrimitive)?.contentOrNull)
+        val imgs = item["IMAGES"] as? JsonObject
+        val poster = (imgs?.get("poster") as? JsonPrimitive)?.contentOrNull ?: (imgs?.get("backdrop") as? JsonPrimitive)?.contentOrNull
+        val tmdbObj = item["TMDB_DATA"] as? JsonObject
+        val plot = (tmdbObj?.get("synopsis") as? JsonPrimitive)?.contentOrNull
+        val tmdbId = (item["tmdbId"] as? JsonPrimitive)?.contentOrNull ?: itemKey
+        val eps = mutableListOf<Episode>()
+        val seasons = mutableListOf<SeasonInfo>()
+
+        val seasonsObj = item["seasons"] as? JsonObject
+        if (seasonsObj != null) {
+            for ((sKey, sEl) in seasonsObj.entries) {
+                val sObj = sEl as? JsonObject ?: continue
+                val sNum = (sObj["seasonNumber"] as? JsonPrimitive)?.intOrNull ?: sKey.toIntOrNull() ?: 1
+                seasons.add(SeasonInfo(sNum, "Season $sNum"))
+                val ridObj = sObj["rid"] as? JsonObject ?: continue
+                for ((epKey, ridEl) in ridObj.entries) {
+                    val rid = (ridEl as? JsonPrimitive)?.contentOrNull ?: continue
+                    val eNum = epKey.toIntOrNull() ?: continue
+                    val playTarget = "https://blakiteapi.xyz/Player/p1.php?rid=${URLEncoder.encode(rid, "UTF-8")}&tmdbId=${URLEncoder.encode(tmdbId, "UTF-8")}&s=$sNum&ep=$eNum"
+                    eps.add(Episode(id = sha1Short(playTarget), name = "Episode $eNum", season = sNum, episodeNumber = eNum, dataUrl = playTarget))
+                }
+            }
+        } else {
+            val moviePlay = "https://iframe985413457.blogspot.com/?tmdbId=${URLEncoder.encode(tmdbId, "UTF-8")}"
+            seasons.add(SeasonInfo(1, "Movie"))
+            eps.add(Episode(id = sha1Short(moviePlay), name = "$title (Full)", season = 1, episodeNumber = 1, dataUrl = moviePlay))
+        }
+
+        val sortedEps = normalizeAndSortEpisodes(eps)
+        return MediaDetails(
+            id = "${site.id}_${sha1Short(url)}",
+            providerId = site.id,
+            providerName = site.name,
+            title = title.ifBlank { "Blakite Anime" },
+            url = url,
+            type = if (bucket.equals("movies", true)) MediaType.MOVIE else MediaType.ANIME,
+            plot = plot,
+            posterUrl = poster,
+            backdropUrl = poster,
+            seasons = seasons.sortedBy { it.season },
+            episodes = sortedEps,
+            playDataUrl = sortedEps.firstOrNull()?.dataUrl ?: url
+        )
     }
 }

@@ -3,11 +3,13 @@ package com.kestrel.data.repository
 
 import com.kestrel.core.di.IoDispatcher
 import com.kestrel.data.preferences.UniversalScraperStore
+import com.kestrel.domain.model.UniversalDomainCandidate
 import com.kestrel.domain.model.UniversalScraperInspectResult
 import com.kestrel.domain.model.UniversalScraperSite
 import com.kestrel.domain.model.UniversalScraperTestResult
 import com.kestrel.domain.repository.UniversalScraperRepository
 import com.kestrel.pluginhost.scraper.UniversalAdBlocker
+import com.kestrel.pluginhost.scraper.UniversalDomainResolver
 import com.kestrel.pluginhost.scraper.UniversalEpisodeStreamResolver
 import com.kestrel.pluginhost.scraper.UniversalHtmlHeuristicEngine
 import com.kestrel.pluginhost.scraper.UniversalScraperRuntimeManager
@@ -23,6 +25,7 @@ class UniversalScraperRepositoryImpl @Inject constructor(
     private val store: UniversalScraperStore,
     private val engine: UniversalHtmlHeuristicEngine,
     private val streamResolver: UniversalEpisodeStreamResolver,
+    private val domainResolver: UniversalDomainResolver,
     private val runtimeManager: UniversalScraperRuntimeManager,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher
 ) : UniversalScraperRepository {
@@ -48,12 +51,25 @@ class UniversalScraperRepositoryImpl @Inject constructor(
         runtimeManager.syncSites(migrated, notifyHome = false)
     }
 
+    override suspend fun discoverDomains(rawQuery: String): Result<List<UniversalDomainCandidate>> =
+        withContext(ioDispatcher) {
+            runCatching { domainResolver.discoverDomains(rawQuery) }
+        }
+
     override suspend fun inspectAndAddSite(
         rawUrl: String,
         customHeaders: Map<String, String>
     ): Result<UniversalScraperInspectResult> = withContext(ioDispatcher) {
         runCatching {
-            val inspected = engine.inspectSite(rawUrl, customHeaders)
+            val resolvedUrl = if (domainResolver.isBareSiteName(rawUrl)) {
+                val discovered = domainResolver.discoverDomains(rawUrl)
+                discovered.firstOrNull { it.statusCode in 200..399 }?.url
+                    ?: discovered.firstOrNull()?.url
+                    ?: error("No live domain found for '$rawUrl'. Please check the site name.")
+            } else {
+                rawUrl
+            }
+            val inspected = engine.inspectSite(resolvedUrl, customHeaders)
             store.upsert(inspected.site)
             runtimeManager.syncSites(store.getAll(), notifyHome = true)
             inspected
@@ -92,38 +108,32 @@ class UniversalScraperRepositoryImpl @Inject constructor(
                 ?: error("Scraper site not found")
             val start = System.currentTimeMillis()
             val notes = mutableListOf<String>()
-
             val result = runCatching {
                 val rows = engine.scrapeCatalog(site, 1)
                 val allItems = rows.flatMap { it.items }.distinctBy { it.url }
                 notes.add("Catalog extracted ${allItems.size} item(s) across ${rows.size} row(s).")
-
                 val first = allItems.firstOrNull()
                 var searchCount = 0
                 var detailsOk = false
                 var streamsCount = 0
                 var sampleStreamUrl: String? = null
-
                 if (first != null) {
                     val query = first.title.split(" ").filter { it.length > 2 }.take(2).joinToString(" ")
                         .ifBlank { first.title.take(12) }
                     val searchRes = engine.search(site, query, 1)
                     searchCount = searchRes.size
                     notes.add("Search for \"$query\" matched $searchCount item(s).")
-
                     val details = engine.loadDetails(site, first.url)
                     detailsOk = details.title.isNotBlank()
                     if (details.episodes.isNotEmpty()) {
                         notes.add("Details loaded ${details.episodes.size} episode(s) across ${details.seasons.size.coerceAtLeast(1)} season(s).")
                     }
                     val playTarget = details.episodes.firstOrNull()?.dataUrl ?: details.playDataUrl ?: first.url
-
                     val links = streamResolver.resolveEpisodeStreams(site, playTarget, 24_000L)
                     streamsCount = links.streams.size
                     sampleStreamUrl = links.streams.firstOrNull()?.url
-                    notes.add("All-server resolver found $streamsCount playable stream(s).")
+                    notes.add("All-server resolver found $streamsCount verified playable stream(s).")
                 }
-
                 UniversalScraperTestResult(
                     ok = allItems.isNotEmpty(),
                     catalogCount = allItems.size,
@@ -144,7 +154,6 @@ class UniversalScraperRepositoryImpl @Inject constructor(
                     notes = listOf(err.message ?: "Diagnostic test failed")
                 )
             }
-
             store.upsert(
                 site.copy(
                     iconUrl = site.iconUrl?.takeIf { it.isNotBlank() }

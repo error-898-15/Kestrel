@@ -4,6 +4,7 @@ package com.kestrel.feature.settings
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.kestrel.domain.model.UniversalDomainCandidate
 import com.kestrel.domain.model.UniversalScraperSite
 import com.kestrel.domain.model.UniversalScraperTestResult
 import com.kestrel.domain.repository.UniversalScraperRepository
@@ -23,6 +24,8 @@ data class UniversalScraperUiState(
     val urlInput: String = "",
     val userAgentInput: String = "",
     val isInspecting: Boolean = false,
+    val isDiscoveringDomains: Boolean = false,
+    val discoveredDomains: List<UniversalDomainCandidate> = emptyList(),
     val testingSiteId: String? = null,
     val testResults: Map<String, UniversalScraperTestResult> = emptyMap(),
     val bannerMessage: String? = null,
@@ -38,6 +41,8 @@ class UniversalScraperViewModel @Inject constructor(
         val urlInput: String = "",
         val userAgentInput: String = "",
         val isInspecting: Boolean = false,
+        val isDiscoveringDomains: Boolean = false,
+        val discoveredDomains: List<UniversalDomainCandidate> = emptyList(),
         val testingSiteId: String? = null,
         val testResults: Map<String, UniversalScraperTestResult> = emptyMap(),
         val bannerMessage: String? = null,
@@ -55,6 +60,8 @@ class UniversalScraperViewModel @Inject constructor(
             urlInput = act.urlInput,
             userAgentInput = act.userAgentInput,
             isInspecting = act.isInspecting,
+            isDiscoveringDomains = act.isDiscoveringDomains,
+            discoveredDomains = act.discoveredDomains,
             testingSiteId = act.testingSiteId,
             testResults = act.testResults,
             bannerMessage = act.bannerMessage,
@@ -84,22 +91,97 @@ class UniversalScraperViewModel @Inject constructor(
         actions.update { it.copy(bannerMessage = null, bannerIsError = false) }
     }
 
+    fun clearDiscoveredDomains() {
+        actions.update { it.copy(discoveredDomains = emptyList()) }
+    }
+
+    fun discoverDomains(overrideQuery: String? = null) {
+        val raw = (overrideQuery ?: actions.value.urlInput).trim()
+        if (raw.isEmpty() || actions.value.isDiscoveringDomains) return
+
+        viewModelScope.launch {
+            actions.update {
+                it.copy(
+                    isDiscoveringDomains = true,
+                    discoveredDomains = emptyList(),
+                    bannerMessage = null,
+                    bannerIsError = false
+                )
+            }
+            repository.discoverDomains(raw)
+                .onSuccess { list ->
+                    actions.update {
+                        it.copy(
+                            isDiscoveringDomains = false,
+                            discoveredDomains = list,
+                            bannerMessage = if (list.isEmpty()) "No live domains found for '$raw'" else "Found ${list.size} reachable mirror(s) for '$raw'",
+                            bannerIsError = list.isEmpty()
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    actions.update {
+                        it.copy(
+                            isDiscoveringDomains = false,
+                            bannerMessage = err.message ?: "Domain auto-discovery failed",
+                            bannerIsError = true
+                        )
+                    }
+                }
+        }
+    }
+
     fun inspectAndAdd(overrideUrl: String? = null) {
         val target = (overrideUrl ?: actions.value.urlInput).trim()
         if (target.isEmpty() || actions.value.isInspecting) return
 
+        val looksBareName = !target.contains('.') && !target.startsWith("http", ignoreCase = true)
+        if (looksBareName && overrideUrl == null) {
+            viewModelScope.launch {
+                actions.update { it.copy(isDiscoveringDomains = true, bannerMessage = null, bannerIsError = false) }
+                val discovered = repository.discoverDomains(target).getOrDefault(emptyList())
+                if (discovered.size > 1) {
+                    actions.update {
+                        it.copy(
+                            isDiscoveringDomains = false,
+                            discoveredDomains = discovered,
+                            bannerMessage = "Select a mirror for '$target' (${discovered.size} live domains found)",
+                            bannerIsError = false
+                        )
+                    }
+                } else if (discovered.size == 1) {
+                    actions.update { it.copy(isDiscoveringDomains = false, discoveredDomains = discovered) }
+                    inspectResolvedUrl(discovered.first().url, clearInput = true)
+                } else {
+                    actions.update {
+                        it.copy(
+                            isDiscoveringDomains = false,
+                            bannerMessage = "No reachable domain found for '$target'",
+                            bannerIsError = true
+                        )
+                    }
+                }
+            }
+            return
+        }
+
+        inspectResolvedUrl(target, clearInput = overrideUrl == null)
+    }
+
+    private fun inspectResolvedUrl(resolvedUrl: String, clearInput: Boolean) {
         viewModelScope.launch {
             actions.update { it.copy(isInspecting = true, bannerMessage = null, bannerIsError = false) }
             val headers = buildMap {
                 val ua = actions.value.userAgentInput.trim()
                 if (ua.isNotEmpty()) put("User-Agent", ua)
             }
-            repository.inspectAndAddSite(target, headers)
+            repository.inspectAndAddSite(resolvedUrl, headers)
                 .onSuccess { res ->
                     actions.update {
                         it.copy(
-                            urlInput = if (overrideUrl == null) "" else it.urlInput,
+                            urlInput = if (clearInput) "" else it.urlInput,
                             isInspecting = false,
+                            discoveredDomains = emptyList(),
                             bannerMessage = "Added ${res.site.name} (${res.previewItems.size} items, ${res.blockedAdsCount} ads stripped)",
                             bannerIsError = false
                         )

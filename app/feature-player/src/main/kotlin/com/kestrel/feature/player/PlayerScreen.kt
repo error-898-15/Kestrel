@@ -621,12 +621,15 @@ fun PlayerScreen(
                         isBuffering = false
                         playerError = error.localizedMessage ?: error.errorCodeName
                     }
-                } else if (!latestHasReachedReady && viewModel.tryNextStreamSource(0L) != null) {
-                    playerError = null
-                    isBuffering = true
                 } else {
-                    isBuffering = false
-                    playerError = error.localizedMessage ?: error.errorCodeName
+                    val resumeAt = if (latestHasReachedReady) exoPlayer.currentPosition.coerceAtLeast(0L) else 0L
+                    if (viewModel.tryNextStreamSource(resumeAt) != null) {
+                        playerError = null
+                        isBuffering = true
+                    } else {
+                        isBuffering = false
+                        playerError = error.localizedMessage ?: error.errorCodeName
+                    }
                 }
             }
         }
@@ -2944,4 +2947,3 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     is ContextWrapper -> baseContext.findActivity()
     else -> null
 }
-

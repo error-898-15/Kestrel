@@ -240,6 +240,34 @@ class UniversalEpisodeStreamResolver @Inject constructor(
                             }
                             if (!visitedPages.add(cleanTarget) || UniversalAdBlocker.isAdOrTrackerUrl(cleanTarget)) return@withPermit
 
+                            // 0. Skip tutorial / guide pages that impersonate video links
+                            if (cleanTarget.contains("how-to-download", true) || cleanTarget.contains("save-player-old", true)) {
+                                return@withPermit
+                            }
+
+                            // 0B. AnimeVerse Firebase RTDB Episode JSON (/anime_links/{slug}/S1/E1.json)
+                            if (cleanTarget.contains("firebaseio.com/anime_links/", true)) {
+                                extractFirebaseEpisodeStreams(cleanTarget, node.label, site.customHeaders).forEach { (u, lbl) ->
+                                    addStream(u, lbl, "https://animeverse-web.github.io/", serverKey = lbl)
+                                }
+                                return@withPermit
+                            }
+
+                            // 0B2. BlakiteAPI Player (/Player/p1.php?rid=...&tmdbId=...)
+                            if (cleanTarget.contains("blakiteapi.xyz/Player/", true)) {
+                                extractBlakitePlayerStreams(cleanTarget, site.customHeaders).forEach { item ->
+                                    addStream(item.url, item.label, item.referer, formatHint = item.format, serverKey = item.label)
+                                }
+                            }
+
+                            // 0C. Bilibili OGV PlayURL API (/en/play/{sid}/{epid})
+                            if (cleanTarget.contains("bilibili.tv/en/play/", true)) {
+                                extractBilibiliEpisodeStreams(cleanTarget, site.customHeaders).forEach { (u, lbl, fmt) ->
+                                    addStream(u, lbl, "https://www.bilibili.tv/", formatHint = fmt, serverKey = lbl)
+                                }
+                                return@withPermit
+                            }
+
                             // 1. Direct media URL shortcut
                             if (isDirectMediaUrl(cleanTarget)) {
                                 addStream(cleanTarget, node.label, node.referer, serverKey = node.label)
@@ -890,11 +918,9 @@ class UniversalEpisodeStreamResolver @Inject constructor(
         }
         val live = outcomes.filter { it.verified }.map { it.source }
         return if (live.isNotEmpty()) {
-            val backups = outcomes.filter { !it.verified && !it.hardDead }.map { it.source }
-            live + backups
+            live
         } else {
-            val soft = outcomes.filter { !it.hardDead }.map { it.source }
-            soft.ifEmpty { candidates }
+            outcomes.filter { !it.hardDead }.map { it.source }
         }
     }
 
@@ -981,7 +1007,7 @@ class UniversalEpisodeStreamResolver @Inject constructor(
                 .header("Accept", "*/*")
             // CRITICAL FIX: NEVER send Range header on HLS/DASH manifests (causes 403/400/501 on many CDNs)
             if (!isLikelyManifest) {
-                reqBuilder.header("Range", "bytes=0-2047")
+                reqBuilder.header("Range", "bytes=0-8191")
             }
             headers.forEach { (k, v) ->
                 if (k.isNotBlank() && v.isNotBlank() && !k.equals("Range", true) && !k.equals("Accept-Encoding", true)) {
@@ -1013,16 +1039,20 @@ class UniversalEpisodeStreamResolver @Inject constructor(
         val ct = resp.header("Content-Type").orEmpty().lowercase()
         val peekBytes = runCatching {
             val source = resp.body?.source() ?: return@runCatching ByteArray(0)
-            source.request(2048L)
-            val avail = minOf(source.buffer.size, 2048L)
+            source.request(8192L)
+            val avail = minOf(source.buffer.size, 8192L)
             if (avail > 0L) source.buffer.clone().readByteArray(avail) else ByteArray(0)
         }.getOrDefault(ByteArray(0))
 
         val headText = String(peekBytes, Charsets.UTF_8).trimStart('\uFEFF', ' ', '\t', '\r', '\n')
         val headLower = headText.lowercase()
+        val totalLen = parseTotalContentLength(resp)
 
-        // 1. Genuine HLS playlist (#EXTM3U) — even on fake .txt/.jpg/.png/extensionless URLs
+        // 1. Genuine HLS playlist (#EXTM3U) — reject < 45s decoy loops automatically!
         if (headText.startsWith("#EXTM3U") || headText.take(256).contains("#EXTM3U") || ct.contains("mpegurl")) {
+            if (isShortHlsDecoy(headText)) {
+                return HeaderProbeOutcome(alive = false, isHtmlOrGone = true)
+            }
             val quality = parseHlsMasterMaxQuality(headText)
             return HeaderProbeOutcome(alive = true, detectedFormat = StreamFormat.HLS, detectedQuality = quality)
         }
@@ -1053,6 +1083,13 @@ class UniversalEpisodeStreamResolver @Inject constructor(
             (code == 206 && !resp.header("Content-Range").isNullOrBlank()) ||
             (ct.contains("octet-stream") && peekBytes.size >= 256)
         ) {
+            if (totalLen != null && totalLen in 1L until 850_000L) {
+                return HeaderProbeOutcome(alive = false, isHtmlOrGone = true)
+            }
+            val mp4Dur = parseMp4MvhdDurationSeconds(peekBytes)
+            if (mp4Dur != null && mp4Dur > 0.5 && mp4Dur < 45.0) {
+                return HeaderProbeOutcome(alive = false, isHtmlOrGone = true)
+            }
             return HeaderProbeOutcome(alive = true, detectedFormat = StreamFormat.MP4)
         }
 
@@ -1721,5 +1758,136 @@ class UniversalEpisodeStreamResolver @Inject constructor(
     private fun sha1Short(input: String): String {
         val digest = MessageDigest.getInstance("SHA-1").digest(input.toByteArray())
         return digest.joinToString("") { "%02x".format(it) }.take(12)
+    }
+
+    private fun extractFirebaseEpisodeStreams(
+        epJsonUrl: String,
+        labelPrefix: String,
+        customHeaders: Map<String, String>
+    ): List<Pair<String, String>> {
+        val resp = runCatching { fetchUrl(epJsonUrl, customHeaders, timeoutMs = 7_500L) }.getOrNull() ?: return emptyList()
+        if (resp.statusCode !in 200..399) return emptyList()
+        val parsed = runCatching { json.parseToJsonElement(resp.body) }.getOrNull() ?: return emptyList()
+        val out = mutableListOf<Pair<String, String>>()
+        fun walk(el: kotlinx.serialization.json.JsonElement, keyHint: String) {
+            when (el) {
+                is JsonPrimitive -> {
+                    val v = el.contentOrNull?.trim().orEmpty()
+                    if (v.startsWith("http://", true) || v.startsWith("https://", true)) {
+                        val lbl = if (keyHint.isNotBlank()) "$labelPrefix · $keyHint" else labelPrefix
+                        out.add(v to lbl)
+                    }
+                }
+                is JsonObject -> el.entries.forEach { (k, v) -> walk(v, k) }
+                is JsonArray -> el.forEachIndexed { i, v -> walk(v, "${keyHint.ifBlank { "Server" }} ${i + 1}") }
+            }
+        }
+        walk(parsed, "")
+        return out.distinctBy { it.first }
+    }
+
+    private fun extractBilibiliEpisodeStreams(
+        epUrl: String,
+        customHeaders: Map<String, String>
+    ): List<Triple<String, String, StreamFormat>> {
+        val epId = Regex("""/play/\d+/(\d+)""").find(epUrl)?.groupValues?.getOrNull(1) ?: return emptyList()
+        val apiHeaders = customHeaders + mapOf(
+            "Referer" to "https://www.bilibili.tv/",
+            "Origin" to "https://www.bilibili.tv",
+            "Accept" to "application/json, text/plain, */*"
+        )
+        val resp = runCatching {
+            fetchUrl("https://api.bilibili.tv/intl/gateway/web/playurl?s_locale=en_US&platform=web&ep_id=$epId", apiHeaders, timeoutMs = 7_500L)
+        }.getOrNull() ?: return emptyList()
+        val playurl = ((runCatching { json.parseToJsonElement(resp.body) as? JsonObject }.getOrNull()
+            ?.get("data") as? JsonObject)?.get("playurl") as? JsonObject) ?: return emptyList()
+        val out = mutableListOf<Triple<String, String, StreamFormat>>()
+        (playurl["video"] as? JsonArray)?.forEach { el ->
+            val vObj = el as? JsonObject ?: return@forEach
+            val res = vObj["video_resource"] as? JsonObject ?: return@forEach
+            val u = (res["url"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@forEach
+            val desc = ((vObj["stream_info"] as? JsonObject)?.get("desc_words") as? JsonPrimitive)?.contentOrNull ?: "Bilibili"
+            out.add(Triple(u, "Bilibili · $desc", classifyFormat(u)))
+        }
+        return out
+    }
+
+    private fun parseTotalContentLength(resp: okhttp3.Response): Long? {
+        val contentRange = resp.header("Content-Range")
+        if (!contentRange.isNullOrBlank()) {
+            val slash = contentRange.substringAfterLast('/', "").trim().toLongOrNull()
+            if (slash != null && slash > 0L) return slash
+        }
+        return resp.header("Content-Length")?.trim()?.toLongOrNull()?.takeIf { it > 0L }
+    }
+
+    private fun isShortHlsDecoy(m3u8Text: String): Boolean {
+        if (!m3u8Text.contains("#EXTINF:", ignoreCase = true)) return false
+        if (m3u8Text.contains("#EXT-X-STREAM-INF", ignoreCase = true)) return false
+        val durations = Regex("""#EXTINF:\s*([0-9]+(?:\.[0-9]+)?)""")
+            .findAll(m3u8Text)
+            .mapNotNull { it.groupValues[1].toDoubleOrNull() }
+            .toList()
+        if (durations.isEmpty()) return false
+        val total = durations.sum()
+        val hasEndList = m3u8Text.contains("#EXT-X-ENDLIST", ignoreCase = true)
+        return (hasEndList && total in 0.5..44.9) || (durations.size <= 3 && total in 0.5..18.0)
+    }
+
+    private fun parseMp4MvhdDurationSeconds(bytes: ByteArray): Double? {
+        for (i in 0..(bytes.size - 28)) {
+            if (bytes[i] == 'm'.code.toByte() && bytes[i + 1] == 'v'.code.toByte() &&
+                bytes[i + 2] == 'h'.code.toByte() && bytes[i + 3] == 'd'.code.toByte()
+            ) {
+                if (i + 24 >= bytes.size) return null
+                val version = bytes[i + 4].toInt() and 0xFF
+                fun readU32(off: Int): Long =
+                    ((bytes[off].toLong() and 0xFF) shl 24) or
+                        ((bytes[off + 1].toLong() and 0xFF) shl 16) or
+                        ((bytes[off + 2].toLong() and 0xFF) shl 8) or
+                        (bytes[off + 3].toLong() and 0xFF)
+                return if (version == 1 && i + 32 < bytes.size) {
+                    val timescale = readU32(i + 24)
+                    val durHigh = readU32(i + 28)
+                    val durLow = readU32(i + 32)
+                    val dur = (durHigh shl 32) or durLow
+                    if (timescale > 0L) dur.toDouble() / timescale.toDouble() else null
+                } else {
+                    val timescale = readU32(i + 16)
+                    val dur = readU32(i + 20)
+                    if (timescale > 0L) dur.toDouble() / timescale.toDouble() else null
+                }
+            }
+        }
+        return null
+    }
+
+    private data class BlakiteResolved(val url: String, val label: String, val referer: String, val format: StreamFormat)
+
+    private fun extractBlakitePlayerStreams(
+        playerUrl: String,
+        customHeaders: Map<String, String>
+    ): List<BlakiteResolved> {
+        val rid = Regex("""[?&]rid=([^&]+)""").find(playerUrl)?.groupValues?.getOrNull(1)
+        val out = mutableListOf<BlakiteResolved>()
+        if (!rid.isNullOrBlank()) {
+            val rumbleUrl = "https://rumble.com/embedJS/u3/?ifr=0&dref=rumble.com&request=video&ver=2&v=$rid"
+            val resp = runCatching {
+                fetchUrl(rumbleUrl, customHeaders + mapOf("Referer" to "https://blakiteapi.xyz/", "Origin" to "https://blakiteapi.xyz"), timeoutMs = 7_500L)
+            }.getOrNull()
+            if (resp != null && resp.statusCode in 200..399 && resp.body.trim().startsWith("{")) {
+                val uaObj = (runCatching { json.parseToJsonElement(resp.body) as? JsonObject }.getOrNull()?.get("ua") as? JsonObject)
+                uaObj?.entries?.forEach { (fmtKey, qEl) ->
+                    val qObj = qEl as? JsonObject ?: return@forEach
+                    qObj.entries.forEach { (qKey, vEl) ->
+                        val u = ((vEl as? JsonObject)?.get("url") as? JsonPrimitive)?.contentOrNull
+                        if (!u.isNullOrBlank()) {
+                            out.add(BlakiteResolved(u, "Blakite Rumble · ${fmtKey.uppercase()} ${qKey}p", "https://rumble.com/", classifyFormat(u)))
+                        }
+                    }
+                }
+            }
+        }
+        return out
     }
 }

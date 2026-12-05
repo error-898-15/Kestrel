@@ -4,15 +4,27 @@ package com.kestrel.domain.model
 import kotlinx.serialization.Serializable
 
 @Serializable
+data class UniversalDomainCandidate(
+    val url: String,
+    val host: String,
+    val title: String,
+    val platform: String,
+    val statusCode: Int,
+    val latencyMs: Long,
+    val faviconUrl: String,
+    val isPrimary: Boolean = false
+)
+
+@Serializable
 data class UniversalScraperSelectors(
-    val cardSelector: String = "article.post, ul.post-lst li, .items .item, .listupd .bs, .ml-item, .film_list-wrap .flw-item, .post-cards article, .movie-card, .grid > article, [class*='card']",
-    val titleSelector: String = "h2.entry-title, h2.title, h3.title, .entry-title, .Title, .tt, .film-name, .title, h2, h3, h4, a[title]",
-    val linkSelector: String = "a.lnk-blk[href], a[href]",
-    val posterSelector: String = "img, picture source, figure img, .poster img, .post-thumbnail img, [data-bg], [style*='background']",
+    val cardSelector: String = "article.post, ul.post-lst li, .items .item, .listupd .bs, .ml-item, .film_list-wrap .flw-item, .post-cards article, .haz-card, .mp-movie-card, article.loop-entry, .movie-card, .grid > article, [class*='card']",
+    val titleSelector: String = "h2.entry-title, h2.title, h3.title, .entry-title, .haz-card-title, .mp-movie-title, .Title, .tt, .film-name, .title, h2, h3, h4, a[title]",
+    val linkSelector: String = "a.lnk-blk[href], a.haz-card-link[href], a.mp-movie-link[href], a[href]",
+    val posterSelector: String = "img, picture source, figure img, .poster img, .post-thumbnail img, .mp-movie-poster img, [data-bg], [style*='background']",
     val yearSelector: String = ".year, .Year, .date, .post-date, .fdi-item, time, span",
     val qualitySelector: String = ".quality, .Qlty, .mli-quality, .tick-quality, .badge, .typez, .tag",
     val plotSelector: String = ".entry-content p, .description, .synopsis, .wp-content p, .film-description, .desc, meta[name='description']",
-    val episodeSelector: String = "ul#episode_by_temp li, #seasons .se-c ul.episodios li, .episodios li, .eplister ul li, .episodes-list li, .ss-list a, .ep-item, .episode-item, a[href*='episode']"
+    val episodeSelector: String = "ul#episode_by_temp li, #seasons .se-c ul.episodios li, .episodios li, .eplister ul li, .episodes-list li, .ss-list a, .ep-item, .episode-item, a[href*='episode'], a[href*='/watch/']"
 )
 
 @Serializable
@@ -76,10 +88,46 @@ data class UniversalScraperPreset(
 object UniversalScraperPresets {
     val referenceSites = listOf(
         UniversalScraperPreset(
-            name = "YouTube",
-            url = "https://www.youtube.com/",
-            description = "Trending, Music, Gaming, Movies, News & 10+ genres with direct playback",
-            iconUrl = "https://www.google.com/s2/favicons?sz=128&domain=youtube.com"
+            name = "AnimeVerse",
+            url = "https://animeverse-web.github.io/",
+            description = "Firebase RTDB Hindi & Subbed Anime with direct HD MKV/MP4 links",
+            iconUrl = "https://www.google.com/s2/favicons?sz=128&domain=animeverse-web.github.io"
+        ),
+        UniversalScraperPreset(
+            name = "HindiAnimeZone",
+            url = "https://hindianimeszone.com/",
+            description = "Multi-audio Hindi/Eng/Jap anime catalog with scoped episode parsing",
+            iconUrl = "https://www.google.com/s2/favicons?sz=128&domain=hindianimeszone.com"
+        ),
+        UniversalScraperPreset(
+            name = "AnimixStream",
+            url = "https://animixstream.com/",
+            description = "Trending & ongoing anime hub with Express SSR & embed mirrors",
+            iconUrl = "https://www.google.com/s2/favicons?sz=128&domain=animixstream.com"
+        ),
+        UniversalScraperPreset(
+            name = "AnimeHindiDub",
+            url = "https://animehindidub.com/",
+            description = "WordPress Kadence Hindi dubbed anime archive & REST fallback",
+            iconUrl = "https://www.google.com/s2/favicons?sz=128&domain=animehindidub.com"
+        ),
+        UniversalScraperPreset(
+            name = "MovieLandBD",
+            url = "https://movielandbd.com/",
+            description = "DooPlay child movie & series catalog with multi-server streams",
+            iconUrl = "https://www.google.com/s2/favicons?sz=128&domain=movielandbd.com"
+        ),
+        UniversalScraperPreset(
+            name = "BlakiteAnime",
+            url = "https://www.blakiteanime.buzz/?m=1",
+            description = "Google Blogger Hindi/English anime feed with JSON API extraction",
+            iconUrl = "https://www.google.com/s2/favicons?sz=128&domain=blakiteanime.buzz"
+        ),
+        UniversalScraperPreset(
+            name = "Bilibili.tv",
+            url = "https://www.bilibili.tv/en",
+            description = "Official Bilibili OGV Gateway API catalog & playback",
+            iconUrl = "https://www.google.com/s2/favicons?sz=128&domain=bilibili.tv"
         ),
         UniversalScraperPreset(
             name = "AnimeSalt",
@@ -88,28 +136,10 @@ object UniversalScraperPresets {
             iconUrl = "https://www.google.com/s2/favicons?sz=128&domain=animesalt.cx"
         ),
         UniversalScraperPreset(
-            name = "BollyFlix",
-            url = "https://bollyflix.deal/",
-            description = "Movies & web series with multi-genre rows & redirect unwrapping",
-            iconUrl = "https://www.google.com/s2/favicons?sz=128&domain=bollyflix.deal"
-        ),
-        UniversalScraperPreset(
-            name = "AnimeDekho",
-            url = "https://animedekho.tv/",
-            description = "Hindi/subbed anime episodes with auto-detected mirrors",
-            iconUrl = "https://www.google.com/s2/favicons?sz=128&domain=animedekho.tv"
-        ),
-        UniversalScraperPreset(
-            name = "4KHDHub",
-            url = "https://4khdhub.one/",
-            description = "4K & 1080p movie hub with clean direct stream extraction",
-            iconUrl = "https://www.google.com/s2/favicons?sz=128&domain=4khdhub.one"
-        ),
-        UniversalScraperPreset(
-            name = "MKVKing",
-            url = "https://e.mkvking.fans/",
-            description = "Multi-page movies & series with numbered pagination & genres",
-            iconUrl = "https://www.google.com/s2/favicons?sz=128&domain=mkvking.fans"
+            name = "YouTube",
+            url = "https://www.youtube.com/",
+            description = "Trending, Music, Gaming, Movies & 10+ genres with direct playback",
+            iconUrl = "https://www.google.com/s2/favicons?sz=128&domain=youtube.com"
         )
     )
 }

@@ -181,7 +181,7 @@ fun UniversalScraperPage(
                 OutlinedTextField(
                     value = state.urlInput,
                     onValueChange = viewModel::onUrlInputChanged,
-                    placeholder = { Text("https://animesalt.cx/ or any website link") },
+                    placeholder = { Text("Site name (e.g. animepahe) or full link") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Uri,
@@ -211,27 +211,102 @@ fun UniversalScraperPage(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                Button(
-                    onClick = { viewModel.inspectAndAdd() },
-                    enabled = !state.isInspecting && state.urlInput.isNotBlank(),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.accent,
-                        contentColor = colors.onAccent
-                    ),
-                    modifier = Modifier.fillMaxWidth()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (state.isInspecting) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = colors.onAccent
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text("Inspecting Website...")
-                    } else {
-                        Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Auto-Detect & Add to Kestrel")
+                    OutlinedButton(
+                        onClick = { viewModel.discoverDomains() },
+                        enabled = !state.isDiscoveringDomains && !state.isInspecting && state.urlInput.isNotBlank(),
+                        modifier = Modifier.weight(0.44f)
+                    ) {
+                        if (state.isDiscoveringDomains) {
+                            CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Finding...", maxLines = 1)
+                        } else {
+                            Icon(Icons.Outlined.Language, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("Find Domain", maxLines = 1)
+                        }
+                    }
+
+                    Button(
+                        onClick = { viewModel.inspectAndAdd() },
+                        enabled = !state.isInspecting && !state.isDiscoveringDomains && state.urlInput.isNotBlank(),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.accent,
+                            contentColor = colors.onAccent
+                        ),
+                        modifier = Modifier.weight(0.56f)
+                    ) {
+                        if (state.isInspecting) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = colors.onAccent
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Inspecting...", maxLines = 1)
+                        } else {
+                            Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("Auto-Detect & Add", maxLines = 1)
+                        }
+                    }
+                }
+
+                if (state.discoveredDomains.isNotEmpty()) {
+                    HorizontalDivider(color = colors.borderSubtle)
+                    Text(
+                        text = "Discovered Mirrors (${state.discoveredDomains.size})",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.textSecondary
+                    )
+                    state.discoveredDomains.forEach { cand ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(colors.surface)
+                                .border(1.dp, colors.borderSubtle, RoundedCornerShape(10.dp))
+                                .clickable(enabled = !state.isInspecting) {
+                                    viewModel.inspectAndAdd(cand.url)
+                                }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            ProviderLogoBadge(
+                                name = cand.host,
+                                iconUrl = cand.faviconUrl,
+                                size = 28.dp,
+                                cornerRadius = 7.dp
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = cand.host,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${cand.platform} · HTTP ${cand.statusCode} · ${cand.latencyMs}ms",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Text(
+                                text = "Use Domain",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.accent
+                            )
+                        }
                     }
                 }
 
