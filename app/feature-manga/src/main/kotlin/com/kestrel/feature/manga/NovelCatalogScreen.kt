@@ -90,6 +90,8 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import com.kestrel.core.designsystem.rememberKestrelFling
+import com.kestrel.core.designsystem.posterReveal
 import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.domain.model.MangaProgressInfo
 import com.kestrel.domain.model.MangaSummary
@@ -127,7 +129,8 @@ fun NovelCatalogScreen(
                 .fillMaxSize()
                 .statusBarsPadding(),
             contentPadding = PaddingValues(top = 6.dp, bottom = 126.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            flingBehavior = rememberKestrelFling()
         ) {
             // Minimal Top Bar lifted up: Genre dropdown (left) + Search & Provider Select (right)
             item(key = "novel_top_bar") {
@@ -836,6 +839,7 @@ private fun NovelTrendingPosterCard(
     Column(
         modifier = Modifier
             .width(122.dp)
+            .posterReveal()
             .clickable(onClick = onClick),
         verticalArrangement = Arrangement.spacedBy(7.dp)
     ) {

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.feature.manga
 
+import com.kestrel.core.designsystem.rememberKestrelFling
+import com.kestrel.core.designsystem.posterReveal
 import com.kestrel.core.designsystem.KestrelTheme
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.spring
@@ -377,7 +379,8 @@ private fun MangaOverviewFeed(
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = 2.dp, bottom = bottomPadding),
-        verticalArrangement = Arrangement.spacedBy(20.dp)
+        verticalArrangement = Arrangement.spacedBy(20.dp),
+        flingBehavior = rememberKestrelFling()
     ) {
         if (heroItems.isNotEmpty()) {
             item(key = "hero_carousel") {
@@ -722,6 +725,7 @@ private fun MangaPaginatedGrid(
     LazyVerticalGrid(
         state = gridState,
         columns = GridCells.Fixed(3),
+        flingBehavior = rememberKestrelFling(),
         contentPadding = PaddingValues(
             start = 16.dp,
             end = 16.dp,
@@ -776,6 +780,7 @@ private fun MangaPosterTile(
 ) {
     Column(
         modifier = modifier
+            .posterReveal()
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
     ) {

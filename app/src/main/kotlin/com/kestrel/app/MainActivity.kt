@@ -26,6 +26,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.core.os.LocaleListCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.lifecycleScope
 import com.hikari.app.HikariApp
 import com.kestrel.app.navigation.KestrelAppShell
@@ -67,6 +69,15 @@ class MainActivity : com.hikari.app.MainActivity() {
 
         // Unlock native 120Hz / 144Hz / 160Hz display mode on BOTH phones and Android TV.
         TvDisplayPerformanceController.applyHighRefreshRate(this)
+        // Some phones fall back to 60Hz after the app was in the background or the system switched
+        // display mode, so ask for the top refresh rate again every time the app comes back.
+        lifecycle.addObserver(
+            LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    TvDisplayPerformanceController.applyHighRefreshRate(this)
+                }
+            }
+        )
 
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),

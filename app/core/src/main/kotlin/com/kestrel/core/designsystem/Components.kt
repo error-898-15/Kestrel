@@ -308,6 +308,7 @@ fun MediaPosterCard(
     Column(
         modifier = modifier
             .width(spacing.posterWidth)
+            .posterReveal()
             .clickable(onClick = onClick)
     ) {
         Box(

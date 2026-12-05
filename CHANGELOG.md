@@ -2,6 +2,13 @@
 
 All notable changes to **Kestrel** are listed here. Newest version on top.
 
+## [Unreleased]
+
+### Added — Liquid-glass dock, poster motion, silkier scrolling
+- **New  glass dock** (Home, Manga, Novels, Settings, Library ). Wider pill; a glass lens slides between the icons and stretches like liquid while it moves (spring based, so it runs at the display's native 90/120/144/160 Hz).
+- **Poster scroll animation:** posters spring in (fade + scale + rise, tiny stagger) as they scroll into view, and posters sliding under the left/right edge of a row softly shrink and fade. Applied to Home, Manga, Novels, Search and the other poster grids.
+- **Silkier scrolling:** longer, smoother fling on Home, Manga, Novels, Library, Search and the "Show all" grid, and the top refresh rate is requested again every time the app returns to the foreground.
+
 ## [0.2.1] - 2026-12-02
 
 ### Improved — Smooth scrolling while a provider is loading (lag fix 2)

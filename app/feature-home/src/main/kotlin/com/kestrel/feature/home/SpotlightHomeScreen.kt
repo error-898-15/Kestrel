@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -76,6 +77,8 @@ import com.kestrel.core.designsystem.POSTER_REQUEST_WIDTH
 import com.kestrel.core.designsystem.PosterSkeletonRows
 import com.kestrel.core.designsystem.WithoutPlatformOverscroll
 import com.kestrel.core.designsystem.kestrelNavClearance
+import com.kestrel.core.designsystem.posterReveal
+import com.kestrel.core.designsystem.rememberKestrelFling
 import com.kestrel.core.designsystem.rememberDynamicBackdropColor
 import com.kestrel.core.designsystem.rememberKestrelFadeRequest
 import com.kestrel.domain.model.AppCustomizeSettings
@@ -226,7 +229,8 @@ fun SpotlightHomeScreen(
                     .fillMaxSize()
                     .nestedScroll(scrollGate.connection),
                 contentPadding = PaddingValues(bottom = navClearance + 26.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                flingBehavior = rememberKestrelFling()
             ) {
                 // 1. Ultra-clean Top Header: ONLY Search + Provider Select buttons, lifted up
                 item(key = "spotlight_top_header", contentType = "spotlight_header") {
@@ -436,6 +440,7 @@ private fun SpotlightCatalogRow(
     val colors = KestrelTheme.colors
     val itemKeys = remember(row.items) { buildUniqueSpotlightKeys(row.items) { it.id } }
     var showAll by remember { mutableStateOf(false) }
+    val rowState = rememberLazyListState()
 
     if (showAll) {
         SpotlightShowAllDialog(
@@ -477,17 +482,21 @@ private fun SpotlightCatalogRow(
             )
         }
         LazyRow(
+            state = rowState,
             contentPadding = PaddingValues(horizontal = 18.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            flingBehavior = rememberKestrelFling()
         ) {
             itemsIndexed(
                 items = row.items,
                 key = { idx, _ -> itemKeys.getOrElse(idx) { "item_$idx" } },
                 contentType = { _, _ -> "spotlight_poster" }
-            ) { _, item ->
+            ) { idx, item ->
                 SpotlightPosterCard(
                     item = item,
-                    onClick = { onOpenMedia(item) }
+                    onClick = { onOpenMedia(item) },
+                    revealIndex = idx,
+                    rowState = rowState
                 )
             }
         }
@@ -498,7 +507,9 @@ private fun SpotlightCatalogRow(
 private fun SpotlightPosterCard(
     item: MediaSummary,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier.width(146.dp)
+    modifier: Modifier = Modifier.width(146.dp),
+    revealIndex: Int = 0,
+    rowState: LazyListState? = null
 ) {
     val colors = KestrelTheme.colors
     val request = rememberKestrelFadeRequest(
@@ -513,6 +524,7 @@ private fun SpotlightPosterCard(
 
     Column(
         modifier = modifier
+            .posterReveal(index = revealIndex, listState = rowState)
             .clickable(onClick = onClick),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
@@ -625,6 +637,7 @@ private fun SpotlightShowAllDialog(
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(minSize = 146.dp),
                 modifier = Modifier.fillMaxSize(),
+                flingBehavior = rememberKestrelFling(),
                 contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 28.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -640,7 +653,8 @@ private fun SpotlightShowAllDialog(
                             onDismiss()
                             onOpenMedia(item)
                         },
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
+                        revealIndex = idx
                     )
                 }
             }

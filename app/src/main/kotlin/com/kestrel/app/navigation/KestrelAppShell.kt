@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Subscriptions
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.AutoStories
@@ -75,7 +76,9 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.kestrel.core.designsystem.GlassDockItem
 import com.kestrel.core.designsystem.GlassNavBar
+import com.kestrel.core.designsystem.KestrelGlassDock
 import com.kestrel.core.designsystem.GlassNavItem
 import com.kestrel.core.designsystem.HubBottomDock
 import com.kestrel.core.designsystem.HubNavTab
@@ -652,20 +655,42 @@ fun KestrelAppShell(
                     .padding(bottom = 14.dp)
             )
         } else if (isSpotlightSimple && isTopLevelModern) {
-            // Smooth horizontally-scrollable floating pill navigation bar matching reference video
-            SpotlightScrollableBottomBar(
-                currentRoute = currentRoute,
-                isSearchRoute = isSearchRoute,
-                onSelectHome = { navigateToTopTab(KestrelRoute.Home.route) },
-                onSelectManga = { navigateToTopTab(KestrelRoute.Manga.route) },
-                onSelectNovels = { navigateToTopTab(KestrelRoute.Novels.route) },
-                onSelectLibrary = { navigateToTopTab(KestrelRoute.Library.route) },
-                onSelectSearch = { navigateToTopTab(searchRoute(providerId = null, singleProvider = false)) },
-                onSelectSettings = { openSettingsAt(SettingsDestination.HUB) },
+            // Liquid-glass floating dock: icons only (Home, Manga, Novels, Settings, Library) with a
+            // glass lens that slides + stretches between icons at the display's native refresh rate.
+            val dockItems = remember {
+                listOf(
+                    GlassDockItem("home", "Home", Icons.Outlined.Home, Icons.Filled.Home),
+                    GlassDockItem("manga", "Manga", Icons.Outlined.AutoStories, Icons.Filled.AutoStories),
+                    GlassDockItem("novels", "Novels", Icons.Outlined.MenuBook, Icons.Filled.MenuBook),
+                    GlassDockItem("settings", "Settings", Icons.Outlined.Settings, Icons.Filled.Settings),
+                    GlassDockItem("library", "Library", Icons.Outlined.Subscriptions, Icons.Filled.Subscriptions)
+                )
+            }
+            val dockSelectedIndex = when {
+                isSearchRoute -> -1
+                currentRoute == KestrelRoute.Home.route -> 0
+                currentRoute == KestrelRoute.Manga.route -> 1
+                currentRoute == KestrelRoute.Novels.route -> 2
+                currentRoute == KestrelRoute.Settings.route -> 3
+                currentRoute == KestrelRoute.Library.route -> 4
+                else -> -1
+            }
+            KestrelGlassDock(
+                items = dockItems,
+                selectedIndex = dockSelectedIndex,
+                onSelect = { index ->
+                    when (index) {
+                        0 -> navigateToTopTab(KestrelRoute.Home.route)
+                        1 -> navigateToTopTab(KestrelRoute.Manga.route)
+                        2 -> navigateToTopTab(KestrelRoute.Novels.route)
+                        3 -> openSettingsAt(SettingsDestination.HUB)
+                        4 -> navigateToTopTab(KestrelRoute.Library.route)
+                    }
+                },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .padding(bottom = 14.dp)
             )
         } else if (!isTvLayout && customize.uiLayoutMode == UiLayoutMode.MODERN_HUB && isTopLevelModern) {
             Column(
@@ -948,90 +973,6 @@ fun KestrelAppShell(
                     shellViewModel.resetUpdateState()
                 }
             )
-        }
-    }
-}
-
-/**
- * Floating horizontally-scrollable bottom capsule bar modeled after the reference video:
- * active item expands into a sleek pill with label; swipeable horizontally for quick access to
- * Home, Manga, Novels, Library, Search & Settings.
- */
-@Composable
-private fun SpotlightScrollableBottomBar(
-    currentRoute: String?,
-    isSearchRoute: Boolean,
-    onSelectHome: () -> Unit,
-    onSelectManga: () -> Unit,
-    onSelectNovels: () -> Unit,
-    onSelectLibrary: () -> Unit,
-    onSelectSearch: () -> Unit,
-    onSelectSettings: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val colors = KestrelTheme.colors
-    val scrollState = rememberScrollState()
-    val barBg = if (colors.isLightTheme) Color(0xF5FFFFFF) else Color(0xEB151419)
-    val barBorder = if (colors.isLightTheme) colors.borderSubtle else Color.White.copy(alpha = 0.14f)
-
-    data class PillItem(
-        val id: String,
-        val label: String,
-        val icon: ImageVector,
-        val active: Boolean,
-        val onClick: () -> Unit
-    )
-
-    val items = listOf(
-        PillItem("home", "Home", Icons.Outlined.Home, currentRoute == KestrelRoute.Home.route && !isSearchRoute, onSelectHome),
-        PillItem("manga", "Manga", Icons.Outlined.AutoStories, currentRoute == KestrelRoute.Manga.route, onSelectManga),
-        PillItem("novels", "Novels", Icons.Outlined.MenuBook, currentRoute == KestrelRoute.Novels.route, onSelectNovels),
-        PillItem("library", "Library", Icons.Outlined.Bookmarks, currentRoute == KestrelRoute.Library.route, onSelectLibrary),
-        PillItem("search", "Search", Icons.Outlined.Search, isSearchRoute, onSelectSearch),
-        PillItem("settings", "Settings", Icons.Outlined.Settings, currentRoute == KestrelRoute.Settings.route, onSelectSettings)
-    )
-
-    Row(
-        modifier = modifier
-            .clip(CircleShape)
-            .background(barBg)
-            .border(1.dp, barBorder, CircleShape)
-            .horizontalScroll(scrollState)
-            .padding(horizontal = 8.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        items.forEach { item ->
-            val pillBg = if (item.active) colors.accentDim else Color.Transparent
-            val pillBorder = if (item.active) colors.accent.copy(alpha = 0.45f) else Color.Transparent
-            val contentTint = if (item.active) colors.accent else colors.textSecondary
-            Row(
-                modifier = Modifier
-                    .height(44.dp)
-                    .clip(CircleShape)
-                    .background(pillBg)
-                    .border(1.dp, pillBorder, CircleShape)
-                    .clickable(onClick = item.onClick)
-                    .padding(horizontal = if (item.active) 16.dp else 13.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
-            ) {
-                Icon(
-                    imageVector = item.icon,
-                    contentDescription = item.label,
-                    tint = contentTint,
-                    modifier = Modifier.size(21.dp)
-                )
-                if (item.active) {
-                    Text(
-                        text = item.label,
-                        color = colors.textPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1
-                    )
-                }
-            }
         }
     }
 }

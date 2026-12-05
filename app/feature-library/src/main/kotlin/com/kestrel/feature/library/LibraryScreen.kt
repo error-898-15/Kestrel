@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import com.kestrel.core.designsystem.rememberKestrelFling
 import com.kestrel.core.designsystem.EmptyStateView
 import com.kestrel.core.designsystem.GlassCircleButton
 import com.kestrel.core.designsystem.GlassScreenHeader
@@ -173,7 +174,8 @@ fun LibraryScreen(
                                 top = 12.dp,
                                 bottom = navClearance
                             ),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            flingBehavior = rememberKestrelFling()
                         ) {
                             itemsIndexed(items, key = { idx, entry -> "${entry.mediaId}_$idx" }) { _, entry ->
                                 LibraryEntryCard(
