@@ -256,14 +256,14 @@ class UniversalEpisodeStreamResolver @Inject constructor(
                             // 0B2. BlakiteAPI Player (/Player/p1.php?rid=...&tmdbId=...)
                             if (cleanTarget.contains("blakiteapi.xyz/Player/", true)) {
                                 extractBlakitePlayerStreams(cleanTarget, site.customHeaders).forEach { item ->
-                                    addStream(item.url, item.label, item.referer, formatHint = item.format, serverKey = item.label)
+                                    addStream(item.url, item.label, item.referer, explicitFormat = item.format, serverKey = item.label)
                                 }
                             }
 
                             // 0C. Bilibili OGV PlayURL API (/en/play/{sid}/{epid})
                             if (cleanTarget.contains("bilibili.tv/en/play/", true)) {
                                 extractBilibiliEpisodeStreams(cleanTarget, site.customHeaders).forEach { (u, lbl, fmt) ->
-                                    addStream(u, lbl, "https://www.bilibili.tv/", formatHint = fmt, serverKey = lbl)
+                                    addStream(u, lbl, "https://www.bilibili.tv/", explicitFormat = fmt, serverKey = lbl)
                                 }
                                 return@withPermit
                             }
