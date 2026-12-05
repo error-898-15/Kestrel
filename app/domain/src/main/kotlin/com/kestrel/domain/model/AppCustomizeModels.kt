@@ -4,9 +4,24 @@ package com.kestrel.domain.model
 import kotlinx.serialization.Serializable
 
 @Serializable
-enum class UiLayoutMode {
-    MODERN_HUB,
-    CLASSIC_KESTREL
+enum class UiLayoutMode(
+    val displayName: String = "",
+    val subtitle: String = ""
+) {
+    MODERN_HUB("Modern Hub", "Default redesigned hub with tall backdrop & provider dock"),
+    SPOTLIGHT_SIMPLE("Spotlight Simple", "Clean top bar, side-scrollable pills & 160Hz Spotlight carousel"),
+    CLASSIC_KESTREL("Classic Kestrel", "Original Kestrel Home & Details layout")
+}
+
+@Serializable
+enum class AppThemeMode(
+    val displayName: String,
+    val subtitle: String
+) {
+    SYSTEM("System Theme", "Automatically follow device light or dark mode"),
+    BLACK("Black Theme", "Pure OLED black surfaces across the app"),
+    WHITE("White Theme", "Crisp white light mode across the entire app"),
+    PURPLE("Purple Theme", "Deep midnight purple with white-card repo & plugin download UI")
 }
 
 @Serializable
@@ -148,9 +163,7 @@ enum class TvEpisodeClickAction(
 }
 
 @Serializable
-enum class TvStreamBadgePosition(
-    val displayName: String
-) {
+enum class TvStreamBadgePosition(val displayName: String) {
     BOTTOM("Bottom"),
     TOP("Top"),
     INLINE("Inline")
@@ -259,24 +272,24 @@ enum class AppThemePreset(
 
 @Serializable
 data class AppAppearanceSettings(
+    val themeMode: AppThemeMode = AppThemeMode.BLACK,
     val themePreset: AppThemePreset = AppThemePreset.CRIMSON,
     val customAccentHex: String = "#EC2E47",
     val amoledBlack: Boolean = true,
-    // TV Font & Language preferences (defaulted for full Phone compatibility)
     val tvAppFont: TvAppFont = TvAppFont.INTER,
     val tvAppLanguage: TvAppLanguage = TvAppLanguage.SYSTEM
 )
 
 @Serializable
 data class AppCustomizeSettings(
-    val uiLayoutMode: UiLayoutMode = UiLayoutMode.MODERN_HUB,
+    val uiLayoutMode: UiLayoutMode = UiLayoutMode.SPOTLIGHT_SIMPLE,
     val tallHeroHeader: Boolean = true,
     val heroHeightDp: Int = 580,
     val showStreamingServices: Boolean = true,
     val verticalEpisodeList: Boolean = true,
     val showProviderButton: Boolean = true,
     val dynamicBackground: Boolean = true,
-    // App Layout & TV UI preferences (existing — untouched defaults)
+    // App Layout & TV UI preferences
     val appDeviceMode: AppDeviceMode = AppDeviceMode.AUTO,
     val tvUiLayout: TvUiLayout = TvUiLayout.MODERN_SIDEBAR,
     val tvCardStyle: TvCardStyle = TvCardStyle.LANDSCAPE,
@@ -287,33 +300,21 @@ data class AppCustomizeSettings(
     val tvProfilePickerOnLaunch: Boolean = false,
     val tvPureBlackSurfaces: Boolean = false,
     val tvPosterScale: Float = 1.0f,
-    // TV Details: size of episode thumbnails / episode text (1.0 = old size, default 130%, max 200%)
     val tvEpisodeScale: Float = 1.3f,
     val tvEpisodeTextScale: Float = 1.3f,
     val tvPlayerUiStyle: TvPlayerUiStyle = TvPlayerUiStyle.CLASSIC_HUD,
-    // TV Home Header Style: Classic (existing) or Cinematic Hero (full-bleed + 7s auto-trailer)
     val tvHomeHeaderStyle: TvHomeHeaderStyle = TvHomeHeaderStyle.CINEMATIC_HERO,
-    // TV Home & Streaming Service header size (1.0 = default aesthetic header size)
     val tvHeaderScale: Float = 1.0f,
-    // TV Classic Pill Bar player: initial HUD buttons scale only (popups stay default size)
     val tvClassicPlayerButtonScale: Float = 1.0f,
-    // TV Cinema Minimal Dock player: dock buttons + inner overlay UI scale
     val tvCinemaPlayerUiScale: Float = 1.0f,
-    // TV Search screen style: Modern (default) or Classic
     val tvSearchStyle: TvSearchStyle = TvSearchStyle.MODERN,
-
-    // ==================== NEW TV LAYOUT & EXPERIENCE SETTINGS ====================
     val tvExperienceMode: TvExperienceMode = TvExperienceMode.ADVANCED,
-
-    // Layout -> Home Content
     val tvCollapseSidebar: Boolean = true,
     val tvModernSidebar: Boolean = true,
     val tvShowDiscoverSection: Boolean = true,
     val tvShowCatalogType: Boolean = true,
     val tvHideUnreleasedContent: Boolean = false,
     val tvShowOverallRatings: Boolean = true,
-
-    // Layout -> Detail Page
     val tvEpisodeClickAction: TvEpisodeClickAction = TvEpisodeClickAction.DIRECT_PLAY,
     val tvBlurUnwatchedEpisodes: Boolean = false,
     val tvShowEpisodeRatings: Boolean = true,
@@ -321,30 +322,19 @@ data class AppCustomizeSettings(
     val tvTrailerDelaySec: Int = 7,
     val tvShowTrailerButton: Boolean = true,
     val tvShowFullReleaseDate: Boolean = false,
-
-    // Layout -> Streams
     val tvStreamSizeBadges: Boolean = true,
     val tvStreamBadgePosition: TvStreamBadgePosition = TvStreamBadgePosition.BOTTOM,
     val tvShowAddonLogos: Boolean = true,
-
-    // Layout -> Continue Watching
     val tvContinueWatchingStyle: TvContinueWatchingStyle = TvContinueWatchingStyle.CARD,
     val tvUseEpisodeThumbnailsInCw: Boolean = true,
     val tvBlurUnwatchedInCw: Boolean = false,
     val tvContinueWatchingSort: TvContinueWatchingSort = TvContinueWatchingSort.DEFAULT,
-
-    // Layout -> Focused Poster
     val tvExpandFocusedPosterToBackdrop: Boolean = false,
     val tvBackdropExpandDelaySec: Int = 3,
     val tvAutoplayTrailerOnFocus: Boolean = false,
-
-    // Layout -> Poster Card Style
     val tvPosterWidthPreset: TvPosterWidthPreset = TvPosterWidthPreset.BALANCED,
     val tvPosterCornerRadius: TvPosterCornerRadius = TvPosterCornerRadius.ROUNDED,
     val tvCardDepthEffect: Boolean = false,
-
-    // ==================== NEW TV PLAYBACK SETTINGS ====================
-    // Playback -> General
     val tvLoadingOverlay: Boolean = true,
     val tvPauseOverlay: Boolean = true,
     val tvOsdClock: Boolean = true,
@@ -353,14 +343,10 @@ data class AppCustomizeSettings(
     val tvAutoSkipRecap: Boolean = false,
     val tvAutoSkipOutro: Boolean = false,
     val tvAutoSkipCredits: Boolean = false,
-
-    // Playback -> Player & Stream Selection
     val tvReuseLastLink: Boolean = true,
     val tvAutoPlayNextEpisode: Boolean = true,
     val tvNextEpisodeThresholdPercent: Int = 95,
     val tvShowLoadingStatus: Boolean = true,
-
-    // Playback -> Audio & Video
     val tvPreferredAudioLang: String = "system",
     val tvSecondaryAudioLang: String = "en",
     val tvSkipSilence: Boolean = false,
@@ -368,8 +354,6 @@ data class AppCustomizeSettings(
     val tvTunnelledPlayback: Boolean = false,
     val tvAutoFrameRateMode: TvAutoFrameRateMode = TvAutoFrameRateMode.SEAMLESS_ONLY,
     val tvDolbyVisionMode: TvDolbyVisionMode = TvDolbyVisionMode.AUTO,
-
-    // Playback -> Subtitles
     val tvPreferredSubtitleLang: String = "off",
     val tvSecondarySubtitleLang: String = "en",
     val tvUseForcedSubtitles: Boolean = true,
@@ -380,23 +364,17 @@ data class AppCustomizeSettings(
     val tvSubtitleBgColorHex: Long = 0x00000000,
     val tvSubtitleOutline: Boolean = true,
     val tvSubtitleOutlineColorHex: Long = 0xFF000000,
-
-    // Playback -> Buffer & Network
     val tvCustomPlaybackBuffers: Boolean = false,
     val tvMinBufferMs: Int = 15_000,
     val tvMaxBufferMs: Int = 36_000,
     val tvBufferForPlaybackMs: Int = 1_500,
     val tvLowMemoryBufferMode: Boolean = false,
-
-    // ==================== NEW TV ADVANCED SETTINGS ====================
     val tvFastHorizontalNav: Boolean = false,
     val tvSmoothFocusScrolling: Boolean = true,
     val tvRgb565ImageDecoding: Boolean = true,
     val tvRememberLastProfile: Boolean = true,
     val tvFullExitOnBack: Boolean = false,
     val tvPlaybackStatsOverlay: Boolean = false,
-
-    // ==================== PHONE NAVIGATION BAR CUSTOMIZATION ====================
     val navBarStyle: NavBarStyleMode = NavBarStyleMode.ADAPTIVE,
     val navBarGlassGlow: Boolean = true
 )
@@ -418,7 +396,7 @@ enum class SearchContentCategory(
     val tmdbMediaKind: String
 ) {
     MOVIES("Movies", "movie"),
-    TV_SERIES("TV Series", "tv"),
+    SERIES("Series", "tv"),
     ANIME("Anime", "tv"),
     ASIAN_DRAMA("Asian Dramas", "tv")
 }
@@ -483,8 +461,17 @@ sealed interface AppUpdateDownloadState {
     data object Checking : AppUpdateDownloadState
     data object UpToDate : AppUpdateDownloadState
     data class Available(val release: AppReleaseInfo) : AppUpdateDownloadState
-    data class Downloading(val release: AppReleaseInfo, val progressPercent: Int, val downloadedBytes: Long, val totalBytes: Long) : AppUpdateDownloadState
-    data class ReadyToInstall(val release: AppReleaseInfo, val apkPath: String, val sha256: String) : AppUpdateDownloadState
+    data class Downloading(
+        val release: AppReleaseInfo,
+        val progressPercent: Int,
+        val downloadedBytes: Long,
+        val totalBytes: Long
+    ) : AppUpdateDownloadState
+    data class ReadyToInstall(
+        val release: AppReleaseInfo,
+        val apkPath: String,
+        val sha256: String
+    ) : AppUpdateDownloadState
     data class Error(val message: String) : AppUpdateDownloadState
 }
 

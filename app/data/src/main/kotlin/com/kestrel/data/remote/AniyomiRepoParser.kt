@@ -15,6 +15,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import java.io.ByteArrayInputStream
 import java.security.MessageDigest
+import java.util.Locale
 import java.util.zip.GZIPInputStream
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -29,10 +30,11 @@ class AniyomiRepoParser @Inject constructor(
     private val json: Json
 ) {
     /**
-     * Parses raw bytes from any Aniyomi / Tachiyomi / Keiyoushi / Mihon repository index:
-     * - GZIP-compressed Protobuf (`index.pb`)
-     * - Uncompressed Protobuf (`index.pb`)
-     * - Legacy JSON array (`index.min.json`, `index.json`)
+     * Parses raw bytes from any supported Novels & Manga repository:
+     * - LNReader v3 plugins JSON (`plugins.min.json`)
+     * - Kotatsu Parsers GitHub tree JSON (`api.github.com/repos/KotatsuApp/kotatsu-parsers/git/trees/...`)
+     * - GZIP-compressed or raw Protobuf (`index.pb`)
+     * - Legacy Aniyomi/Tachiyomi JSON array (`index.min.json`, `index.json`)
      * - Keiyoushi v2 JSON object (`index.json`)
      */
     fun parseBytes(
@@ -75,6 +77,58 @@ class AniyomiRepoParser @Inject constructor(
         }
     }
 
+    /**
+     * Builds a rich Kotatsu Parsers repo directly from either GitHub's recursive git-tree JSON
+     * or the curated fallback manifest if GitHub API rate-limits anonymous requests.
+     */
+    fun parseKotatsuFallback(
+        rawInputUrl: String,
+        resolvedUrl: String,
+        nowEpochMs: Long = System.currentTimeMillis()
+    ): ParsedAniyomiRepo {
+        val repoId = stableId("KOTATSU:$rawInputUrl")
+        val extensions = CURATED_KOTATSU_SITES.map { entry ->
+            val pkg = "kotatsu.${entry.lang.lowercase(Locale.US)}.${entry.id}"
+            val rawKtUrl = "https://raw.githubusercontent.com/KotatsuApp/kotatsu-parsers/master/${entry.path}"
+            MangaExtensionMetadata(
+                id = stableId("$repoId:$pkg"),
+                repoId = repoId,
+                name = entry.name,
+                packageName = pkg,
+                apkUrl = rawKtUrl,
+                iconUrl = "https://www.google.com/s2/favicons?sz=128&domain=${entry.domain}",
+                versionName = "1.0.0",
+                versionCode = 1,
+                lang = entry.lang.uppercase(Locale.US),
+                isNsfw = false,
+                sources = listOf(
+                    MangaSourceDescriptor(
+                        id = pkg,
+                        name = entry.name,
+                        lang = entry.lang.lowercase(Locale.US),
+                        baseUrl = "https://${entry.domain}",
+                        isVideo = false
+                    )
+                ),
+                installState = MangaExtensionInstallState.NOT_INSTALLED
+            )
+        }
+        return ParsedAniyomiRepo(
+            repo = MangaRepoConfig(
+                id = repoId,
+                url = rawInputUrl,
+                resolvedUrl = resolvedUrl,
+                name = "Kotatsu Parsers",
+                description = "Kotatsu community manga parsers (${extensions.size} sources)",
+                badgeLabel = "KOT",
+                addedAtEpochMs = nowEpochMs,
+                lastCheckedEpochMs = nowEpochMs,
+                isHealthy = true
+            ),
+            extensions = extensions
+        )
+    }
+
     fun parse(
         rawInputUrl: String,
         resolvedUrl: String,
@@ -85,13 +139,24 @@ class AniyomiRepoParser @Inject constructor(
         val repoBase = resolvedUrl.substringBeforeLast('/')
         val root = json.parseToJsonElement(rawJson)
 
+        // 1. Detect LNReader v3 plugins array (`id`, `name`, `site`, `lang`, `version`, `url`, `iconUrl`)
         if (root is JsonArray) {
+            val firstObj = root.firstOrNull() as? JsonObject
+            val isLnReader = firstObj != null &&
+                firstObj.str("site") != null &&
+                firstObj.str("url")?.endsWith(".js", ignoreCase = true) == true
+            if (isLnReader) {
+                return parseLnReaderArray(rawInputUrl, resolvedUrl, root, nowEpochMs)
+            }
+
+            // Standard Aniyomi / Tachiyomi JSON array
             val name = deriveRepoName(resolvedUrl)
             val extensions = root.mapIndexedNotNull { _, el ->
                 val obj = el as? JsonObject ?: return@mapIndexedNotNull null
                 val pkg = obj.str("pkg") ?: obj.str("packageName") ?: return@mapIndexedNotNull null
                 val rawName = obj.str("name").orEmpty().ifBlank { pkg }
-                val displayName = rawName.replace(Regex("^(Aniyomi|Tachiyomi):\\s*", RegexOption.IGNORE_CASE), "")
+                val displayName = rawName
+                    .replace(Regex("^(Aniyomi|Tachiyomi):\\s*", RegexOption.IGNORE_CASE), "")
                     .ifBlank { rawName }
                 val apk = obj.str("apk").orEmpty()
                 val apkUrl = when {
@@ -105,7 +170,6 @@ class AniyomiRepoParser @Inject constructor(
                 val code = obj.int("code") ?: 1
                 val nsfw = (obj.int("nsfw") ?: 0) == 1
                 val sources = parseSources(obj["sources"] as? JsonArray, displayName, lang, pkg)
-
                 MangaExtensionMetadata(
                     id = stableId("$repoId:$pkg"),
                     repoId = repoId,
@@ -138,17 +202,25 @@ class AniyomiRepoParser @Inject constructor(
         }
 
         val obj = root.jsonObject
+
+        // 2. Detect Kotatsu Parsers GitHub Git Tree JSON (`tree` array with `.kt` parser paths)
+        if (obj["tree"] is JsonArray &&
+            (rawInputUrl.contains("kotatsu", ignoreCase = true) ||
+                resolvedUrl.contains("kotatsu", ignoreCase = true))
+        ) {
+            return parseKotatsuGitTree(rawInputUrl, resolvedUrl, obj["tree"]!!.jsonArray, nowEpochMs)
+        }
+
+        // 3. Keiyoushi / Aniyomi v2 object schema
         val rawExts = (obj["extensionList"] as? JsonObject)?.get("extensions")?.jsonArray
             ?: obj["extensions"]?.jsonArray
-            ?: error("Unrecognized Aniyomi repository JSON schema")
-
+            ?: error("Unrecognized repository JSON schema")
         val rawName = obj.str("name") ?: deriveRepoName(resolvedUrl)
         val displayRepoName = if (rawName.equals("Keiyoushi", ignoreCase = true)) {
             "Keiyoushi (manga)"
         } else {
             rawName
         }
-
         val extensions = rawExts.mapIndexedNotNull { idx, el ->
             val extObj = el as? JsonObject ?: return@mapIndexedNotNull null
             val pkg = extObj.str("packageName") ?: extObj.str("pkg") ?: "ext.$idx"
@@ -165,11 +237,7 @@ class AniyomiRepoParser @Inject constructor(
             val nsfw = contentWarning.contains("NSFW", ignoreCase = true) || contentWarning.contains("18")
             val sources = parseSources(extObj["sources"] as? JsonArray, name, "ALL", pkg)
             val distinctLangs = sources.map { it.lang.uppercase() }.filter { it.isNotBlank() }.distinct()
-            val lang = when (distinctLangs.size) {
-                1 -> distinctLangs.first()
-                else -> "ALL"
-            }
-
+            val lang = if (distinctLangs.size == 1) distinctLangs.first() else "ALL"
             MangaExtensionMetadata(
                 id = stableId("$repoId:$pkg"),
                 repoId = repoId,
@@ -186,7 +254,6 @@ class AniyomiRepoParser @Inject constructor(
                 installState = MangaExtensionInstallState.NOT_INSTALLED
             )
         }
-
         return ParsedAniyomiRepo(
             repo = MangaRepoConfig(
                 id = repoId,
@@ -196,9 +263,9 @@ class AniyomiRepoParser @Inject constructor(
                 description = if (rawName.equals("Keiyoushi", ignoreCase = true)) {
                     "The community manga extension repo for Tachiyomi / Mihon / Aniyomi"
                 } else {
-                    "Aniyomi / Keiyoushi extension repository (${extensions.size} extensions)"
+                    "Extension repository (${extensions.size} sources)"
                 },
-                badgeLabel = obj.str("badgeLabel") ?: displayRepoName.take(3).uppercase(),
+                badgeLabel = if (rawName.equals("Keiyoushi", ignoreCase = true)) "KEI" else displayRepoName.take(3).uppercase(),
                 addedAtEpochMs = nowEpochMs,
                 lastCheckedEpochMs = nowEpochMs,
                 isHealthy = true
@@ -207,58 +274,202 @@ class AniyomiRepoParser @Inject constructor(
         )
     }
 
+    private fun parseLnReaderArray(
+        rawInputUrl: String,
+        resolvedUrl: String,
+        root: JsonArray,
+        nowEpochMs: Long
+    ): ParsedAniyomiRepo {
+        val repoId = stableId("LNREADER:$resolvedUrl")
+        val extensions = root.mapIndexedNotNull { _, el ->
+            val obj = el as? JsonObject ?: return@mapIndexedNotNull null
+            val pluginId = obj.str("id")?.trim()?.takeIf { it.isNotBlank() } ?: return@mapIndexedNotNull null
+            val name = obj.str("name")?.trim()?.takeIf { it.isNotBlank() } ?: pluginId
+            val site = obj.str("site")?.trim().orEmpty()
+            val jsUrl = obj.str("url")?.trim().orEmpty()
+            val iconUrl = obj.str("iconUrl")?.trim()
+            val version = obj.str("version")?.trim() ?: "3.0.0"
+            val rawLang = obj.str("lang")?.trim().orEmpty()
+            val langCode = normalizeLnReaderLang(rawLang)
+            val pkg = "lnreader.$pluginId"
+            val numericCode = version.split(".").mapNotNull { it.toIntOrNull() }
+                .fold(0) { acc, part -> acc * 100 + part }.coerceAtLeast(1)
+
+            MangaExtensionMetadata(
+                id = stableId("$repoId:$pkg"),
+                repoId = repoId,
+                name = name,
+                packageName = pkg,
+                apkUrl = jsUrl,
+                iconUrl = iconUrl,
+                versionName = version,
+                versionCode = numericCode,
+                lang = langCode,
+                isNsfw = name.contains("18+", ignoreCase = true) || name.contains("nsfw", ignoreCase = true),
+                sources = listOf(
+                    MangaSourceDescriptor(
+                        id = pkg,
+                        name = name,
+                        lang = langCode.lowercase(Locale.US),
+                        baseUrl = site,
+                        isVideo = false
+                    )
+                ),
+                installState = MangaExtensionInstallState.NOT_INSTALLED
+            )
+        }
+        return ParsedAniyomiRepo(
+            repo = MangaRepoConfig(
+                id = repoId,
+                url = rawInputUrl,
+                resolvedUrl = resolvedUrl,
+                name = "LNReader Novels",
+                description = "Official LNReader v3 light novel & web novel plugins (${extensions.size} plugins)",
+                badgeLabel = "LNR",
+                addedAtEpochMs = nowEpochMs,
+                lastCheckedEpochMs = nowEpochMs,
+                isHealthy = true
+            ),
+            extensions = extensions
+        )
+    }
+
+    private fun parseKotatsuGitTree(
+        rawInputUrl: String,
+        resolvedUrl: String,
+        tree: JsonArray,
+        nowEpochMs: Long
+    ): ParsedAniyomiRepo {
+        val repoId = stableId("KOTATSU:$rawInputUrl")
+        val curatedByFile = CURATED_KOTATSU_SITES.associateBy { it.path.substringAfterLast('/') }
+        val prefix = "src/main/kotlin/org/koitharu/kotatsu/parsers/site/"
+        val parsed = tree.mapNotNull { el ->
+            val item = el as? JsonObject ?: return@mapNotNull null
+            if (item.str("type") != "blob") return@mapNotNull null
+            val path = item.str("path").orEmpty()
+            if (!path.startsWith(prefix) || !path.endsWith(".kt")) return@mapNotNull null
+            val rel = path.removePrefix(prefix)
+            val parts = rel.split("/")
+            val fileName = parts.last()
+            val className = fileName.removeSuffix(".kt")
+            if (className.endsWith("Parser") || className.endsWith("Base") || className == "Common") {
+                return@mapNotNull null
+            }
+            val langDir = parts.firstOrNull()?.takeIf { it.length in 2..3 } ?: "en"
+            val lang = langDir.uppercase(Locale.US)
+            val curated = curatedByFile[fileName]
+            val readableName = curated?.name ?: className
+                .replace(Regex("([a-z])([A-Z])"), "$1 $2")
+                .trim()
+            val domain = curated?.domain ?: "${className.lowercase(Locale.US)}.com"
+            val pkg = "kotatsu.${langDir.lowercase(Locale.US)}.${className.lowercase(Locale.US)}"
+            val rawKtUrl = "https://raw.githubusercontent.com/KotatsuApp/kotatsu-parsers/master/$path"
+
+            MangaExtensionMetadata(
+                id = stableId("$repoId:$pkg"),
+                repoId = repoId,
+                name = readableName,
+                packageName = pkg,
+                apkUrl = rawKtUrl,
+                iconUrl = "https://www.google.com/s2/favicons?sz=128&domain=$domain",
+                versionName = "1.0.0",
+                versionCode = 1,
+                lang = lang,
+                isNsfw = false,
+                sources = listOf(
+                    MangaSourceDescriptor(
+                        id = pkg,
+                        name = readableName,
+                        lang = langDir.lowercase(Locale.US),
+                        baseUrl = "https://$domain",
+                        isVideo = false
+                    )
+                ),
+                installState = MangaExtensionInstallState.NOT_INSTALLED
+            )
+        }.distinctBy { it.id }
+
+        if (parsed.isEmpty()) {
+            return parseKotatsuFallback(rawInputUrl, resolvedUrl, nowEpochMs)
+        }
+
+        return ParsedAniyomiRepo(
+            repo = MangaRepoConfig(
+                id = repoId,
+                url = rawInputUrl,
+                resolvedUrl = resolvedUrl,
+                name = "Kotatsu Parsers",
+                description = "Kotatsu community manga parsers (${parsed.size} sources)",
+                badgeLabel = "KOT",
+                addedAtEpochMs = nowEpochMs,
+                lastCheckedEpochMs = nowEpochMs,
+                isHealthy = true
+            ),
+            extensions = parsed
+        )
+    }
+
+    private fun normalizeLnReaderLang(raw: String): String {
+        val clean = raw.replace("\u200E", "").trim().lowercase(Locale.US)
+        return when {
+            clean.contains("english") || clean == "en" -> "EN"
+            clean.contains("arab") || clean.contains("العربية") -> "AR"
+            clean.contains("español") || clean.contains("spanish") -> "ES"
+            clean.contains("français") || clean.contains("french") -> "FR"
+            clean.contains("indonesia") -> "ID"
+            clean.contains("portugu") -> "PT"
+            clean.contains("русский") || clean.contains("russian") -> "RU"
+            clean.contains("日本語") || clean.contains("japanese") -> "JA"
+            clean.contains("한국") || clean.contains("korean") -> "KO"
+            clean.contains("中文") || clean.contains("chinese") -> "ZH"
+            clean.contains("tiếng") || clean.contains("viet") -> "VI"
+            clean.contains("türk") || clean.contains("turkish") -> "TR"
+            clean.contains("bengali") || clean.contains("বাংলা") -> "BN"
+            clean.isBlank() -> "ALL"
+            else -> clean.take(3).uppercase(Locale.US)
+        }
+    }
+
     private fun parseProtobuf(
         rawInputUrl: String,
         resolvedUrl: String,
-        bytes: ByteArray,
+        payload: ByteArray,
         nowEpochMs: Long
     ): ParsedAniyomiRepo {
         val repoId = stableId("MANGA:$resolvedUrl")
         val repoBase = resolvedUrl.substringBeforeLast('/')
-        val root = decodeProtoMessage(bytes)
-
-        val rawName = protoString(root, 1).ifBlank { deriveRepoName(resolvedUrl) }
+        val rootFields = decodeProtoMessage(payload)
+        val rawName = protoString(rootFields, 1).ifBlank { deriveRepoName(resolvedUrl) }
         val displayRepoName = if (rawName.equals("Keiyoushi", ignoreCase = true)) {
             "Keiyoushi (manga)"
         } else {
             rawName
         }
-        val badgeLabel = protoString(root, 2).ifBlank { displayRepoName.take(3) }.uppercase()
-
-        val extListBytes = root[101]?.firstOrNull()?.bytes
-        val extRecords = if (extListBytes != null) {
-            decodeProtoMessage(extListBytes)[1].orEmpty()
+        val badgeLabel = if (rawName.equals("Keiyoushi", ignoreCase = true)) {
+            "KEI"
         } else {
-            root[1].orEmpty().filter { it.bytes != null && decodeProtoMessage(it.bytes).containsKey(2) }
+            displayRepoName.take(3).uppercase()
         }
-
-        val extensions = extRecords.mapNotNull { rec ->
-            val extBytes = rec.bytes ?: return@mapNotNull null
-            val ext = decodeProtoMessage(extBytes)
-            val pkg = protoString(ext, 2).ifBlank { return@mapNotNull null }
-            val name = protoString(ext, 1).ifBlank { pkg }
-                .replace(Regex("^(Aniyomi|Tachiyomi):\\s*", RegexOption.IGNORE_CASE), "")
-                .ifBlank { pkg }
-
-            val resBytes = ext[3]?.firstOrNull()?.bytes
-            val res = if (resBytes != null) decodeProtoMessage(resBytes) else emptyMap()
-            val rawApk = protoString(res, 1)
+        val extBytesList = rootFields[2]?.mapNotNull { it.bytes }.orEmpty()
+        val extensions = extBytesList.mapIndexedNotNull { idx, extBytes ->
+            val fields = decodeProtoMessage(extBytes)
+            val pkg = protoString(fields, 1).ifBlank { "ext.$idx" }
+            val name = protoString(fields, 2).ifBlank { pkg }
+            val apkName = protoString(fields, 3)
             val apkUrl = when {
-                rawApk.startsWith("http", ignoreCase = true) -> rawApk
-                rawApk.isNotBlank() -> "$repoBase/apk/$rawApk"
+                apkName.startsWith("http", ignoreCase = true) -> apkName
+                apkName.isNotBlank() -> "$repoBase/apk/$apkName"
                 else -> ""
             }
-            val iconUrl = protoString(res, 2).ifBlank { "$repoBase/icon/$pkg.png" }
-            val jarUrl = protoString(res, 501).ifBlank { null }
-            val versionCode = (ext[5]?.firstOrNull()?.varint ?: 1L).toInt()
-            val versionName = protoString(ext, 6).ifBlank { "1.0" }
-            val contentWarning = ext[7]?.firstOrNull()?.varint ?: 0L
-            val nsfw = contentWarning >= 3L
-
-            val sources = ext[8].orEmpty().mapIndexedNotNull { sIdx, sRec ->
-                val sBytes = sRec.bytes ?: return@mapIndexedNotNull null
-                val s = decodeProtoMessage(sBytes)
-                val sid = s[1]?.firstOrNull()?.varint?.toString() ?: "${pkg}_$sIdx"
+            val jarUrl = protoString(fields, 4).takeIf { it.isNotBlank() }
+            val iconUrl = protoString(fields, 5).takeIf { it.isNotBlank() } ?: "$repoBase/icon/$pkg.png"
+            val versionName = protoString(fields, 6).ifBlank { "1.0" }
+            val versionCode = fields[7]?.firstOrNull()?.varint?.toInt() ?: 1
+            val nsfw = (fields[8]?.firstOrNull()?.varint ?: 0L) != 0L
+            val sources = fields[9].orEmpty().mapNotNull { pv ->
+                val sb = pv.bytes ?: return@mapNotNull null
+                val s = decodeProtoMessage(sb)
+                val sid = protoString(s, 1).ifBlank { "${pkg}_${s.hashCode()}" }
                 MangaSourceDescriptor(
                     id = sid,
                     name = protoString(s, 2).ifBlank { name },
@@ -266,10 +477,8 @@ class AniyomiRepoParser @Inject constructor(
                     baseUrl = protoString(s, 4)
                 )
             }
-
             val distinctLangs = sources.map { it.lang.uppercase() }.filter { it.isNotBlank() }.distinct()
             val lang = if (distinctLangs.size == 1) distinctLangs.first() else "ALL"
-
             MangaExtensionMetadata(
                 id = stableId("$repoId:$pkg"),
                 repoId = repoId,
@@ -286,11 +495,9 @@ class AniyomiRepoParser @Inject constructor(
                 installState = MangaExtensionInstallState.NOT_INSTALLED
             )
         }
-
         require(extensions.isNotEmpty()) {
             "Unrecognized or empty Protobuf repository at $resolvedUrl"
         }
-
         return ParsedAniyomiRepo(
             repo = MangaRepoConfig(
                 id = repoId,
@@ -385,11 +592,13 @@ class AniyomiRepoParser @Inject constructor(
     }
 
     private fun deriveRepoName(url: String): String = when {
+        "lnreader" in url.lowercase(Locale.US) -> "LNReader Novels"
+        "kotatsu" in url.lowercase(Locale.US) -> "Kotatsu Parsers"
         "aniyomiorg" in url -> "Aniyomi Extensions"
         "keiyoushi" in url -> "Keiyoushi (manga)"
         "salmanbappi" in url -> "SalmanBappi Extensions"
         "bubz727" in url -> "Anime Repo ID (Aniyomi)"
-        else -> url.substringAfter("://").substringBefore('/').ifBlank { "Aniyomi Repository" }
+        else -> url.substringAfter("://").substringBefore('/').ifBlank { "Repository" }
     }
 
     private fun JsonObject.str(key: String): String? =
@@ -401,4 +610,29 @@ class AniyomiRepoParser @Inject constructor(
     private fun stableId(seed: String): String =
         MessageDigest.getInstance("SHA-256").digest(seed.toByteArray())
             .take(12).joinToString("") { "%02x".format(it) }
+
+    private data class CuratedKotatsuEntry(
+        val id: String,
+        val name: String,
+        val lang: String,
+        val domain: String,
+        val path: String
+    )
+
+    private companion object {
+        val CURATED_KOTATSU_SITES = listOf(
+            CuratedKotatsuEntry("mangadex", "MangaDex", "ALL", "mangadex.org", "src/main/kotlin/org/koitharu/kotatsu/parsers/site/all/MangaDexParser.kt"),
+            CuratedKotatsuEntry("mangakakalot", "MangaKakalot", "EN", "mangakakalot.com", "src/main/kotlin/org/koitharu/kotatsu/parsers/site/mangabox/en/MangaKakalot.kt"),
+            CuratedKotatsuEntry("manganato", "MangaNato", "EN", "manganato.com", "src/main/kotlin/org/koitharu/kotatsu/parsers/site/mangabox/en/MangaNato.kt"),
+            CuratedKotatsuEntry("asurascans", "Asura Scans", "EN", "asuracomic.net", "src/main/kotlin/org/koitharu/kotatsu/parsers/site/en/AsuraScansParser.kt"),
+            CuratedKotatsuEntry("mangapark", "MangaPark", "EN", "mangapark.net", "src/main/kotlin/org/koitharu/kotatsu/parsers/site/en/MangaPark.kt"),
+            CuratedKotatsuEntry("bato", "Bato.to", "ALL", "bato.to", "src/main/kotlin/org/koitharu/kotatsu/parsers/site/all/BatoTo.kt"),
+            CuratedKotatsuEntry("weebcentral", "WeebCentral", "EN", "weebcentral.com", "src/main/kotlin/org/koitharu/kotatsu/parsers/site/en/WeebCentral.kt"),
+            CuratedKotatsuEntry("flamecomics", "Flame Comics", "EN", "flamecomics.xyz", "src/main/kotlin/org/koitharu/kotatsu/parsers/site/en/FlameComics.kt"),
+            CuratedKotatsuEntry("reaperscans", "Reaper Scans", "EN", "reaperscans.com", "src/main/kotlin/org/koitharu/kotatsu/parsers/site/en/ReaperScans.kt"),
+            CuratedKotatsuEntry("mangafire", "MangaFire", "ALL", "mangafire.to", "src/main/kotlin/org/koitharu/kotatsu/parsers/site/all/MangaFire.kt"),
+            CuratedKotatsuEntry("mangabuddy", "MangaBuddy", "EN", "mangabuddy.com", "src/main/kotlin/org/koitharu/kotatsu/parsers/site/madtheme/en/MangaBuddy.kt"),
+            CuratedKotatsuEntry("comick", "ComicK", "ALL", "comick.io", "src/main/kotlin/org/koitharu/kotatsu/parsers/site/all/ComickFunParser.kt")
+        )
+    }
 }

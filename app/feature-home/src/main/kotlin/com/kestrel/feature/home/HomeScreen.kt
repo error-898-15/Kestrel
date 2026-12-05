@@ -3,7 +3,7 @@ package com.kestrel.feature.home
 
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -35,43 +36,41 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.automirrored.outlined.VolumeOff
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.VolumeOff
-import androidx.compose.material.icons.outlined.VolumeUp
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -101,9 +100,10 @@ import com.kestrel.core.designsystem.ProviderLogoBadge
 import com.kestrel.core.designsystem.SectionHeader
 import com.kestrel.core.designsystem.StreamingServicesGlassBar
 import com.kestrel.core.designsystem.TrailerVideoLayer
+import com.kestrel.core.designsystem.WithoutPlatformOverscroll
+import com.kestrel.core.designsystem.kestrelNavClearance
 import com.kestrel.core.designsystem.rememberDynamicBackdropColor
 import com.kestrel.core.designsystem.rememberIsTvLayout
-import com.kestrel.core.designsystem.rememberStagedCount
 import com.kestrel.core.designsystem.rememberKestrelFadeRequest
 import com.kestrel.domain.model.AppCustomizeSettings
 import com.kestrel.domain.model.CatalogRow
@@ -121,11 +121,9 @@ import kotlin.math.absoluteValue
 
 enum class HomeFeedFilter { ALL, MOVIES, SERIES, ANIME }
 
-/** 0 = this page is the current one, 1 = a full page away. Call it inside graphicsLayer {} / draw lambdas. */
 private fun heroPageOffset(state: PagerState, page: Int): Float =
     ((state.currentPage - page) + state.currentPageOffsetFraction).absoluteValue.coerceIn(0f, 1f)
 
-/** Stable, unique LazyList keys without the list index (duplicates get a #n suffix). */
 private fun <T> uniqueKeys(items: List<T>, base: (T) -> String): List<String> {
     val seen = HashMap<String, Int>(items.size * 2)
     return items.map { item ->
@@ -136,6 +134,7 @@ private fun <T> uniqueKeys(items: List<T>, base: (T) -> String): List<String> {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(
     feedFilter: HomeFeedFilter = HomeFeedFilter.ALL,
@@ -144,12 +143,18 @@ fun HomeScreen(
     watchlist: List<LibraryEntry> = emptyList(),
     activeProfileName: String = "Guest",
     useAmbientCinemaUi: Boolean = false,
+    onSelectFeedFilter: (HomeFeedFilter) -> Unit = {},
+    onOpenSearch: () -> Unit = {},
+    onOpenNotifications: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
+    onOpenProviders: () -> Unit = {},
     onOpenExtensions: () -> Unit,
     onOpenMedia: (MediaSummary) -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: HomeViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+
     if (rememberIsTvLayout(customizeSettings.appDeviceMode)) {
         TvHomeScreen(
             state = state,
@@ -172,8 +177,6 @@ fun HomeScreen(
         return
     }
 
-    // When "Ambient Cinema UI" is installed in Kestrel Plug, render the exact new Phone UI.
-    // Deleting it in Kestrel Plug immediately falls back to the existing Kestrel Phone UI below!
     if (useAmbientCinemaUi) {
         AmbientCinemaHomeScreen(
             state = state,
@@ -189,34 +192,46 @@ fun HomeScreen(
         return
     }
 
+    // New 160Hz Spotlight Simple Home Screen (selected in Settings -> App Customize)
+    if (customizeSettings.uiLayoutMode == UiLayoutMode.SPOTLIGHT_SIMPLE) {
+        SpotlightHomeScreen(
+            state = state,
+            feedFilter = feedFilter,
+            customizeSettings = customizeSettings,
+            onSelectFeedFilter = onSelectFeedFilter,
+            onOpenSearch = onOpenSearch,
+            onOpenNotifications = onOpenNotifications,
+            onOpenProviders = onOpenProviders,
+            onOpenExtensions = onOpenExtensions,
+            onOpenMedia = onOpenMedia,
+            onRefresh = viewModel::refreshCatalogs,
+            modifier = modifier
+        )
+        return
+    }
+
     val colors = KestrelTheme.colors
     val plugState = KestrelTheme.plugState
-
-    // PERF: providers answer one by one, so new rows / feed pages keep arriving while the user is
-    // already scrolling. Changing the lazy list in the middle of a fling made the screen stutter and
-    // stick. New data is now held back while the page or a row is moving and applied the moment the
-    // scrolling stops (see ScrollSettle.kt).
+    val navClearance = kestrelNavClearance()
     val listState = rememberLazyListState()
     val scrollGate = remember { ScrollActivityGate() }
     val homeRows = rememberSettledValue(state.rows, scrollGate, listState)
     val homeServiceFeeds = rememberSettledValue(state.serviceFeeds, scrollGate, listState)
-    // The trailer WebView only runs while the hero banner is (mostly) on screen.
+
     val heroNearTop by remember(listState) {
         derivedStateOf {
             listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < HERO_TRAILER_MAX_SCROLL_PX
         }
     }
+
     val homeWatchlistKeys = remember(watchlist) {
         watchlist.map { "${it.providerId}:${it.mediaId}" }.toSet()
     }
     var selectedService by remember { mutableStateOf(StreamingServiceFilter.ALL) }
     val onOpenProvider = remember(viewModel) { { providerId: String -> viewModel.chooseProvider(providerId) } }
-
     val providersById = remember(state.providers) {
         state.providers.associateBy { it.providerId }
     }
-
-    // A streaming service chip (Netflix, Prime Video, ...) shows that service's catalog from the addons.
     val serviceAddonRows = remember(state.serviceRows, selectedService) {
         if (selectedService != StreamingServiceFilter.ALL) {
             state.serviceRows[selectedService].orEmpty()
@@ -224,36 +239,23 @@ fun HomeScreen(
             emptyList()
         }
     }
-    // The Anime chip keeps the installed anime providers' rows and adds the Kitsu rows on top.
     val useServiceRows = serviceAddonRows.isNotEmpty() && selectedService != StreamingServiceFilter.ANIME
     val serviceLoading = selectedService in state.loadingServices
-
-    // A streaming service chip (Netflix, Prime Video, ...) shows an endless feed of that service,
-    // without genre / category rows. Only the Anime chip keeps its catalog rows.
     val isFeedService = selectedService != StreamingServiceFilter.ALL &&
         selectedService != StreamingServiceFilter.ANIME
     val serviceFeed = if (isFeedService) homeServiceFeeds[selectedService] else null
     val feedItems = serviceFeed?.items.orEmpty()
 
-    // Poster grid of the feed: the same poster cards, as many columns as fit (at least three).
     val feedGapDp = 12
     val feedPosterDp = KestrelTheme.spacing.posterWidth.value.toInt()
     val feedScreenDp = LocalConfiguration.current.screenWidthDp
     val feedColumns = maxOf(3, (feedScreenDp - 32 + feedGapDp) / (feedPosterDp + feedGapDp))
     val feedCardWidth = ((feedScreenDp - 32 - feedGapDp * (feedColumns - 1)) / feedColumns).dp
 
+    // PERF CRITICAL FIX: Never invoke computeHomeDerivedState synchronously in initialValue!
+    // Previously this ran on the Main Thread on EVERY recomposition, causing severe scroll stutter.
     val derivedState by produceState(
-        initialValue = computeHomeDerivedState(
-            homeRows = homeRows,
-            feedFilter = feedFilter,
-            selectedService = selectedService,
-            selectedProviderId = state.selectedProviderId,
-            providersById = providersById,
-            serviceAddonRows = serviceAddonRows,
-            useServiceRows = useServiceRows,
-            feedItems = feedItems,
-            isFeedService = isFeedService
-        ),
+        initialValue = HomeDerivedState(),
         homeRows,
         feedFilter,
         selectedService,
@@ -278,18 +280,10 @@ fun HomeScreen(
             )
         }
     }
+
     val filteredRows = derivedState.filteredRows
     val heroItems = derivedState.heroItems
     val rowKeys = derivedState.rowKeys
-    val stagedRowCount = rememberStagedCount(
-        total = filteredRows.size,
-        resetKey = Triple(feedFilter, selectedService, state.selectedProviderId),
-        initialCount = 4,
-        step = 3
-    )
-    val visibleRows = remember(filteredRows, stagedRowCount) {
-        if (stagedRowCount >= filteredRows.size) filteredRows else filteredRows.take(stagedRowCount)
-    }
     val feedRows = remember(feedItems, feedColumns) { feedItems.chunked(feedColumns) }
 
     val isModern = customizeSettings.uiLayoutMode == UiLayoutMode.MODERN_HUB
@@ -308,29 +302,29 @@ fun HomeScreen(
         label = "heroHeightAnim"
     )
 
-    // Hoisted so the screen background can follow whichever hero poster is currently shown.
     val pagerState = rememberPagerState(pageCount = { heroItems.size })
     val currentHero by remember(pagerState, heroItems) {
         derivedStateOf { heroItems.getOrNull(pagerState.currentPage) }
     }
+
+    // PERF FIX: Do NOT pass `heroNearTop` into `enabled`, otherwise scrolling past the hero
+    // triggers a 700ms full-screen color Animatable right during your fling!
     val dynamicBgState = rememberDynamicBackdropColor(
         imageUrl = currentHero?.posterUrl,
         headers = currentHero?.posterHeaders.orEmpty(),
-        enabled = customizeSettings.dynamicBackground && heroNearTop
+        enabled = customizeSettings.dynamicBackground && !colors.isLightTheme
     )
 
-    // Trailer preview behind the hero banner: muted by default, plays for the visible page only.
     var heroMuted by remember { mutableStateOf(true) }
     var heroFinished by remember { mutableStateOf(setOf<String>()) }
     var heroPlayingIndex by remember { mutableStateOf(-1) }
-    // Look up the trailer of the visible hero title only while hero is near top (not while scrolling rows).
+
+    // Defer trailer lookup so cold start & rapid scrolling never allocate a WebView prematurely
     LaunchedEffect(pagerState.currentPage, heroItems, heroNearTop) {
         if (!heroNearTop) return@LaunchedEffect
-        delay(350L)
-        heroItems.getOrNull(pagerState.currentPage)?.let { viewModel.requestHeroTrailer(it) }
-        if (heroItems.size > 1) {
-            heroItems.getOrNull((pagerState.currentPage + 1) % heroItems.size)
-                ?.let { viewModel.requestHeroTrailer(it) }
+        delay(1_800L)
+        if (!listState.isScrollInProgress && heroNearTop) {
+            heroItems.getOrNull(pagerState.currentPage)?.let { viewModel.requestHeroTrailer(it) }
         }
     }
 
@@ -338,410 +332,356 @@ fun HomeScreen(
         modifier = modifier
             .fillMaxSize()
             .then(if (isModern) Modifier.background(colors.canvas) else Modifier),
-        style = KestrelBackdrop.Dark,
-        baseColorProvider = { dynamicBgState.value }
+        backdropTint = dynamicBgState
     ) {
-        if (state.providers.isEmpty()) {
-            if (state.isLoading) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = colors.accent)
-                }
-            } else {
-                EmptyStateView(
-                    icon = Icons.Outlined.Explore,
-                    title = "No active sources",
-                    description = "Install and enable a CloudStream .cs3, Nuvio, or Stremio repository in Settings.",
-                    actionLabel = "Manage Plugins",
-                    onAction = onOpenExtensions,
-                    modifier = Modifier.statusBarsPadding()
-                )
-            }
-            return@KestrelBackground
-        }
-
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .fillMaxSize()
-                .nestedScroll(scrollGate.connection),
-            contentPadding = PaddingValues(bottom = 148.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp)
-        ) {
-            if (heroItems.isNotEmpty() && plugState.isSoloSpotlightHeaderActive) {
-                item(key = "plug_spotlight_header") {
-                    PlugSplitSpotlightHeader(
-                        heroItems = heroItems,
-                        heroDetails = state.heroDetails,
-                        watchlistKeys = homeWatchlistKeys,
-                        includeStatusBarPadding = true,
-                        onWatchNow = onOpenMedia,
-                        onToggleWatchlist = viewModel::toggleWatchlist,
-                        onRequestHeroDetails = viewModel::requestHeroDetails
-                    )
-                }
-            } else if (heroItems.isNotEmpty()) {
-                item(key = "hero") {
-                    // PERF: Only auto-advance while the hero is visible on screen and user isn't scrolling.
-                    val trailerHoldsHero = heroPlayingIndex >= 0 && heroPlayingIndex == pagerState.currentPage
-                    LaunchedEffect(heroItems.size, trailerHoldsHero, heroNearTop) {
-                        if (heroItems.size > 1 && !trailerHoldsHero && heroNearTop) {
-                            while (true) {
-                                delay(5800)
-                                if (!listState.isScrollInProgress && heroNearTop) {
-                                    pagerState.animateScrollToPage(
-                                        page = (pagerState.currentPage + 1) % heroItems.size,
-                                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 260f)
+        WithoutPlatformOverscroll {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .nestedScroll(scrollGate.connection),
+                contentPadding = PaddingValues(bottom = navClearance + 24.dp),
+                verticalArrangement = Arrangement.spacedBy(22.dp)
+            ) {
+                if (heroItems.isNotEmpty()) {
+                    item(key = "hero_banner", contentType = "hero") {
+                        if (plugState.isSoloSpotlightHeaderActive) {
+                            PlugSplitSpotlightHeader(
+                                heroItems = heroItems,
+                                pagerState = pagerState,
+                                heroHeight = heroHeight,
+                                watchlistKeys = homeWatchlistKeys,
+                                heroDetails = state.heroDetails,
+                                onOpenMedia = onOpenMedia,
+                                onToggleWatchlist = { item -> viewModel.toggleWatchlist(item) },
+                                onRequestHeroDetails = { item -> viewModel.requestHeroDetails(item) }
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(heroHeight)
+                            ) {
+                                HorizontalPager(
+                                    state = pagerState,
+                                    beyondViewportPageCount = 1,
+                                    modifier = Modifier.fillMaxSize()
+                                ) { page ->
+                                    val item = heroItems[page]
+                                    val trailerKey = heroKey(item)
+                                    val trailerUrl = state.heroTrailers[trailerKey]
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clickable { onOpenMedia(item) }
+                                    ) {
+                                        KestrelBackdrop(
+                                            url = item.backdropUrl ?: item.posterUrl,
+                                            headers = item.posterHeaders,
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .graphicsLayer {
+                                                    val offset = heroPageOffset(pagerState, page)
+                                                    val s = 1f + offset * 0.04f
+                                                    scaleX = s
+                                                    scaleY = s
+                                                }
+                                        )
+                                        TrailerVideoLayer(
+                                            trailerUrl = trailerUrl,
+                                            active = pagerState.currentPage == page && heroNearTop && !listState.isScrollInProgress,
+                                            muted = heroMuted,
+                                            modifier = Modifier.fillMaxSize(),
+                                            finished = trailerKey in heroFinished,
+                                            startDelayMs = 4_200L,
+                                            maxPlayMs = HERO_TRAILER_MAX_MS,
+                                            onPlayingChanged = { playing ->
+                                                if (playing) heroPlayingIndex = page
+                                                else if (heroPlayingIndex == page) heroPlayingIndex = -1
+                                            },
+                                            onFinished = { heroFinished = heroFinished + trailerKey }
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .drawBehind {
+                                                    val bg = if (colors.isLightTheme) colors.canvas else dynamicBgState.value
+                                                    drawRect(
+                                                        Brush.verticalGradient(
+                                                            0f to bg.copy(alpha = 0.55f),
+                                                            0.30f to Color.Transparent,
+                                                            0.58f to bg.copy(alpha = 0.42f),
+                                                            0.88f to bg.copy(alpha = 0.92f),
+                                                            1f to bg
+                                                        )
+                                                    )
+                                                }
+                                        )
+                                        Column(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomCenter)
+                                                .padding(horizontal = 24.dp)
+                                                .padding(bottom = 36.dp)
+                                                .graphicsLayer {
+                                                    val offset = heroPageOffset(pagerState, page)
+                                                    alpha = (1f - offset * 0.7f).coerceIn(0f, 1f)
+                                                    translationY = offset * 28f
+                                                },
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            if (isModern) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(CircleShape)
+                                                        .background(Color.Black.copy(alpha = 0.62f))
+                                                        .border(1.dp, colors.accent.copy(alpha = 0.45f), CircleShape)
+                                                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                                                ) {
+                                                    Text(
+                                                        text = when (feedFilter) {
+                                                            HomeFeedFilter.SERIES -> "FEATURED SERIES"
+                                                            HomeFeedFilter.ANIME -> "TRENDING"
+                                                            else -> "NOW STREAMING"
+                                                        },
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        letterSpacing = 1.2.sp,
+                                                        color = Color.White
+                                                    )
+                                                }
+                                            }
+                                            Text(
+                                                text = item.title.uppercase(Locale.US),
+                                                fontSize = 28.sp,
+                                                lineHeight = 32.sp,
+                                                fontWeight = FontWeight.Black,
+                                                color = Color.White,
+                                                textAlign = TextAlign.Center,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = listOfNotNull(
+                                                    item.rating?.takeIf { it > 0.0 }?.let { "★ %.1f".format(Locale.US, it) },
+                                                    item.year?.toString(),
+                                                    item.providerName.takeIf { it.isNotBlank() }
+                                                ).joinToString(" • "),
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = Color.White.copy(alpha = 0.82f)
+                                            )
+                                            if (isModern) {
+                                                Row(
+                                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .height(44.dp)
+                                                            .clip(CircleShape)
+                                                            .background(colors.accent)
+                                                            .clickable { onOpenMedia(item) }
+                                                            .padding(horizontal = 24.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
+                                                        Icon(Icons.Outlined.PlayArrow, null, tint = colors.onAccent, modifier = Modifier.size(18.dp))
+                                                        Text("Play", color = colors.onAccent, fontWeight = FontWeight.Bold)
+                                                    }
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(44.dp)
+                                                            .clip(CircleShape)
+                                                            .background(Color.White.copy(alpha = 0.16f))
+                                                            .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                                                            .clickable { viewModel.toggleWatchlist(item) },
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Icon(Icons.Outlined.Add, "Watchlist", tint = Color.White)
+                                                    }
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(44.dp)
+                                                            .clip(CircleShape)
+                                                            .background(Color.White.copy(alpha = 0.16f))
+                                                            .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                                                            .clickable { onOpenMedia(item) },
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Icon(Icons.Outlined.Info, "Details", tint = Color.White)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                if (heroPlayingIndex == pagerState.currentPage) {
+                                    GlassCircleButton(
+                                        icon = if (heroMuted) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp,
+                                        contentDescription = if (heroMuted) "Unmute trailer" else "Mute trailer",
+                                        onClick = { heroMuted = !heroMuted },
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .padding(end = 18.dp, bottom = 18.dp)
                                     )
                                 }
+                                HeroPagerDots(
+                                    count = heroItems.size,
+                                    current = pagerState.currentPage,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .padding(bottom = 12.dp)
+                                )
                             }
                         }
                     }
+                }
 
-                    // clipToBounds: the zoomed hero image (imageScale) must not bleed below the hero area
-                    Box(modifier = Modifier.fillMaxWidth().height(heroHeight).clipToBounds()) {
-                        HorizontalPager(
-                            state = pagerState,
-                            modifier = Modifier.fillMaxSize()
-                        ) { page ->
-                            val item = heroItems[page]
-                            // PERF: the swipe offset is read inside graphicsLayer {} only. Reading it here
-                            // recomposed the whole hero page (texts, buttons, trailer) on every frame.
-                            val req = rememberKestrelFadeRequest(item.posterUrl, item.posterHeaders, 1080, 1440)
-                            Box(modifier = Modifier.fillMaxSize()) {
-                                if (req != null) {
-                                    KestrelFadeImage(
-                                        model = req,
-                                        contentDescription = item.title,
-                                        contentScale = ContentScale.Crop,
-                                        alignment = Alignment.TopCenter,
-                                        shimmer = false,
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .graphicsLayer {
-                                                val imageScale = 1f + (1f - heroPageOffset(pagerState, page)) * 0.04f
-                                                scaleX = imageScale
-                                                scaleY = imageScale
-                                            }
-                                    )
+                if (isModern && customizeSettings.showStreamingServices) {
+                    item(key = "streaming_services", contentType = "services_bar") {
+                        StreamingServicesGlassBar(
+                            selected = selectedService,
+                            onSelect = { svc ->
+                                selectedService = svc
+                                if (svc != StreamingServiceFilter.ALL) {
+                                    viewModel.loadServiceRows(svc)
                                 }
-                                val trailerKey = heroKey(item)
-                                TrailerVideoLayer(
-                                    trailerUrls = listOfNotNull(state.heroTrailers[trailerKey]),
-                                    active = pagerState.currentPage == page && heroNearTop && !listState.isScrollInProgress,
-                                    muted = heroMuted,
-                                    modifier = Modifier.fillMaxSize(),
-                                    finished = trailerKey in heroFinished,
-                                    startDelayMs = 2_400L,
-                                    maxPlayMs = HERO_TRAILER_MAX_MS,
-                                    onPlayingChanged = { playing ->
-                                        if (playing) {
-                                            heroPlayingIndex = page
-                                        } else if (heroPlayingIndex == page) {
-                                            heroPlayingIndex = -1
-                                        }
-                                    },
-                                    onFinished = { heroFinished = heroFinished + trailerKey }
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .drawBehind {
-                                            // Fade into the (dynamic) screen background colour.
-                                            val bg = dynamicBgState.value
-                                            drawRect(
-                                                Brush.verticalGradient(
-                                                    0f to bg.copy(alpha = 0.60f),
-                                                    0.30f to Color.Transparent,
-                                                    0.55f to bg.copy(alpha = 0.40f),
-                                                    0.88f to bg.copy(alpha = 0.92f),
-                                                    1f to bg
-                                                )
-                                            )
-                                        }
-                                )
-                                Column(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomCenter)
-                                        .padding(horizontal = 24.dp)
-                                        .padding(bottom = 36.dp)
-                                        .graphicsLayer {
-                                            val offset = heroPageOffset(pagerState, page)
-                                            alpha = (1f - offset * 0.7f).coerceIn(0f, 1f)
-                                            translationY = offset * 28f
-                                        },
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    if (isModern) {
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(CircleShape)
-                                                .background(colors.canvas.copy(alpha = 0.62f))
-                                                .border(1.dp, colors.accent.copy(alpha = 0.45f), CircleShape)
-                                                .padding(horizontal = 12.dp, vertical = 4.dp)
-                                        ) {
-                                            Text(
-                                                text = when (feedFilter) {
-                                                    HomeFeedFilter.SERIES -> "FEATURED SERIES"
-                                                    HomeFeedFilter.ANIME -> "TRENDING"
-                                                    else -> "NOW STREAMING"
-                                                },
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                letterSpacing = 1.2.sp,
-                                                color = Color.White
-                                            )
-                                        }
-                                    }
-                                    Text(
-                                        text = item.title.uppercase(Locale.US),
-                                        fontSize = 28.sp,
-                                        lineHeight = 32.sp,
-                                        fontWeight = FontWeight.Black,
-                                        color = Color.White,
-                                        textAlign = TextAlign.Center,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = listOfNotNull(
-                                            item.rating?.takeIf { it > 0.0 }?.let { "★ %.1f".format(Locale.US, it) },
-                                            item.year?.toString(),
-                                            item.providerName.takeIf { it.isNotBlank() }
-                                        ).joinToString(" • "),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = Color.White.copy(alpha = 0.82f)
-                                    )
-                                    if (isModern) {
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Row(
-                                                modifier = Modifier
-                                                    .height(44.dp)
-                                                    .clip(CircleShape)
-                                                    .background(colors.accent)
-                                                    .clickable { onOpenMedia(item) }
-                                                    .padding(horizontal = 24.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                            ) {
-                                                Icon(Icons.Outlined.PlayArrow, null, tint = colors.onAccent, modifier = Modifier.size(18.dp))
-                                                Text("Play", color = colors.onAccent, fontWeight = FontWeight.Bold)
-                                            }
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(44.dp)
-                                                    .clip(CircleShape)
-                                                    .background(Color.White.copy(alpha = 0.16f))
-                                                    .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
-                                                    .clickable { onOpenMedia(item) },
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Icon(Icons.Outlined.Add, "Watchlist", tint = Color.White)
-                                            }
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(44.dp)
-                                                    .clip(CircleShape)
-                                                    .background(Color.White.copy(alpha = 0.16f))
-                                                    .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
-                                                    .clickable { onOpenMedia(item) },
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Icon(Icons.Outlined.Info, "Details", tint = Color.White)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        if (heroPlayingIndex >= 0 && heroPlayingIndex == pagerState.currentPage) {
-                            GlassCircleButton(
-                                icon = if (heroMuted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp,
-                                contentDescription = if (heroMuted) "Unmute trailer" else "Mute trailer",
-                                onClick = { heroMuted = !heroMuted },
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .padding(end = 14.dp, bottom = 6.dp),
-                                diameter = 36.dp
-                            )
-                        }
-
-                        HeroPagerDots(
-                            count = heroItems.size,
-                            pagerState = pagerState,
-                            accent = colors.accent,
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(bottom = 10.dp)
+                            },
+                            modifier = Modifier.padding(top = 4.dp)
                         )
                     }
                 }
-            } else {
-                item(key = "top_spacer") {
-                    Spacer(
-                        modifier = Modifier
-                            .statusBarsPadding()
-                            .height(64.dp)
-                    )
-                }
-            }
 
-            if (isModern && feedFilter == HomeFeedFilter.ALL && customizeSettings.showStreamingServices) {
-                item(key = "streaming_services_bar") {
-                    StreamingServicesGlassBar(
-                        services = StreamingServiceFilter.entries,
-                        selectedService = selectedService,
-                        onSelectService = { svc ->
-                            selectedService = svc
-                            viewModel.loadServiceRows(svc)
-                        }
-                    )
-                }
-            }
-
-            if (state.providerErrors.isNotEmpty()) {
-                item(key = "provider_errors") {
-                    KestrelCard(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                if (state.providerErrors.isNotEmpty() && filteredRows.isEmpty()) {
+                    item(key = "errors") {
+                        KestrelCard(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.ErrorOutline,
-                                contentDescription = null,
-                                tint = colors.statusWarning,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = state.providerErrors.joinToString("\n"),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = colors.textSecondary
-                            )
+                            Row(
+                                modifier = Modifier.padding(14.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Outlined.Warning, null, tint = colors.statusWarning)
+                                Text(
+                                    text = state.providerErrors.first(),
+                                    color = colors.textSecondary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }
-            }
 
-            if (isFeedService) {
-                if (feedItems.isEmpty()) {
-                    if (serviceLoading) {
-                        item(key = "loading") {
-                            PosterSkeletonRows(rowCount = 3)
+                if (isFeedService) {
+                    if (feedRows.isEmpty()) {
+                        if (serviceLoading) {
+                            item(key = "feed_loading") { PosterSkeletonRows(rowCount = 3) }
+                        } else {
+                            item(key = "feed_empty") {
+                                Box(modifier = Modifier.fillMaxWidth().height(260.dp)) {
+                                    EmptyStateView(
+                                        icon = Icons.Outlined.Explore,
+                                        title = "No titles found for ${selectedService.label}",
+                                        description = "Check your connection and try again.",
+                                        actionLabel = "Retry",
+                                        onAction = { viewModel.loadServiceRows(selectedService) }
+                                    )
+                                }
+                            }
                         }
                     } else {
-                        item(key = "empty_rows") {
-                            Box(modifier = Modifier.fillMaxWidth().height(280.dp)) {
-                                EmptyStateView(
-                                    icon = Icons.Outlined.Explore,
-                                    title = "No titles found for ${selectedService.label}",
-                                    description = "Check your connection and try again.",
-                                    actionLabel = "Retry",
-                                    onAction = { viewModel.loadServiceRows(selectedService) }
-                                )
+                        itemsIndexed(
+                            items = feedRows,
+                            key = { idx, _ -> "feed_${selectedService.name}_$idx" },
+                            contentType = { _, _ -> "feed_grid_row" }
+                        ) { idx, rowItems ->
+                            if (idx >= feedRows.size - 3) {
+                                LaunchedEffect(selectedService, serviceFeed?.nextPage) {
+                                    viewModel.loadMoreServiceFeed(selectedService)
+                                }
                             }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(feedGapDp.dp)
+                            ) {
+                                rowItems.forEach { item ->
+                                    MediaPosterCard(
+                                        title = item.title,
+                                        posterUrl = item.posterUrl,
+                                        sourceTag = "",
+                                        rating = item.rating,
+                                        subtitle = item.year?.toString(),
+                                        posterHeaders = item.posterHeaders,
+                                        onClick = { onOpenMedia(item) },
+                                        modifier = Modifier.width(feedCardWidth)
+                                    )
+                                }
+                            }
+                        }
+                        if (serviceFeed?.hasMore == true) {
+                            item(key = "feed_more") {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().height(56.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CircularProgressIndicator(
+                                        color = colors.accent,
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else if ((state.isLoading || serviceLoading) && filteredRows.isEmpty()) {
+                    item(key = "loading") {
+                        PosterSkeletonRows(rowCount = 3)
+                    }
+                } else if (filteredRows.isEmpty()) {
+                    item(key = "empty_rows") {
+                        Box(modifier = Modifier.fillMaxWidth().height(280.dp)) {
+                            EmptyStateView(
+                                icon = Icons.Outlined.Explore,
+                                title = if (selectedService != StreamingServiceFilter.ALL) {
+                                    "No rows matching ${selectedService.label}"
+                                } else {
+                                    "No catalog rows returned"
+                                },
+                                description = if (selectedService != StreamingServiceFilter.ALL) {
+                                    "Tap Show All to see all content."
+                                } else {
+                                    "This provider returned no catalog rows right now. Try refreshing or picking another source."
+                                },
+                                actionLabel = if (selectedService != StreamingServiceFilter.ALL) "Show All" else "Refresh",
+                                onAction = {
+                                    if (selectedService != StreamingServiceFilter.ALL) {
+                                        selectedService = StreamingServiceFilter.ALL
+                                    } else {
+                                        viewModel.refreshCatalogs()
+                                    }
+                                }
+                            )
                         }
                     }
                 } else {
                     itemsIndexed(
-                        items = feedRows,
-                        key = { idx, _ -> "feed_${selectedService.name}_$idx" },
-                        contentType = { _, _ -> "feed_grid_row" }
-                    ) { idx, rowItems ->
-                        // Close to the end of the list: load the next page.
-                        if (idx >= feedRows.size - 3) {
-                            LaunchedEffect(selectedService, serviceFeed?.nextPage) {
-                                viewModel.loadMoreServiceFeed(selectedService)
-                            }
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(feedGapDp.dp)
-                        ) {
-                            rowItems.forEach { item ->
-                                MediaPosterCard(
-                                    title = item.title,
-                                    posterUrl = item.posterUrl,
-                                    sourceTag = "",
-                                    rating = item.rating,
-                                    subtitle = item.year?.toString(),
-                                    posterHeaders = item.posterHeaders,
-                                    onClick = { onOpenMedia(item) },
-                                    modifier = Modifier.width(feedCardWidth)
-                                )
-                            }
-                        }
-                    }
-                    if (serviceFeed?.hasMore == true) {
-                        item(key = "feed_more") {
-                            Box(
-                                modifier = Modifier.fillMaxWidth().height(56.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                CircularProgressIndicator(
-                                    color = colors.accent,
-                                    modifier = Modifier.size(28.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            } else if ((state.isLoading || serviceLoading) && filteredRows.isEmpty()) {
-                item(key = "loading") {
-                    PosterSkeletonRows(rowCount = 3)
-                }
-            } else if (filteredRows.isEmpty()) {
-                item(key = "empty_rows") {
-                    Box(modifier = Modifier.fillMaxWidth().height(280.dp)) {
-                        EmptyStateView(
-                            icon = Icons.Outlined.Explore,
-                            title = if (selectedService != StreamingServiceFilter.ALL) {
-                                "No rows matching ${selectedService.label}"
-                            } else {
-                                "No catalog rows returned"
-                            },
-                            description = if (selectedService != StreamingServiceFilter.ALL) {
-                                "Tap Show All to see all content."
-                            } else {
-                                "This provider returned no catalog rows right now. Try refreshing or picking another source."
-                            },
-                            actionLabel = if (selectedService != StreamingServiceFilter.ALL) "Show All" else "Refresh",
-                            onAction = {
-                                if (selectedService != StreamingServiceFilter.ALL) {
-                                    selectedService = StreamingServiceFilter.ALL
-                                } else {
-                                    viewModel.refreshCatalogs()
-                                }
-                            }
+                        items = filteredRows,
+                        key = { idx, _ -> rowKeys.getOrElse(idx) { "row_$idx" } },
+                        contentType = { idx, _ -> if (isModern && idx % 2 == 0) "landscape_row" else "poster_row" }
+                    ) { idx, row ->
+                        CatalogRowSection(
+                            row = row,
+                            useLandscapeCards = isModern && idx % 2 == 0,
+                            onOpenMedia = onOpenMedia,
+                            onOpenProvider = onOpenProvider
                         )
                     }
-                }
-            } else {
-                // PERF: keys do not contain the list index any more. Rows arrive one provider at a time,
-                // so index-based keys changed for every row below an insertion and re-created them all.
-                itemsIndexed(
-                    items = visibleRows,
-                    key = { idx, _ -> rowKeys.getOrElse(idx) { "row_$idx" } },
-                    contentType = { idx, _ -> if (isModern && idx % 2 == 0) "landscape_row" else "poster_row" }
-                ) { idx, row ->
-                    // PERF: a separate composable with stable parameters. When unrelated Home state
-                    // changes (trailers, hero details, ...) every visible row is skipped instead of
-                    // being re-run together with its LazyRow and all of its cards.
-                    CatalogRowSection(
-                        row = row,
-                        useLandscapeCards = isModern && idx % 2 == 0,
-                        onOpenMedia = onOpenMedia,
-                        onOpenProvider = onOpenProvider
-                    )
                 }
             }
         }
@@ -787,25 +727,14 @@ fun HomeScreen(
     }
 }
 
-/** The hero trailer (a WebView) is torn down once the page is scrolled this far (px) past the top. */
 private const val HERO_TRAILER_MAX_SCROLL_PX = 420
-
-private const val LANDSCAPE_REQUEST_WIDTH = 480
-private const val LANDSCAPE_REQUEST_HEIGHT = 270
-
-/** How many cards of a row are loaded in the background before they scroll into view. */
+private const val LANDSCAPE_REQUEST_WIDTH = 440
+private const val LANDSCAPE_REQUEST_HEIGHT = 248
 private const val ROW_PREFETCH_FROM = 3
-private const val ROW_PREFETCH_COUNT = 5
-
+private const val ROW_PREFETCH_COUNT = 4
 private val LandscapeCardShape = RoundedCornerShape(14.dp)
 private val LandscapeRatingShape = RoundedCornerShape(8.dp)
 
-/**
- * One catalog row (title + horizontally scrolling cards).
- *
- * Parameters are all stable / equal-comparable, so Compose skips this whole row whenever the Home
- * state changes for a reason that does not touch this row.
- */
 @Composable
 private fun CatalogRowSection(
     row: CatalogRow,
@@ -818,33 +747,26 @@ private fun CatalogRowSection(
     val openThisProvider = remember(row.providerId, onOpenProvider) {
         { onOpenProvider(row.providerId) }
     }
-
-    // PERF: Wait 280ms before prefetching off-screen cards so fast vertical flings cancel
-    // automatically instead of flooding Coil's decoder while scrolling.
     LaunchedEffect(row.items, useLandscapeCards) {
-        delay(280L)
-        val width = if (useLandscapeCards) LANDSCAPE_REQUEST_WIDTH else POSTER_REQUEST_WIDTH
-        val height = if (useLandscapeCards) LANDSCAPE_REQUEST_HEIGHT else POSTER_REQUEST_HEIGHT
-        val from = if (useLandscapeCards) 2 else ROW_PREFETCH_FROM
-        row.items.drop(from).take(ROW_PREFETCH_COUNT).forEach { item ->
-            KestrelImageLoading.prefetchImage(context, item.posterUrl, item.posterHeaders, width, height)
+        row.items.drop(ROW_PREFETCH_FROM).take(ROW_PREFETCH_COUNT).forEach { item ->
+            KestrelImageLoading.prefetchImage(
+                context = context,
+                url = if (useLandscapeCards) (item.backdropUrl ?: item.posterUrl) else item.posterUrl,
+                headers = item.posterHeaders,
+                width = if (useLandscapeCards) LANDSCAPE_REQUEST_WIDTH else POSTER_REQUEST_WIDTH,
+                height = if (useLandscapeCards) LANDSCAPE_REQUEST_HEIGHT else POSTER_REQUEST_HEIGHT
+            )
         }
     }
 
     Column(
+        modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         SectionHeader(
             title = row.title,
-            modifier = Modifier.padding(horizontal = 16.dp),
-            trailing = {
-                GlassCircleButton(
-                    icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    contentDescription = "Only ${row.providerName}",
-                    onClick = openThisProvider,
-                    diameter = 34.dp
-                )
-            }
+            actionLabel = row.providerName.takeIf { it.isNotBlank() },
+            onActionClick = openThisProvider
         )
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
@@ -852,15 +774,11 @@ private fun CatalogRowSection(
         ) {
             itemsIndexed(
                 items = row.items,
-                key = { i, _ -> itemKeys.getOrElse(i) { "item_$i" } },
-                contentType = { _, _ -> if (useLandscapeCards) "landscape_card" else "poster_card" }
+                key = { idx, _ -> itemKeys.getOrElse(idx) { "citem_$idx" } },
+                contentType = { _, _ -> if (useLandscapeCards) "landscape" else "poster" }
             ) { _, item ->
-                val openItem = remember(item, onOpenMedia) { { onOpenMedia(item) } }
                 if (useLandscapeCards) {
-                    LandscapeCatalogCard(
-                        item = item,
-                        onClick = openItem
-                    )
+                    LandscapeCatalogCard(item = item, onClick = { onOpenMedia(item) })
                 } else {
                     MediaPosterCard(
                         title = item.title,
@@ -869,7 +787,7 @@ private fun CatalogRowSection(
                         rating = item.rating,
                         subtitle = item.year?.toString(),
                         posterHeaders = item.posterHeaders,
-                        onClick = openItem
+                        onClick = { onOpenMedia(item) }
                     )
                 }
             }
@@ -880,74 +798,61 @@ private fun CatalogRowSection(
 @Composable
 private fun LandscapeCatalogCard(
     item: MediaSummary,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    onClick: () -> Unit
 ) {
     val colors = KestrelTheme.colors
-    val req = rememberKestrelFadeRequest(item.posterUrl, item.posterHeaders, LANDSCAPE_REQUEST_WIDTH, LANDSCAPE_REQUEST_HEIGHT)
-    val ratingText = remember(item.rating) {
-        item.rating?.takeIf { it > 0 }?.let { String.format(Locale.US, "%.1f", it) }
-    }
-
+    val req = rememberKestrelFadeRequest(
+        url = item.backdropUrl ?: item.posterUrl,
+        headers = item.posterHeaders,
+        width = LANDSCAPE_REQUEST_WIDTH,
+        height = LANDSCAPE_REQUEST_HEIGHT
+    )
     Column(
-        modifier = modifier
-            .width(232.dp)
-            .clickable(onClick = onClick)
+        modifier = Modifier
+            .width(214.dp)
+            .clickable(onClick = onClick),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
                 .clip(LandscapeCardShape)
-                .background(colors.surface)
-                .border(1.dp, Color.White.copy(alpha = 0.12f), LandscapeCardShape)
+                .background(colors.surfaceLow)
+                .border(0.8.dp, colors.borderSubtle, LandscapeCardShape)
         ) {
             KestrelFadeImage(
                 model = req,
                 contentDescription = item.title,
                 contentScale = ContentScale.Crop,
-                alignment = Alignment.TopCenter,
                 modifier = Modifier.fillMaxSize()
             )
-            if (ratingText != null) {
-                Row(
+            item.rating?.takeIf { it > 0.0 }?.let { score ->
+                Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(8.dp)
+                        .padding(7.dp)
                         .clip(LandscapeRatingShape)
-                        .background(Color.Black.copy(alpha = 0.78f))
-                        .border(1.dp, Color.White.copy(alpha = 0.14f), LandscapeRatingShape)
-                        .padding(horizontal = 6.dp, vertical = 3.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        .background(Color.Black.copy(alpha = 0.72f))
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Star,
-                        contentDescription = null,
-                        tint = Color(0xFFF5C518),
-                        modifier = Modifier.size(11.dp)
-                    )
                     Text(
-                        text = ratingText,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
+                        text = "★ %.1f".format(Locale.US, score),
+                        color = Color(0xFFFBBF24),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
                     )
                 }
             }
         }
-        Spacer(modifier = Modifier.height(6.dp))
         Text(
-            item.title,
+            text = item.title,
             color = colors.textPrimary,
-            fontWeight = FontWeight.SemiBold,
             fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-        item.year?.let {
-            Text(it.toString(), color = colors.textSecondary, fontSize = 11.sp)
-        }
     }
 }
 
@@ -963,16 +868,13 @@ fun ProviderSelectorSheet(
     var selectedFamily by remember { mutableStateOf<RepoType?>(null) }
 
     val availableFamilies = remember(providers) {
-        providers.map { it.repoType }.distinct()
+        providers.map { it.repoType }.distinct().sortedBy { it.ordinal }
     }
-
     val filtered = remember(providers, query, selectedFamily) {
+        val q = query.trim().lowercase(Locale.US)
         providers.filter { p ->
-            val matchesFam = selectedFamily == null || p.repoType == selectedFamily
-            val matchesQuery = query.isBlank() ||
-                p.name.contains(query, ignoreCase = true) ||
-                p.repoType.name.contains(query, ignoreCase = true)
-            matchesFam && matchesQuery
+            (selectedFamily == null || p.repoType == selectedFamily) &&
+                (q.isEmpty() || p.name.lowercase(Locale.US).contains(q))
         }
     }
 
@@ -980,45 +882,50 @@ fun ProviderSelectorSheet(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Surface(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 48.dp)
-                .border(1.dp, colors.borderSubtle, RoundedCornerShape(24.dp)),
-            shape = RoundedCornerShape(24.dp),
-            color = colors.surfaceLow.copy(alpha = 0.97f)
+                .padding(horizontal = 16.dp, vertical = 24.dp)
+                .heightIn(max = 620.dp)
+                .clip(RoundedCornerShape(26.dp))
+                .background(colors.surfaceLow)
+                .border(1.dp, colors.borderSubtle, RoundedCornerShape(26.dp))
+                .padding(18.dp)
         ) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
+                modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Select Provider", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Column {
                         Text(
-                            "Choose a dedicated source or view all plugins",
+                            text = "Select Provider",
+                            color = colors.textPrimary,
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "${providers.size} active catalog providers",
                             color = colors.textSecondary,
                             fontSize = 12.sp
                         )
                     }
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(CircleShape)
                             .background(if (selectedProviderId == null) colors.accent else colors.surface)
                             .clickable { onSelectProvider(null) }
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                            .padding(horizontal = 14.dp, vertical = 7.dp)
                     ) {
                         Text(
-                            text = "All Plugins",
+                            text = "All Providers",
+                            color = if (selectedProviderId == null) colors.onAccent else colors.textPrimary,
                             fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (selectedProviderId == null) colors.onAccent else colors.textPrimary
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
                 }
@@ -1026,18 +933,17 @@ fun ProviderSelectorSheet(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text("Filter providers...") },
-                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                    singleLine = true,
+                    placeholder = { Text("Search providers...", color = colors.textMuted) },
+                    leadingIcon = { Icon(Icons.Outlined.Search, null, tint = colors.textSecondary) },
                     trailingIcon = {
                         if (query.isNotEmpty()) {
-                            Icon(
-                                Icons.Outlined.Close,
-                                contentDescription = "Clear",
-                                modifier = Modifier.clickable { query = "" }
-                            )
+                            IconButton(onClick = { query = "" }) {
+                                Icon(Icons.Outlined.Close, "Clear", tint = colors.textSecondary)
+                            }
                         }
                     },
-                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedTextColor = colors.textPrimary,
                         unfocusedTextColor = colors.textPrimary,
@@ -1046,11 +952,10 @@ fun ProviderSelectorSheet(
                         focusedContainerColor = colors.surface,
                         unfocusedContainerColor = colors.surface
                     ),
-                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                if (availableFamilies.isNotEmpty()) {
+                if (availableFamilies.size > 1) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         item(key = "fam_all") {
                             val active = selectedFamily == null
@@ -1194,10 +1099,7 @@ fun ProviderSelectorSheet(
     }
 }
 
-/** A hero trailer preview stops after this long, then the carousel moves on. */
 private const val HERO_TRAILER_MAX_MS = 30_000L
-
-
 
 @Immutable
 private data class HomeDerivedState(
@@ -1217,106 +1119,73 @@ private fun computeHomeDerivedState(
     feedItems: List<MediaSummary>,
     isFeedService: Boolean
 ): HomeDerivedState {
-    val sourceRows = if (useServiceRows) serviceAddonRows else homeRows
-    val providerFilteredRows = if (
-        feedFilter == HomeFeedFilter.ALL && (selectedService == StreamingServiceFilter.ALL || useServiceRows)
-    ) {
-        sourceRows
-    } else {
-        val matched = sourceRows.mapNotNull { row ->
-            val prov = providersById[row.providerId]
-            val rowIsAnime = prov?.isAnimeSource == true ||
-                row.title.contains("anime", ignoreCase = true) ||
-                row.providerName.contains("anime", ignoreCase = true)
-
-            val items = row.items.filter { item ->
-                val matchesTab = when (feedFilter) {
-                    HomeFeedFilter.ALL -> true
-                    HomeFeedFilter.MOVIES -> item.type == MediaType.MOVIE ||
-                        row.title.contains("movie", ignoreCase = true) ||
-                        row.title.contains("film", ignoreCase = true)
-                    HomeFeedFilter.SERIES -> item.type == MediaType.TV_SERIES ||
-                        row.title.contains("series", ignoreCase = true) ||
-                        row.title.contains("show", ignoreCase = true)
-                    HomeFeedFilter.ANIME -> item.type == MediaType.ANIME ||
-                        item.type == MediaType.OVA ||
-                        rowIsAnime
-                }
-                val matchesSvc = if (useServiceRows) true else when (selectedService) {
-                    StreamingServiceFilter.ALL -> true
-                    StreamingServiceFilter.ANIME -> item.type == MediaType.ANIME ||
-                        item.type == MediaType.OVA ||
-                        rowIsAnime
-                    else -> row.title.contains(selectedService.label, ignoreCase = true) ||
-                        row.providerName.contains(selectedService.label, ignoreCase = true)
-                }
-                matchesTab && matchesSvc
+    val baseRows = when {
+        useServiceRows -> serviceAddonRows
+        selectedService == StreamingServiceFilter.ANIME -> {
+            val animeRows = homeRows.filter { row ->
+                val p = providersById[row.providerId]
+                p?.isAnimeSource == true ||
+                    row.title.contains("anime", ignoreCase = true) ||
+                    row.items.any { it.type == MediaType.ANIME || it.type == MediaType.OVA }
             }
+            serviceAddonRows + animeRows
+        }
+        else -> homeRows
+    }
+
+    val filteredRows = when (feedFilter) {
+        HomeFeedFilter.MOVIES -> baseRows.mapNotNull { row ->
+            val items = row.items.filter { it.type == MediaType.MOVIE }
             if (items.isEmpty()) null else row.copy(items = items)
         }
-        if (matched.isEmpty() && selectedProviderId != null && homeRows.isNotEmpty() &&
-            selectedService == StreamingServiceFilter.ALL
-        ) {
-            homeRows
-        } else {
-            matched
+        HomeFeedFilter.SERIES -> baseRows.mapNotNull { row ->
+            val items = row.items.filter { it.type == MediaType.SERIES || it.type == MediaType.ANIME }
+            if (items.isEmpty()) null else row.copy(items = items)
         }
+        HomeFeedFilter.ANIME -> baseRows.mapNotNull { row ->
+            val items = row.items.filter { it.type == MediaType.ANIME || it.type == MediaType.OVA }
+            if (items.isEmpty()) null else row.copy(items = items)
+        }
+        HomeFeedFilter.ALL -> baseRows
     }
 
-    val filteredRows = if (selectedService == StreamingServiceFilter.ANIME && serviceAddonRows.isNotEmpty()) {
-        serviceAddonRows + providerFilteredRows
+    val heroSource = if (isFeedService && feedItems.isNotEmpty()) {
+        feedItems
     } else {
-        providerFilteredRows
+        filteredRows.asSequence().flatMap { it.items.asSequence() }.toList()
     }
 
-    val rowKeys = uniqueKeys(filteredRows) { "${it.providerId}:${it.id}" }
-
-    val candidateSource = if (isFeedService) feedItems else filteredRows.asSequence().flatMap { it.items.asSequence() }.toList()
-    val heroItems = candidateSource
-        .asSequence()
-        .filter { !it.posterUrl.isNullOrBlank() }
+    val heroItems = heroSource.asSequence()
+        .filter { !it.posterUrl.isNullOrBlank() || !it.backdropUrl.isNullOrBlank() }
         .distinctBy { "${it.providerId}:${it.id}" }
-        .take(8)
-        .map { item ->
-            val url = item.posterUrl
-            if (url != null && url.startsWith("https://image.tmdb.org/t/p/w500/")) {
-                item.copy(posterUrl = url.replace("/t/p/w500/", "/t/p/w780/"))
-            } else {
-                item
-            }
-        }
+        .take(6)
         .toList()
 
-    return HomeDerivedState(
-        filteredRows = filteredRows,
-        rowKeys = rowKeys,
-        heroItems = heroItems
-    )
+    val rowKeys = uniqueKeys(filteredRows) { "${it.providerId}:${it.title}" }
+    return HomeDerivedState(filteredRows = filteredRows, rowKeys = rowKeys, heroItems = heroItems)
 }
 
 @Composable
 private fun HeroPagerDots(
     count: Int,
-    pagerState: PagerState,
-    accent: Color,
+    current: Int,
     modifier: Modifier = Modifier
 ) {
+    val colors = KestrelTheme.colors
+    if (count <= 1) return
     Row(
-        modifier = modifier
-            .clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.10f))
-            .padding(horizontal = 10.dp, vertical = 5.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        val currentPage = pagerState.currentPage
-        repeat(count) { index ->
-            val active = currentPage == index
+        repeat(count) { idx ->
+            val selected = idx == current
             Box(
                 modifier = Modifier
-                    .height(6.dp)
-                    .width(if (active) 22.dp else 6.dp)
+                    .height(5.dp)
+                    .width(if (selected) 18.dp else 5.dp)
                     .clip(CircleShape)
-                    .background(if (active) accent else Color.White.copy(alpha = 0.35f))
+                    .background(if (selected) colors.accent else Color.White.copy(alpha = 0.35f))
             )
         }
     }

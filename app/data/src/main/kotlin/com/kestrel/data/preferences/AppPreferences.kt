@@ -16,6 +16,7 @@ import com.kestrel.domain.model.KestrelPlugState
 import com.kestrel.domain.model.MangaReaderSettings
 import com.kestrel.domain.model.NotificationHistoryItem
 import com.kestrel.domain.model.NotificationPreferences
+import com.kestrel.domain.model.NovelReaderSettings
 import com.kestrel.domain.model.PlayerOrientationMode
 import com.kestrel.domain.model.ProfilesState
 import com.kestrel.domain.model.ServerSearchSettings
@@ -49,7 +50,7 @@ class AppPreferences @Inject constructor(
     /**
      * Synchronous, zero-block startup snapshot of the user's selected theme & appearance.
      * Used on frame 0 in MainActivity so the Kestrel intro animation immediately renders
-     * with the user's selected accent color instead of flashing the default color.
+     * with the user's selected theme & accent color instead of flashing the default color.
      */
     fun getCachedAppearanceSettings(): AppAppearanceSettings {
         val raw = runCatching { startupMirror.getString(MIRROR_APPEARANCE_JSON, null) }.getOrNull()
@@ -84,6 +85,7 @@ class AppPreferences @Inject constructor(
         val SEEDED_DEFAULT_REPO_URLS = stringSetPreferencesKey("seeded_default_repo_urls")
         val SEEDED_MANGA_REPO_URLS = stringSetPreferencesKey("seeded_manga_repo_urls")
         val MANGA_READER_SETTINGS = stringPreferencesKey("manga_reader_settings_json")
+        val NOVEL_READER_SETTINGS = stringPreferencesKey("novel_reader_settings_json")
         val APP_CUSTOMIZE_SETTINGS = stringPreferencesKey("app_customize_settings_json")
         val APP_APPEARANCE_SETTINGS = stringPreferencesKey("app_appearance_settings_json")
         val PROFILES_STATE = stringPreferencesKey("profiles_state_json")
@@ -238,6 +240,40 @@ class AppPreferences @Inject constructor(
                 ?: MangaReaderSettings()
             prefs[Keys.MANGA_READER_SETTINGS] = json.encodeToString(
                 MangaReaderSettings.serializer(),
+                transform(current)
+            )
+        }
+    }
+
+    val novelReaderSettings: Flow<NovelReaderSettings> =
+        context.kestrelDataStore.data
+            .map { prefs -> prefs[Keys.NOVEL_READER_SETTINGS] }
+            .distinctUntilChanged()
+            .map { raw ->
+                if (raw.isNullOrBlank()) {
+                    NovelReaderSettings()
+                } else {
+                    runCatching {
+                        json.decodeFromString(NovelReaderSettings.serializer(), raw)
+                    }.getOrDefault(NovelReaderSettings())
+                }
+            }
+            .distinctUntilChanged()
+
+    suspend fun updateNovelReaderSettings(
+        transform: (NovelReaderSettings) -> NovelReaderSettings
+    ) {
+        context.kestrelDataStore.edit { prefs ->
+            val current = prefs[Keys.NOVEL_READER_SETTINGS]
+                ?.takeIf { it.isNotBlank() }
+                ?.let { raw ->
+                    runCatching {
+                        json.decodeFromString(NovelReaderSettings.serializer(), raw)
+                    }.getOrNull()
+                }
+                ?: NovelReaderSettings()
+            prefs[Keys.NOVEL_READER_SETTINGS] = json.encodeToString(
+                NovelReaderSettings.serializer(),
                 transform(current)
             )
         }
@@ -415,6 +451,7 @@ class AppPreferences @Inject constructor(
 
     override suspend fun removeRecentSearch(query: String) {
         val clean = query.trim()
+        if (clean.isBlank()) return
         context.kestrelDataStore.edit { prefs ->
             val current = prefs[Keys.RECENT_SEARCHES_JSON]
                 ?.takeIf { it.isNotBlank() }

@@ -7,6 +7,7 @@ import com.kestrel.domain.model.AppAppearanceSettings
 import com.kestrel.domain.model.AppCustomizeSettings
 import com.kestrel.domain.model.AppDeviceMode
 import com.kestrel.domain.model.AppReleaseInfo
+import com.kestrel.domain.model.AppThemeMode
 import com.kestrel.domain.model.AppThemePreset
 import com.kestrel.domain.model.AppUpdateDownloadState
 import com.kestrel.domain.model.KestrelPlugCatalog
@@ -722,6 +723,21 @@ class SettingsViewModel @Inject constructor(
     }
 
     // ==================== APP APPEARANCE ====================
+
+    fun setAppThemeMode(mode: AppThemeMode) {
+        viewModelScope.launch {
+            settingsRepository.updateAppAppearanceSettings { current ->
+                current.copy(
+                    themeMode = mode,
+                    amoledBlack = mode == AppThemeMode.BLACK || mode == AppThemeMode.SYSTEM,
+                    themePreset = when (mode) {
+                        AppThemeMode.PURPLE -> AppThemePreset.VIOLET
+                        else -> current.themePreset
+                    }
+                )
+            }
+        }
+    }
 
     fun setThemePreset(preset: AppThemePreset) {
         viewModelScope.launch {

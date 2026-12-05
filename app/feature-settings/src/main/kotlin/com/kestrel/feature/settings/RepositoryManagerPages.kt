@@ -64,6 +64,7 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -90,6 +91,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.kestrel.core.designsystem.KestrelTheme
+import com.kestrel.core.designsystem.LocalKestrelColors
 import com.kestrel.core.designsystem.kestrelNavClearance
 import com.kestrel.core.designsystem.kestrelSettingsGlass
 import com.kestrel.core.designsystem.rememberKestrelImageRequest
@@ -105,8 +107,74 @@ import kotlinx.coroutines.withContext
  * Reference 1 (Left Screen): "Installs" — Manage your installed repos & plugins.
  */
 @Composable
+internal fun RepoThemeScopeHost(
+    content: @Composable (headerTextColor: Color, headerSubtextColor: Color) -> Unit
+) {
+    val outer = KestrelTheme.colors
+    val useWhiteCardsOnDark = outer.useWhiteRepoCards && !outer.isLightTheme
+    val scopedColors = outer.forRepoCardScope()
+    val backdrop = if (useWhiteCardsOnDark) Color(0xFF07050E) else outer.canvas
+    val headerPrimary = if (useWhiteCardsOnDark) Color.White else scopedColors.textPrimary
+    val headerSecondary = if (useWhiteCardsOnDark) Color(0xFFC2BDD6) else scopedColors.textSecondary
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(backdrop)
+    ) {
+        CompositionLocalProvider(LocalKestrelColors provides scopedColors) {
+            content(headerPrimary, headerSecondary)
+        }
+    }
+}
+
+@Composable
 internal fun RepoInstallsPage(
     state: SettingsUiState,
+    onBack: () -> Unit,
+    onOpenPluginDownload: () -> Unit,
+    onOpenRepoDetail: (String) -> Unit,
+    onRepoInputChanged: (String) -> Unit,
+    onAddRepo: () -> Unit,
+    onRefreshAll: () -> Unit,
+    onUpdateAll: () -> Unit,
+    onUninstallAll: () -> Unit,
+    onRefreshRepo: (String) -> Unit,
+    onInstallAllInRepo: (String) -> Unit,
+    onDeleteRepo: (String) -> Unit,
+    onInstallOrUpdatePlugin: (PluginMetadata) -> Unit,
+    onUninstallPlugin: (String) -> Unit,
+    onTogglePluginEnabled: (String, Boolean) -> Unit,
+    onOpenPluginSettings: (PluginMetadata) -> Unit,
+    onDismissBanner: () -> Unit
+) = RepoThemeScopeHost { headerTextColor, headerSubtextColor ->
+    RepoInstallsPageContent(
+        state = state,
+        headerTextColor = headerTextColor,
+        headerSubtextColor = headerSubtextColor,
+        onBack = onBack,
+        onOpenPluginDownload = onOpenPluginDownload,
+        onOpenRepoDetail = onOpenRepoDetail,
+        onRepoInputChanged = onRepoInputChanged,
+        onAddRepo = onAddRepo,
+        onRefreshAll = onRefreshAll,
+        onUpdateAll = onUpdateAll,
+        onUninstallAll = onUninstallAll,
+        onRefreshRepo = onRefreshRepo,
+        onInstallAllInRepo = onInstallAllInRepo,
+        onDeleteRepo = onDeleteRepo,
+        onInstallOrUpdatePlugin = onInstallOrUpdatePlugin,
+        onUninstallPlugin = onUninstallPlugin,
+        onTogglePluginEnabled = onTogglePluginEnabled,
+        onOpenPluginSettings = onOpenPluginSettings,
+        onDismissBanner = onDismissBanner
+    )
+}
+
+@Composable
+private fun RepoInstallsPageContent(
+    state: SettingsUiState,
+    headerTextColor: Color,
+    headerSubtextColor: Color,
     onBack: () -> Unit,
     onOpenPluginDownload: () -> Unit,
     onOpenRepoDetail: (String) -> Unit,
@@ -193,7 +261,7 @@ internal fun RepoInstallsPage(
                         text = "Installs",
                         fontSize = 26.sp,
                         fontWeight = FontWeight.Bold,
-                        color = colors.textPrimary,
+                        color = headerTextColor,
                         modifier = Modifier.weight(1f)
                     )
                     GlassRoundOrbButton(
@@ -239,7 +307,7 @@ internal fun RepoInstallsPage(
                 Text(
                     text = "Manage your installed repos & plugins",
                     fontSize = 13.5.sp,
-                    color = colors.textSecondary,
+                    color = headerSubtextColor,
                     modifier = Modifier.padding(start = 4.dp)
                 )
             }
@@ -401,14 +469,14 @@ internal fun RepoInstallsPage(
                     text = "Repositories",
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Bold,
-                    color = colors.textPrimary,
+                    color = headerTextColor,
                     modifier = Modifier.weight(1f)
                 )
                 Text(
                     text = "${filteredRepos.size}",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = colors.textSecondary
+                    color = headerSubtextColor
                 )
             }
         }
@@ -516,7 +584,7 @@ internal fun RepoInstallsPage(
                     text = "Installed Plugins",
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Bold,
-                    color = colors.textPrimary,
+                    color = headerTextColor,
                     modifier = Modifier.weight(1f)
                 )
                 Row(
@@ -789,6 +857,35 @@ internal fun RepoDetailPage(
     onUninstallPlugin: (String) -> Unit,
     onOpenPluginSettings: (PluginMetadata) -> Unit,
     onDismissBanner: () -> Unit
+) = RepoThemeScopeHost { headerTextColor, headerSubtextColor ->
+    RepoDetailPageContent(
+        state = state,
+        repo = repo,
+        headerTextColor = headerTextColor,
+        headerSubtextColor = headerSubtextColor,
+        onBack = onBack,
+        onRefreshRepo = onRefreshRepo,
+        onInstallAll = onInstallAll,
+        onInstallOrUpdatePlugin = onInstallOrUpdatePlugin,
+        onUninstallPlugin = onUninstallPlugin,
+        onOpenPluginSettings = onOpenPluginSettings,
+        onDismissBanner = onDismissBanner
+    )
+}
+
+@Composable
+private fun RepoDetailPageContent(
+    state: SettingsUiState,
+    repo: RepoConfig,
+    headerTextColor: Color,
+    headerSubtextColor: Color,
+    onBack: () -> Unit,
+    onRefreshRepo: () -> Unit,
+    onInstallAll: () -> Unit,
+    onInstallOrUpdatePlugin: (PluginMetadata) -> Unit,
+    onUninstallPlugin: (String) -> Unit,
+    onOpenPluginSettings: (PluginMetadata) -> Unit,
+    onDismissBanner: () -> Unit
 ) {
     val colors = KestrelTheme.colors
     val liquid = KestrelTheme.liquidGlass
@@ -862,7 +959,7 @@ internal fun RepoDetailPage(
                         text = repo.name,
                         fontSize = 22.sp,
                         fontWeight = FontWeight.Bold,
-                        color = colors.textPrimary,
+                        color = headerTextColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -978,10 +1075,39 @@ internal fun RepoDetailPage(
 /**
  * Reference 1 (Right Screen): "Plugin Download" — Explore & Install Plugins.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PluginDownloadPage(
     state: SettingsUiState,
+    onBack: () -> Unit,
+    onSearchChanged: (String) -> Unit,
+    onSelectCategory: (String) -> Unit,
+    onSelectLanguage: (String?) -> Unit,
+    onSelectRepoFilter: (String?) -> Unit,
+    onInstallOrUpdatePlugin: (PluginMetadata) -> Unit,
+    onUninstallPlugin: (String) -> Unit,
+    onOpenPluginSettings: (PluginMetadata) -> Unit,
+    onDismissBanner: () -> Unit
+) = RepoThemeScopeHost { headerTextColor, _ ->
+    PluginDownloadPageContent(
+        state = state,
+        headerTextColor = headerTextColor,
+        onBack = onBack,
+        onSearchChanged = onSearchChanged,
+        onSelectCategory = onSelectCategory,
+        onSelectLanguage = onSelectLanguage,
+        onSelectRepoFilter = onSelectRepoFilter,
+        onInstallOrUpdatePlugin = onInstallOrUpdatePlugin,
+        onUninstallPlugin = onUninstallPlugin,
+        onOpenPluginSettings = onOpenPluginSettings,
+        onDismissBanner = onDismissBanner
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PluginDownloadPageContent(
+    state: SettingsUiState,
+    headerTextColor: Color,
     onBack: () -> Unit,
     onSearchChanged: (String) -> Unit,
     onSelectCategory: (String) -> Unit,
@@ -1056,7 +1182,7 @@ internal fun PluginDownloadPage(
                     text = "Plugin Download",
                     fontSize = 23.sp,
                     fontWeight = FontWeight.Bold,
-                    color = colors.textPrimary,
+                    color = headerTextColor,
                     modifier = Modifier.weight(1f)
                 )
                 GlassRoundOrbButton(

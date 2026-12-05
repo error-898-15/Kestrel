@@ -1,0 +1,481 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package com.kestrel.feature.manga
+
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.kestrel.domain.model.MangaChapter
+import com.kestrel.domain.model.MangaDetails
+import com.kestrel.domain.model.MangaExtensionInstallState
+import com.kestrel.domain.model.MangaExtensionMetadata
+import com.kestrel.domain.model.MangaProgressInfo
+import com.kestrel.domain.model.MangaSummary
+import com.kestrel.domain.model.NovelChapterContent
+import com.kestrel.domain.model.NovelReaderSettings
+import com.kestrel.domain.repository.MangaRepository
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.net.URLDecoder
+import javax.inject.Inject
+
+enum class NovelCategoryChip(val label: String, val searchToken: String?) {
+    ALL("All", null),
+    FANTASY("Fantasy", "fantasy"),
+    ROMANCE("Romance", "romance"),
+    ACTION("Action", "action"),
+    MYSTERY("Mystery", "mystery"),
+    SCI_FI("Sci-Fi", "sci-fi")
+}
+
+data class NovelCatalogUiState(
+    val installedNovelPlugins: List<MangaExtensionMetadata> = emptyList(),
+    val selectedSourceId: String? = null,
+    val selectedCategory: NovelCategoryChip = NovelCategoryChip.ALL,
+    val query: String = "",
+    val trendingNovels: List<MangaSummary> = emptyList(),
+    val newReleases: List<MangaSummary> = emptyList(),
+    val searchResults: List<MangaSummary> = emptyList(),
+    val continueReading: List<MangaProgressInfo> = emptyList(),
+    val currentPage: Int = 1,
+    val hasNextPage: Boolean = false,
+    val isLoading: Boolean = true,
+    val isSearching: Boolean = false,
+    val isLoadingMore: Boolean = false,
+    val error: String? = null
+)
+
+@HiltViewModel
+class NovelCatalogViewModel @Inject constructor(
+    private val mangaRepository: MangaRepository
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(NovelCatalogUiState())
+    val uiState: StateFlow<NovelCatalogUiState> = _uiState.asStateFlow()
+
+    private var catalogJob: Job? = null
+    private var loadMoreJob: Job? = null
+
+    init {
+        viewModelScope.launch {
+            mangaRepository.ensureDefaultMangaRepositoriesSeeded()
+        }
+        viewModelScope.launch {
+            var previousIds: Set<String>? = null
+            mangaRepository.extensions.collect { exts ->
+                val installedNovels = exts.filter { ext ->
+                    ext.installState == MangaExtensionInstallState.INSTALLED && ext.isNovelExtension
+                }
+                val newIds = installedNovels.map { it.id }.toSet()
+                val shouldReload = previousIds == null || previousIds != newIds
+                previousIds = newIds
+                _uiState.update { it.copy(installedNovelPlugins = installedNovels) }
+                if (shouldReload) {
+                    loadCatalog()
+                }
+            }
+        }
+        viewModelScope.launch {
+            mangaRepository.libraryEntries.collect { entries ->
+                val novelIds = _uiState.value.installedNovelPlugins.map { it.id }.toSet()
+                val novelEntries = entries.filter { entry ->
+                    entry.extensionId.startsWith("lnreader:") || entry.extensionId in novelIds
+                }.sortedByDescending { it.updatedAtEpochMs }
+                _uiState.update { it.copy(continueReading = novelEntries) }
+            }
+        }
+    }
+
+    fun selectSource(sourceId: String?) {
+        if (_uiState.value.selectedSourceId == sourceId) return
+        _uiState.update {
+            it.copy(
+                selectedSourceId = sourceId,
+                currentPage = 1,
+                hasNextPage = false,
+                isLoading = true,
+                error = null
+            )
+        }
+        loadCatalog()
+    }
+
+    fun selectCategory(category: NovelCategoryChip) {
+        if (_uiState.value.selectedCategory == category) return
+        _uiState.update {
+            it.copy(
+                selectedCategory = category,
+                currentPage = 1,
+                hasNextPage = false,
+                isLoading = true,
+                error = null
+            )
+        }
+        loadCatalog()
+    }
+
+    fun onQueryChanged(value: String) {
+        _uiState.update { it.copy(query = value) }
+        if (value.isBlank()) {
+            _uiState.update { it.copy(searchResults = emptyList(), isSearching = false) }
+        }
+    }
+
+    fun submitSearch() {
+        val q = _uiState.value.query.trim()
+        if (q.isBlank()) {
+            _uiState.update { it.copy(searchResults = emptyList(), isSearching = false) }
+            return
+        }
+        catalogJob?.cancel()
+        catalogJob = viewModelScope.launch {
+            _uiState.update { it.copy(isSearching = true, error = null) }
+            mangaRepository.searchNovels(q, _uiState.value.selectedSourceId, 1)
+                .onSuccess { page ->
+                    _uiState.update {
+                        it.copy(
+                            searchResults = page.items,
+                            hasNextPage = page.hasNextPage,
+                            isSearching = false,
+                            error = null
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isSearching = false,
+                            error = err.message ?: "Novel search failed"
+                        )
+                    }
+                }
+        }
+    }
+
+    fun refresh() {
+        loadCatalog()
+    }
+
+    fun loadCatalog() {
+        catalogJob?.cancel()
+        loadMoreJob?.cancel()
+        val state = _uiState.value
+        if (state.installedNovelPlugins.isEmpty()) {
+            _uiState.update {
+                it.copy(
+                    isLoading = false,
+                    trendingNovels = emptyList(),
+                    newReleases = emptyList(),
+                    error = null
+                )
+            }
+            return
+        }
+
+        catalogJob = viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, error = null) }
+            val categoryToken = state.selectedCategory.searchToken
+            val result = if (categoryToken != null) {
+                mangaRepository.searchNovels(categoryToken, state.selectedSourceId, 1)
+            } else {
+                mangaRepository.browseNovelsPopular(state.selectedSourceId, 1)
+            }
+            result
+                .onSuccess { page ->
+                    val items = page.items
+                    val splitAt = (items.size / 2).coerceAtLeast(minOf(8, items.size))
+                    val trending = items.take(splitAt)
+                    val releases = if (items.size > splitAt) items.drop(splitAt) else items
+                    _uiState.update {
+                        it.copy(
+                            trendingNovels = trending,
+                            newReleases = releases,
+                            currentPage = 1,
+                            hasNextPage = page.hasNextPage,
+                            isLoading = false,
+                            error = null
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            error = err.message ?: "Failed to load novel catalog"
+                        )
+                    }
+                }
+        }
+    }
+
+    fun loadMore() {
+        val state = _uiState.value
+        if (state.isLoading || state.isLoadingMore || !state.hasNextPage) return
+        val nextPage = state.currentPage + 1
+        loadMoreJob?.cancel()
+        loadMoreJob = viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingMore = true) }
+            val categoryToken = state.selectedCategory.searchToken
+            val result = if (state.query.isNotBlank()) {
+                mangaRepository.searchNovels(state.query.trim(), state.selectedSourceId, nextPage)
+            } else if (categoryToken != null) {
+                mangaRepository.searchNovels(categoryToken, state.selectedSourceId, nextPage)
+            } else {
+                mangaRepository.browseNovelsPopular(state.selectedSourceId, nextPage)
+            }
+            result
+                .onSuccess { page ->
+                    _uiState.update { cur ->
+                        if (cur.query.isNotBlank()) {
+                            cur.copy(
+                                searchResults = (cur.searchResults + page.items).distinctBy { it.id },
+                                currentPage = nextPage,
+                                hasNextPage = page.hasNextPage,
+                                isLoadingMore = false
+                            )
+                        } else {
+                            cur.copy(
+                                newReleases = (cur.newReleases + page.items).distinctBy { it.id },
+                                currentPage = nextPage,
+                                hasNextPage = page.hasNextPage,
+                                isLoadingMore = false
+                            )
+                        }
+                    }
+                }
+                .onFailure {
+                    _uiState.update { it.copy(isLoadingMore = false) }
+                }
+        }
+    }
+}
+
+data class NovelDetailsUiState(
+    val details: MangaDetails? = null,
+    val progress: MangaProgressInfo? = null,
+    val isLoading: Boolean = true,
+    val error: String? = null,
+    val sortDescending: Boolean = false
+)
+
+@HiltViewModel
+class NovelDetailsViewModel @Inject constructor(
+    savedStateHandle: SavedStateHandle,
+    private val mangaRepository: MangaRepository
+) : ViewModel() {
+
+    val extensionId: String = URLDecoder.decode(savedStateHandle.get<String>("extensionId").orEmpty(), "UTF-8")
+    val sourceId: String = URLDecoder.decode(savedStateHandle.get<String>("sourceId").orEmpty(), "UTF-8")
+    val novelUrl: String = URLDecoder.decode(savedStateHandle.get<String>("novelUrl").orEmpty(), "UTF-8")
+
+    private val _uiState = MutableStateFlow(NovelDetailsUiState())
+    val uiState: StateFlow<NovelDetailsUiState> = _uiState.asStateFlow()
+
+    init {
+        load()
+        viewModelScope.launch {
+            mangaRepository.libraryEntries.collect { entries ->
+                val match = entries.firstOrNull {
+                    it.extensionId == extensionId && it.url == novelUrl
+                }
+                _uiState.update { cur ->
+                    cur.copy(
+                        progress = match,
+                        details = cur.details?.copy(isFavorite = match?.isFavorite ?: cur.details.isFavorite)
+                    )
+                }
+            }
+        }
+    }
+
+    fun load() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, error = null) }
+            mangaRepository.loadNovelDetails(extensionId, sourceId, novelUrl)
+                .onSuccess { details ->
+                    _uiState.update { it.copy(details = details, isLoading = false, error = null) }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(isLoading = false, error = err.message ?: "Failed to load novel")
+                    }
+                }
+        }
+    }
+
+    fun toggleFavorite() {
+        val summary = _uiState.value.details?.summary ?: return
+        viewModelScope.launch {
+            mangaRepository.toggleFavorite(summary)
+        }
+    }
+
+    fun toggleChapterSort() {
+        _uiState.update { it.copy(sortDescending = !it.sortDescending) }
+    }
+}
+
+data class NovelReaderUiState(
+    val novelSummary: MangaSummary? = null,
+    val novelTitle: String = "",
+    val chapters: List<MangaChapter> = emptyList(),
+    val currentChapterIndex: Int = 0,
+    val currentChapter: MangaChapter? = null,
+    val chapterContent: NovelChapterContent? = null,
+    val isLoading: Boolean = true,
+    val error: String? = null,
+    val readerSettings: NovelReaderSettings = NovelReaderSettings()
+)
+
+@HiltViewModel
+class NovelReaderViewModel @Inject constructor(
+    savedStateHandle: SavedStateHandle,
+    private val mangaRepository: MangaRepository
+) : ViewModel() {
+
+    private val extensionId: String = URLDecoder.decode(savedStateHandle.get<String>("extensionId").orEmpty(), "UTF-8")
+    private val sourceId: String = URLDecoder.decode(savedStateHandle.get<String>("sourceId").orEmpty(), "UTF-8")
+    private val novelUrl: String = URLDecoder.decode(savedStateHandle.get<String>("novelUrl").orEmpty(), "UTF-8")
+    private val initialChapterUrl: String = URLDecoder.decode(savedStateHandle.get<String>("chapterUrl").orEmpty(), "UTF-8")
+
+    private val _uiState = MutableStateFlow(NovelReaderUiState())
+    val uiState: StateFlow<NovelReaderUiState> = _uiState.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            mangaRepository.novelReaderSettings.collect { settings ->
+                _uiState.update { it.copy(readerSettings = settings) }
+            }
+        }
+        viewModelScope.launch {
+            mangaRepository.loadNovelDetails(extensionId, sourceId, novelUrl)
+                .onSuccess { details ->
+                    val chapters = details.chapters
+                    val targetIdx = chapters.indexOfFirst { it.url == initialChapterUrl }
+                        .takeIf { it >= 0 }
+                        ?: 0
+                    _uiState.update {
+                        it.copy(
+                            novelSummary = details.summary,
+                            novelTitle = details.summary.title,
+                            chapters = chapters
+                        )
+                    }
+                    if (chapters.isNotEmpty()) {
+                        selectChapter(targetIdx)
+                    } else if (initialChapterUrl.isNotBlank()) {
+                        loadDirectChapter(
+                            MangaChapter(
+                                id = initialChapterUrl,
+                                name = "Chapter 1",
+                                url = initialChapterUrl,
+                                chapterNumber = 1f
+                            )
+                        )
+                    } else {
+                        _uiState.update { it.copy(isLoading = false, error = "No chapters found for this novel") }
+                    }
+                }
+                .onFailure { err ->
+                    if (initialChapterUrl.isNotBlank()) {
+                        loadDirectChapter(
+                            MangaChapter(
+                                id = initialChapterUrl,
+                                name = "Chapter",
+                                url = initialChapterUrl,
+                                chapterNumber = 1f
+                            )
+                        )
+                    } else {
+                        _uiState.update {
+                            it.copy(isLoading = false, error = err.message ?: "Failed to load novel chapter")
+                        }
+                    }
+                }
+        }
+    }
+
+    fun selectChapter(index: Int) {
+        val chapter = _uiState.value.chapters.getOrNull(index) ?: return
+        _uiState.update {
+            it.copy(
+                currentChapterIndex = index,
+                currentChapter = chapter,
+                isLoading = true,
+                error = null,
+                chapterContent = null
+            )
+        }
+        loadDirectChapter(chapter)
+    }
+
+    private fun loadDirectChapter(chapter: MangaChapter) {
+        viewModelScope.launch {
+            mangaRepository.loadNovelChapterContent(extensionId, sourceId, chapter)
+                .onSuccess { content ->
+                    _uiState.update {
+                        it.copy(
+                            currentChapter = chapter,
+                            chapterContent = content,
+                            isLoading = false,
+                            error = null
+                        )
+                    }
+                    val summary = _uiState.value.novelSummary
+                    if (summary != null) {
+                        mangaRepository.saveChapterProgress(
+                            manga = summary,
+                            chapter = chapter,
+                            pageIndex = 0,
+                            totalPages = content.paragraphs.size.coerceAtLeast(1)
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            error = err.message ?: "Failed to load chapter text"
+                        )
+                    }
+                }
+        }
+    }
+
+    fun saveReadProgress(progressFraction: Float) {
+        val st = _uiState.value
+        val summary = st.novelSummary ?: return
+        val chapter = st.currentChapter ?: return
+        val total = st.chapterContent?.paragraphs?.size?.coerceAtLeast(1) ?: 100
+        val currentParagraph = (progressFraction.coerceIn(0f, 1f) * total).toInt()
+        viewModelScope.launch {
+            mangaRepository.saveChapterProgress(summary, chapter, currentParagraph, total)
+        }
+    }
+
+    fun reload() {
+        val chapter = _uiState.value.currentChapter ?: return
+        _uiState.update { it.copy(isLoading = true, error = null) }
+        loadDirectChapter(chapter)
+    }
+
+    fun nextChapter() {
+        val next = _uiState.value.currentChapterIndex + 1
+        if (next < _uiState.value.chapters.size) selectChapter(next)
+    }
+
+    fun previousChapter() {
+        val prev = _uiState.value.currentChapterIndex - 1
+        if (prev >= 0) selectChapter(prev)
+    }
+
+    fun updateSettings(transform: (NovelReaderSettings) -> NovelReaderSettings) {
+        viewModelScope.launch {
+            mangaRepository.updateNovelReaderSettings(transform)
+        }
+    }
+}

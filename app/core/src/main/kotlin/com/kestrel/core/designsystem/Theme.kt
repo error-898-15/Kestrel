@@ -45,7 +45,7 @@ fun KestrelTheme(
     plugState: KestrelPlugState = KestrelPlugState(),
     content: @Composable () -> Unit
 ) {
-    val colorScheme = remember(colors) { kestrelDarkColorSchemeFor(colors) }
+    val colorScheme = remember(colors) { kestrelColorSchemeFor(colors) }
     CompositionLocalProvider(
         LocalKestrelColors provides colors,
         LocalKestrelSpacing provides spacing,

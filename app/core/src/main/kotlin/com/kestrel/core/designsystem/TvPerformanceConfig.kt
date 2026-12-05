@@ -11,9 +11,8 @@ import android.view.Display
 import android.view.WindowManager
 
 /**
- * TV-only display refresh-rate, hardware-acceleration, sustained-performance, and RAM
- * capability controller. All mutating methods no-op immediately when [isTv] is false so
- * the Phone layout and runtime remain completely untouched.
+ * Display refresh-rate (up to 120Hz / 144Hz / 160Hz+), hardware-acceleration, sustained-performance,
+ * and RAM capability controller for BOTH Phone and Android TV.
  */
 object TvDisplayPerformanceController {
 
@@ -32,8 +31,12 @@ object TvDisplayPerformanceController {
         return am?.memoryClass ?: 128
     }
 
-    fun applyTvHighRefreshRate(activity: Activity, isTv: Boolean) {
-        if (!isTv) return
+    /**
+     * Unlocks the highest native display refresh rate (90Hz / 120Hz / 144Hz / 160Hz+) on BOTH
+     * Phones and Android TV devices so Home scrolling and Spotlight carousel stay locked at
+     * maximum display smoothness.
+     */
+    fun applyHighRefreshRate(activity: Activity) {
         val window = activity.window ?: return
         runCatching {
             window.addFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED)
@@ -72,9 +75,13 @@ object TvDisplayPerformanceController {
     }
 
     /**
-     * Enables/disables sustained performance mode and screen-on lock during TV video
-     * playback without re-triggering a window display-mode reset while SurfaceView attaches.
+     * Preserved entry point for backwards compatibility — delegates to [applyHighRefreshRate]
+     * so BOTH phones (120Hz/144Hz/160Hz) and Android TVs get maximum refresh rate.
      */
+    fun applyTvHighRefreshRate(activity: Activity, @Suppress("UNUSED_PARAMETER") isTv: Boolean) {
+        applyHighRefreshRate(activity)
+    }
+
     fun setTvPlaybackPerformanceMode(activity: Activity?, active: Boolean, isTv: Boolean) {
         if (!isTv || activity == null) return
         val window = activity.window ?: return

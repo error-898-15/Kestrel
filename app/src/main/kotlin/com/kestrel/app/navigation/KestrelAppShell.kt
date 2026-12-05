@@ -9,23 +9,27 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.AutoStories
@@ -33,6 +37,7 @@ import androidx.compose.material.icons.outlined.Bookmarks
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.List
+import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
@@ -77,8 +82,8 @@ import com.kestrel.core.designsystem.HubNavTab
 import com.kestrel.core.designsystem.HubTopBar
 import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.ProfileAvatarBadge
-import com.kestrel.core.designsystem.ShaderPrewarmHost
 import com.kestrel.core.designsystem.ProviderLogoBadge
+import com.kestrel.core.designsystem.ShaderPrewarmHost
 import com.kestrel.core.designsystem.iosLiquidGlass
 import com.kestrel.core.designsystem.rememberIsTvLayout
 import com.kestrel.core.designsystem.tvBlockFocus
@@ -101,14 +106,17 @@ import com.kestrel.feature.library.LibraryViewModel
 import com.kestrel.feature.manga.MangaDetailsScreen
 import com.kestrel.feature.manga.MangaReaderScreen
 import com.kestrel.feature.manga.MangaScreen
+import com.kestrel.feature.manga.NovelCatalogScreen
+import com.kestrel.feature.manga.NovelDetailsScreen
+import com.kestrel.feature.manga.NovelReaderScreen
 import com.kestrel.feature.player.PlayerScreen
 import com.kestrel.feature.search.SearchScreen
 import com.kestrel.feature.settings.InAppUpdateDialog
 import com.kestrel.feature.settings.SettingsDestination
 import com.kestrel.feature.settings.SettingsScreen
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.net.URLEncoder
@@ -229,6 +237,7 @@ sealed class KestrelRoute(
         Icons.Filled.Search
     )
     data object Manga : KestrelRoute("manga", "Manga", Icons.Outlined.AutoStories, Icons.Filled.AutoStories)
+    data object Novels : KestrelRoute("novels", "Novels", Icons.Outlined.MenuBook, Icons.Filled.MenuBook)
     data object Library : KestrelRoute("library", "Library", Icons.Outlined.Bookmarks, Icons.Filled.Bookmarks)
     data object Settings : KestrelRoute("settings", "Settings", Icons.Outlined.Settings, Icons.Filled.Settings)
 }
@@ -237,6 +246,7 @@ private val ClassicTopLevelRoutes = listOf(
     KestrelRoute.Home,
     KestrelRoute.Search,
     KestrelRoute.Manga,
+    KestrelRoute.Novels,
     KestrelRoute.Library,
     KestrelRoute.Settings
 )
@@ -255,6 +265,12 @@ private fun mangaDetailsRoute(extensionId: String, sourceId: String, mangaUrl: S
 private fun mangaReaderRoute(extensionId: String, sourceId: String, mangaUrl: String, chapterUrl: String): String =
     "manga_reader?extensionId=${URLEncoder.encode(extensionId, "UTF-8")}&sourceId=${URLEncoder.encode(sourceId, "UTF-8")}&mangaUrl=${URLEncoder.encode(mangaUrl, "UTF-8")}&chapterUrl=${URLEncoder.encode(chapterUrl, "UTF-8")}"
 
+private fun novelDetailsRoute(extensionId: String, sourceId: String, novelUrl: String): String =
+    "novel_details?extensionId=${URLEncoder.encode(extensionId, "UTF-8")}&sourceId=${URLEncoder.encode(sourceId, "UTF-8")}&novelUrl=${URLEncoder.encode(novelUrl, "UTF-8")}"
+
+private fun novelReaderRoute(extensionId: String, sourceId: String, novelUrl: String, chapterUrl: String): String =
+    "novel_reader?extensionId=${URLEncoder.encode(extensionId, "UTF-8")}&sourceId=${URLEncoder.encode(sourceId, "UTF-8")}&novelUrl=${URLEncoder.encode(novelUrl, "UTF-8")}&chapterUrl=${URLEncoder.encode(chapterUrl, "UTF-8")}"
+
 @Composable
 fun KestrelAppShell(
     pendingNavTarget: String? = null,
@@ -270,14 +286,14 @@ fun KestrelAppShell(
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
     val currentRoute = currentDestination?.route
-
     val customize by shellViewModel.customize.collectAsStateWithLifecycle(initialValue = AppCustomizeSettings())
     val profilesState by shellViewModel.profiles.collectAsStateWithLifecycle(initialValue = ProfilesState())
     val appUpdateState by shellViewModel.appUpdateState.collectAsStateWithLifecycle()
-
     val isTvLayout = rememberIsTvLayout(customize.appDeviceMode)
     val plugState by shellViewModel.kestrelPlug.collectAsStateWithLifecycle(initialValue = KestrelPlugState())
     val useAmbientCinemaUi = !isTvLayout && plugState.isAmbientCinemaUiActive
+    val isSpotlightSimple = !isTvLayout && !useAmbientCinemaUi &&
+        customize.uiLayoutMode == UiLayoutMode.SPOTLIGHT_SIMPLE
     var showAmbientProfileMenu by remember { mutableStateOf(false) }
 
     val activeProfile = profilesState.profiles.firstOrNull { it.id == profilesState.activeProfileId }
@@ -296,6 +312,8 @@ fun KestrelAppShell(
     var showUpdateDialogManually by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
+        // Defer update check so cold start stays zero-lag.
+        kotlinx.coroutines.delay(2_500L)
         shellViewModel.checkForUpdates(manual = false)
     }
 
@@ -303,10 +321,11 @@ fun KestrelAppShell(
     val isTopLevelModern = isSearchRoute || currentRoute in setOf(
         KestrelRoute.Home.route,
         KestrelRoute.Library.route,
-        KestrelRoute.Manga.route
+        KestrelRoute.Manga.route,
+        KestrelRoute.Novels.route
     )
 
-    // The floating hub top bar (provider search pill + profile avatar) belongs to Home only on Phone.
+    // Floating hub top bar only on Modern Hub (Spotlight Simple uses its own clean integrated top bar).
     val showModernTopBar = !isTvLayout && !useAmbientCinemaUi &&
         customize.uiLayoutMode == UiLayoutMode.MODERN_HUB &&
         currentRoute == KestrelRoute.Home.route
@@ -354,13 +373,14 @@ fun KestrelAppShell(
         onConsumeNavTarget()
     }
 
-    // Bottom dock tabs: Home | Movies | Series | Manga | Library (+ Search orb)
+    // Bottom dock tabs including dedicated Novels tab
     val hubTabs = remember {
         listOf(
             HubNavTab("all", "Home", Icons.Outlined.Home),
             HubNavTab("movies", "Movies", Icons.Outlined.Movie),
             HubNavTab("series", "Series", Icons.Outlined.Tv),
             HubNavTab("manga", "Manga", Icons.Outlined.AutoStories),
+            HubNavTab("novels", "Novels", Icons.Outlined.MenuBook),
             HubNavTab("library", "Library", Icons.Outlined.VideoLibrary)
         )
     }
@@ -370,147 +390,204 @@ fun KestrelAppShell(
             .fillMaxSize()
             .background(colors.canvas)
     ) {
-    ShaderPrewarmHost()
-    val navHostContent: @Composable () -> Unit = {
-        NavHost(
-            navController = navController,
-            startDestination = KestrelRoute.Home.route,
-            enterTransition = { fadeIn(animationSpec = tween(100)) },
-            exitTransition = { fadeOut(animationSpec = tween(80)) },
-            popEnterTransition = { fadeIn(animationSpec = tween(100)) },
-            popExitTransition = { fadeOut(animationSpec = tween(80)) },
-            modifier = Modifier.fillMaxSize()
-        ) {
-            composable(KestrelRoute.Home.route) {
-                val libraryState by libraryViewModel.uiState.collectAsStateWithLifecycle()
-                HomeScreen(
-                    feedFilter = if (customize.uiLayoutMode == UiLayoutMode.MODERN_HUB) modernFeedTab else HomeFeedFilter.ALL,
-                    customizeSettings = customize,
-                    continueWatching = libraryState.continueWatching,
-                    watchlist = libraryState.favorites,
-                    activeProfileName = activeProfile.name,
-                    useAmbientCinemaUi = useAmbientCinemaUi,
-                    onOpenExtensions = { openSettingsAt(SettingsDestination.REPO_INSTALLS) },
-                    onOpenMedia = { media -> navController.navigate(detailsRoute(media.providerId, media.url)) },
-                    viewModel = homeViewModel
-                )
-            }
-            composable(
-                route = KestrelRoute.Search.route,
-                arguments = listOf(
-                    navArgument("providerId") { type = NavType.StringType; defaultValue = "" },
-                    navArgument("singleProvider") { type = NavType.BoolType; defaultValue = false }
-                )
-            ) { entry ->
-                val argProviderId = entry.arguments?.getString("providerId").orEmpty().ifBlank { null }
-                val argSingle = entry.arguments?.getBoolean("singleProvider") ?: false
-                SearchScreen(
-                    singleProviderMode = argSingle,
-                    initialProviderId = argProviderId,
-                    appDeviceMode = customize.appDeviceMode,
-                    tvPosterScale = customize.tvPosterScale,
-                    tvSearchStyle = customize.tvSearchStyle,
-                    onOpenExtensions = { openSettingsAt(SettingsDestination.REPO_INSTALLS) },
-                    onOpenMedia = { media -> navController.navigate(detailsRoute(media.providerId, media.url)) }
-                )
-            }
-            composable(KestrelRoute.Manga.route) {
-                MangaScreen(
-                    onOpenMangaSourceSettings = { openSettingsAt(SettingsDestination.MANGA_SOURCE) },
-                    onOpenManga = { manga ->
-                        navController.navigate(mangaDetailsRoute(manga.extensionId, manga.sourceId, manga.url))
-                    },
-                    appDeviceMode = customize.appDeviceMode,
-                    tvPosterScale = customize.tvPosterScale
-                )
-            }
-            composable(KestrelRoute.Library.route) {
-                LibraryScreen(
-                    onOpenEntry = { entry -> navController.navigate(detailsRoute(entry.providerId, entry.url)) },
-                    onOpenExtensions = { openSettingsAt(SettingsDestination.REPO_INSTALLS) },
-                    appDeviceMode = customize.appDeviceMode,
-                    tvPosterScale = customize.tvPosterScale
-                )
-            }
-            composable(KestrelRoute.Settings.route) {
-                SettingsScreen(
-                    initialDestination = pendingSettingsDestination,
-                    navigationNonce = settingsNavNonce,
-                    initialRepoDetailId = pendingRepoDetailId,
-                    onExitSettings = { navigateToTopTab(KestrelRoute.Home.route) },
-                    activeProfile = activeProfile,
-                    onSwitchProfile = {
-                        if (isTvLayout) {
-                            showTvProfilePicker = true
-                        } else {
-                            showProfileDialog = true
-                        }
-                    },
-                    onOpenAppUpdateDialog = { showUpdateDialogManually = true },
-                    onOpenMediaDetails = { pId, mUrl -> navController.navigate(detailsRoute(pId, mUrl)) }
-                )
-            }
-            composable(
-                route = "details?providerId={providerId}&url={url}",
-                arguments = listOf(
-                    navArgument("providerId") { type = NavType.StringType; defaultValue = "" },
-                    navArgument("url") { type = NavType.StringType; defaultValue = "" }
-                )
+        ShaderPrewarmHost()
+
+        val navHostContent: @Composable () -> Unit = {
+            NavHost(
+                navController = navController,
+                startDestination = KestrelRoute.Home.route,
+                enterTransition = { fadeIn(animationSpec = tween(90)) },
+                exitTransition = { fadeOut(animationSpec = tween(70)) },
+                popEnterTransition = { fadeIn(animationSpec = tween(90)) },
+                popExitTransition = { fadeOut(animationSpec = tween(70)) },
+                modifier = Modifier.fillMaxSize()
             ) {
-                DetailsScreen(
-                    onBack = { navController.popBackStack() },
-                    onPlayStarted = { navController.navigate("player") },
-                    onOpenMedia = { media -> navController.navigate(detailsRoute(media.providerId, media.url)) }
-                )
-            }
-            composable(
-                route = "manga_details?extensionId={extensionId}&sourceId={sourceId}&mangaUrl={mangaUrl}",
-                arguments = listOf(
-                    navArgument("extensionId") { type = NavType.StringType; defaultValue = "" },
-                    navArgument("sourceId") { type = NavType.StringType; defaultValue = "" },
-                    navArgument("mangaUrl") { type = NavType.StringType; defaultValue = "" }
-                )
-            ) {
-                MangaDetailsScreen(
-                    onBack = { navController.popBackStack() },
-                    onReadChapter = { extId, srcId, mUrl, chUrl ->
-                        navController.navigate(mangaReaderRoute(extId, srcId, mUrl, chUrl))
-                    },
-                    onOpenManga = { manga ->
-                        navController.navigate(mangaDetailsRoute(manga.extensionId, manga.sourceId, manga.url))
-                    }
-                )
-            }
-            composable(
-                route = "manga_reader?extensionId={extensionId}&sourceId={sourceId}&mangaUrl={mangaUrl}&chapterUrl={chapterUrl}",
-                arguments = listOf(
-                    navArgument("extensionId") { type = NavType.StringType; defaultValue = "" },
-                    navArgument("sourceId") { type = NavType.StringType; defaultValue = "" },
-                    navArgument("mangaUrl") { type = NavType.StringType; defaultValue = "" },
-                    navArgument("chapterUrl") { type = NavType.StringType; defaultValue = "" }
-                )
-            ) {
-                MangaReaderScreen(onBack = { navController.popBackStack() })
-            }
-            composable(
-                route = "player",
-                enterTransition = {
-                    if (isTvLayout) EnterTransition.None else fadeIn(animationSpec = tween(220))
-                },
-                exitTransition = {
-                    if (isTvLayout) ExitTransition.None else fadeOut(animationSpec = tween(180))
-                },
-                popEnterTransition = {
-                    if (isTvLayout) EnterTransition.None else fadeIn(animationSpec = tween(220))
-                },
-                popExitTransition = {
-                    if (isTvLayout) ExitTransition.None else fadeOut(animationSpec = tween(180))
+                composable(KestrelRoute.Home.route) {
+                    val libraryState by libraryViewModel.uiState.collectAsStateWithLifecycle()
+                    HomeScreen(
+                        feedFilter = if (customize.uiLayoutMode != UiLayoutMode.CLASSIC_KESTREL) modernFeedTab else HomeFeedFilter.ALL,
+                        customizeSettings = customize,
+                        continueWatching = libraryState.continueWatching,
+                        watchlist = libraryState.favorites,
+                        activeProfileName = activeProfile.name,
+                        useAmbientCinemaUi = useAmbientCinemaUi,
+                        onSelectFeedFilter = { filter -> modernFeedTab = filter },
+                        onOpenSearch = { navigateToTopTab(searchRoute()) },
+                        onOpenNotifications = { openSettingsAt(SettingsDestination.NOTIFICATIONS) },
+                        onOpenSettings = { openSettingsAt(SettingsDestination.HUB) },
+                        onOpenProviders = { showProviderSheet = true },
+                        onOpenExtensions = { openSettingsAt(SettingsDestination.REPO_INSTALLS) },
+                        onOpenMedia = { media -> navController.navigate(detailsRoute(media.providerId, media.url)) },
+                        viewModel = homeViewModel
+                    )
                 }
-            ) {
-                PlayerScreen(onBack = { navController.popBackStack() })
+
+                composable(
+                    route = KestrelRoute.Search.route,
+                    arguments = listOf(
+                        navArgument("providerId") { type = NavType.StringType; defaultValue = "" },
+                        navArgument("singleProvider") { type = NavType.BoolType; defaultValue = false }
+                    )
+                ) { entry ->
+                    val argProviderId = entry.arguments?.getString("providerId").orEmpty().ifBlank { null }
+                    val argSingle = entry.arguments?.getBoolean("singleProvider") ?: false
+                    SearchScreen(
+                        singleProviderMode = argSingle,
+                        initialProviderId = argProviderId,
+                        appDeviceMode = customize.appDeviceMode,
+                        tvPosterScale = customize.tvPosterScale,
+                        tvSearchStyle = customize.tvSearchStyle,
+                        onOpenExtensions = { openSettingsAt(SettingsDestination.REPO_INSTALLS) },
+                        onOpenMedia = { media -> navController.navigate(detailsRoute(media.providerId, media.url)) }
+                    )
+                }
+
+                composable(KestrelRoute.Manga.route) {
+                    MangaScreen(
+                        onOpenMangaSourceSettings = { openSettingsAt(SettingsDestination.MANGA_SOURCE) },
+                        onOpenManga = { manga ->
+                            navController.navigate(mangaDetailsRoute(manga.extensionId, manga.sourceId, manga.url))
+                        },
+                        appDeviceMode = customize.appDeviceMode,
+                        tvPosterScale = customize.tvPosterScale
+                    )
+                }
+
+                // Dedicated Novel Reader Catalog Tab
+                composable(KestrelRoute.Novels.route) {
+                    NovelCatalogScreen(
+                        onOpenNovelSources = { openSettingsAt(SettingsDestination.MANGA_SOURCE) },
+                        onOpenNovel = { novel ->
+                            navController.navigate(novelDetailsRoute(novel.extensionId, novel.sourceId, novel.url))
+                        },
+                        onContinueChapter = { extId, srcId, nUrl, chUrl ->
+                            navController.navigate(novelReaderRoute(extId, srcId, nUrl, chUrl))
+                        }
+                    )
+                }
+
+                composable(KestrelRoute.Library.route) {
+                    LibraryScreen(
+                        onOpenEntry = { entry -> navController.navigate(detailsRoute(entry.providerId, entry.url)) },
+                        onOpenExtensions = { openSettingsAt(SettingsDestination.REPO_INSTALLS) },
+                        appDeviceMode = customize.appDeviceMode,
+                        tvPosterScale = customize.tvPosterScale
+                    )
+                }
+
+                composable(KestrelRoute.Settings.route) {
+                    SettingsScreen(
+                        initialDestination = pendingSettingsDestination,
+                        navigationNonce = settingsNavNonce,
+                        initialRepoDetailId = pendingRepoDetailId,
+                        onExitSettings = { navigateToTopTab(KestrelRoute.Home.route) },
+                        activeProfile = activeProfile,
+                        onSwitchProfile = {
+                            if (isTvLayout) {
+                                showTvProfilePicker = true
+                            } else {
+                                showProfileDialog = true
+                            }
+                        },
+                        onOpenAppUpdateDialog = { showUpdateDialogManually = true },
+                        onOpenMediaDetails = { pId, mUrl -> navController.navigate(detailsRoute(pId, mUrl)) }
+                    )
+                }
+
+                composable(
+                    route = "details?providerId={providerId}&url={url}",
+                    arguments = listOf(
+                        navArgument("providerId") { type = NavType.StringType; defaultValue = "" },
+                        navArgument("url") { type = NavType.StringType; defaultValue = "" }
+                    )
+                ) {
+                    DetailsScreen(
+                        onBack = { navController.popBackStack() },
+                        onPlayStarted = { navController.navigate("player") },
+                        onOpenMedia = { media -> navController.navigate(detailsRoute(media.providerId, media.url)) }
+                    )
+                }
+
+                composable(
+                    route = "manga_details?extensionId={extensionId}&sourceId={sourceId}&mangaUrl={mangaUrl}",
+                    arguments = listOf(
+                        navArgument("extensionId") { type = NavType.StringType; defaultValue = "" },
+                        navArgument("sourceId") { type = NavType.StringType; defaultValue = "" },
+                        navArgument("mangaUrl") { type = NavType.StringType; defaultValue = "" }
+                    )
+                ) {
+                    MangaDetailsScreen(
+                        onBack = { navController.popBackStack() },
+                        onReadChapter = { extId, srcId, mUrl, chUrl ->
+                            navController.navigate(mangaReaderRoute(extId, srcId, mUrl, chUrl))
+                        },
+                        onOpenManga = { manga ->
+                            navController.navigate(mangaDetailsRoute(manga.extensionId, manga.sourceId, manga.url))
+                        }
+                    )
+                }
+
+                composable(
+                    route = "manga_reader?extensionId={extensionId}&sourceId={sourceId}&mangaUrl={mangaUrl}&chapterUrl={chapterUrl}",
+                    arguments = listOf(
+                        navArgument("extensionId") { type = NavType.StringType; defaultValue = "" },
+                        navArgument("sourceId") { type = NavType.StringType; defaultValue = "" },
+                        navArgument("mangaUrl") { type = NavType.StringType; defaultValue = "" },
+                        navArgument("chapterUrl") { type = NavType.StringType; defaultValue = "" }
+                    )
+                ) {
+                    MangaReaderScreen(onBack = { navController.popBackStack() })
+                }
+
+                composable(
+                    route = "novel_details?extensionId={extensionId}&sourceId={sourceId}&novelUrl={novelUrl}",
+                    arguments = listOf(
+                        navArgument("extensionId") { type = NavType.StringType; defaultValue = "" },
+                        navArgument("sourceId") { type = NavType.StringType; defaultValue = "" },
+                        navArgument("novelUrl") { type = NavType.StringType; defaultValue = "" }
+                    )
+                ) {
+                    NovelDetailsScreen(
+                        onBack = { navController.popBackStack() },
+                        onReadChapter = { extId, srcId, nUrl, chUrl ->
+                            navController.navigate(novelReaderRoute(extId, srcId, nUrl, chUrl))
+                        }
+                    )
+                }
+
+                composable(
+                    route = "novel_reader?extensionId={extensionId}&sourceId={sourceId}&novelUrl={novelUrl}&chapterUrl={chapterUrl}",
+                    arguments = listOf(
+                        navArgument("extensionId") { type = NavType.StringType; defaultValue = "" },
+                        navArgument("sourceId") { type = NavType.StringType; defaultValue = "" },
+                        navArgument("novelUrl") { type = NavType.StringType; defaultValue = "" },
+                        navArgument("chapterUrl") { type = NavType.StringType; defaultValue = "" }
+                    )
+                ) {
+                    NovelReaderScreen(
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+
+                composable(
+                    route = "player",
+                    enterTransition = {
+                        if (isTvLayout) EnterTransition.None else fadeIn(animationSpec = tween(200))
+                    },
+                    exitTransition = {
+                        if (isTvLayout) ExitTransition.None else fadeOut(animationSpec = tween(160))
+                    },
+                    popEnterTransition = {
+                        if (isTvLayout) EnterTransition.None else fadeIn(animationSpec = tween(200))
+                    },
+                    popExitTransition = {
+                        if (isTvLayout) ExitTransition.None else fadeOut(animationSpec = tween(160))
+                    }
+                ) {
+                    PlayerScreen(onBack = { navController.popBackStack() })
+                }
             }
         }
-    }
 
         if (isTvLayout) {
             TvNavigationChrome(
@@ -523,8 +600,6 @@ fun KestrelAppShell(
                     navigateToTopTab(target)
                 },
                 onOpenProfilePicker = { showTvProfilePicker = true },
-                // While the profile picker / profile editor is open, the screen behind it must not
-                // keep D-Pad focus (this was why Profiles / Edit Profile could not be selected).
                 modifier = Modifier.tvBlockFocus(showTvProfilePicker || showProfileDialog),
                 content = navHostContent
             )
@@ -532,8 +607,6 @@ fun KestrelAppShell(
             navHostContent()
         }
 
-        // PERF: the shell only needs the provider list + selection. Collecting the whole HomeUiState
-        // here recomposed the NavHost, top bar and bottom dock on every catalog / trailer update.
         val providerSelection by remember(homeViewModel) {
             homeViewModel.uiState
                 .map { it.providers to it.selectedProviderId }
@@ -576,31 +649,42 @@ fun KestrelAppShell(
                     .navigationBarsPadding()
                     .padding(bottom = 14.dp)
             )
+        } else if (isSpotlightSimple && isTopLevelModern) {
+            // Smooth horizontally-scrollable floating pill navigation bar matching reference video
+            SpotlightScrollableBottomBar(
+                currentRoute = currentRoute,
+                isSearchRoute = isSearchRoute,
+                onSelectHome = { navigateToTopTab(KestrelRoute.Home.route) },
+                onSelectManga = { navigateToTopTab(KestrelRoute.Manga.route) },
+                onSelectNovels = { navigateToTopTab(KestrelRoute.Novels.route) },
+                onSelectLibrary = { navigateToTopTab(KestrelRoute.Library.route) },
+                onSelectSearch = { navigateToTopTab(searchRoute(providerId = null, singleProvider = false)) },
+                onSelectSettings = { openSettingsAt(SettingsDestination.HUB) },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+            )
         } else if (!isTvLayout && customize.uiLayoutMode == UiLayoutMode.MODERN_HUB && isTopLevelModern) {
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
                     .navigationBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalAlignment = Alignment.End,
+                horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (customize.showProviderButton &&
-                    (currentRoute == KestrelRoute.Home.route || isSearchRoute)
-                ) {
+                if (customize.showProviderButton && currentRoute == KestrelRoute.Home.route && shellProviders.isNotEmpty()) {
                     Row(
                         modifier = Modifier
                             .clip(CircleShape)
                             .then(
                                 if (liquid.enabled) {
-                                    Modifier.iosLiquidGlass(
-                                        tokens = liquid,
-                                        cornerRadius = 50.dp,
-                                        elevated = true
-                                    )
+                                    Modifier.iosLiquidGlass(tokens = liquid, cornerRadius = 50.dp, elevated = true)
                                 } else {
                                     Modifier
-                                        .background(colors.surfaceLow.copy(alpha = 0.90f))
+                                        .background(colors.surfaceLow.copy(alpha = 0.94f))
                                         .border(1.dp, colors.accent.copy(alpha = 0.42f), CircleShape)
                                 }
                             )
@@ -638,13 +722,13 @@ fun KestrelAppShell(
                 val selectedDockId = when (currentRoute) {
                     KestrelRoute.Library.route -> "library"
                     KestrelRoute.Manga.route -> "manga"
+                    KestrelRoute.Novels.route -> "novels"
                     else -> when (modernFeedTab) {
                         HomeFeedFilter.MOVIES -> "movies"
                         HomeFeedFilter.SERIES -> "series"
                         else -> "all"
                     }
                 }
-
                 HubBottomDock(
                     tabs = hubTabs,
                     selectedTabId = selectedDockId,
@@ -655,6 +739,7 @@ fun KestrelAppShell(
                         when (id) {
                             "library" -> navigateToTopTab(KestrelRoute.Library.route)
                             "manga" -> navigateToTopTab(KestrelRoute.Manga.route)
+                            "novels" -> navigateToTopTab(KestrelRoute.Novels.route)
                             "movies" -> {
                                 modernFeedTab = HomeFeedFilter.MOVIES
                                 navigateToTopTab(KestrelRoute.Home.route)
@@ -722,51 +807,53 @@ fun KestrelAppShell(
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
                             text = "App Mode (Manage UI & Glass Packs)",
-                            color = Color(0xFF2EE59D),
+                            color = colors.accent,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(12.dp))
                                 .clickable {
                                     showAmbientProfileMenu = false
                                     openSettingsAt(SettingsDestination.KESTREL_PLUG)
                                 }
-                                .padding(vertical = 10.dp, horizontal = 8.dp)
-                        )
-                        Text(
-                            text = "Settings",
-                            color = colors.textPrimary,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
-                                .clickable {
-                                    showAmbientProfileMenu = false
-                                    openSettingsAt(SettingsDestination.HUB)
-                                }
-                                .padding(vertical = 10.dp, horizontal = 8.dp)
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
                         )
                         Text(
                             text = "Switch Profile",
                             color = colors.textPrimary,
-                            fontWeight = FontWeight.Medium,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(12.dp))
                                 .clickable {
                                     showAmbientProfileMenu = false
                                     showProfileDialog = true
                                 }
-                                .padding(vertical = 10.dp, horizontal = 8.dp)
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                        )
+                        Text(
+                            text = "Settings",
+                            color = colors.textPrimary,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    showAmbientProfileMenu = false
+                                    openSettingsAt(SettingsDestination.HUB)
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
                         )
                     }
                 },
-                confirmButton = {}
+                confirmButton = {
+                    androidx.compose.material3.TextButton(onClick = { showAmbientProfileMenu = false }) {
+                        Text("Close", color = colors.textSecondary)
+                    }
+                }
             )
         }
 
-        if (isTvLayout && showTvProfilePicker && !showProfileDialog) {
-            TvProfileSelectorScreen(
+        if (showTvProfilePicker) {
+            TvProfilePickerOverlay(
                 profiles = profilesState.profiles,
                 activeProfileId = activeProfile.id,
                 onSelectProfile = { id ->
@@ -783,93 +870,167 @@ fun KestrelAppShell(
                 onDismiss = { showTvProfilePicker = false }
             )
         }
-    }
 
-    if (showProviderSheet) {
-        // PERF: only the provider list + selection, not the whole HomeUiState. While the sheet was
-        // open every catalog row / trailer / hero update recomposed the full provider grid.
-        val sheetSelection by remember(homeViewModel) {
-            homeViewModel.uiState
-                .map { it.providers to it.selectedProviderId }
-                .distinctUntilChanged()
-        }.collectAsStateWithLifecycle(
-            initialValue = homeViewModel.uiState.value.let { it.providers to it.selectedProviderId }
-        )
-        ProviderSelectorSheet(
-            providers = sheetSelection.first,
-            selectedProviderId = sheetSelection.second,
-            onSelectProvider = { providerId ->
-                homeViewModel.chooseProvider(providerId)
-                showProviderSheet = false
-            },
-            onDismiss = { showProviderSheet = false }
-        )
-    }
-
-    if (showProfileDialog) {
-        if (isTvLayout) {
-            TvProfileManagementScreen(
-                profiles = profilesState.profiles,
-                activeProfileId = activeProfile.id,
-                startInCreateMode = tvProfileCreateMode,
-                okHttpClient = shellViewModel.okHttpClient,
-                onSelectProfile = { id ->
-                    scope.launch { shellViewModel.selectProfile(id) }
-                },
-                onAddProfile = { name, colorHex, avatarUrl ->
-                    scope.launch { shellViewModel.addProfile(name, colorHex, avatarUrl) }
-                },
-                onUpdateProfile = { id, name, colorHex, avatarUrl ->
-                    scope.launch { shellViewModel.updateProfile(id, name, colorHex, avatarUrl) }
-                },
-                onDeleteProfile = { id ->
-                    scope.launch { shellViewModel.deleteProfile(id) }
-                },
-                onDismiss = { showProfileDialog = false }
+        if (showProviderSheet) {
+            val sheetSelection by remember(homeViewModel) {
+                homeViewModel.uiState
+                    .map { it.providers to it.selectedProviderId }
+                    .distinctUntilChanged()
+            }.collectAsStateWithLifecycle(
+                initialValue = homeViewModel.uiState.value.let { it.providers to it.selectedProviderId }
             )
-        } else {
-            ProfileManagementDialog(
-                profiles = profilesState.profiles,
-                activeProfileId = activeProfile.id,
-                okHttpClient = shellViewModel.okHttpClient,
-                onSelectProfile = { id ->
-                    scope.launch { shellViewModel.selectProfile(id) }
+            ProviderSelectorSheet(
+                providers = sheetSelection.first,
+                selectedProviderId = sheetSelection.second,
+                onSelectProvider = { providerId ->
+                    homeViewModel.chooseProvider(providerId)
+                    showProviderSheet = false
                 },
-                onAddProfile = { name, colorHex, avatarUrl ->
-                    scope.launch { shellViewModel.addProfile(name, colorHex, avatarUrl) }
+                onDismiss = { showProviderSheet = false }
+            )
+        }
+
+        if (showProfileDialog) {
+            if (isTvLayout) {
+                TvProfileManagementScreen(
+                    profiles = profilesState.profiles,
+                    activeProfileId = activeProfile.id,
+                    startInCreateMode = tvProfileCreateMode,
+                    okHttpClient = shellViewModel.okHttpClient,
+                    onSelectProfile = { id -> scope.launch { shellViewModel.selectProfile(id) } },
+                    onAddProfile = { name, colorHex, avatarUrl ->
+                        scope.launch { shellViewModel.addProfile(name, colorHex, avatarUrl) }
+                    },
+                    onUpdateProfile = { id, name, colorHex, avatarUrl ->
+                        scope.launch { shellViewModel.updateProfile(id, name, colorHex, avatarUrl) }
+                    },
+                    onDeleteProfile = { id -> scope.launch { shellViewModel.deleteProfile(id) } },
+                    onDismiss = { showProfileDialog = false }
+                )
+            } else {
+                ProfileManagementDialog(
+                    profiles = profilesState.profiles,
+                    activeProfileId = activeProfile.id,
+                    okHttpClient = shellViewModel.okHttpClient,
+                    onSelectProfile = { id -> scope.launch { shellViewModel.selectProfile(id) } },
+                    onAddProfile = { name, colorHex, avatarUrl ->
+                        scope.launch { shellViewModel.addProfile(name, colorHex, avatarUrl) }
+                    },
+                    onUpdateProfile = { id, name, colorHex, avatarUrl ->
+                        scope.launch { shellViewModel.updateProfile(id, name, colorHex, avatarUrl) }
+                    },
+                    onDeleteProfile = { id -> scope.launch { shellViewModel.deleteProfile(id) } },
+                    onDismiss = { showProfileDialog = false }
+                )
+            }
+        }
+
+        val shouldShowUpdateModal = appUpdateState is AppUpdateDownloadState.Available ||
+            appUpdateState is AppUpdateDownloadState.Downloading ||
+            appUpdateState is AppUpdateDownloadState.ReadyToInstall ||
+            (showUpdateDialogManually && appUpdateState is AppUpdateDownloadState.Error)
+        if (shouldShowUpdateModal) {
+            InAppUpdateDialog(
+                currentVersionName = shellViewModel.currentVersionName,
+                updateState = appUpdateState,
+                canInstallPackages = shellViewModel::canRequestPackageInstalls,
+                createInstallPermissionIntent = shellViewModel::createInstallPermissionIntent,
+                createApkInstallIntent = shellViewModel::createApkInstallIntent,
+                onStartDownload = { release -> shellViewModel.downloadUpdate(release) },
+                onDismissForVersion = { version ->
+                    showUpdateDialogManually = false
+                    shellViewModel.dismissUpdateForVersion(version)
                 },
-                onUpdateProfile = { id, name, colorHex, avatarUrl ->
-                    scope.launch { shellViewModel.updateProfile(id, name, colorHex, avatarUrl) }
-                },
-                onDeleteProfile = { id ->
-                    scope.launch { shellViewModel.deleteProfile(id) }
-                },
-                onDismiss = { showProfileDialog = false }
+                onCloseDialog = {
+                    showUpdateDialogManually = false
+                    shellViewModel.resetUpdateState()
+                }
             )
         }
     }
+}
 
-    val shouldShowUpdateModal = appUpdateState is AppUpdateDownloadState.Available ||
-        appUpdateState is AppUpdateDownloadState.Downloading ||
-        appUpdateState is AppUpdateDownloadState.ReadyToInstall ||
-        (showUpdateDialogManually && appUpdateState is AppUpdateDownloadState.Error)
-    if (shouldShowUpdateModal) {
-        InAppUpdateDialog(
-            currentVersionName = shellViewModel.currentVersionName,
-            updateState = appUpdateState,
-            canInstallPackages = shellViewModel::canRequestPackageInstalls,
-            createInstallPermissionIntent = shellViewModel::createInstallPermissionIntent,
-            createApkInstallIntent = shellViewModel::createApkInstallIntent,
-            onStartDownload = { release -> shellViewModel.downloadUpdate(release) },
-            onDismissForVersion = { version ->
-                showUpdateDialogManually = false
-                shellViewModel.dismissUpdateForVersion(version)
-            },
-            onCloseDialog = {
-                showUpdateDialogManually = false
-                shellViewModel.resetUpdateState()
+/**
+ * Floating horizontally-scrollable bottom capsule bar modeled after the reference video:
+ * active item expands into a sleek pill with label; swipeable horizontally for quick access to
+ * Home, Manga, Novels, Library, Search & Settings.
+ */
+@Composable
+private fun SpotlightScrollableBottomBar(
+    currentRoute: String?,
+    isSearchRoute: Boolean,
+    onSelectHome: () -> Unit,
+    onSelectManga: () -> Unit,
+    onSelectNovels: () -> Unit,
+    onSelectLibrary: () -> Unit,
+    onSelectSearch: () -> Unit,
+    onSelectSettings: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = KestrelTheme.colors
+    val scrollState = rememberScrollState()
+    val barBg = if (colors.isLightTheme) Color(0xF5FFFFFF) else Color(0xEB151419)
+    val barBorder = if (colors.isLightTheme) colors.borderSubtle else Color.White.copy(alpha = 0.14f)
+
+    data class PillItem(
+        val id: String,
+        val label: String,
+        val icon: ImageVector,
+        val active: Boolean,
+        val onClick: () -> Unit
+    )
+
+    val items = listOf(
+        PillItem("home", "Home", Icons.Outlined.Home, currentRoute == KestrelRoute.Home.route && !isSearchRoute, onSelectHome),
+        PillItem("manga", "Manga", Icons.Outlined.AutoStories, currentRoute == KestrelRoute.Manga.route, onSelectManga),
+        PillItem("novels", "Novels", Icons.Outlined.MenuBook, currentRoute == KestrelRoute.Novels.route, onSelectNovels),
+        PillItem("library", "Library", Icons.Outlined.Bookmarks, currentRoute == KestrelRoute.Library.route, onSelectLibrary),
+        PillItem("search", "Search", Icons.Outlined.Search, isSearchRoute, onSelectSearch),
+        PillItem("settings", "Settings", Icons.Outlined.Settings, currentRoute == KestrelRoute.Settings.route, onSelectSettings)
+    )
+
+    Row(
+        modifier = modifier
+            .clip(CircleShape)
+            .background(barBg)
+            .border(1.dp, barBorder, CircleShape)
+            .horizontalScroll(scrollState)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        items.forEach { item ->
+            val pillBg = if (item.active) colors.accentDim else Color.Transparent
+            val pillBorder = if (item.active) colors.accent.copy(alpha = 0.45f) else Color.Transparent
+            val contentTint = if (item.active) colors.accent else colors.textSecondary
+            Row(
+                modifier = Modifier
+                    .height(44.dp)
+                    .clip(CircleShape)
+                    .background(pillBg)
+                    .border(1.dp, pillBorder, CircleShape)
+                    .clickable(onClick = item.onClick)
+                    .padding(horizontal = if (item.active) 16.dp else 13.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                Icon(
+                    imageVector = item.icon,
+                    contentDescription = item.label,
+                    tint = contentTint,
+                    modifier = Modifier.size(21.dp)
+                )
+                if (item.active) {
+                    Text(
+                        text = item.label,
+                        color = colors.textPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
             }
-        )
+        }
     }
 }
 
@@ -907,7 +1068,6 @@ private fun AmbientCinemaBottomCapsuleDock(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // 1. Home (mint green icon inside frosted circle pill when active)
         Box(
             modifier = Modifier
                 .size(width = 68.dp, height = 52.dp)
@@ -923,8 +1083,6 @@ private fun AmbientCinemaBottomCapsuleDock(
                 modifier = Modifier.size(26.dp)
             )
         }
-
-        // 2. Search
         Box(
             modifier = Modifier
                 .size(width = 62.dp, height = 52.dp)
@@ -940,8 +1098,6 @@ private fun AmbientCinemaBottomCapsuleDock(
                 modifier = Modifier.size(25.dp)
             )
         }
-
-        // 3. Profile Avatar (opens Switch Profile / Settings / Kestrel Plug)
         Box(
             modifier = Modifier
                 .size(width = 62.dp, height = 52.dp)
@@ -957,8 +1113,6 @@ private fun AmbientCinemaBottomCapsuleDock(
                 borderColor = Color.White.copy(alpha = 0.45f)
             )
         }
-
-        // 4. Library / Subscriptions
         Box(
             modifier = Modifier
                 .size(width = 62.dp, height = 52.dp)

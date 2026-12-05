@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.app
 
+import android.os.Process
 import com.hikari.app.HikariApp
 import com.hikari.app.net.Http
 import com.kestrel.core.designsystem.KestrelImageLoading
@@ -40,37 +41,33 @@ class KestrelApplication : HikariApp() {
         super.onCreate()
         HikariApp.instance = this
 
-        // PERF: Register Coil's image loader factory lazily without instantiating OkHttpClient
-        // or touching disk caches on the Application main thread.
+        // PERF: Zero blocking work on Application.onCreate() main thread.
         KestrelImageLoading.install(this) { okHttpClient.get() }
-
-        // Lightweight (~0.1ms): register before MainActivity starts so onActivityStarted is never missed.
         BackgroundThreadPriority.install(this)
 
-        // PERF: Defer heavy singleton construction (OkHttpClient, Room DB, InjektRegistry,
-        // plugin loaders, default repo seeding) off the cold-start critical path so MainActivity
-        // draws its first intro frame immediately.
+        // PERF: Stagger cold-start background tasks sequentially with background thread priority
+        // so first-open UI hydration and 160Hz Home scroll never fight CPU/IO locks.
         appScope.launch {
-            delay(250L)
+            runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
+            delay(650L)
             val client = okHttpClient.get()
             Http.init(this@KestrelApplication, client)
             InjektRegistry.ensureInitialized(this@KestrelApplication, client)
-        }
-        appScope.launch {
-            // Defer default repo seeding until after active providers begin loading.
+
+            // Wait until Home screen has settled its first frame batch before seeding repos.
+            delay(2_200L)
+            runCatching { extensionRepository.get().ensureDefaultRepositoriesSeeded() }
+
             delay(1_800L)
-            extensionRepository.get().ensureDefaultRepositoriesSeeded()
-        }
-        appScope.launch {
-            delay(2_400L)
-            val mangaRepo = mangaRepository.get()
-            mangaRepo.ensureDefaultMangaRepositoriesSeeded()
-            mangaRepo.ensureInstalledExtensionsLoaded()
-        }
-        appScope.launch {
-            delay(3_200L)
+            runCatching {
+                val mangaRepo = mangaRepository.get()
+                mangaRepo.ensureDefaultMangaRepositoriesSeeded()
+                mangaRepo.ensureInstalledExtensionsLoaded()
+            }
+
+            delay(2_800L)
             runCatching { smartNotificationRepository.get().scheduleDailySync() }
-            delay(3_000L)
+            delay(3_200L)
             runCatching { smartNotificationRepository.get().runAutoCheckIfDue() }
         }
     }

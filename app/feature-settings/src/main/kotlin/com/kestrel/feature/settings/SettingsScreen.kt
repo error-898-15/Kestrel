@@ -54,7 +54,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.ArrowDropDown
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
@@ -324,7 +323,8 @@ fun SettingsScreen(
                         onToggleAmoledBlack = viewModel::setAmoledBlack,
                         onTogglePureBlackSurfaces = viewModel::setTvPureBlackSurfaces,
                         onSelectNavBarStyle = viewModel::setNavBarStyle,
-                        onToggleNavBarGlassGlow = viewModel::setNavBarGlassGlow
+                        onToggleNavBarGlassGlow = viewModel::setNavBarGlassGlow,
+                        onSelectAppThemeMode = viewModel::setAppThemeMode
                     )
                 }
 
@@ -387,18 +387,24 @@ fun SettingsScreen(
                             onDismissBanner = mangaViewModel::dismissBanner
                         )
                     } else {
-                        MangaSourcePage(
+                        NovelsAndMangaInstallsPage(
                             state = mangaState,
                             onBack = navigateBack,
-                            onRepoInputChanged = mangaViewModel::onMangaRepoInputChanged,
-                            onAddRepo = mangaViewModel::addMangaRepository,
-                            onOpenRepo = { repoId ->
-                                mangaViewModel.selectMangaRepo(repoId)
+                            onOpenPluginDownload = { repoId ->
+                                mangaViewModel.selectMangaRepo(repoId.orEmpty())
                                 navigateTo(SettingsDestination.MANGA_REPO_DETAIL)
                             },
+                            onRepoInputChanged = mangaViewModel::onMangaRepoInputChanged,
+                            onAddRepo = mangaViewModel::addMangaRepository,
+                            onRefreshAll = mangaViewModel::refreshAllMangaRepositories,
+                            onUpdateAll = mangaViewModel::updateAllMangaExtensions,
+                            onUninstallAll = mangaViewModel::uninstallAllMangaExtensions,
                             onRefreshRepo = mangaViewModel::refreshMangaRepository,
+                            onInstallAllInRepo = mangaViewModel::installAllMangaExtensions,
                             onDeleteRepo = mangaViewModel::removeMangaRepository,
                             onRestoreDefaults = mangaViewModel::restoreDefaultMangaRepositories,
+                            onInstallExtension = mangaViewModel::installMangaExtension,
+                            onUninstallExtension = mangaViewModel::uninstallMangaExtension,
                             onDismissBanner = mangaViewModel::dismissBanner
                         )
                     }
@@ -424,24 +430,17 @@ fun SettingsScreen(
                             onDismissBanner = mangaViewModel::dismissBanner
                         )
                     } else {
-                        val selectedRepo = mangaState.repos.firstOrNull { it.id == mangaState.selectedRepoId }
-                        if (selectedRepo == null) {
-                            LaunchedEffect(Unit) { navigateBack() }
-                            Box(modifier = Modifier.fillMaxSize())
-                        } else {
-                            MangaRepoDetailPage(
-                                state = mangaState,
-                                repo = selectedRepo,
-                                onBack = navigateBack,
-                                onSearchChanged = mangaViewModel::onMangaExtensionSearchChanged,
-                                onTestAll = mangaViewModel::testAllMangaExtensions,
-                                onInstallAll = mangaViewModel::installAllMangaExtensions,
-                                onTest = mangaViewModel::testMangaExtension,
-                                onInstall = mangaViewModel::installMangaExtension,
-                                onUninstall = mangaViewModel::uninstallMangaExtension,
-                                onDismissBanner = mangaViewModel::dismissBanner
-                            )
-                        }
+                        NovelsAndMangaDownloadPage(
+                            state = mangaState,
+                            initialRepoId = mangaState.selectedRepoId,
+                            onBack = navigateBack,
+                            onSearchChanged = mangaViewModel::onMangaExtensionSearchChanged,
+                            onInstall = mangaViewModel::installMangaExtension,
+                            onUninstall = mangaViewModel::uninstallMangaExtension,
+                            onTest = mangaViewModel::testMangaExtension,
+                            onInstallAll = mangaViewModel::installAllMangaExtensions,
+                            onDismissBanner = mangaViewModel::dismissBanner
+                        )
                     }
                 }
 
@@ -780,19 +779,19 @@ private fun SettingsHubPage(
                 title = "App Mode",
                 breadcrumb = "Interface & Visuals • Liquid Glass, Layout Packs & Display Mode",
                 keywords = "app mode liquid glass ios white red orange yellow green blue brown black lilac theme pack dock rounding",
-                icon = Icons.Outlined.AutoAwesome,
+                icon = Icons.Outlined.Tune,
                 destination = SettingsDestination.KESTREL_PLUG
             ),
             SettingsSearchEntry(
                 title = "App Layout & Navigation Bar",
-                breadcrumb = "Display • Navigation Bar Style, Glass Glow, Phone & TV Layouts",
-                keywords = "app layout navigation bar adaptive compact expanded classic glow phone tv auto android tv",
+                breadcrumb = "Display • App Theme (System, Black, White, Purple), Nav Bar & TV Layouts",
+                keywords = "app layout app theme system black white purple navigation bar adaptive compact expanded classic glow phone tv auto android tv",
                 icon = Icons.Outlined.DashboardCustomize,
                 destination = SettingsDestination.APP_LAYOUT
             ),
             SettingsSearchEntry(
                 title = "App Customize",
-                breadcrumb = "Layout • Modern Hub, Classic Kestrel, Hero Size & Episodes",
+                breadcrumb = "Layout • Spotlight Simple, Modern Hub, Classic Kestrel & Hero Size",
                 keywords = "app customize ui layout modern hub classic kestrel hero header streaming icons",
                 icon = Icons.Outlined.Tune,
                 destination = SettingsDestination.APP_CUSTOMIZE
@@ -826,9 +825,9 @@ private fun SettingsHubPage(
                 destination = SettingsDestination.ADDONS
             ),
             SettingsSearchEntry(
-                title = "Manga Source",
-                breadcrumb = "Sources • Aniyomi & Keiyoushi manga repositories",
-                keywords = "manga source aniyomi tachiyomi keiyoushi extensions repositories",
+                title = "Novels & Manga",
+                breadcrumb = "Sources • LNReader, Kotatsu & Aniyomi repositories",
+                keywords = "novels manga source lnreader kotatsu aniyomi tachiyomi keiyoushi extensions repositories",
                 icon = Icons.Outlined.AutoStories,
                 destination = SettingsDestination.MANGA_SOURCE
             ),
@@ -1041,8 +1040,7 @@ private fun SettingsHubPage(
                     "Interface modes, iOS Liquid Glass & visual packs"
                 }
                 OledGroupCard {
-                    SettingsMenuRow(
-                        icon = Icons.Outlined.AutoAwesome,
+                    TextOnlyMenuRow(
                         title = "App Mode",
                         subtitle = plugSummary,
                         onClick = { onNavigate(SettingsDestination.KESTREL_PLUG) }
@@ -1068,7 +1066,7 @@ private fun SettingsHubPage(
                         modifier = Modifier.padding(start = 68.dp, end = 16.dp)
                     )
                     val navGlowLabel = if (state.appCustomize.navBarGlassGlow) "Glow on" else "Glow off"
-                    val layoutSummary = "Nav Bar: ${state.appCustomize.navBarStyle.displayName} ($navGlowLabel) • ${state.appCustomize.appDeviceMode.displayName}"
+                    val layoutSummary = "${state.appAppearance.themeMode.displayName} • Nav: ${state.appCustomize.navBarStyle.displayName} ($navGlowLabel)"
                     SettingsMenuRow(
                         icon = Icons.Outlined.DashboardCustomize,
                         title = "App Layout & Navigation Bar",
@@ -1079,10 +1077,10 @@ private fun SettingsHubPage(
                         color = DividerLine,
                         modifier = Modifier.padding(start = 68.dp, end = 16.dp)
                     )
-                    val modeLabel = if (state.appCustomize.uiLayoutMode == UiLayoutMode.MODERN_HUB) {
-                        "Modern Hub"
-                    } else {
-                        "Classic Kestrel"
+                    val modeLabel = when (state.appCustomize.uiLayoutMode) {
+                        UiLayoutMode.SPOTLIGHT_SIMPLE -> "Spotlight Simple"
+                        UiLayoutMode.MODERN_HUB -> "Modern Hub"
+                        UiLayoutMode.CLASSIC_KESTREL -> "Classic Kestrel"
                     }
                     SettingsMenuRow(
                         icon = Icons.Outlined.Tune,
@@ -1137,8 +1135,8 @@ private fun SettingsHubPage(
                     )
                     SettingsMenuRow(
                         icon = Icons.Outlined.AutoStories,
-                        title = "Manga Source",
-                        subtitle = "$mangaRepoCount Aniyomi repositories • $mangaInstalledCount installed",
+                        title = "Novels & Manga",
+                        subtitle = "$mangaRepoCount repositories (LNReader, Kotatsu, Aniyomi) • $mangaInstalledCount installed",
                         onClick = { onNavigate(SettingsDestination.MANGA_SOURCE) }
                     )
                     HorizontalDivider(

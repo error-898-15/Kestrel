@@ -11,6 +11,12 @@ enum class MangaExtensionInstallState {
     ERROR
 }
 
+enum class MangaPluginKind(val badge: String) {
+    ANIYOMI("Aniyomi"),
+    KOTATSU("Kotatsu"),
+    LNREADER("LNReader")
+}
+
 @Serializable
 data class MangaSourceDescriptor(
     val id: String,
@@ -52,7 +58,19 @@ data class MangaExtensionMetadata(
     val isEnabled: Boolean = false,
     val installState: MangaExtensionInstallState = MangaExtensionInstallState.NOT_INSTALLED,
     val lastError: String? = null
-)
+) {
+    val pluginKind: MangaPluginKind
+        get() = when {
+            packageName.startsWith("lnreader.") || apkUrl.endsWith(".js", ignoreCase = true) ->
+                MangaPluginKind.LNREADER
+            packageName.startsWith("kotatsu.") || apkUrl.contains("kotatsu-parsers", ignoreCase = true) ->
+                MangaPluginKind.KOTATSU
+            else -> MangaPluginKind.ANIYOMI
+        }
+
+    val isNovelExtension: Boolean
+        get() = pluginKind == MangaPluginKind.LNREADER
+}
 
 @Serializable
 data class MangaExtensionTestResult(
@@ -151,6 +169,47 @@ data class MangaPage(
 )
 
 @Serializable
+data class NovelChapterContent(
+    val chapterId: String,
+    val chapterTitle: String,
+    val chapterNumberLabel: String = "",
+    val paragraphs: List<String> = emptyList()
+)
+
+@Serializable
+enum class NovelReaderTheme(
+    val label: String,
+    val bgHex: Long,
+    val textHex: Long,
+    val accentHex: Long,
+    val panelHex: Long
+) {
+    MIDNIGHT_PURPLE("Midnight", 0xFF0A0912, 0xFFE5E4EE, 0xFFA855F7, 0xFF171526),
+    WARM_SEPIA("Sepia", 0xFFF3E6CE, 0xFF2D2218, 0xFF8B5E34, 0xFFE6D4B5),
+    CHARCOAL("Charcoal", 0xFF1C1D22, 0xFFE6E8EF, 0xFFA855F7, 0xFF262830),
+    FOREST_DARK("Forest", 0xFF131D17, 0xFFD9E6DC, 0xFF4ADE80, 0xFF1D2B22),
+    ESPRESSO("Espresso", 0xFF1D1510, 0xFFEBDCD0, 0xFFD97706, 0xFF2A1F18)
+}
+
+@Serializable
+enum class NovelFontFamily(val label: String) {
+    SERIF("Editorial Serif"),
+    SANS("Clean Sans"),
+    MONO("Monospace")
+}
+
+@Serializable
+data class NovelReaderSettings(
+    val fontSizeSp: Int = 18,
+    val lineHeightMultiplier: Float = 1.68f,
+    val paragraphSpacingDp: Int = 16,
+    val horizontalPaddingDp: Int = 22,
+    val theme: NovelReaderTheme = NovelReaderTheme.MIDNIGHT_PURPLE,
+    val fontFamily: NovelFontFamily = NovelFontFamily.SERIF,
+    val keepScreenOn: Boolean = true
+)
+
+@Serializable
 data class DownloadedChapterManifest(
     val chapterId: String,
     val mangaId: String,
@@ -189,7 +248,6 @@ data class MangaReaderSettings(
     val autoWebtoonMode: Boolean = false,
     val navigateByNumber: Boolean = false,
     val fitToScreenWidth: Boolean = true,
-
     val controlTheme: MangaControlTheme = MangaControlTheme.DEFAULT,
     val background: MangaReaderBackground = MangaReaderBackground.BLACK,
     val imageFilterQuality: MangaImageQuality = MangaImageQuality.MEDIUM,
@@ -203,7 +261,6 @@ data class MangaReaderSettings(
     val invertVolumeKeys: Boolean = false,
     val autoScroll: Boolean = false,
     val preloadPages: Int = 3,
-
     val customBrightness: Boolean = false,
     val brightnessLevel: Float = 0.85f,
     val enhanceColors: Boolean = false,
@@ -211,6 +268,5 @@ data class MangaReaderSettings(
     val colorFilterArgb: Long = 0x4DF5A623L,
     val grayscale: Boolean = false,
     val invertColors: Boolean = false,
-
     val superResolution: Boolean = false
 )

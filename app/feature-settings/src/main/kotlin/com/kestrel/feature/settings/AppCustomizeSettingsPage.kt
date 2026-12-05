@@ -125,18 +125,48 @@ internal fun AppCustomizePage(
                     color = inkSecondary
                 )
 
+                val isSpotlight = settings.uiLayoutMode == UiLayoutMode.SPOTLIGHT_SIMPLE
+                val isModern = settings.uiLayoutMode == UiLayoutMode.MODERN_HUB
+                val isClassic = settings.uiLayoutMode == UiLayoutMode.CLASSIC_KESTREL
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(if (isSpotlight) accentBg else inputSurface)
+                        .border(
+                            width = if (isSpotlight) 1.5.dp else 1.dp,
+                            color = if (isSpotlight) accentColor else dividerLine,
+                            shape = RoundedCornerShape(16.dp)
+                        )
+                        .clickable { onSelectLayoutMode(UiLayoutMode.SPOTLIGHT_SIMPLE) }
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "Spotlight Simple (160Hz)",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = inkPrimary
+                    )
+                    Text(
+                        text = "Clean header with side-scrollable All / Movies / Series bar, centered spotlight poster carousel, and zero clutter icons.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (isSpotlight) accentColor else inkSecondary
+                    )
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    val isModern = settings.uiLayoutMode == UiLayoutMode.MODERN_HUB
                     Column(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(16.dp))
                             .background(if (isModern) accentBg else inputSurface)
                             .border(
-                                width = 1.dp,
+                                width = if (isModern) 1.5.dp else 1.dp,
                                 color = if (isModern) accentColor else dividerLine,
                                 shape = RoundedCornerShape(16.dp)
                             )
@@ -151,7 +181,7 @@ internal fun AppCustomizePage(
                             color = inkPrimary
                         )
                         Text(
-                            text = "Default redesigned UI",
+                            text = "Tall hero & glass UI",
                             style = MaterialTheme.typography.bodySmall,
                             color = if (isModern) accentColor else inkSecondary
                         )
@@ -161,10 +191,10 @@ internal fun AppCustomizePage(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(16.dp))
-                            .background(if (!isModern) accentBg else inputSurface)
+                            .background(if (isClassic) accentBg else inputSurface)
                             .border(
-                                width = 1.dp,
-                                color = if (!isModern) accentColor else dividerLine,
+                                width = if (isClassic) 1.5.dp else 1.dp,
+                                color = if (isClassic) accentColor else dividerLine,
                                 shape = RoundedCornerShape(16.dp)
                             )
                             .clickable { onSelectLayoutMode(UiLayoutMode.CLASSIC_KESTREL) }
@@ -180,7 +210,7 @@ internal fun AppCustomizePage(
                         Text(
                             text = "Original Home & Details",
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (!isModern) accentColor else inkSecondary
+                            color = if (isClassic) accentColor else inkSecondary
                         )
                     }
                 }

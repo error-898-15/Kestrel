@@ -77,6 +77,7 @@ import com.kestrel.core.designsystem.tvFocusable
 import com.kestrel.domain.model.AppAppearanceSettings
 import com.kestrel.domain.model.AppCustomizeSettings
 import com.kestrel.domain.model.AppDeviceMode
+import com.kestrel.domain.model.AppThemeMode
 import com.kestrel.domain.model.NavBarStyleMode
 import com.kestrel.domain.model.TvCardStyle
 import com.kestrel.domain.model.TvSettingsStyle
@@ -105,7 +106,8 @@ fun AppLayoutSettingsPage(
     onToggleAmoledBlack: (Boolean) -> Unit,
     onTogglePureBlackSurfaces: (Boolean) -> Unit,
     onSelectNavBarStyle: (NavBarStyleMode) -> Unit = {},
-    onToggleNavBarGlassGlow: (Boolean) -> Unit = {}
+    onToggleNavBarGlassGlow: (Boolean) -> Unit = {},
+    onSelectAppThemeMode: (AppThemeMode) -> Unit = {}
 ) {
     val colors = KestrelTheme.colors
     val liquid = KestrelTheme.liquidGlass
@@ -166,7 +168,104 @@ fun AppLayoutSettingsPage(
             }
         }
 
-        // Section 0: Phone Navigation Bar Customization (opens interactive bottom sheet)
+        // Section 0A: App Theme Selector (System / Black / White / Purple)
+        item(key = "app_theme_mode_card") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
+                    .kestrelSettingsGlass(tokens = liquid, cornerRadius = 22.dp)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "APP THEME",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.0.sp,
+                    color = inkSecondary
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        text = "App Theme",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = inkPrimary
+                    )
+                    Text(
+                        text = "Switch between System, OLED Black, crisp White, or Purple Theme (white cards on repo download pages).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = inkSecondary
+                    )
+                }
+
+                val themeRows = AppThemeMode.entries.chunked(2)
+                themeRows.forEach { rowModes ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        rowModes.forEach { mode ->
+                            val selected = appearance.themeMode == mode
+                            val swatchColor = when (mode) {
+                                AppThemeMode.SYSTEM -> Color(0xFF64748B)
+                                AppThemeMode.BLACK -> Color(0xFF09090B)
+                                AppThemeMode.WHITE -> Color(0xFFFFFFFF)
+                                AppThemeMode.PURPLE -> Color(0xFF8B5CF6)
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(if (selected) accentBg else inputSurface)
+                                    .border(
+                                        width = if (selected) 1.5.dp else 1.dp,
+                                        color = if (selected) accentColor else dividerLine,
+                                        shape = RoundedCornerShape(16.dp)
+                                    )
+                                    .clickable { onSelectAppThemeMode(mode) }
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(18.dp)
+                                            .clip(CircleShape)
+                                            .background(swatchColor)
+                                            .border(
+                                                1.dp,
+                                                if (mode == AppThemeMode.WHITE) Color(0xFFCBD5E1) else Color.White.copy(alpha = 0.25f),
+                                                CircleShape
+                                            )
+                                    )
+                                    Text(
+                                        text = mode.displayName,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = inkPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Text(
+                                    text = mode.subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (selected) accentColor else inkSecondary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Section 0B: Phone Navigation Bar Customization (opens interactive bottom sheet)
         if (!isTvCurrentlyActive) {
             item(key = "nav_bar_card") {
                 val glowText = if (customize.navBarGlassGlow) "Glow on" else "Glow off"

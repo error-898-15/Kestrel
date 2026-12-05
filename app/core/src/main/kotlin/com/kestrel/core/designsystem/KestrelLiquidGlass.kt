@@ -327,22 +327,25 @@ fun Modifier.auraVioletGlass(
  * deep translucent charcoal surface, soft upper glass sheen, and 1px specular border rim
  * collapsed to 2 cached GPU draw calls.
  */
+@Composable
 fun Modifier.kestrelSettingsGlass(
     tokens: KestrelLiquidGlassTokens,
     cornerRadius: Dp = 20.dp,
     elevated: Boolean = false,
     accentTint: Color? = null,
     fast: Boolean = false
-): Modifier = if (tokens.enabled) {
-    this.iosLiquidGlass(
-        tokens = tokens,
-        cornerRadius = cornerRadius,
-        elevated = elevated,
-        accentOverride = accentTint,
-        fast = fast
-    )
-} else {
-    this.drawWithCache {
+): Modifier {
+    val colors = KestrelTheme.colors
+    if (tokens.enabled && !colors.isLightTheme) {
+        return this.iosLiquidGlass(
+            tokens = tokens,
+            cornerRadius = cornerRadius,
+            elevated = elevated,
+            accentOverride = accentTint,
+            fast = fast
+        )
+    }
+    return this.drawWithCache {
         val w = size.width
         val h = size.height
         if (w <= 0f || h <= 0f) {
@@ -350,62 +353,89 @@ fun Modifier.kestrelSettingsGlass(
         }
         val r = min(cornerRadius.toPx(), min(w, h) / 2f)
         val radius = CornerRadius(r, r)
-        val rawSurface = if (elevated) Color(0xCC19191E) else Color(0xB8141418)
-        val bodyBase = if (accentTint != null) {
-            blendOver(rawSurface, accentTint.copy(alpha = 0.14f))
-        } else {
-            rawSurface
-        }
-        val topColor = blendOver(
-            bodyBase,
-            Color.White.copy(alpha = if (elevated) 0.10f else 0.065f)
-        )
-        val bottomColor = blendOver(bodyBase, Color.Black.copy(alpha = 0.22f))
-        val fillBrush = Brush.verticalGradient(
-            0.0f to topColor,
-            0.50f to bodyBase,
-            1.0f to bottomColor
-        )
         val strokePx = 1.dp.toPx()
         val strokeStyle = Stroke(width = strokePx)
-        val rimHighlight = accentTint?.copy(alpha = 0.45f) ?: Color.White.copy(alpha = 0.16f)
-        val rimBrush = if (fast) {
-            null
-        } else {
-            Brush.linearGradient(
-                colors = listOf(
-                    rimHighlight,
-                    Color.White.copy(alpha = 0.05f),
-                    Color.White.copy(alpha = 0.04f),
-                    rimHighlight.copy(alpha = rimHighlight.alpha * 0.65f)
-                ),
-                start = Offset.Zero,
-                end = Offset(w, h)
-            )
-        }
-        val fastRimColor = rimHighlight.copy(alpha = rimHighlight.alpha * 0.68f)
         val strokeTopLeft = Offset(strokePx / 2f, strokePx / 2f)
         val strokeSize = Size(w - strokePx, h - strokePx)
         val strokeRadius = CornerRadius(max(r - strokePx / 2f, 0f))
 
-        onDrawBehind {
-            drawRoundRect(brush = fillBrush, cornerRadius = radius)
-            if (rimBrush != null) {
-                drawRoundRect(
-                    brush = rimBrush,
-                    topLeft = strokeTopLeft,
-                    size = strokeSize,
-                    cornerRadius = strokeRadius,
-                    style = strokeStyle
-                )
+        if (colors.isLightTheme) {
+            val baseSurface = if (elevated) colors.surfaceLow else colors.surfaceLow
+            val fillColor = if (accentTint != null) {
+                blendOver(baseSurface, accentTint.copy(alpha = 0.08f))
             } else {
+                baseSurface
+            }
+            val borderColor = accentTint?.copy(alpha = 0.42f) ?: colors.borderSubtle
+            onDrawBehind {
+                drawRoundRect(color = fillColor, cornerRadius = radius)
                 drawRoundRect(
-                    color = fastRimColor,
+                    color = borderColor,
                     topLeft = strokeTopLeft,
                     size = strokeSize,
                     cornerRadius = strokeRadius,
                     style = strokeStyle
                 )
+            }
+        } else {
+            val rawSurface = if (colors.surfaceLow.red > 0.07f || colors.surfaceLow.blue > 0.11f) {
+                // Midnight Purple or tinted dark surfaces
+                if (elevated) colors.surface else colors.surfaceLow
+            } else {
+                if (elevated) Color(0xCC19191E) else Color(0xB8141418)
+            }
+            val bodyBase = if (accentTint != null) {
+                blendOver(rawSurface, accentTint.copy(alpha = 0.14f))
+            } else {
+                rawSurface
+            }
+            val topColor = blendOver(
+                bodyBase,
+                Color.White.copy(alpha = if (elevated) 0.10f else 0.065f)
+            )
+            val bottomColor = blendOver(bodyBase, Color.Black.copy(alpha = 0.22f))
+            val fillBrush = Brush.verticalGradient(
+                0.0f to topColor,
+                0.50f to bodyBase,
+                1.0f to bottomColor
+            )
+            val rimHighlight = accentTint?.copy(alpha = 0.45f)
+                ?: colors.borderSubtle.copy(alpha = 0.85f)
+            val rimBrush = if (fast) {
+                null
+            } else {
+                Brush.linearGradient(
+                    colors = listOf(
+                        rimHighlight,
+                        Color.White.copy(alpha = 0.05f),
+                        Color.White.copy(alpha = 0.04f),
+                        rimHighlight.copy(alpha = rimHighlight.alpha * 0.65f)
+                    ),
+                    start = Offset.Zero,
+                    end = Offset(w, h)
+                )
+            }
+            val fastRimColor = rimHighlight.copy(alpha = rimHighlight.alpha * 0.68f)
+
+            onDrawBehind {
+                drawRoundRect(brush = fillBrush, cornerRadius = radius)
+                if (rimBrush != null) {
+                    drawRoundRect(
+                        brush = rimBrush,
+                        topLeft = strokeTopLeft,
+                        size = strokeSize,
+                        cornerRadius = strokeRadius,
+                        style = strokeStyle
+                    )
+                } else {
+                    drawRoundRect(
+                        color = fastRimColor,
+                        topLeft = strokeTopLeft,
+                        size = strokeSize,
+                        cornerRadius = strokeRadius,
+                        style = strokeStyle
+                    )
+                }
             }
         }
     }

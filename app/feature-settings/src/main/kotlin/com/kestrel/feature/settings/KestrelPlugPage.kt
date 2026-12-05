@@ -27,7 +27,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DashboardCustomize
@@ -71,10 +70,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kestrel.core.designsystem.KestrelLiquidGlassTokens
-import com.kestrel.core.designsystem.KestrelPlugAmbientBackground
-import com.kestrel.core.designsystem.iosLiquidGlass
+import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.kestrelNavClearance
-import com.kestrel.core.designsystem.liquidGlassTokensFor
+import com.kestrel.core.designsystem.kestrelSettingsGlass
 import com.kestrel.domain.model.KestrelPlugCatalog
 import com.kestrel.domain.model.KestrelPlugCategory
 import com.kestrel.domain.model.KestrelPlugPack
@@ -115,20 +113,9 @@ internal fun KestrelPlugPage(
         label = "plugRefreshRotation"
     )
 
-    // Always render Kestrel Plug store itself in signature iOS Liquid Glass
-    val previewGlass = remember(plugState) {
-        if (plugState.enabled && plugState.activeColorPack != null) {
-            liquidGlassTokensFor(plugState, isTv = false)
-        } else {
-            liquidGlassTokensFor(
-                plugState.copy(
-                    enabled = true,
-                    activeGlassPackId = LiquidGlassColorPack.WHITE.packId
-                ),
-                isTv = false
-            )
-        }
-    }
+    val colors = KestrelTheme.colors
+    // Follow the app's active theme (pure OLED black by default) instead of forcing tinted glass
+    val previewGlass = KestrelTheme.liquidGlass
 
     val filteredPacks = remember(searchQuery, sortMode, selectedCategory, plugState) {
         val q = searchQuery.trim().lowercase(Locale.US)
@@ -157,7 +144,7 @@ internal fun KestrelPlugPage(
 
     val packRows = remember(filteredPacks) { filteredPacks.chunked(2) }
 
-    KestrelPlugAmbientBackground(glowColor = previewGlass.ambientGlowColor) {
+    Box(modifier = Modifier.fillMaxSize().background(colors.canvas)) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
@@ -182,14 +169,14 @@ internal fun KestrelPlugPage(
                             .align(Alignment.CenterStart)
                             .size(44.dp)
                             .clip(CircleShape)
-                            .iosLiquidGlass(tokens = previewGlass, cornerRadius = 22.dp, elevated = true)
+                            .kestrelSettingsGlass(tokens = previewGlass, cornerRadius = 22.dp, elevated = true)
                             .clickable(onClick = onBack),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
                             contentDescription = "Back",
-                            tint = Color.White,
+                            tint = KestrelTheme.colors.textPrimary,
                             modifier = Modifier.size(26.dp)
                         )
                     }
@@ -197,7 +184,7 @@ internal fun KestrelPlugPage(
                         text = "App Mode",
                         fontSize = 22.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color.White,
+                        color = KestrelTheme.colors.textPrimary,
                         modifier = Modifier.align(Alignment.Center)
                     )
                 }
@@ -215,7 +202,7 @@ internal fun KestrelPlugPage(
                     Icon(
                         imageVector = Icons.Outlined.Refresh,
                         contentDescription = null,
-                        tint = Color.White,
+                        tint = KestrelTheme.colors.textPrimary,
                         modifier = Modifier
                             .size(19.dp)
                             .graphicsLayer { rotationZ = refreshRotation }
@@ -225,7 +212,7 @@ internal fun KestrelPlugPage(
                         text = "Refresh catalog",
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Medium,
-                        color = Color.White
+                        color = KestrelTheme.colors.textPrimary
                     )
                 }
             }
@@ -237,18 +224,18 @@ internal fun KestrelPlugPage(
                         .fillMaxWidth()
                         .height(50.dp)
                         .clip(CircleShape)
-                        .iosLiquidGlass(tokens = previewGlass, cornerRadius = 25.dp)
+                        .kestrelSettingsGlass(tokens = previewGlass, cornerRadius = 25.dp)
                 ) {
                     TextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
                         modifier = Modifier.fillMaxSize(),
                         singleLine = true,
-                        textStyle = TextStyle(fontSize = 15.sp, color = Color.White),
+                        textStyle = TextStyle(fontSize = 15.sp, color = KestrelTheme.colors.textPrimary),
                         placeholder = {
                             Text(
                                 text = "Search UI, player, buffering & glass packs",
-                                color = Color.White.copy(alpha = 0.55f),
+                                color = KestrelTheme.colors.textPrimary.copy(alpha = 0.55f),
                                 fontSize = 14.sp
                             )
                         },
@@ -256,7 +243,7 @@ internal fun KestrelPlugPage(
                             Icon(
                                 imageVector = Icons.Outlined.Search,
                                 contentDescription = null,
-                                tint = Color.White.copy(alpha = 0.72f),
+                                tint = KestrelTheme.colors.textPrimary.copy(alpha = 0.72f),
                                 modifier = Modifier.size(20.dp)
                             )
                         },
@@ -266,7 +253,7 @@ internal fun KestrelPlugPage(
                                     Icon(
                                         imageVector = Icons.Outlined.Close,
                                         contentDescription = "Clear",
-                                        tint = Color.White.copy(alpha = 0.75f),
+                                        tint = KestrelTheme.colors.textPrimary.copy(alpha = 0.75f),
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
@@ -277,7 +264,7 @@ internal fun KestrelPlugPage(
                             unfocusedContainerColor = Color.Transparent,
                             focusedIndicatorColor = Color.Transparent,
                             unfocusedIndicatorColor = Color.Transparent,
-                            cursorColor = Color.White
+                            cursorColor = KestrelTheme.colors.accent
                         )
                     )
                 }
@@ -293,7 +280,7 @@ internal fun KestrelPlugPage(
                         text = "Install Stream source",
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Medium,
-                        color = Color.White
+                        color = KestrelTheme.colors.textPrimary
                     )
                 }
             }
@@ -306,7 +293,7 @@ internal fun KestrelPlugPage(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(22.dp))
-                            .iosLiquidGlass(tokens = previewGlass, cornerRadius = 22.dp, elevated = true)
+                            .kestrelSettingsGlass(tokens = previewGlass, cornerRadius = 22.dp, elevated = true)
                             .padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -319,20 +306,20 @@ internal fun KestrelPlugPage(
                                 Text(
                                     text = "Active everywhere on Phone",
                                     fontSize = 12.sp,
-                                    color = Color.White.copy(alpha = 0.72f)
+                                    color = KestrelTheme.colors.textPrimary.copy(alpha = 0.72f)
                                 )
                                 Text(
                                     text = activePack.displayName,
                                     fontSize = 16.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color.White
+                                    color = KestrelTheme.colors.textPrimary
                                 )
                             }
                             Box(
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.16f))
-                                    .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
+                                    .background(KestrelTheme.colors.accentDim)
+                                    .border(1.dp, KestrelTheme.colors.accentBorder, CircleShape)
                                     .clickable(onClick = onDisableGlass)
                                     .padding(horizontal = 14.dp, vertical = 7.dp)
                             ) {
@@ -340,7 +327,7 @@ internal fun KestrelPlugPage(
                                     text = "Disable",
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = Color.White
+                                    color = KestrelTheme.colors.textPrimary
                                 )
                             }
                         }
@@ -353,13 +340,13 @@ internal fun KestrelPlugPage(
                             Text(
                                 text = "Glass Frost Intensity",
                                 fontSize = 12.sp,
-                                color = Color.White.copy(alpha = 0.78f)
+                                color = KestrelTheme.colors.textPrimary.copy(alpha = 0.78f)
                             )
                             Text(
                                 text = "${(plugState.frostIntensity * 100f).roundToInt()}%",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = Color.White
+                                color = KestrelTheme.colors.textPrimary
                             )
                         }
 
@@ -368,9 +355,9 @@ internal fun KestrelPlugPage(
                             onValueChange = onFrostIntensityChange,
                             valueRange = 0.45f..1.10f,
                             colors = SliderDefaults.colors(
-                                thumbColor = Color.White,
-                                activeTrackColor = Color.White,
-                                inactiveTrackColor = Color.White.copy(alpha = 0.24f)
+                                thumbColor = KestrelTheme.colors.accent,
+                                activeTrackColor = KestrelTheme.colors.accent,
+                                inactiveTrackColor = KestrelTheme.colors.accent.copy(alpha = 0.24f)
                             )
                         )
                     }
@@ -428,22 +415,16 @@ internal fun KestrelPlugPage(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(22.dp))
-                            .iosLiquidGlass(tokens = previewGlass, cornerRadius = 22.dp)
+                            .kestrelSettingsGlass(tokens = previewGlass, cornerRadius = 22.dp)
                             .padding(vertical = 28.dp, horizontal = 20.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.AutoAwesome,
-                            contentDescription = null,
-                            tint = Color.White.copy(alpha = 0.7f),
-                            modifier = Modifier.size(28.dp)
-                        )
                         Text(
                             text = "No matching App Mode packs",
                             fontSize = 15.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = Color.White
+                            color = KestrelTheme.colors.textPrimary
                         )
                     }
                 }
@@ -488,7 +469,7 @@ internal fun KestrelPlugPage(
                         text = "Reset all packs",
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Medium,
-                        color = Color.White
+                        color = KestrelTheme.colors.textPrimary
                     )
                 }
             }
@@ -507,7 +488,7 @@ private fun PlugWideGlassButton(
             .fillMaxWidth()
             .height(50.dp)
             .clip(CircleShape)
-            .iosLiquidGlass(tokens = tokens, cornerRadius = 25.dp, elevated = true)
+            .kestrelSettingsGlass(tokens = tokens, cornerRadius = 25.dp, elevated = true)
             .clickable(onClick = onClick)
             .padding(horizontal = 20.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -528,11 +509,11 @@ private fun PlugFilterPill(
         modifier = Modifier
             .height(38.dp)
             .clip(CircleShape)
-            .iosLiquidGlass(
+            .kestrelSettingsGlass(
                 tokens = tokens,
                 cornerRadius = 19.dp,
                 elevated = selected,
-                accentOverride = if (selected) Color.White else null
+                accentTint = if (selected) KestrelTheme.colors.accent else null
             )
             .clickable(onClick = onClick)
             .padding(horizontal = 18.dp),
@@ -542,7 +523,7 @@ private fun PlugFilterPill(
             text = label,
             fontSize = 13.5.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = if (selected) Color.White else Color.White.copy(alpha = 0.78f),
+            color = if (selected) KestrelTheme.colors.accent else KestrelTheme.colors.textSecondary,
             maxLines = 1
         )
     }
@@ -581,11 +562,11 @@ private fun PlugPackCard(
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(24.dp))
-            .iosLiquidGlass(
+            .kestrelSettingsGlass(
                 tokens = tokens,
                 cornerRadius = 24.dp,
                 elevated = isActive,
-                accentOverride = if (isActive) swatch else null
+                accentTint = if (isActive) swatch else null
             )
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -624,7 +605,7 @@ private fun PlugPackCard(
                     text = pack.title,
                     fontSize = 13.5.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color.White,
+                    color = KestrelTheme.colors.textPrimary,
                     maxLines = 2,
                     lineHeight = 16.sp,
                     overflow = TextOverflow.Ellipsis
@@ -633,7 +614,7 @@ private fun PlugPackCard(
                 Text(
                     text = "${pack.subCategoryLabel} · ${pack.version}",
                     fontSize = 11.sp,
-                    color = Color.White.copy(alpha = 0.68f),
+                    color = KestrelTheme.colors.textPrimary.copy(alpha = 0.68f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -644,7 +625,7 @@ private fun PlugPackCard(
             text = pack.description,
             fontSize = 12.sp,
             lineHeight = 16.sp,
-            color = Color.White.copy(alpha = 0.80f),
+            color = KestrelTheme.colors.textPrimary.copy(alpha = 0.80f),
             minLines = 2,
             maxLines = 3,
             overflow = TextOverflow.Ellipsis
@@ -660,11 +641,11 @@ private fun PlugPackCard(
                     .weight(1f)
                     .height(38.dp)
                     .clip(CircleShape)
-                    .iosLiquidGlass(
+                    .kestrelSettingsGlass(
                         tokens = tokens,
                         cornerRadius = 19.dp,
                         elevated = isActive || isDownloaded,
-                        accentOverride = if (isActive) swatch else null
+                        accentTint = if (isActive) swatch else null
                     )
                     .clickable(enabled = !isDownloading) {
                         if (!isDownloaded) onDownload() else onApply()
@@ -676,7 +657,7 @@ private fun PlugPackCard(
                         CircularProgressIndicator(
                             modifier = Modifier.size(18.dp),
                             strokeWidth = 2.dp,
-                            color = Color.White
+                            color = KestrelTheme.colors.textPrimary
                         )
                     }
                     isActive -> {
@@ -687,14 +668,14 @@ private fun PlugPackCard(
                             Icon(
                                 imageVector = Icons.Outlined.Check,
                                 contentDescription = null,
-                                tint = Color.White,
+                                tint = KestrelTheme.colors.textPrimary,
                                 modifier = Modifier.size(15.dp)
                             )
                             Text(
                                 text = "Applied",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = Color.White
+                                color = KestrelTheme.colors.textPrimary
                             )
                         }
                     }
@@ -703,7 +684,7 @@ private fun PlugPackCard(
                             text = "Apply",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = Color.White
+                            color = KestrelTheme.colors.textPrimary
                         )
                     }
                     else -> {
@@ -714,14 +695,14 @@ private fun PlugPackCard(
                             Icon(
                                 imageVector = Icons.Outlined.Download,
                                 contentDescription = null,
-                                tint = Color.White,
+                                tint = KestrelTheme.colors.textPrimary,
                                 modifier = Modifier.size(15.dp)
                             )
                             Text(
                                 text = "Install",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = Color.White,
+                                color = KestrelTheme.colors.textPrimary,
                                 textAlign = TextAlign.Center
                             )
                         }
@@ -734,14 +715,14 @@ private fun PlugPackCard(
                     modifier = Modifier
                         .size(38.dp)
                         .clip(CircleShape)
-                        .iosLiquidGlass(tokens = tokens, cornerRadius = 19.dp)
+                        .kestrelSettingsGlass(tokens = tokens, cornerRadius = 19.dp)
                         .clickable(onClick = onUninstall),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.DeleteOutline,
                         contentDescription = "Remove pack",
-                        tint = Color.White.copy(alpha = 0.82f),
+                        tint = KestrelTheme.colors.textPrimary.copy(alpha = 0.82f),
                         modifier = Modifier.size(17.dp)
                     )
                 }

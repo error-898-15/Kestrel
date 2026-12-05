@@ -48,9 +48,9 @@ data class MangaSourceUiState(
 )
 
 /**
- * Drives Settings -> Manga Source (Aniyomi / Keiyoushi repositories) and the repo detail page.
+ * Drives Settings -> Novels & Manga (LNReader, Kotatsu & Aniyomi/Keiyoushi repositories).
  * Observes the full extension catalog lazily with [SharingStarted.WhileSubscribed] so opening
- * the Settings Hub never collects or maps 1,000+ manga extensions in the background.
+ * the Settings Hub never collects or maps 1,000+ extensions in the background.
  */
 @HiltViewModel
 class MangaSourceViewModel @Inject constructor(
@@ -112,7 +112,7 @@ class MangaSourceViewModel @Inject constructor(
     }
 
     fun selectMangaRepo(repoId: String) {
-        _localState.update { it.copy(selectedRepoId = repoId, searchQuery = "") }
+        _localState.update { it.copy(selectedRepoId = repoId.ifBlank { null }, searchQuery = "") }
     }
 
     fun addMangaRepository() {
@@ -147,6 +147,37 @@ class MangaSourceViewModel @Inject constructor(
         viewModelScope.launch {
             mangaRepository.removeRepository(repoId)
             showBanner("Repository removed")
+        }
+    }
+
+    fun refreshAllMangaRepositories() {
+        viewModelScope.launch {
+            showBanner("Refreshing all repositories...")
+            val result = mangaRepository.refreshAllRepositories()
+            result.onSuccess { count -> showBanner("Refreshed $count repositories") }
+            result.onFailure { err -> showBanner(err.message ?: "Refresh failed", isError = true) }
+        }
+    }
+
+    fun updateAllMangaExtensions() {
+        viewModelScope.launch {
+            showBanner("Updating installed plugins...")
+            val result = mangaRepository.updateAllExtensions()
+            result.onSuccess { count ->
+                showBanner(
+                    if (count == 0) "All installed plugins are up to date"
+                    else "Updated $count plugins"
+                )
+            }
+            result.onFailure { err -> showBanner(err.message ?: "Update failed", isError = true) }
+        }
+    }
+
+    fun uninstallAllMangaExtensions() {
+        viewModelScope.launch {
+            val result = mangaRepository.uninstallAllExtensions()
+            result.onSuccess { count -> showBanner("Uninstalled $count plugins") }
+            result.onFailure { err -> showBanner(err.message ?: "Uninstall failed", isError = true) }
         }
     }
 
