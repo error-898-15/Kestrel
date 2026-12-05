@@ -60,6 +60,7 @@ class MangaViewModel @Inject constructor(
             mangaRepository.extensions.collect { exts ->
                 val installedManga = exts.filter { ext ->
                     ext.installState == MangaExtensionInstallState.INSTALLED &&
+                        !ext.isNovelExtension &&
                         (ext.sources.isEmpty() || ext.sources.any { !it.isVideo })
                 }
                 val newIds = installedManga.map { it.id }.toSet()

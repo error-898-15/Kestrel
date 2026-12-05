@@ -31,6 +31,7 @@ jsoup = "1.18.3"
 nicehttp = "0.4.11"
 rhino = "1.8.1"
 quickjsKt = "1.0.18"
+kotatsuParsers = "59c033ecfd"
 desugar = "2.1.5"
 gson = "2.11.0"
 androidxPreference = "1.2.1"
@@ -99,6 +100,7 @@ jsoup = { group = "org.jsoup", name = "jsoup", version.ref = "jsoup" }
 nicehttp = { group = "com.github.Blatzar", name = "NiceHttp", version.ref = "nicehttp" }
 rhino = { group = "org.mozilla", name = "rhino", version.ref = "rhino" }
 quickjs-kt = { group = "io.github.dokar3", name = "quickjs-kt", version.ref = "quickjsKt" }
+kotatsu-parsers = { group = "com.github.KotatsuApp", name = "kotatsu-parsers", version.ref = "kotatsuParsers" }
 desugar-jdk-libs = { group = "com.android.tools", name = "desugar_jdk_libs_nio", version.ref = "desugar" }
 androidx-preference = { group = "androidx.preference", name = "preference-ktx", version.ref = "androidxPreference" }
 rxjava = { group = "io.reactivex", name = "rxjava", version.ref = "rxjava" }

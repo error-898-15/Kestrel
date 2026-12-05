@@ -83,7 +83,6 @@ import com.kestrel.core.designsystem.HubTopBar
 import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.ProfileAvatarBadge
 import com.kestrel.core.designsystem.ProviderLogoBadge
-import com.kestrel.core.designsystem.ShaderPrewarmHost
 import com.kestrel.core.designsystem.iosLiquidGlass
 import com.kestrel.core.designsystem.rememberIsTvLayout
 import com.kestrel.core.designsystem.tvBlockFocus
@@ -390,25 +389,28 @@ fun KestrelAppShell(
             .fillMaxSize()
             .background(colors.canvas)
     ) {
-        ShaderPrewarmHost()
 
         val navHostContent: @Composable () -> Unit = {
             NavHost(
                 navController = navController,
                 startDestination = KestrelRoute.Home.route,
-                enterTransition = { fadeIn(animationSpec = tween(90)) },
-                exitTransition = { fadeOut(animationSpec = tween(70)) },
-                popEnterTransition = { fadeIn(animationSpec = tween(90)) },
-                popExitTransition = { fadeOut(animationSpec = tween(70)) },
+                enterTransition = { fadeIn(animationSpec = tween(60)) },
+                exitTransition = { fadeOut(animationSpec = tween(45)) },
+                popEnterTransition = { fadeIn(animationSpec = tween(60)) },
+                popExitTransition = { fadeOut(animationSpec = tween(45)) },
                 modifier = Modifier.fillMaxSize()
             ) {
                 composable(KestrelRoute.Home.route) {
-                    val libraryState by libraryViewModel.uiState.collectAsStateWithLifecycle()
+                    val libraryState = if (isSpotlightSimple) {
+                        null
+                    } else {
+                        libraryViewModel.uiState.collectAsStateWithLifecycle().value
+                    }
                     HomeScreen(
                         feedFilter = if (customize.uiLayoutMode != UiLayoutMode.CLASSIC_KESTREL) modernFeedTab else HomeFeedFilter.ALL,
                         customizeSettings = customize,
-                        continueWatching = libraryState.continueWatching,
-                        watchlist = libraryState.favorites,
+                        continueWatching = libraryState?.continueWatching.orEmpty(),
+                        watchlist = libraryState?.favorites.orEmpty(),
                         activeProfileName = activeProfile.name,
                         useAmbientCinemaUi = useAmbientCinemaUi,
                         onSelectFeedFilter = { filter -> modernFeedTab = filter },

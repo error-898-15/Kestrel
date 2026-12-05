@@ -24,12 +24,20 @@ import java.net.URLDecoder
 import javax.inject.Inject
 
 enum class NovelCategoryChip(val label: String, val searchToken: String?) {
-    ALL("All", null),
-    FANTASY("Fantasy", "fantasy"),
-    ROMANCE("Romance", "romance"),
-    ACTION("Action", "action"),
-    MYSTERY("Mystery", "mystery"),
-    SCI_FI("Sci-Fi", "sci-fi")
+    ALL("All Genres", null),
+    FANTASY("Fantasy", "genre:Fantasy"),
+    ROMANCE("Romance", "genre:Romance"),
+    ACTION("Action", "genre:Action"),
+    ADVENTURE("Adventure", "genre:Adventure"),
+    MYSTERY("Mystery", "genre:Mystery"),
+    SCI_FI("Sci-Fi", "genre:Sci-Fi"),
+    MARTIAL_ARTS("Martial Arts", "genre:Martial Arts"),
+    XIANXIA("Xianxia", "genre:Xianxia"),
+    COMEDY("Comedy", "genre:Comedy"),
+    DRAMA("Drama", "genre:Drama"),
+    HORROR("Horror", "genre:Horror"),
+    HISTORICAL("Historical", "genre:Historical"),
+    SLICE_OF_LIFE("Slice of Life", "genre:Slice of Life")
 }
 
 data class NovelCatalogUiState(

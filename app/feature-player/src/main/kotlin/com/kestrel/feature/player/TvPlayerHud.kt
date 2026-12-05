@@ -133,8 +133,6 @@ fun TvPlayerHudOverlay(
     showOsdClock: Boolean = true,
     showSizeBadges: Boolean = true,
     showAddonLogos: Boolean = true,
-    upscaleActive: Boolean = false,
-    onOpenUpscale: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val scale = buttonScale.coerceIn(0.75f, 1.60f)
@@ -652,13 +650,6 @@ fun TvPlayerHudOverlay(
                             onClick = {
                                 onChangePopup(if (activePopup == TvPlayerPopup.QUALITY) TvPlayerPopup.NONE else TvPlayerPopup.QUALITY)
                             }
-                        )
-
-                        TvHudPill(
-                            text = if (upscaleActive) "Upscale • ON" else "Upscale",
-                            active = upscaleActive,
-                            scale = scale,
-                            onClick = onOpenUpscale
                         )
 
                         TvHudPill(

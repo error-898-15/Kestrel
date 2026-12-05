@@ -14,6 +14,15 @@ enum class UiLayoutMode(
 }
 
 @Serializable
+enum class DetailPageStyle(
+    val displayName: String,
+    val subtitle: String
+) {
+    MODERN_HUB("Modern Detail (Default)", "Full-bleed dynamic backdrop, centered poster & floating action pills"),
+    CLASSIC("Classic Detail", "Compact hero banner with traditional detail card layout")
+}
+
+@Serializable
 enum class AppThemeMode(
     val displayName: String,
     val subtitle: String
@@ -283,6 +292,7 @@ data class AppAppearanceSettings(
 @Serializable
 data class AppCustomizeSettings(
     val uiLayoutMode: UiLayoutMode = UiLayoutMode.SPOTLIGHT_SIMPLE,
+    val detailPageStyle: DetailPageStyle = DetailPageStyle.MODERN_HUB,
     val tallHeroHeader: Boolean = true,
     val heroHeightDp: Int = 580,
     val showStreamingServices: Boolean = true,

@@ -324,7 +324,8 @@ fun SettingsScreen(
                         onTogglePureBlackSurfaces = viewModel::setTvPureBlackSurfaces,
                         onSelectNavBarStyle = viewModel::setNavBarStyle,
                         onToggleNavBarGlassGlow = viewModel::setNavBarGlassGlow,
-                        onSelectAppThemeMode = viewModel::setAppThemeMode
+                        onSelectAppThemeMode = viewModel::setAppThemeMode,
+                        onSelectDetailPageStyle = viewModel::setDetailPageStyle
                     )
                 }
 

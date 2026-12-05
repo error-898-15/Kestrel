@@ -78,6 +78,7 @@ import com.kestrel.domain.model.AppAppearanceSettings
 import com.kestrel.domain.model.AppCustomizeSettings
 import com.kestrel.domain.model.AppDeviceMode
 import com.kestrel.domain.model.AppThemeMode
+import com.kestrel.domain.model.DetailPageStyle
 import com.kestrel.domain.model.NavBarStyleMode
 import com.kestrel.domain.model.TvCardStyle
 import com.kestrel.domain.model.TvSettingsStyle
@@ -107,7 +108,8 @@ fun AppLayoutSettingsPage(
     onTogglePureBlackSurfaces: (Boolean) -> Unit,
     onSelectNavBarStyle: (NavBarStyleMode) -> Unit = {},
     onToggleNavBarGlassGlow: (Boolean) -> Unit = {},
-    onSelectAppThemeMode: (AppThemeMode) -> Unit = {}
+    onSelectAppThemeMode: (AppThemeMode) -> Unit = {},
+    onSelectDetailPageStyle: (DetailPageStyle) -> Unit = {}
 ) {
     val colors = KestrelTheme.colors
     val liquid = KestrelTheme.liquidGlass
@@ -401,6 +403,71 @@ fun AppLayoutSettingsPage(
                                 fontSize = 11.sp,
                                 color = inkSecondary,
                                 maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Section 1B: Detail Page Style (Modern Detail default vs Classic Detail)
+        item(key = "detail_page_style_card") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(cardSurface)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Detail Page Style",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = inkPrimary
+                    )
+                    Text(
+                        text = "Choose how movie, series & anime detail screens look",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = inkSecondary
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    DetailPageStyle.entries.forEach { style ->
+                        val selected = customize.detailPageStyle == style
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .tvFocusable(
+                                    shape = RoundedCornerShape(16.dp),
+                                    focusedScale = 1.02f,
+                                    focusedBorderColor = Color.White,
+                                    unfocusedBorderColor = if (selected) accentColor else dividerLine,
+                                    focusedBackground = if (selected) accentBg else colors.surfaceHigh,
+                                    unfocusedBackground = if (selected) accentBg else inputSurface,
+                                    onClick = { onSelectDetailPageStyle(style) }
+                                )
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = style.displayName,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.5.sp,
+                                color = inkPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = style.subtitle,
+                                fontSize = 11.5.sp,
+                                color = if (selected) accentColor else inkSecondary,
+                                maxLines = 3,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }

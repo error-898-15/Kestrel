@@ -14,7 +14,6 @@ import android.os.Build
 import android.util.Log
 import android.util.Rational
 import android.view.LayoutInflater
-import android.view.Surface
 import android.view.WindowManager
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
@@ -52,7 +51,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.PlaylistPlay
 import androidx.compose.material.icons.outlined.AspectRatio
-import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -120,22 +118,15 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.hilt.navigation.compose.hiltViewModel
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
-import androidx.media3.common.ColorInfo
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
-import androidx.media3.common.VideoSize
-import androidx.media3.common.text.Cue
-import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -144,13 +135,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
-import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
-import androidx.media3.ui.SubtitleView
-import com.kestrel.feature.player.upscale.KestrelUpscaleVideoView
-import com.kestrel.feature.player.upscale.UpscaleControlSheetContent
-import com.kestrel.feature.player.upscale.UpscaleScopeState
-import com.kestrel.feature.player.upscale.VideoUpscaleSettings
 import com.kestrel.core.designsystem.EmptyStateView
 import com.kestrel.core.designsystem.KestrelOutlinedButton
 import com.kestrel.core.designsystem.KestrelPrimaryButton
@@ -176,7 +161,6 @@ private enum class PlayerSheetMode(val tabTitle: String) {
     NONE(""),
     SOURCES("Sources"),
     QUALITY("Quality"),
-    UPSCALE("Upscale"),
     AUDIO("Audio"),
     SUBTITLES("Subtitles"),
     SPEED("Speed"),
@@ -192,7 +176,6 @@ private enum class EdgeDragHud {
 private val DrawerTabs = listOf(
     PlayerSheetMode.SOURCES,
     PlayerSheetMode.QUALITY,
-    PlayerSheetMode.UPSCALE,
     PlayerSheetMode.AUDIO,
     PlayerSheetMode.SUBTITLES,
     PlayerSheetMode.SPEED,
@@ -221,9 +204,6 @@ fun PlayerScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val appCustomize by viewModel.appCustomize.collectAsStateWithLifecycle()
-    val upscaleState by viewModel.upscaleState.collectAsStateWithLifecycle()
-    val upscaleSettings = upscaleState.settings
-    val lifecycleOwner = LocalLifecycleOwner.current
     val isTvLayout = rememberIsTvLayout(appCustomize.appDeviceMode)
     val colors = KestrelTheme.colors
     val liquid = KestrelTheme.liquidGlass
@@ -312,28 +292,6 @@ fun PlayerScreen(
     var positionMs by remember { mutableLongStateOf(session.resumePositionMs) }
     var durationMs by remember { mutableLongStateOf(0L) }
     var currentTracks by remember { mutableStateOf(Tracks.EMPTY) }
-    var currentCues by remember(session.selectedSource.id, session.selectedEpisode?.id) {
-        mutableStateOf<List<Cue>>(emptyList())
-    }
-    var isHdrVideo by remember(session.selectedSource.id, session.selectedEpisode?.id) {
-        mutableStateOf(false)
-    }
-    var sourceVideoWidth by remember(session.selectedSource.id, session.selectedEpisode?.id) {
-        mutableIntStateOf(0)
-    }
-    var sourceVideoHeight by remember(session.selectedSource.id, session.selectedEpisode?.id) {
-        mutableIntStateOf(0)
-    }
-    var sourcePixelAspect by remember(session.selectedSource.id, session.selectedEpisode?.id) {
-        mutableFloatStateOf(1f)
-    }
-    var upscaleOutputWidth by remember { mutableIntStateOf(0) }
-    var upscaleOutputHeight by remember { mutableIntStateOf(0) }
-    var glRenderFailed by remember { mutableStateOf(false) }
-    var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
-    var upscaleGlViewRef by remember { mutableStateOf<KestrelUpscaleVideoView?>(null) }
-    var glVideoSurface by remember { mutableStateOf<Surface?>(null) }
-    val useGlUpscaleSurface = !upscaleSettings.isPassthrough && !isHdrVideo && !glRenderFailed
     var tvStatsSnapshot by remember { mutableStateOf<TvPlaybackStatsSnapshot?>(null) }
     var tvDismissedSkipTypes by remember(session.selectedSource.id, session.selectedEpisode?.id) {
         mutableStateOf<Set<SkipSegmentType>>(emptySet())
@@ -614,47 +572,14 @@ fun PlayerScreen(
                     if (readyDur > 0L) {
                         durationMs = readyDur
                     }
-                    exoPlayer.videoFormat?.let { vf ->
-                        if (vf.width > 0 && vf.height > 0) {
-                            sourceVideoWidth = vf.width
-                            sourceVideoHeight = vf.height
-                        }
-                        isHdrVideo = ColorInfo.isTransferHdr(vf.colorInfo)
-                    }
                 } else if (playbackState == Player.STATE_ENDED && isTvLayout) {
                     tvPlaybackEnded = true
                 }
                 tvPlaybackManager?.onPlaybackStateChanged(playbackState)
             }
 
-            override fun onVideoSizeChanged(videoSize: VideoSize) {
-                if (videoSize.width > 0 && videoSize.height > 0) {
-                    sourceVideoWidth = videoSize.width
-                    sourceVideoHeight = videoSize.height
-                    sourcePixelAspect = if (videoSize.pixelWidthHeightRatio > 0f) {
-                        videoSize.pixelWidthHeightRatio
-                    } else {
-                        1f
-                    }
-                }
-                exoPlayer.videoFormat?.let { vf ->
-                    isHdrVideo = ColorInfo.isTransferHdr(vf.colorInfo)
-                }
-            }
-
-            override fun onCues(cueGroup: CueGroup) {
-                currentCues = cueGroup.cues
-            }
-
             override fun onTracksChanged(tracks: Tracks) {
                 currentTracks = tracks
-                exoPlayer.videoFormat?.let { vf ->
-                    if (vf.width > 0 && vf.height > 0) {
-                        sourceVideoWidth = vf.width
-                        sourceVideoHeight = vf.height
-                    }
-                    isHdrVideo = ColorInfo.isTransferHdr(vf.colorInfo)
-                }
                 if (tvPlaybackManager != null) {
                     tvPlaybackManager.ensureAudioTrackSelected(tracks)
                 } else {
@@ -681,13 +606,6 @@ fun PlayerScreen(
 
             override fun onPlayerError(error: PlaybackException) {
                 Log.e("KestrelPlayer", "PlaybackException: ${error.errorCodeName}", error)
-                if (error.errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED ||
-                    error.errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSOR_INIT_FAILED
-                ) {
-                    // Never drop the active server due to a video post-processing error.
-                    glRenderFailed = true
-                    return
-                }
                 val curSession = latestSession
                 val hasExternalSubs = !latestDisableExternalSubtitles &&
                     (curSession.links.subtitles.isNotEmpty() || curSession.selectedSource.subtitles.isNotEmpty())
@@ -736,68 +654,6 @@ fun PlayerScreen(
         if (isTvLayout && (controlsVisible || tvPopup != TvPlayerPopup.NONE)) {
             positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
             durationMs = exoPlayer.duration.coerceAtLeast(0L)
-        }
-    }
-
-    // Seed initial video size & HDR state when binding to an already-prepared ExoPlayer
-    LaunchedEffect(exoPlayer) {
-        val vs = exoPlayer.videoSize
-        if (vs.width > 0 && vs.height > 0) {
-            sourceVideoWidth = vs.width
-            sourceVideoHeight = vs.height
-            sourcePixelAspect = if (vs.pixelWidthHeightRatio > 0f) vs.pixelWidthHeightRatio else 1f
-        }
-        exoPlayer.videoFormat?.let { vf ->
-            if (vf.width > 0 && vf.height > 0) {
-                sourceVideoWidth = vf.width
-                sourceVideoHeight = vf.height
-            }
-            isHdrVideo = ColorInfo.isTransferHdr(vf.colorInfo)
-        }
-    }
-
-    // Zero-rebuffer, zero-server-drop surface handoff between native PlayerView and 4K GL Upscale surface.
-    // Never calls prepare(), setMediaItem(), or setVideoEffects(), so active server streams never drop.
-    LaunchedEffect(exoPlayer, useGlUpscaleSurface, glVideoSurface, playerViewRef) {
-        val pv = playerViewRef
-        val surf = glVideoSurface
-        if (useGlUpscaleSurface) {
-            if (surf != null && surf.isValid) {
-                if (pv != null && pv.player === exoPlayer) {
-                    pv.player = null
-                }
-                runCatching { exoPlayer.setVideoSurface(surf) }
-                    .onFailure {
-                        Log.e("KestrelPlayer", "Failed to bind GL upscale surface; keeping server on native surface", it)
-                        glRenderFailed = true
-                    }
-            }
-        } else {
-            if (surf != null) {
-                runCatching { exoPlayer.clearVideoSurface(surf) }
-            }
-            if (pv != null && pv.player !== exoPlayer) {
-                pv.player = exoPlayer
-            }
-        }
-    }
-
-    DisposableEffect(lifecycleOwner, upscaleGlViewRef) {
-        val glView = upscaleGlViewRef
-        if (glView == null) {
-            onDispose {}
-        } else {
-            val observer = LifecycleEventObserver { _, event ->
-                when (event) {
-                    Lifecycle.Event.ON_RESUME -> runCatching { glView.onResume() }
-                    Lifecycle.Event.ON_PAUSE -> runCatching { glView.onPause() }
-                    else -> Unit
-                }
-            }
-            lifecycleOwner.lifecycle.addObserver(observer)
-            onDispose {
-                lifecycleOwner.lifecycle.removeObserver(observer)
-            }
         }
     }
 
@@ -1115,25 +971,17 @@ fun PlayerScreen(
                 }
                 (LayoutInflater.from(ctx).inflate(layoutRes, null, false) as PlayerView)
                     .apply {
-                        player = if (useGlUpscaleSurface) null else exoPlayer
+                        player = exoPlayer
                         useController = false
                         keepScreenOn = true
                         resizeMode = resizeModes[resizeModeIndex]
                         if (isTvLayout) {
                             applyTvSubtitleStyle(this, appCustomize)
                         }
-                        playerViewRef = this
                     }
             },
             update = { view ->
-                if (playerViewRef !== view) {
-                    playerViewRef = view
-                }
-                if (useGlUpscaleSurface && glVideoSurface?.isValid == true) {
-                    if (view.player != null) {
-                        view.player = null
-                    }
-                } else if (!useGlUpscaleSurface && view.player !== exoPlayer) {
+                if (view.player !== exoPlayer) {
                     view.player = exoPlayer
                 }
                 val targetResize = resizeModes[resizeModeIndex]
@@ -1146,74 +994,6 @@ fun PlayerScreen(
             },
             modifier = Modifier.fillMaxSize()
         )
-
-        // Real-time OpenGL ES up-to-4K GPU Upscale & SDR Picture Surface (active only when needed)
-        if (useGlUpscaleSurface) {
-            AndroidView(
-                factory = { ctx ->
-                    KestrelUpscaleVideoView(ctx).apply {
-                        initialize(
-                            onSurfaceReady = { surface ->
-                                glVideoSurface = surface
-                            },
-                            onSurfaceDestroyed = { surface ->
-                                if (glVideoSurface === surface) {
-                                    glVideoSurface = null
-                                }
-                                runCatching { exoPlayer.clearVideoSurface(surface) }
-                            },
-                            onOutputSizeChanged = { w, h ->
-                                upscaleOutputWidth = w
-                                upscaleOutputHeight = h
-                            },
-                            onGlError = {
-                                glRenderFailed = true
-                            }
-                        )
-                        updateVideoGeometry(sourceVideoWidth, sourceVideoHeight, sourcePixelAspect)
-                        updateResizeMode(resizeModes[resizeModeIndex])
-                        updateSettings(upscaleSettings, isPlaying)
-                        upscaleGlViewRef = this
-                    }
-                },
-                update = { glView ->
-                    if (upscaleGlViewRef !== glView) {
-                        upscaleGlViewRef = glView
-                    }
-                    glView.updateVideoGeometry(sourceVideoWidth, sourceVideoHeight, sourcePixelAspect)
-                    glView.updateResizeMode(resizeModes[resizeModeIndex])
-                    glView.updateSettings(upscaleSettings, isPlaying)
-                },
-                onRelease = { glView ->
-                    if (upscaleGlViewRef === glView) {
-                        upscaleGlViewRef = null
-                    }
-                    glView.releaseResources()
-                },
-                modifier = Modifier.fillMaxSize()
-            )
-
-            // Dedicated SubtitleView overlay while GL Upscale owns the video surface
-            AndroidView(
-                factory = { ctx ->
-                    SubtitleView(ctx).apply {
-                        setUserDefaultStyle()
-                        setUserDefaultTextSize()
-                        if (isTvLayout) {
-                            applySubtitleOverlayStyle(this, appCustomize)
-                        }
-                        setCues(currentCues)
-                    }
-                },
-                update = { subView ->
-                    if (isTvLayout) {
-                        applySubtitleOverlayStyle(subView, appCustomize)
-                    }
-                    subView.setCues(currentCues)
-                },
-                modifier = Modifier.fillMaxSize()
-            )
-        }
 
         // Edge vertical brightness & volume HUD pills
         if (activeDragHud == EdgeDragHud.BRIGHTNESS || (!isTvLayout && controlsVisible && !isControlsLocked && sheetMode == PlayerSheetMode.NONE && isLandscapeLayout)) {
@@ -1582,12 +1362,6 @@ fun PlayerScreen(
                     showOsdClock = appCustomize.tvOsdClock,
                     showSizeBadges = appCustomize.tvStreamSizeBadges,
                     showAddonLogos = appCustomize.tvShowAddonLogos,
-                    upscaleActive = !upscaleSettings.isPassthrough,
-                    onOpenUpscale = {
-                        tvPopup = TvPlayerPopup.NONE
-                        sheetMode = PlayerSheetMode.UPSCALE
-                        interactionNonce++
-                    },
                     onUserInteraction = { interactionNonce++ }
                 )
             } else {
@@ -1644,13 +1418,7 @@ fun PlayerScreen(
                     buttonScale = appCustomize.tvClassicPlayerButtonScale,
                     showOsdClock = appCustomize.tvOsdClock,
                     showSizeBadges = appCustomize.tvStreamSizeBadges,
-                    showAddonLogos = appCustomize.tvShowAddonLogos,
-                    upscaleActive = !upscaleSettings.isPassthrough,
-                    onOpenUpscale = {
-                        tvPopup = TvPlayerPopup.NONE
-                        sheetMode = PlayerSheetMode.UPSCALE
-                        interactionNonce++
-                    }
+                    showAddonLogos = appCustomize.tvShowAddonLogos
                 )
             }
 
@@ -1759,9 +1527,6 @@ fun PlayerScreen(
                     onPreviousEpisode = { prevEp?.let { viewModel.playEpisode(it) } },
                     onNextEpisode = { nextEp?.let { viewModel.playEpisode(it) } },
                     onOpenQuality = { sheetMode = PlayerSheetMode.SOURCES },
-                    upscaleLabel = upscaleSettings.shortControlBadge(),
-                    upscaleActive = !upscaleSettings.isPassthrough,
-                    onOpenUpscale = { sheetMode = PlayerSheetMode.UPSCALE },
                     onOpenSubtitles = { sheetMode = PlayerSheetMode.SUBTITLES },
                     onOpenAudio = { sheetMode = PlayerSheetMode.AUDIO },
                     onOpenSpeed = { sheetMode = PlayerSheetMode.SPEED },
@@ -2061,16 +1826,6 @@ fun PlayerScreen(
                                 onClick = { sheetMode = PlayerSheetMode.SOURCES }
                             )
                         }
-                        item(key = "act_upscale") {
-                            val badge = upscaleSettings.shortControlBadge()
-                            val active = !upscaleSettings.isPassthrough
-                            PlayerBottomAction(
-                                icon = Icons.Outlined.AutoFixHigh,
-                                label = if (active) "Upscale ($badge)" else "Upscale",
-                                accentSubstring = if (active) badge else null,
-                                onClick = { sheetMode = PlayerSheetMode.UPSCALE }
-                            )
-                        }
                         item(key = "act_audio_subs") {
                             PlayerBottomAction(
                                 icon = Icons.Outlined.Subtitles,
@@ -2290,22 +2045,6 @@ fun PlayerScreen(
                             playbackSpeed = state.playbackSpeed,
                             hasCustomAudioOverride = hasCustomAudioOverride,
                             resizeLabel = resizeLabels[resizeModeIndex],
-                            upscaleState = upscaleState,
-                            isHdrVideo = isHdrVideo,
-                            glRenderFailed = glRenderFailed,
-                            sourceVideoWidth = sourceVideoWidth,
-                            sourceVideoHeight = sourceVideoHeight,
-                            upscaleOutputWidth = upscaleOutputWidth,
-                            upscaleOutputHeight = upscaleOutputHeight,
-                            onToggleUpscaleThisTitleOnly = { viewModel.setUpscaleThisTitleOnly(it) },
-                            onUpdateUpscaleSettings = { transform ->
-                                glRenderFailed = false
-                                viewModel.updateUpscaleSettings(transform)
-                            },
-                            onResetUpscaleSettings = {
-                                glRenderFailed = false
-                                viewModel.resetUpscaleSettings()
-                            },
                             onSelectSource = { src ->
                                 viewModel.selectStreamSource(src, exoPlayer.currentPosition)
                                 sheetMode = PlayerSheetMode.NONE
@@ -2419,22 +2158,6 @@ fun PlayerScreen(
                             playbackSpeed = state.playbackSpeed,
                             hasCustomAudioOverride = hasCustomAudioOverride,
                             resizeLabel = resizeLabels[resizeModeIndex],
-                            upscaleState = upscaleState,
-                            isHdrVideo = isHdrVideo,
-                            glRenderFailed = glRenderFailed,
-                            sourceVideoWidth = sourceVideoWidth,
-                            sourceVideoHeight = sourceVideoHeight,
-                            upscaleOutputWidth = upscaleOutputWidth,
-                            upscaleOutputHeight = upscaleOutputHeight,
-                            onToggleUpscaleThisTitleOnly = { viewModel.setUpscaleThisTitleOnly(it) },
-                            onUpdateUpscaleSettings = { transform ->
-                                glRenderFailed = false
-                                viewModel.updateUpscaleSettings(transform)
-                            },
-                            onResetUpscaleSettings = {
-                                glRenderFailed = false
-                                viewModel.resetUpscaleSettings()
-                            },
                             onSelectSource = { src ->
                                 viewModel.selectStreamSource(src, exoPlayer.currentPosition)
                                 sheetMode = PlayerSheetMode.NONE
@@ -2591,16 +2314,6 @@ private fun PlayerDrawerContent(
     playbackSpeed: Float,
     hasCustomAudioOverride: Boolean,
     resizeLabel: String,
-    upscaleState: UpscaleScopeState,
-    isHdrVideo: Boolean,
-    glRenderFailed: Boolean,
-    sourceVideoWidth: Int,
-    sourceVideoHeight: Int,
-    upscaleOutputWidth: Int,
-    upscaleOutputHeight: Int,
-    onToggleUpscaleThisTitleOnly: (Boolean) -> Unit,
-    onUpdateUpscaleSettings: ((VideoUpscaleSettings) -> VideoUpscaleSettings) -> Unit,
-    onResetUpscaleSettings: () -> Unit,
     onSelectSource: (StreamSource) -> Unit,
     onResetAudioDefault: () -> Unit,
     onSelectAudio: (TrackOption) -> Unit,
@@ -3100,60 +2813,7 @@ private fun PlayerDrawerContent(
             }
         }
 
-        PlayerSheetMode.UPSCALE -> {
-            UpscaleControlSheetContent(
-                scopeState = upscaleState,
-                isHdrVideo = isHdrVideo,
-                glRenderFailed = glRenderFailed,
-                sourceWidth = sourceVideoWidth,
-                sourceHeight = sourceVideoHeight,
-                outputWidth = upscaleOutputWidth,
-                outputHeight = upscaleOutputHeight,
-                onToggleThisTitleOnly = onToggleUpscaleThisTitleOnly,
-                onUpdateSettings = onUpdateUpscaleSettings,
-                onResetAll = onResetUpscaleSettings
-            )
-        }
-
         PlayerSheetMode.NONE -> Unit
-    }
-}
-
-@OptIn(UnstableApi::class)
-private fun applySubtitleOverlayStyle(
-    sv: SubtitleView,
-    customize: AppCustomizeSettings
-) {
-    runCatching {
-        sv.setApplyEmbeddedStyles(false)
-        sv.setApplyEmbeddedFontSizes(false)
-        val fgColor = customize.tvSubtitleTextColorHex.toInt()
-        val bgColor = customize.tvSubtitleBgColorHex.toInt()
-        val edgeColor = customize.tvSubtitleOutlineColorHex.toInt()
-        val edgeType = if (customize.tvSubtitleOutline) {
-            CaptionStyleCompat.EDGE_TYPE_OUTLINE
-        } else {
-            CaptionStyleCompat.EDGE_TYPE_NONE
-        }
-        val typeface = if (customize.tvSubtitleBold) {
-            android.graphics.Typeface.create(android.graphics.Typeface.SANS_SERIF, android.graphics.Typeface.BOLD)
-        } else {
-            android.graphics.Typeface.SANS_SERIF
-        }
-        sv.setStyle(
-            CaptionStyleCompat(
-                fgColor,
-                bgColor,
-                android.graphics.Color.TRANSPARENT,
-                edgeType,
-                edgeColor,
-                typeface
-            )
-        )
-        val sizeFactor = (customize.tvSubtitleSizePercent.coerceIn(60, 200)) / 100f
-        sv.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * sizeFactor)
-        val bottomFraction = (customize.tvSubtitleVerticalOffsetPercent.coerceIn(0, 35)) / 100f
-        sv.setBottomPaddingFraction(bottomFraction)
     }
 }
 
@@ -3284,3 +2944,4 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     is ContextWrapper -> baseContext.findActivity()
     else -> null
 }
+

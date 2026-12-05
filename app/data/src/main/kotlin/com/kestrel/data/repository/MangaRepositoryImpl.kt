@@ -119,26 +119,39 @@ class MangaRepositoryImpl @Inject constructor(
         seedMutex.withLock {
             val alreadySeeded = appPreferences.getSeededMangaRepoUrls()
             val pending = DefaultMangaRepositories.ALL.filterNot { it in alreadySeeded }
-            if (pending.isEmpty()) return@withContext
-            val existingUrls = mangaRepoDao.observeAll().first()
+            val existingRepos = mangaRepoDao.observeAll().first()
+            val existingUrls = existingRepos
                 .flatMap { listOf(it.url, it.resolvedUrl) }
                 .toSet()
-            val semaphore = Semaphore(3)
-            coroutineScope {
-                pending.map { repoUrl ->
-                    async {
-                        semaphore.withPermit {
-                            if (repoUrl in existingUrls) {
-                                appPreferences.markMangaRepoSeeded(repoUrl)
-                                return@withPermit
-                            }
-                            runCatching {
-                                addRepositoryInternal(repoUrl)
-                                appPreferences.markMangaRepoSeeded(repoUrl)
+            if (pending.isNotEmpty()) {
+                val semaphore = Semaphore(3)
+                coroutineScope {
+                    pending.map { repoUrl ->
+                        async {
+                            semaphore.withPermit {
+                                if (repoUrl in existingUrls) {
+                                    appPreferences.markMangaRepoSeeded(repoUrl)
+                                    return@withPermit
+                                }
+                                runCatching {
+                                    addRepositoryInternal(repoUrl)
+                                    appPreferences.markMangaRepoSeeded(repoUrl)
+                                }
                             }
                         }
-                    }
-                }.awaitAll()
+                    }.awaitAll()
+                }
+            }
+            // Auto-upgrade any previously seeded Kotatsu repo that only had the ~12 curated fallback items
+            val kotatsuRepo = existingRepos.firstOrNull {
+                it.url.contains("kotatsu", ignoreCase = true) ||
+                    it.resolvedUrl.contains("kotatsu", ignoreCase = true)
+            }
+            if (kotatsuRepo != null) {
+                val currentCount = mangaExtensionDao.getByRepo(kotatsuRepo.id).size
+                if (currentCount < 50) {
+                    runCatching { addRepositoryInternal(kotatsuRepo.url) }
+                }
             }
             Unit
         }
@@ -174,31 +187,41 @@ class MangaRepositoryImpl @Inject constructor(
 
     private suspend fun addRepositoryInternal(rawInput: String): MangaRepoConfig {
         val trimmed = rawInput.trim()
-        val parsed = if (trimmed.contains("github.com/KotatsuApp/kotatsu-parsers", ignoreCase = true)) {
-            val treeUrl = "https://api.github.com/repos/KotatsuApp/kotatsu-parsers/git/trees/master?recursive=1"
-            runCatching {
-                val req = Request.Builder()
-                    .url(treeUrl)
-                    .header("User-Agent", RepoUrlResolver.BROWSER_USER_AGENT)
-                    .header("Accept", "application/vnd.github+json")
-                    .build()
-                okHttpClient.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) error("HTTP ${resp.code}")
-                    val bytes = resp.body?.bytes() ?: error("Empty tree response")
-                    repoParser.parseBytes(trimmed, treeUrl, bytes)
+        val isKotatsu = trimmed.contains("kotatsu", ignoreCase = true)
+        val parsed = if (isKotatsu) {
+            val bundledSources = lnKotatsuRuntime.listBundledKotatsuSources()
+            if (bundledSources.isNotEmpty()) {
+                repoParser.buildBundledKotatsuRepo(trimmed, trimmed, bundledSources)
+            } else {
+                val treeUrl = "https://api.github.com/repos/KotatsuApp/kotatsu-parsers/git/trees/master?recursive=1"
+                runCatching {
+                    val req = Request.Builder()
+                        .url(treeUrl)
+                        .header("User-Agent", RepoUrlResolver.BROWSER_USER_AGENT)
+                        .header("Accept", "application/vnd.github+json")
+                        .build()
+                    okHttpClient.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                        val bytes = resp.body?.bytes() ?: error("Empty tree response")
+                        repoParser.parseBytes(trimmed, treeUrl, bytes)
+                    }
+                }.getOrElse {
+                    repoParser.parseKotatsuFallback(trimmed, treeUrl)
                 }
-            }.getOrElse {
-                repoParser.parseKotatsuFallback(trimmed, treeUrl)
             }
         } else {
             val (resolvedUrl, rawBytes) = urlResolver.fetchBytes(trimmed)
             repoParser.parseBytes(trimmed, resolvedUrl, rawBytes)
         }
-
         mangaRepoDao.upsert(parsed.repo.toEntity())
-        val existingById = mangaExtensionDao.getByRepo(parsed.repo.id).associateBy { it.id }
+        val existingEntities = mangaExtensionDao.getByRepo(parsed.repo.id)
+        val existingById = existingEntities.associateBy { it.id }
+        val existingByName = existingEntities.associateBy {
+            it.name.lowercase().replace(Regex("[^a-z0-9]"), "")
+        }
         val merged = parsed.extensions.map { ext ->
             val old = existingById[ext.id]
+                ?: existingByName[ext.name.lowercase().replace(Regex("[^a-z0-9]"), "")]
             if (old != null) {
                 ext.copy(
                     localApkPath = old.localApkPath,
@@ -209,6 +232,9 @@ class MangaRepositoryImpl @Inject constructor(
             } else {
                 ext
             }
+        }
+        if (isKotatsu && existingEntities.isNotEmpty() && existingEntities.size < merged.size) {
+            mangaExtensionDao.deleteByRepo(parsed.repo.id)
         }
         mangaExtensionDao.upsertAll(merged.map { it.toEntity(json) })
         return parsed.repo
@@ -310,34 +336,30 @@ class MangaRepositoryImpl @Inject constructor(
 
     private suspend fun installKotatsuParser(current: MangaExtensionMetadata): MangaExtensionMetadata {
         val dir = File(context.filesDir, "kotatsu_parsers/${current.repoId}").apply { mkdirs() }
-        val outFile = File(dir, "${safeHash(current.packageName)}.kt")
-        if (current.apkUrl.startsWith("http", ignoreCase = true)) {
-            runCatching {
-                val req = Request.Builder()
-                    .url(current.apkUrl)
-                    .header("User-Agent", RepoUrlResolver.BROWSER_USER_AGENT)
-                    .build()
-                okHttpClient.newCall(req).execute().use { resp ->
-                    if (resp.isSuccessful) {
-                        resp.body?.byteStream()?.use { input ->
-                            outFile.outputStream().use { output -> input.copyTo(output) }
-                        }
-                    }
-                }
-            }
-        }
-        if (!outFile.exists() || outFile.length() == 0L) {
-            val domain = current.sources.firstOrNull()?.baseUrl
-                ?.removePrefix("https://")?.removePrefix("http://")?.trimEnd('/') ?: ""
-            outFile.writeText("// Kotatsu parser descriptor\nval domain = \"$domain\"\n")
-        }
-        val installed = current.copy(
+        val outFile = File(dir, "${safeHash(current.packageName)}.kotatsu")
+        val enumName = current.apkUrl.removePrefix("kotatsu://").takeIf {
+            current.apkUrl.startsWith("kotatsu://", ignoreCase = true)
+        } ?: current.packageName.substringAfterLast('.').uppercase()
+        val domain = current.sources.firstOrNull()?.baseUrl
+            ?.removePrefix("https://")?.removePrefix("http://")?.trimEnd('/') ?: ""
+        outFile.writeText("// Kotatsu bundled parser\nenumName = \"$enumName\"\nval domain = \"$domain\"\n")
+        val baseInstalled = current.copy(
             localApkPath = outFile.absolutePath,
             isEnabled = true,
             installState = MangaExtensionInstallState.INSTALLED,
             lastError = null
         )
-        lnKotatsuRuntime.registerKotatsuParser(installed, outFile)
+        val provider = lnKotatsuRuntime.registerKotatsuParser(baseInstalled, outFile)
+        val syncedSources = listOf(
+            MangaSourceDescriptor(
+                id = provider.sourceId,
+                name = provider.name,
+                lang = provider.lang,
+                baseUrl = provider.baseUrl,
+                isVideo = false
+            )
+        )
+        val installed = baseInstalled.copy(sources = syncedSources)
         mangaExtensionDao.upsert(installed.toEntity(json))
         return installed
     }
@@ -631,7 +653,7 @@ class MangaRepositoryImpl @Inject constructor(
         ensureInstalledExtensionsLoadedInternal()
         val provider = findMangaProvider(extensionId, sourceId)
             ?: return Result.failure(IllegalStateException("Manga source is not loaded"))
-        val seed = MangaSummary(
+        val seed = summaryCache[mangaUrl] ?: MangaSummary(
             id = "$sourceId:$mangaUrl",
             extensionId = extensionId,
             sourceId = sourceId,
@@ -896,10 +918,8 @@ class MangaRepositoryImpl @Inject constructor(
                     }
                     MangaPluginKind.KOTATSU -> {
                         if (!lnKotatsuRuntime.isLoaded(ext.id)) {
-                            val f = ext.localApkPath?.let(::File)
-                            if (f != null && f.exists()) {
-                                lnKotatsuRuntime.registerKotatsuParser(ext, f)
-                            }
+                            val f = ext.localApkPath?.let(::File)?.takeIf { it.exists() }
+                            lnKotatsuRuntime.registerKotatsuParser(ext, f)
                         }
                     }
                     MangaPluginKind.ANIYOMI -> {

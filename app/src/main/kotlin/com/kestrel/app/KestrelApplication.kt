@@ -49,7 +49,6 @@ class KestrelApplication : HikariApp() {
         // so first-open UI hydration and 160Hz Home scroll never fight CPU/IO locks.
         appScope.launch {
             runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
-            delay(650L)
             val client = okHttpClient.get()
             Http.init(this@KestrelApplication, client)
             InjektRegistry.ensureInitialized(this@KestrelApplication, client)

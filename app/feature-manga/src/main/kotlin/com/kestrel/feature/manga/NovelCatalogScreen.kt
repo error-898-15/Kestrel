@@ -48,6 +48,16 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.VideoLibrary
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.kestrel.domain.model.MangaExtensionMetadata
+import java.util.Locale
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -91,6 +101,8 @@ fun NovelCatalogScreen(
     val colors = KestrelTheme.colors
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var showSearchBar by remember { mutableStateOf(false) }
+    var showGenreMenu by remember { mutableStateOf(false) }
+    var showProviderSheet by remember { mutableStateOf(false) }
     var bannerIndex by remember { mutableIntStateOf(0) }
 
     val canvasBg = if (colors.isLightTheme) colors.canvas else Color(0xFF08070F)
@@ -106,11 +118,18 @@ fun NovelCatalogScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding(),
-            contentPadding = PaddingValues(top = 12.dp, bottom = 126.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp)
+            contentPadding = PaddingValues(top = 6.dp, bottom = 126.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Top bar: Novels title + Search toggle + Sources shortcut
+            // Minimal Top Bar lifted up: Genre dropdown (left) + Search & Provider Select (right)
             item(key = "novel_top_bar") {
+                val genreLabel = if (state.selectedCategory == NovelCategoryChip.ALL) {
+                    "Genres"
+                } else {
+                    state.selectedCategory.label
+                }
+                val orbBg = if (colors.isLightTheme) colors.surfaceLow else Color.White.copy(alpha = 0.10f)
+                val orbBorder = if (colors.isLightTheme) colors.borderSubtle else Color.White.copy(alpha = 0.14f)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -118,81 +137,127 @@ fun NovelCatalogScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(
+                    // Left: Compact Genre Dropdown Button ([ Genres ▾ ])
+                    Box {
+                        Row(
                             modifier = Modifier
-                                .size(34.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(NovelPurple.copy(alpha = 0.22f))
-                                .border(1.dp, NovelPurpleBright.copy(alpha = 0.45f), RoundedCornerShape(10.dp)),
-                            contentAlignment = Alignment.Center
+                                .height(40.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    if (state.selectedCategory != NovelCategoryChip.ALL) {
+                                        NovelPurple.copy(alpha = 0.22f)
+                                    } else {
+                                        orbBg
+                                    }
+                                )
+                                .border(
+                                    1.dp,
+                                    if (state.selectedCategory != NovelCategoryChip.ALL) {
+                                        NovelPurpleBright.copy(alpha = 0.55f)
+                                    } else {
+                                        orbBorder
+                                    },
+                                    RoundedCornerShape(14.dp)
+                                )
+                                .clickable { showGenreMenu = true }
+                                .padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
+                            Text(
+                                text = genreLabel,
+                                color = colors.textPrimary,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
                             Icon(
-                                imageVector = Icons.Filled.MenuBook,
-                                contentDescription = null,
-                                tint = NovelPurpleBright,
+                                imageVector = Icons.Filled.KeyboardArrowDown,
+                                contentDescription = "Select Genre",
+                                tint = colors.textPrimary.copy(alpha = 0.85f),
                                 modifier = Modifier.size(18.dp)
                             )
                         }
-                        Column {
-                            Text(
-                                text = "Novels",
-                                color = colors.textPrimary,
-                                fontSize = 22.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = if (state.installedNovelPlugins.isEmpty()) {
-                                    "Install LNReader plugins to browse"
-                                } else {
-                                    "${state.installedNovelPlugins.size} LNReader source${if (state.installedNovelPlugins.size == 1) "" else "s"} active"
-                                },
-                                color = colors.textSecondary,
-                                fontSize = 11.sp
-                            )
+                        DropdownMenu(
+                            expanded = showGenreMenu,
+                            onDismissRequest = { showGenreMenu = false },
+                            modifier = Modifier
+                                .background(cardBg)
+                                .heightIn(max = 360.dp)
+                        ) {
+                            NovelCategoryChip.entries.forEach { genre ->
+                                val isSelected = state.selectedCategory == genre
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = genre.label,
+                                            color = if (isSelected) NovelPurpleBright else colors.textPrimary,
+                                            fontSize = 14.sp,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                        )
+                                    },
+                                    trailingIcon = if (isSelected) {
+                                        {
+                                            Icon(
+                                                imageVector = Icons.Filled.Check,
+                                                contentDescription = null,
+                                                tint = NovelPurpleBright,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    } else null,
+                                    onClick = {
+                                        viewModel.selectCategory(genre)
+                                        showGenreMenu = false
+                                    }
+                                )
+                            }
                         }
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // Right: ONLY Search + Provider Select buttons (matching Home & Manga)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Box(
                             modifier = Modifier
-                                .size(38.dp)
+                                .size(40.dp)
                                 .clip(CircleShape)
-                                .background(cardBg)
-                                .border(1.dp, cardBorder, CircleShape)
-                                .clickable { showSearchBar = !showSearchBar },
+                                .background(orbBg)
+                                .border(1.dp, orbBorder, CircleShape)
+                                .clickable {
+                                    showSearchBar = !showSearchBar
+                                    if (!showSearchBar) viewModel.onQueryChanged("")
+                                },
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = if (showSearchBar) Icons.Outlined.Close else Icons.Filled.Search,
                                 contentDescription = "Search Novels",
                                 tint = colors.textPrimary,
-                                modifier = Modifier.size(19.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                         Box(
                             modifier = Modifier
-                                .size(38.dp)
+                                .size(40.dp)
                                 .clip(CircleShape)
-                                .background(NovelPurple.copy(alpha = 0.2f))
-                                .border(1.dp, NovelPurpleBright.copy(alpha = 0.45f), CircleShape)
-                                .clickable(onClick = onOpenNovelSources),
+                                .background(orbBg)
+                                .border(1.dp, orbBorder, CircleShape)
+                                .clickable { showProviderSheet = true },
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.Extension,
-                                contentDescription = "Novel Sources",
-                                tint = NovelPurpleBright,
-                                modifier = Modifier.size(18.dp)
+                                imageVector = Icons.Outlined.VideoLibrary,
+                                contentDescription = "Select Novel Provider",
+                                tint = colors.textPrimary,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
                 }
             }
-
             // Optional expandable search bar
             if (showSearchBar) {
                 item(key = "novel_search_bar") {
@@ -290,51 +355,6 @@ fun NovelCatalogScreen(
                     },
                     modifier = Modifier.padding(horizontal = 18.dp)
                 )
-            }
-
-            // Category Icon Tiles — All / Fantasy / Romance / Action / Mystery / Sci-Fi
-            item(key = "novel_category_tiles") {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 18.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    items(NovelCategoryChip.entries, key = { it.name }) { category ->
-                        val selected = state.selectedCategory == category
-                        NovelCategoryTile(
-                            category = category,
-                            selected = selected,
-                            cardBg = cardBg,
-                            cardBorder = cardBorder,
-                            onClick = { viewModel.selectCategory(category) }
-                        )
-                    }
-                }
-            }
-
-            // Installed LNReader Source Switcher Pills (when > 1 plugin installed)
-            if (state.installedNovelPlugins.size > 1) {
-                item(key = "novel_source_pills") {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 18.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        item(key = "src_all") {
-                            SourceFilterChip(
-                                label = "All Sources",
-                                selected = state.selectedSourceId == null,
-                                onClick = { viewModel.selectSource(null) }
-                            )
-                        }
-                        items(state.installedNovelPlugins, key = { it.id }) { ext ->
-                            val sid = ext.sources.firstOrNull()?.id ?: ext.id
-                            SourceFilterChip(
-                                label = ext.name,
-                                selected = state.selectedSourceId == sid,
-                                onClick = { viewModel.selectSource(sid) }
-                            )
-                        }
-                    }
-                }
             }
 
             // Empty state if no LNReader plugin is installed yet
@@ -530,6 +550,21 @@ fun NovelCatalogScreen(
                     }
                 }
             }
+        }
+        if (showProviderSheet) {
+            NovelProviderSelectorSheet(
+                plugins = state.installedNovelPlugins,
+                selectedSourceId = state.selectedSourceId,
+                onSelectSource = { sid ->
+                    viewModel.selectSource(sid)
+                    showProviderSheet = false
+                },
+                onManageSources = {
+                    showProviderSheet = false
+                    onOpenNovelSources()
+                },
+                onDismiss = { showProviderSheet = false }
+            )
         }
     }
 }
@@ -985,6 +1020,247 @@ private fun syntheticRatingFor(title: String): Double {
  * Novel Details Screen — cover header, synopsis, genre tags, Start/Continue Reading button,
  * and full sortable chapter list from the LNReader plugin.
  */
+@Composable
+private fun NovelProviderSelectorSheet(
+    plugins: List<MangaExtensionMetadata>,
+    selectedSourceId: String?,
+    onSelectSource: (String?) -> Unit,
+    onManageSources: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = KestrelTheme.colors
+    var filterQuery by remember { mutableStateOf("") }
+    val filteredPlugins = remember(plugins, filterQuery) {
+        val q = filterQuery.trim().lowercase(Locale.US)
+        if (q.isEmpty()) plugins
+        else plugins.filter {
+            it.name.lowercase(Locale.US).contains(q) || it.lang.lowercase(Locale.US).contains(q)
+        }
+    }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .clip(RoundedCornerShape(22.dp))
+                .background(colors.surface)
+                .border(1.dp, colors.borderSubtle, RoundedCornerShape(22.dp))
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Novel Providers",
+                        color = colors.textPrimary,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "${plugins.size} installed LNReader plugin${if (plugins.size == 1) "" else "s"}",
+                        color = colors.textSecondary,
+                        fontSize = 12.sp
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(colors.surfaceLow)
+                        .border(1.dp, colors.borderSubtle, CircleShape)
+                        .clickable(onClick = onDismiss),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = "Close",
+                        tint = colors.textPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            if (plugins.size > 5) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(colors.surfaceLow)
+                        .border(1.dp, colors.borderSubtle, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Search,
+                        contentDescription = null,
+                        tint = colors.textMuted,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    BasicTextField(
+                        value = filterQuery,
+                        onValueChange = { filterQuery = it },
+                        singleLine = true,
+                        textStyle = TextStyle(color = colors.textPrimary, fontSize = 13.5.sp),
+                        cursorBrush = SolidColor(NovelPurpleBright),
+                        modifier = Modifier.weight(1f),
+                        decorationBox = { inner ->
+                            if (filterQuery.isBlank()) {
+                                Text(
+                                    text = "Filter novel providers...",
+                                    color = colors.textMuted,
+                                    fontSize = 13.5.sp
+                                )
+                            }
+                            inner()
+                        }
+                    )
+                    if (filterQuery.isNotBlank()) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = "Clear",
+                            tint = colors.textMuted,
+                            modifier = Modifier
+                                .size(16.dp)
+                                .clickable { filterQuery = "" }
+                        )
+                    }
+                }
+            }
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                item(key = "novel_src_all") {
+                    val isSelected = selectedSourceId == null
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(
+                                if (isSelected) NovelPurple.copy(alpha = 0.18f)
+                                else colors.surfaceLow
+                            )
+                            .border(
+                                1.dp,
+                                if (isSelected) NovelPurpleBright.copy(alpha = 0.55f) else colors.borderSubtle,
+                                RoundedCornerShape(14.dp)
+                            )
+                            .clickable { onSelectSource(null) }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "All Sources",
+                            color = colors.textPrimary,
+                            fontSize = 14.5.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                        )
+                        if (isSelected) {
+                            Icon(
+                                imageVector = Icons.Filled.Check,
+                                contentDescription = null,
+                                tint = NovelPurpleBright,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+                items(filteredPlugins, key = { it.id }) { ext ->
+                    val sid = ext.sources.firstOrNull()?.id ?: ext.id
+                    val isSelected = selectedSourceId == sid || selectedSourceId == ext.id
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(
+                                if (isSelected) NovelPurple.copy(alpha = 0.18f)
+                                else colors.surfaceLow
+                            )
+                            .border(
+                                1.dp,
+                                if (isSelected) NovelPurpleBright.copy(alpha = 0.55f) else colors.borderSubtle,
+                                RoundedCornerShape(14.dp)
+                            )
+                            .clickable { onSelectSource(sid) }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = ext.name,
+                                color = colors.textPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (ext.lang.isNotBlank()) {
+                                Text(
+                                    text = ext.lang.uppercase(Locale.US),
+                                    color = colors.textMuted,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                        if (isSelected) {
+                            Icon(
+                                imageVector = Icons.Filled.Check,
+                                contentDescription = null,
+                                tint = NovelPurpleBright,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(NovelPurple.copy(alpha = 0.16f))
+                    .border(1.dp, NovelPurpleBright.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                    .clickable(onClick = onManageSources)
+                    .padding(vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Extension,
+                    contentDescription = null,
+                    tint = NovelPurpleBright,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Manage Novel Sources",
+                    color = NovelPurpleBright,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+}
+
 @Composable
 fun NovelDetailsScreen(
     onBack: () -> Unit,

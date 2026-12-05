@@ -4,6 +4,14 @@ package com.kestrel.feature.manga
 import com.kestrel.core.designsystem.KestrelTheme
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.Spring
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.PagerSnapDistance
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.VideoLibrary
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -85,7 +93,6 @@ import com.kestrel.domain.model.MangaSectionRow
 import com.kestrel.domain.model.MangaSourceDescriptor
 import com.kestrel.domain.model.MangaSummary
 import kotlinx.coroutines.flow.distinctUntilChanged
-import java.util.Calendar
 import java.util.Locale
 
 private val PlumBgTop: Color @Composable get() = KestrelTheme.colors.canvas
@@ -121,6 +128,7 @@ fun MangaScreen(
     val navClearance = kestrelNavClearance()
     val mangaGlass = rememberGlassState()
     var searchExpanded by rememberSaveable { mutableStateOf(false) }
+    var showProviderSheet by remember { mutableStateOf(false) }
 
     val sources = remember(state.installedExtensions) {
         state.installedExtensions
@@ -135,14 +143,6 @@ fun MangaScreen(
     }
     val duplicateSourceNames = remember(sources) { sources.groupingBy { it.name }.eachCount() }
 
-    val greeting = remember {
-        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-        when {
-            hour < 12 -> "Good morning"
-            hour < 17 -> "Good afternoon"
-            else -> "Good evening"
-        }
-    }
 
     val isOverviewMode = state.selectedSourceId == null &&
         state.query.isBlank() &&
@@ -163,57 +163,15 @@ fun MangaScreen(
                     .fillMaxSize()
                     .statusBarsPadding()
             ) {
-                // Top Header matching reference design
+                // Minimal Top Header: ONLY Search + Provider Select buttons, lifted up
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 12.dp),
+                        .padding(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.End
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(42.dp)
-                                .clip(CircleShape)
-                                .background(LavenderAccent.copy(alpha = 0.22f))
-                                .border(1.dp, LavenderAccent.copy(alpha = 0.45f), CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.AutoStories,
-                                contentDescription = null,
-                                tint = LavenderBright,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        Column {
-                            Text(
-                                text = "Manga",
-                                color = Color.White,
-                                fontSize = 22.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1
-                            )
-                            Text(
-                                text = if (state.installedExtensions.isEmpty()) {
-                                    "Install sources in Settings -> Manga Source"
-                                } else {
-                                    "$greeting · ${sources.size} provider${if (sources.size == 1) "" else "s"}"
-                                },
-                                color = TextMutedPlum,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         PlumCircleAction(
                             onClick = {
                                 if (searchExpanded && state.query.isNotBlank()) {
@@ -230,17 +188,16 @@ fun MangaScreen(
                                 modifier = Modifier.size(20.dp)
                             )
                         }
-                        PlumCircleAction(onClick = onOpenMangaSourceSettings) {
+                        PlumCircleAction(onClick = { showProviderSheet = true }) {
                             Icon(
-                                imageVector = Icons.Outlined.Tune,
-                                contentDescription = "Manga Source settings",
-                                tint = LavenderAccent,
+                                imageVector = Icons.Outlined.VideoLibrary,
+                                contentDescription = "Select Manga Provider",
+                                tint = LavenderBright,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
                     }
                 }
-
                 AnimatedVisibility(visible = searchExpanded || state.query.isNotBlank()) {
                     GlassSearchField(
                         value = state.query,
@@ -254,33 +211,6 @@ fun MangaScreen(
                         modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp)
                     )
                 }
-
-                // Provider Filter Chips
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    item {
-                        PlumFilterChip(
-                            text = "All Sources",
-                            selected = state.selectedSourceId == null && state.seeAllTitle == null,
-                            onClick = { viewModel.selectSource(null) }
-                        )
-                    }
-                    items(sources, key = { it.id }) { src ->
-                        val chipLabel = if ((duplicateSourceNames[src.name] ?: 0) > 1) {
-                            "${src.name} (${src.lang.uppercase()})"
-                        } else {
-                            src.name
-                        }
-                        PlumFilterChip(
-                            text = chipLabel,
-                            selected = state.selectedSourceId == src.id,
-                            onClick = { viewModel.selectSource(src.id) }
-                        )
-                    }
-                }
-
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -416,6 +346,22 @@ fun MangaScreen(
                 }
             }
         }
+        if (showProviderSheet) {
+            MangaProviderSelectorSheet(
+                sources = sources,
+                duplicateSourceNames = duplicateSourceNames,
+                selectedSourceId = state.selectedSourceId,
+                onSelectSource = { id ->
+                    viewModel.selectSource(id)
+                    showProviderSheet = false
+                },
+                onManageSources = {
+                    showProviderSheet = false
+                    onOpenMangaSourceSettings()
+                },
+                onDismiss = { showProviderSheet = false }
+            )
+        }
     }
 }
 
@@ -430,7 +376,7 @@ private fun MangaOverviewFeed(
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 6.dp, bottom = bottomPadding),
+        contentPadding = PaddingValues(top = 2.dp, bottom = bottomPadding),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
         if (heroItems.isNotEmpty()) {
@@ -507,6 +453,15 @@ private fun MangaHeroCarousel(
     onOpenManga: (MangaSummary) -> Unit
 ) {
     val pagerState = rememberPagerState(pageCount = { items.size })
+    val fastFling = PagerDefaults.flingBehavior(
+        state = pagerState,
+        pagerSnapDistance = PagerSnapDistance.atMost(2),
+        snapPositionalThreshold = 0.22f,
+        snapAnimationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessHigh
+        )
+    )
     Column(
         verticalArrangement = Arrangement.spacedBy(10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -515,6 +470,7 @@ private fun MangaHeroCarousel(
             state = pagerState,
             contentPadding = PaddingValues(horizontal = 18.dp),
             pageSpacing = 12.dp,
+            flingBehavior = fastFling,
             modifier = Modifier.fillMaxWidth()
         ) { pageIdx ->
             val manga = items[pageIdx]
@@ -1045,6 +1001,207 @@ private fun MangaCoverImage(
                 tint = TextMutedPlum.copy(alpha = 0.5f),
                 modifier = Modifier.size(28.dp)
             )
+        }
+    }
+}
+
+
+@Composable
+private fun MangaProviderSelectorSheet(
+    sources: List<MangaSourceDescriptor>,
+    duplicateSourceNames: Map<String, Int>,
+    selectedSourceId: String?,
+    onSelectSource: (String?) -> Unit,
+    onManageSources: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = KestrelTheme.colors
+    var filterQuery by remember { mutableStateOf("") }
+    val filteredSources = remember(sources, filterQuery) {
+        val q = filterQuery.trim().lowercase(Locale.US)
+        if (q.isEmpty()) sources
+        else sources.filter {
+            it.name.lowercase(Locale.US).contains(q) || it.lang.lowercase(Locale.US).contains(q)
+        }
+    }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .clip(RoundedCornerShape(22.dp))
+                .background(colors.surface)
+                .border(1.dp, colors.borderSubtle, RoundedCornerShape(22.dp))
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Manga Providers",
+                        color = colors.textPrimary,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "${sources.size} installed source${if (sources.size == 1) "" else "s"}",
+                        color = colors.textSecondary,
+                        fontSize = 12.sp
+                    )
+                }
+                PlumCircleAction(size = 34.dp, onClick = onDismiss) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = "Close",
+                        tint = colors.textPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            if (sources.size > 5) {
+                GlassSearchField(
+                    value = filterQuery,
+                    onValueChange = { filterQuery = it },
+                    placeholder = "Filter manga providers...",
+                    onSearch = {},
+                    onClear = { filterQuery = "" }
+                )
+            }
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                item(key = "manga_src_all") {
+                    val isSelected = selectedSourceId == null
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(
+                                if (isSelected) colors.accent.copy(alpha = 0.16f)
+                                else colors.surfaceLow
+                            )
+                            .border(
+                                1.dp,
+                                if (isSelected) colors.accent.copy(alpha = 0.55f) else colors.borderSubtle,
+                                RoundedCornerShape(14.dp)
+                            )
+                            .clickable { onSelectSource(null) }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "All Sources",
+                            color = colors.textPrimary,
+                            fontSize = 14.5.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                        )
+                        if (isSelected) {
+                            Icon(
+                                imageVector = Icons.Outlined.Check,
+                                contentDescription = null,
+                                tint = colors.accent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+                items(filteredSources, key = { it.id }) { src ->
+                    val isSelected = selectedSourceId == src.id
+                    val label = if ((duplicateSourceNames[src.name] ?: 0) > 1) {
+                        "${src.name} (${src.lang.uppercase(Locale.US)})"
+                    } else {
+                        src.name
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(
+                                if (isSelected) colors.accent.copy(alpha = 0.16f)
+                                else colors.surfaceLow
+                            )
+                            .border(
+                                1.dp,
+                                if (isSelected) colors.accent.copy(alpha = 0.55f) else colors.borderSubtle,
+                                RoundedCornerShape(14.dp)
+                            )
+                            .clickable { onSelectSource(src.id) }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = label,
+                                color = colors.textPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (src.lang.isNotBlank()) {
+                                Text(
+                                    text = src.lang.uppercase(Locale.US),
+                                    color = colors.textMuted,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                        if (isSelected) {
+                            Icon(
+                                imageVector = Icons.Outlined.Check,
+                                contentDescription = null,
+                                tint = colors.accent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(colors.accent.copy(alpha = 0.14f))
+                    .border(1.dp, colors.accent.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+                    .clickable(onClick = onManageSources)
+                    .padding(vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Tune,
+                    contentDescription = null,
+                    tint = colors.accent,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Manage Manga Sources",
+                    color = colors.accent,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
         }
     }
 }

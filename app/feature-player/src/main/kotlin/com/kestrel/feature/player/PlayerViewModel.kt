@@ -15,9 +15,6 @@ import com.kestrel.domain.playback.PlaybackSessionManager
 import com.kestrel.domain.repository.CatalogRepository
 import com.kestrel.domain.repository.LibraryRepository
 import com.kestrel.domain.repository.SettingsRepository
-import com.kestrel.feature.player.upscale.UpscalePreferencesStore
-import com.kestrel.feature.player.upscale.UpscaleScopeState
-import com.kestrel.feature.player.upscale.VideoUpscaleSettings
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -59,8 +56,7 @@ class PlayerViewModel @Inject constructor(
     private val libraryRepository: LibraryRepository,
     private val settingsRepository: SettingsRepository,
     val okHttpClient: OkHttpClient,
-    val tvServerManager: TvServerManager,
-    private val upscaleStore: UpscalePreferencesStore
+    val tvServerManager: TvServerManager
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(PlayerUiState(session = playbackSessionManager.session.value))
@@ -68,8 +64,6 @@ class PlayerViewModel @Inject constructor(
 
     val appCustomize: StateFlow<AppCustomizeSettings> = settingsRepository.appCustomizeSettings
         .stateIn(viewModelScope, SharingStarted.Eagerly, AppCustomizeSettings())
-
-    val upscaleState: StateFlow<UpscaleScopeState> = upscaleStore.state
 
     private val failedSourceIds = mutableSetOf<String>()
     private var lastEpisodeKey: String? = null
@@ -79,10 +73,8 @@ class PlayerViewModel @Inject constructor(
     private var lastTvProgressSaveElapsedMs = 0L
 
     init {
-        playbackSessionManager.session.value?.details?.id?.let { upscaleStore.bindMedia(it) }
         viewModelScope.launch {
             playbackSessionManager.session.collect { s ->
-                s?.details?.id?.let { upscaleStore.bindMedia(it) }
                 val epKey = "${s?.details?.id.orEmpty()}|${s?.selectedEpisode?.id.orEmpty()}"
                 if (epKey != lastEpisodeKey) {
                     lastEpisodeKey = epKey
@@ -212,18 +204,6 @@ class PlayerViewModel @Inject constructor(
     fun setPlaybackSpeed(speed: Float) {
         userOverrodeSpeed = true
         _uiState.update { it.copy(playbackSpeed = speed) }
-    }
-
-    fun setUpscaleThisTitleOnly(enabled: Boolean) {
-        upscaleStore.setThisTitleOnly(enabled)
-    }
-
-    fun updateUpscaleSettings(transform: (VideoUpscaleSettings) -> VideoUpscaleSettings) {
-        upscaleStore.updateSettings(transform)
-    }
-
-    fun resetUpscaleSettings() {
-        upscaleStore.resetAll()
     }
 
     fun saveProgress(positionMs: Long, durationMs: Long) {

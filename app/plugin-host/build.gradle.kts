@@ -40,6 +40,9 @@ dependencies {
     implementation(libs.nicehttp)
     implementation(libs.rhino)
     implementation(libs.quickjs.kt)
+    implementation(libs.kotatsu.parsers) {
+        exclude(group = "org.json", module = "json")
+    }
     implementation(libs.androidx.appcompat)
     implementation(libs.androidx.preference)
     implementation(libs.material)

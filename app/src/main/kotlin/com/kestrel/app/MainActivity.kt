@@ -22,7 +22,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
@@ -31,7 +30,6 @@ import androidx.lifecycle.lifecycleScope
 import com.hikari.app.HikariApp
 import com.kestrel.app.navigation.KestrelAppShell
 import com.kestrel.app.ui.FirstLaunchDisclaimerDialog
-import com.kestrel.app.ui.KestrelIntroOverlay
 import com.kestrel.core.designsystem.KestrelImageLoading
 import com.kestrel.core.designsystem.KestrelShaderPrewarmHost
 import com.kestrel.core.designsystem.KestrelTheme
@@ -119,24 +117,9 @@ class MainActivity : com.hikari.app.MainActivity() {
                 }
             }
 
-            var showIntro by rememberSaveable { mutableStateOf(true) }
-            // PERF: Mount KestrelAppShell after the first 2 frames of KestrelIntroOverlay so
-            // cold start renders instantaneously with zero frame drops.
-            var mountAppShell by rememberSaveable { mutableStateOf(false) }
-
             val notificationPermLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.RequestPermission()
             ) {}
-
-            LaunchedEffect(Unit) {
-                if (!mountAppShell) {
-                    androidx.compose.runtime.withFrameNanos { }
-                    androidx.compose.runtime.withFrameNanos { }
-                    kotlinx.coroutines.delay(90L)
-                    mountAppShell = true
-                }
-            }
-
             LaunchedEffect(customize.tvRgb565ImageDecoding) {
                 KestrelImageLoading.rgb565DecodingEnabled = customize.tvRgb565ImageDecoding
             }
@@ -163,8 +146,8 @@ class MainActivity : com.hikari.app.MainActivity() {
                 val disclaimerAccepted by appPreferences.disclaimerAccepted.collectAsState(initial = true)
                 val scope = rememberCoroutineScope()
 
-                LaunchedEffect(showIntro, disclaimerAccepted, isTvLayout) {
-                    if (!showIntro && disclaimerAccepted && !isTvLayout && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                LaunchedEffect(disclaimerAccepted, isTvLayout) {
+                    if (disclaimerAccepted && !isTvLayout && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         val granted = ContextCompat.checkSelfPermission(
                             this@MainActivity,
                             Manifest.permission.POST_NOTIFICATIONS
@@ -175,29 +158,16 @@ class MainActivity : com.hikari.app.MainActivity() {
                         }
                     }
                 }
-
                 Box(modifier = Modifier.fillMaxSize()) {
-                    KestrelShaderPrewarmHost(enabled = !isTvLayout && !showIntro)
-                    if (mountAppShell) {
-                        val pendingTarget by deepLinkTargetState
-                        KestrelAppShell(
-                            pendingNavTarget = pendingTarget,
-                            onConsumeNavTarget = { deepLinkTargetState.value = null }
-                        )
-                    }
-                    if (!disclaimerAccepted && !showIntro) {
+                    val pendingTarget by deepLinkTargetState
+                    KestrelAppShell(
+                        pendingNavTarget = pendingTarget,
+                        onConsumeNavTarget = { deepLinkTargetState.value = null }
+                    )
+                    if (!disclaimerAccepted) {
                         FirstLaunchDisclaimerDialog(
                             onAccept = {
                                 scope.launch { appPreferences.acceptDisclaimer() }
-                            }
-                        )
-                    }
-                    if (showIntro) {
-                        KestrelIntroOverlay(
-                            isTvLayout = isTvLayout,
-                            onFinished = {
-                                mountAppShell = true
-                                showIntro = false
                             }
                         )
                     }
@@ -220,6 +190,7 @@ class MainActivity : com.hikari.app.MainActivity() {
         HikariApp.mainActivity = this
         TvDisplayPerformanceController.applyHighRefreshRate(this)
         lifecycleScope.launch(Dispatchers.IO) {
+            kotlinx.coroutines.delay(6_000L)
             runCatching { smartNotificationRepository.get().runAutoCheckIfDue() }
         }
     }

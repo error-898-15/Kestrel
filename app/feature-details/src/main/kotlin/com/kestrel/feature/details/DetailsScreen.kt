@@ -110,7 +110,7 @@ import com.kestrel.domain.model.ProviderServerProgress
 import com.kestrel.domain.model.SeasonInfo
 import com.kestrel.domain.model.StreamSource
 import com.kestrel.domain.model.TrailerInfo
-import com.kestrel.domain.model.UiLayoutMode
+import com.kestrel.domain.model.DetailPageStyle
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -134,7 +134,7 @@ fun DetailsScreen(
         }
     }
 
-    val isModernHub = state.appCustomize.uiLayoutMode == UiLayoutMode.MODERN_HUB
+    val isModernHub = state.appCustomize.detailPageStyle == DetailPageStyle.MODERN_HUB
     // Dynamic background: the whole screen takes its colour from the content's hero image.
     val dynamicEnabled = state.appCustomize.dynamicBackground
     val dynamicBgState = rememberDynamicBackdropColor(

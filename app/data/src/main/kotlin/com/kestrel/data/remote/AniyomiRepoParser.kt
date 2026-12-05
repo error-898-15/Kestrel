@@ -5,6 +5,7 @@ import com.kestrel.domain.model.MangaExtensionInstallState
 import com.kestrel.domain.model.MangaExtensionMetadata
 import com.kestrel.domain.model.MangaRepoConfig
 import com.kestrel.domain.model.MangaSourceDescriptor
+import com.kestrel.pluginhost.aniyomi.BundledKotatsuSourceInfo
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -75,6 +76,73 @@ class AniyomiRepoParser @Inject constructor(
         } else {
             parseProtobuf(rawInputUrl, resolvedUrl, payload, nowEpochMs)
         }
+    }
+
+    /**
+     * Builds the full official Kotatsu Parsers catalog directly from the bundled
+     * `org.koitharu.kotatsu.parsers.model.MangaParserSource` enum (~882+ manga sources).
+     */
+    fun buildBundledKotatsuRepo(
+        rawInputUrl: String,
+        resolvedUrl: String,
+        sources: List<BundledKotatsuSourceInfo>,
+        nowEpochMs: Long = System.currentTimeMillis()
+    ): ParsedAniyomiRepo {
+        val repoId = stableId("KOTATSU:$rawInputUrl")
+        val extensions = sources.map { src ->
+            val langUpper = src.lang.uppercase(Locale.US).ifBlank { "ALL" }
+            val langLower = langUpper.lowercase(Locale.US)
+            val pkg = "kotatsu.$langLower.${src.enumName.lowercase(Locale.US)}"
+            val curatedDomain = CURATED_KOTATSU_SITES.firstOrNull {
+                it.name.equals(src.title, ignoreCase = true) ||
+                    it.id.equals(src.enumName, ignoreCase = true)
+            }?.domain.orEmpty()
+            val cleanDomain = src.domain.ifBlank { curatedDomain }
+                .removePrefix("https://")
+                .removePrefix("http://")
+                .substringBefore('/')
+                .trim()
+            val iconUrl = cleanDomain.takeIf { it.isNotBlank() }?.let {
+                "https://www.google.com/s2/favicons?sz=128&domain=$it"
+            }
+            val baseUrl = cleanDomain.takeIf { it.isNotBlank() }?.let { "https://$it" }.orEmpty()
+            MangaExtensionMetadata(
+                id = stableId("$repoId:$pkg"),
+                repoId = repoId,
+                name = src.title,
+                packageName = pkg,
+                apkUrl = "kotatsu://${src.enumName}",
+                iconUrl = iconUrl,
+                versionName = "1",
+                versionCode = 1,
+                lang = langUpper,
+                isNsfw = src.isNsfw,
+                sources = listOf(
+                    MangaSourceDescriptor(
+                        id = pkg,
+                        name = src.title,
+                        lang = langLower,
+                        baseUrl = baseUrl,
+                        isVideo = false
+                    )
+                ),
+                installState = MangaExtensionInstallState.NOT_INSTALLED
+            )
+        }.distinctBy { it.id }
+        return ParsedAniyomiRepo(
+            repo = MangaRepoConfig(
+                id = repoId,
+                url = rawInputUrl,
+                resolvedUrl = resolvedUrl,
+                name = "Kotatsu Parsers",
+                description = "Official Kotatsu manga sources (bundled, ${extensions.size} sources)",
+                badgeLabel = "KOT",
+                addedAtEpochMs = nowEpochMs,
+                lastCheckedEpochMs = nowEpochMs,
+                isHealthy = true
+            ),
+            extensions = extensions
+        )
     }
 
     /**
@@ -352,7 +420,7 @@ class AniyomiRepoParser @Inject constructor(
             val parts = rel.split("/")
             val fileName = parts.last()
             val className = fileName.removeSuffix(".kt")
-            if (className.endsWith("Parser") || className.endsWith("Base") || className == "Common") {
+            if (className.endsWith("Base") || className == "Common" || className == "MangaParser" || className == "PagedMangaParser" || className == "SinglePageMangaParser") {
                 return@mapNotNull null
             }
             val langDir = parts.firstOrNull()?.takeIf { it.length in 2..3 } ?: "en"

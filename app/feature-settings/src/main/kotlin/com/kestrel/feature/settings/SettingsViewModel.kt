@@ -44,6 +44,7 @@ import com.kestrel.domain.model.TvPosterCornerRadius
 import com.kestrel.domain.model.TvPosterWidthPreset
 import com.kestrel.domain.model.TvStreamBadgePosition
 import com.kestrel.domain.model.TvUiLayout
+import com.kestrel.domain.model.DetailPageStyle
 import com.kestrel.domain.model.UiLayoutMode
 import com.kestrel.domain.repository.AppUpdateRepository
 import com.kestrel.domain.repository.CatalogRepository
@@ -566,6 +567,12 @@ class SettingsViewModel @Inject constructor(
     fun setUiLayoutMode(mode: UiLayoutMode) {
         viewModelScope.launch {
             settingsRepository.updateAppCustomizeSettings { it.copy(uiLayoutMode = mode) }
+        }
+    }
+
+    fun setDetailPageStyle(style: DetailPageStyle) {
+        viewModelScope.launch {
+            settingsRepository.updateAppCustomizeSettings { it.copy(detailPageStyle = style) }
         }
     }
 
