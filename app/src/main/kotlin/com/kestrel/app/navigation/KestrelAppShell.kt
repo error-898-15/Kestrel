@@ -853,7 +853,7 @@ fun KestrelAppShell(
         }
 
         if (showTvProfilePicker) {
-            TvProfilePickerOverlay(
+            TvProfileSelectorScreen(
                 profiles = profilesState.profiles,
                 activeProfileId = activeProfile.id,
                 onSelectProfile = { id ->
