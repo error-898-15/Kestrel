@@ -386,7 +386,8 @@ data class AppCustomizeSettings(
     val tvFullExitOnBack: Boolean = false,
     val tvPlaybackStatsOverlay: Boolean = false,
     val navBarStyle: NavBarStyleMode = NavBarStyleMode.ADAPTIVE,
-    val navBarGlassGlow: Boolean = true
+    val navBarGlassGlow: Boolean = true,
+    val studio: AppUiStudioSettings = AppUiStudioSettings()
 )
 
 @Serializable
@@ -507,3 +508,219 @@ data class ProfilesState(
         )
     )
 )
+
+// ---------------------------------------------------------------------------------------------
+// App UI Editor Studio ("Garage") Domain Models
+// ---------------------------------------------------------------------------------------------
+
+@Serializable
+enum class StudioHeaderStyle(val displayName: String, val subtitle: String) {
+    SPOTLIGHT_3D("3D Spotlight", "Centered elevated poster with peeking side neighbors"),
+    TILTED_FAN("Ulta-Palto Fan", "Playful angled fan of tilted posters with 3D depth"),
+    CINEMATIC_BANNER("Cinematic Banner", "Full-bleed widescreen backdrop with soft fade"),
+    STACKED_DECK("Stacked Deck", "Layered card deck stacked behind the hero poster"),
+    SPLIT_SHOWCASE("Split Showcase", "Poster on one side with title & actions beside it"),
+    MINIMAL_COMPACT("Minimal Compact", "Sleek compact header for instant rail browsing")
+}
+
+@Serializable
+enum class StudioTopBarStyle(val displayName: String) {
+    FLOATING_GLASS("Liquid Glass"),
+    TRANSPARENT("Transparent"),
+    COMPACT_PILL("Compact Pill"),
+    HIDDEN("Hidden")
+}
+
+@Serializable
+enum class StudioAlignment(val displayName: String) {
+    START("Left"),
+    CENTER("Center"),
+    END("Right")
+}
+
+@Serializable
+enum class StudioContentPlacement(val displayName: String) {
+    BELOW_POSTER("Below Poster"),
+    OVERLAY_BOTTOM("Bottom Overlay"),
+    FLOATING_GLASS_CARD("Glass Card"),
+    TOP_SPLIT("Top & Bottom")
+}
+
+@Serializable
+enum class StudioCtaStyle(val displayName: String) {
+    SOLID_PILL("Solid Pill"),
+    CRYSTAL_GLASS("Crystal Glass"),
+    OUTLINED_PILL("Outlined"),
+    SHARP_CINEMA("Sharp Box")
+}
+
+@Serializable
+enum class StudioPosterAspect(val displayName: String, val ratio: Float) {
+    PORTRAIT_2_3("Portrait 2:3", 2f / 3f),
+    TALL_9_16("Tall 9:16", 9f / 16f),
+    SQUARE_1_1("Square 1:1", 1f),
+    WIDE_16_9("Wide 16:9", 16f / 9f)
+}
+
+@Serializable
+enum class StudioBadgePosition(val displayName: String) {
+    TOP_LEFT("Top Left"),
+    TOP_RIGHT("Top Right"),
+    BOTTOM_LEFT("Bottom Left"),
+    HIDDEN("Hidden")
+}
+
+@Serializable
+enum class StudioGaragePreset(val displayName: String, val tagline: String) {
+    YUMEIRO_SPOTLIGHT("Yumeiro Spotlight", "3D center poster, chips & pill CTA"),
+    ULTA_PALTO_CHAOS("Ulta-Palto Fan", "Angled tilted posters & playful cards"),
+    CINEMATIC_IMAX("Cinematic IMAX", "Tall full-bleed banner & bold title"),
+    CRYSTAL_MINIMAL("Crystal Minimal", "Liquid glass floating card & clean rows"),
+    STACKED_DECK("Stacked Deck", "Layered 3D cards with neon border glow"),
+    KESTREL_DEFAULT("Kestrel Default", "Reset to Kestrel standard layout")
+}
+
+/**
+ * Full-app UI Studio settings allowing users to strip down and redesign Kestrel's
+ * Home header, poster orientation/tilt ("ulta-palto"), corners, spacing, badges,
+ * top bar, typography, CTA buttons, and bottom navigation dock.
+ */
+@Serializable
+data class AppUiStudioSettings(
+    val enabled: Boolean = false,
+    // 1. Live-Resizable Header Geometry
+    val headerStyle: StudioHeaderStyle = StudioHeaderStyle.SPOTLIGHT_3D,
+    val headerHeightDp: Int = 460,
+    val headerCornerRadiusDp: Int = 24,
+    val headerPosterWidthFraction: Float = 0.56f,
+    val headerPosterTiltDeg: Float = 0f,
+    val headerAlternatingTilt: Boolean = false,
+    val headerSidePosterScale: Float = 0.82f,
+    val headerBackdropDimAlpha: Float = 0.52f,
+    val headerGradientStrength: Float = 0.85f,
+    val headerGlowIntensity: Float = 0.40f,
+    val headerParallaxDepth: Float = 0.55f,
+    // 2. Header Content & Placement
+    val headerContentAlignment: StudioAlignment = StudioAlignment.CENTER,
+    val headerContentPlacement: StudioContentPlacement = StudioContentPlacement.BELOW_POSTER,
+    val customBrandTitle: String = "Kestrel",
+    val showTopBar: Boolean = true,
+    val topBarStyle: StudioTopBarStyle = StudioTopBarStyle.FLOATING_GLASS,
+    val showBrandTitle: Boolean = true,
+    val showCategoryChips: Boolean = true,
+    val showSearchButton: Boolean = true,
+    val showNotificationButton: Boolean = true,
+    val showProviderButton: Boolean = true,
+    val showSpotlightBadge: Boolean = true,
+    val spotlightBadgeLabel: String = "SPOTLIGHT",
+    val showHeroTitle: Boolean = true,
+    val showHeroMetadata: Boolean = true,
+    val showHeroOverview: Boolean = false,
+    val showPrimaryCtaButton: Boolean = true,
+    val primaryCtaLabel: String = "View details",
+    val ctaButtonStyle: StudioCtaStyle = StudioCtaStyle.SOLID_PILL,
+    val showWatchlistButton: Boolean = true,
+    val showPaginationDots: Boolean = true,
+    val autoScrollHero: Boolean = true,
+    // 3. Full-App Poster & Card Modding ("Ulta-Palto" & Visual Sculptor)
+    val posterAspectMode: StudioPosterAspect = StudioPosterAspect.PORTRAIT_2_3,
+    val cardCornerRadiusDp: Int = 16,
+    val cardTiltDeg: Float = 0f,
+    val cardAlternatingTilt: Boolean = false,
+    val cardScaleFactor: Float = 1.0f,
+    val cardGlowBorder: Boolean = false,
+    val cardBorderWidthDp: Float = 1.0f,
+    // 4. Badges, Spacing, Typography & Dock
+    val badgePosition: StudioBadgePosition = StudioBadgePosition.TOP_LEFT,
+    val showCardRatingBadge: Boolean = true,
+    val showCardYearBadge: Boolean = true,
+    val showCardTitleBelow: Boolean = true,
+    val sectionSpacingDp: Int = 22,
+    val rowItemSpacingDp: Int = 12,
+    val heroTitleScale: Float = 1.0f,
+    val heroTitleUppercase: Boolean = false,
+    val dockCornerRadiusDp: Int = 32,
+    val dockHeightDp: Int = 64,
+    val dockCompactMode: Boolean = false
+) {
+    companion object {
+        fun fromPreset(preset: StudioGaragePreset): AppUiStudioSettings = when (preset) {
+            StudioGaragePreset.YUMEIRO_SPOTLIGHT -> AppUiStudioSettings(
+                enabled = true,
+                headerStyle = StudioHeaderStyle.SPOTLIGHT_3D,
+                headerHeightDp = 470,
+                headerCornerRadiusDp = 24,
+                headerPosterWidthFraction = 0.56f,
+                headerPosterTiltDeg = 0f,
+                headerAlternatingTilt = false,
+                headerSidePosterScale = 0.82f,
+                headerContentAlignment = StudioAlignment.CENTER,
+                headerContentPlacement = StudioContentPlacement.BELOW_POSTER,
+                showCategoryChips = true,
+                showSpotlightBadge = true,
+                spotlightBadgeLabel = "SPOTLIGHT",
+                primaryCtaLabel = "View details",
+                ctaButtonStyle = StudioCtaStyle.SOLID_PILL,
+                cardCornerRadiusDp = 18
+            )
+            StudioGaragePreset.ULTA_PALTO_CHAOS -> AppUiStudioSettings(
+                enabled = true,
+                headerStyle = StudioHeaderStyle.TILTED_FAN,
+                headerHeightDp = 480,
+                headerCornerRadiusDp = 26,
+                headerPosterWidthFraction = 0.54f,
+                headerPosterTiltDeg = 10f,
+                headerAlternatingTilt = true,
+                headerSidePosterScale = 0.80f,
+                headerContentAlignment = StudioAlignment.CENTER,
+                headerContentPlacement = StudioContentPlacement.BELOW_POSTER,
+                cardCornerRadiusDp = 20,
+                cardTiltDeg = 5.5f,
+                cardAlternatingTilt = true,
+                cardGlowBorder = true,
+                cardBorderWidthDp = 1.5f,
+                ctaButtonStyle = StudioCtaStyle.CRYSTAL_GLASS
+            )
+            StudioGaragePreset.CINEMATIC_IMAX -> AppUiStudioSettings(
+                enabled = true,
+                headerStyle = StudioHeaderStyle.CINEMATIC_BANNER,
+                headerHeightDp = 540,
+                headerCornerRadiusDp = 0,
+                headerPosterWidthFraction = 0.88f,
+                headerContentAlignment = StudioAlignment.START,
+                headerContentPlacement = StudioContentPlacement.OVERLAY_BOTTOM,
+                showHeroOverview = true,
+                heroTitleScale = 1.22f,
+                heroTitleUppercase = true,
+                primaryCtaLabel = "Play Now",
+                ctaButtonStyle = StudioCtaStyle.SHARP_CINEMA,
+                cardCornerRadiusDp = 10,
+                posterAspectMode = StudioPosterAspect.PORTRAIT_2_3
+            )
+            StudioGaragePreset.CRYSTAL_MINIMAL -> AppUiStudioSettings(
+                enabled = true,
+                headerStyle = StudioHeaderStyle.MINIMAL_COMPACT,
+                headerHeightDp = 340,
+                headerCornerRadiusDp = 28,
+                headerContentPlacement = StudioContentPlacement.FLOATING_GLASS_CARD,
+                topBarStyle = StudioTopBarStyle.COMPACT_PILL,
+                ctaButtonStyle = StudioCtaStyle.CRYSTAL_GLASS,
+                cardCornerRadiusDp = 22,
+                dockCornerRadiusDp = 36,
+                dockHeightDp = 58
+            )
+            StudioGaragePreset.STACKED_DECK -> AppUiStudioSettings(
+                enabled = true,
+                headerStyle = StudioHeaderStyle.STACKED_DECK,
+                headerHeightDp = 465,
+                headerCornerRadiusDp = 22,
+                headerPosterWidthFraction = 0.58f,
+                headerGlowIntensity = 0.75f,
+                cardGlowBorder = true,
+                cardBorderWidthDp = 1.6f,
+                ctaButtonStyle = StudioCtaStyle.OUTLINED_PILL
+            )
+            StudioGaragePreset.KESTREL_DEFAULT -> AppUiStudioSettings(enabled = false)
+        }
+    }
+}

@@ -13,6 +13,7 @@ import com.kestrel.domain.model.PlayerOrientationMode
 import com.kestrel.domain.model.ProfilesState
 import com.kestrel.domain.model.ResolvedLinks
 import com.kestrel.domain.model.ServerSearchTarget
+import com.kestrel.domain.model.StreamAutoSelector
 import com.kestrel.domain.model.StreamSource
 import com.kestrel.domain.model.UserProfile
 import com.kestrel.domain.model.WatchPartySharedStream
@@ -92,6 +93,8 @@ class PlayerViewModel @Inject constructor(
     private var nextEpisodeJob: Job? = null
     private var skipSegmentsJob: Job? = null
     private var userOverrodeSpeed = false
+    private var userManuallySelectedSource = false
+    private var lastAutoSelectedEpisodeKey: String? = null
     private var lastTvProgressSaveElapsedMs = 0L
 
     init {
@@ -106,12 +109,18 @@ class PlayerViewModel @Inject constructor(
                 if (epKey != lastEpisodeKey) {
                     lastEpisodeKey = epKey
                     failedSourceIds.clear()
+                    userManuallySelectedSource = false
+                    lastAutoSelectedEpisodeKey = null
                     _uiState.update { it.copy(session = s, skipSegments = emptyList()) }
                     if (s != null) {
                         loadSkipSegments(s)
+                        maybeAutoSelectPreferredSource(s, epKey)
                     }
                 } else {
                     _uiState.update { it.copy(session = s) }
+                    if (s != null && !userManuallySelectedSource && lastAutoSelectedEpisodeKey != epKey && s.links.streams.size > 1) {
+                        maybeAutoSelectPreferredSource(s, epKey)
+                    }
                 }
             }
         }
@@ -205,7 +214,25 @@ class PlayerViewModel @Inject constructor(
 
     // --- Existing Playback Logic ---
 
+    private fun maybeAutoSelectPreferredSource(session: PlaybackSession, epKey: String) {
+        if (userManuallySelectedSource || session.links.streams.size <= 1) return
+        val cust = playerCustomization.value
+        val best = StreamAutoSelector.pickBestSource(
+            sources = session.links.streams.filter { it.id !in failedSourceIds },
+            quality = cust.defaultPlaybackQuality,
+            primaryAudio = cust.defaultAudioLanguage,
+            fallbackAudio = cust.fallbackAudioLanguage
+        ) ?: return
+        lastAutoSelectedEpisodeKey = epKey
+        if (best.id != session.selectedSource.id) {
+            playbackSessionManager.updateSession { current ->
+                current.copy(selectedSource = best)
+            }
+        }
+    }
+
     fun selectStreamSource(source: StreamSource, currentPositionMs: Long) {
+        userManuallySelectedSource = true
         failedSourceIds.clear()
         tvServerManager.clearSourceQuarantine(source)
         playbackSessionManager.updateSession { current ->
@@ -366,7 +393,12 @@ class PlayerViewModel @Inject constructor(
                         playbackSessionManager.startSession(
                             session.copy(
                                 selectedEpisode = episode,
-                                selectedSource = update.allStreams.first(),
+                                selectedSource = StreamAutoSelector.pickBestSource(
+                                    sources = update.allStreams,
+                                    quality = playerCustomization.value.defaultPlaybackQuality,
+                                    primaryAudio = playerCustomization.value.defaultAudioLanguage,
+                                    fallbackAudio = playerCustomization.value.fallbackAudioLanguage
+                                ) ?: update.allStreams.first(),
                                 links = links,
                                 resumePositionMs = 0L
                             )

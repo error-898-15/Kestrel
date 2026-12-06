@@ -194,8 +194,8 @@ fun HomeScreen(
         return
     }
 
-    // New 160Hz Spotlight Simple Home Screen (selected in Settings -> App Customize)
-    if (customizeSettings.uiLayoutMode == UiLayoutMode.SPOTLIGHT_SIMPLE) {
+    // New 160Hz Spotlight Simple Home Screen (when App UI Studio is not active)
+    if (customizeSettings.uiLayoutMode == UiLayoutMode.SPOTLIGHT_SIMPLE && !customizeSettings.studio.enabled) {
         SpotlightHomeScreen(
             state = state,
             feedFilter = feedFilter,
@@ -346,12 +346,28 @@ fun HomeScreen(
                     .fillMaxSize()
                     .nestedScroll(scrollGate.connection),
                 contentPadding = PaddingValues(bottom = navClearance + 24.dp),
-                verticalArrangement = Arrangement.spacedBy(22.dp),
+                verticalArrangement = Arrangement.spacedBy(
+                    if (customizeSettings.studio.enabled) customizeSettings.studio.sectionSpacingDp.coerceIn(10, 38).dp else 22.dp
+                ),
                 flingBehavior = rememberKestrelFling()
             ) {
                 if (heroItems.isNotEmpty()) {
                     item(key = "hero_banner", contentType = "hero") {
-                        if (plugState.isSoloSpotlightHeaderActive) {
+                        if (customizeSettings.studio.enabled) {
+                            StudioCustomHomeHeader(
+                                heroItems = heroItems,
+                                studio = customizeSettings.studio,
+                                feedFilter = feedFilter,
+                                watchlistKeys = homeWatchlistKeys,
+                                dynamicBgColor = dynamicBgState.value,
+                                onSelectFeedFilter = onSelectFeedFilter,
+                                onOpenSearch = onOpenSearch,
+                                onOpenNotifications = onOpenNotifications,
+                                onOpenProviders = onOpenProviders,
+                                onOpenMedia = onOpenMedia,
+                                onToggleWatchlist = { item -> viewModel.toggleWatchlist(item, null) }
+                            )
+                        } else if (plugState.isSoloSpotlightHeaderActive) {
                             PlugSplitSpotlightHeader(
                                 heroItems = heroItems,
                                 heroDetails = state.heroDetails,
@@ -698,7 +714,8 @@ fun HomeScreen(
                     ) { idx, row ->
                         CatalogRowSection(
                             row = row,
-                            useLandscapeCards = isModern && idx % 2 == 0,
+                            useLandscapeCards = !customizeSettings.studio.enabled && isModern && idx % 2 == 0,
+                            studio = customizeSettings.studio,
                             onOpenMedia = onOpenMedia,
                             onOpenProvider = onOpenProvider
                         )
@@ -762,6 +779,7 @@ private val LandscapeRatingShape = RoundedCornerShape(8.dp)
 private fun CatalogRowSection(
     row: CatalogRow,
     useLandscapeCards: Boolean,
+    studio: com.kestrel.domain.model.AppUiStudioSettings = com.kestrel.domain.model.AppUiStudioSettings(),
     onOpenMedia: (MediaSummary) -> Unit,
     onOpenProvider: (String) -> Unit
 ) {
@@ -797,15 +815,24 @@ private fun CatalogRowSection(
         )
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(
+                if (studio.enabled) studio.rowItemSpacingDp.coerceIn(6, 24).dp else 12.dp
+            ),
             flingBehavior = rememberKestrelFling()
         ) {
             itemsIndexed(
                 items = row.items,
                 key = { idx, _ -> itemKeys.getOrElse(idx) { "citem_$idx" } },
-                contentType = { _, _ -> if (useLandscapeCards) "landscape" else "poster" }
-            ) { _, item ->
-                if (useLandscapeCards) {
+                contentType = { _, _ -> if (studio.enabled) "studio_poster" else if (useLandscapeCards) "landscape" else "poster" }
+            ) { itemIdx, item ->
+                if (studio.enabled) {
+                    StudioCatalogPosterCard(
+                        item = item,
+                        index = itemIdx,
+                        studio = studio,
+                        onClick = { onOpenMedia(item) }
+                    )
+                } else if (useLandscapeCards) {
                     LandscapeCatalogCard(item = item, onClick = { onOpenMedia(item) })
                 } else {
                     MediaPosterCard(

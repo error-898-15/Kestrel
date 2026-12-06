@@ -93,16 +93,21 @@ fun CustomSideBarMeter(
     level: Float,
     customization: PlayerCustomizationSettings,
     defaultAccent: Color,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    maxLevel: Float = 1f
 ) {
-    val clamped = level.coerceIn(0f, 1f)
-    val barColor = if (customization.sideBarColorHex.isNotBlank()) {
+    val safeMax = maxLevel.coerceAtLeast(1f)
+    val clampedLevel = level.coerceIn(0f, safeMax)
+    val clamped = (clampedLevel / safeMax).coerceIn(0f, 1f)
+    val isBoosted = clampedLevel > 1.005f
+    val baseBarColor = if (customization.sideBarColorHex.isNotBlank()) {
         parseAccentHex(customization.sideBarColorHex, defaultAccent)
     } else if (customization.accentColorHex.isNotBlank()) {
         parseAccentHex(customization.accentColorHex, defaultAccent)
     } else {
         defaultAccent
     }
+    val barColor = if (isBoosted) Color(0xFFF59E0B) else baseBarColor
 
     Column(
         modifier = modifier,
@@ -147,8 +152,24 @@ fun CustomSideBarMeter(
                         quadraticTo(cx, botY + 5.dp.toPx(), cx - botHalfW, botY)
                         close()
                     }
-                    drawPath(activePath, color = Color.White.copy(alpha = 0.42f))
-                    drawCircle(color = Color.White, radius = 6.5.dp.toPx(), center = Offset(cx, thumbY))
+                    drawPath(
+                        activePath,
+                        color = if (isBoosted) barColor.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.42f)
+                    )
+                    if (safeMax > 1.05f) {
+                        val midY = botY - (1f / safeMax) * span
+                        drawLine(
+                            color = Color.White.copy(alpha = 0.55f),
+                            start = Offset(cx - 8.dp.toPx(), midY),
+                            end = Offset(cx + 8.dp.toPx(), midY),
+                            strokeWidth = 1.2.dp.toPx()
+                        )
+                    }
+                    drawCircle(
+                        color = if (isBoosted) barColor else Color.White,
+                        radius = 6.5.dp.toPx(),
+                        center = Offset(cx, thumbY)
+                    )
                 }
 
                 SideBarSliderStyle.PILL -> {
@@ -189,11 +210,20 @@ fun CustomSideBarMeter(
         }
 
         Text(
-            text = "${(clamped * 100f).roundToInt()}%",
+            text = "${(clampedLevel * 100f).roundToInt()}%",
             fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = Color.White.copy(alpha = 0.85f)
+            fontWeight = if (isBoosted) FontWeight.ExtraBold else FontWeight.SemiBold,
+            color = if (isBoosted) Color(0xFFFBBF24) else Color.White.copy(alpha = 0.85f)
         )
+        if (isBoosted) {
+            Text(
+                text = "BOOST",
+                fontSize = 8.5.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = 0.8.sp,
+                color = Color(0xFFFBBF24)
+            )
+        }
     }
 }
 

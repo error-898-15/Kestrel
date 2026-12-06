@@ -86,7 +86,13 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Group
 import com.kestrel.core.designsystem.CrystalGlassAmbientBackdrop
 import com.kestrel.core.designsystem.kestrelCrystalGlass
+import androidx.compose.material.icons.outlined.Subtitles
+import androidx.compose.material.icons.outlined.Translate
+import androidx.compose.material.icons.outlined.VolumeUp
+import com.kestrel.domain.model.DefaultPlaybackQuality
+import com.kestrel.domain.model.PlayerCustomizationSettings
 import com.kestrel.domain.model.PlayerIconSlot
+import com.kestrel.domain.model.PreferredAudioLanguage
 import com.kestrel.core.designsystem.kestrelSettingsGlass
 import com.kestrel.core.designsystem.rememberKestrelFling
 import androidx.compose.material3.AlertDialog
@@ -176,6 +182,7 @@ enum class SettingsDestination {
     HUB,
     APP_LAYOUT,
     APP_CUSTOMIZE,
+    APP_UI_EDITOR_STUDIO,
     APP_APPEARANCE,
     KESTREL_PLUG,
     ADDONS,
@@ -295,6 +302,7 @@ fun SettingsScreen(
                     } else {
                         SettingsHubPage(
                             state = state,
+                            playerCustomization = playerCustomization,
                             activeProfile = activeProfile,
                             mangaRepoCount = mangaRepoCount,
                             mangaInstalledCount = mangaInstalledCount,
@@ -451,12 +459,32 @@ fun SettingsScreen(
                     }
                 }
 
+                SettingsDestination.APP_UI_EDITOR_STUDIO -> {
+                    AppUiEditorStudioPage(
+                        initialStudio = state.appCustomize.studio,
+                        onBack = navigateBack,
+                        onApplyStudio = { studio ->
+                            viewModel.saveAppUiStudioSettings(studio)
+                            navigateBack()
+                        },
+                        onResetStudio = {
+                            viewModel.resetAppUiStudioSettings()
+                        }
+                    )
+                }
+
                 SettingsDestination.PLAYER -> {
                     PlayerSettingsPage(
                         state = state,
+                        playerCustomization = playerCustomization,
                         onBack = navigateBack,
                         onSelectOrientationMode = viewModel::setPlayerOrientationMode,
-                        onSelectPlaybackSpeed = viewModel::setDefaultPlaybackSpeed
+                        onSelectPlaybackSpeed = viewModel::setDefaultPlaybackSpeed,
+                        onSetVolumeBooster = viewModel::setVolumeBoosterEnabled,
+                        onSetSubtitlesOnByDefault = viewModel::setSubtitlesOnByDefault,
+                        onSelectDefaultQuality = viewModel::setDefaultPlaybackQuality,
+                        onSelectDefaultAudio = viewModel::setDefaultAudioLanguage,
+                        onSelectFallbackAudio = viewModel::setFallbackAudioLanguage
                     )
                 }
                 SettingsDestination.PLAYER_CUSTOMIZATION -> {
@@ -804,6 +832,7 @@ fun SettingsScreen(
 @Composable
 private fun SettingsHubPage(
     state: SettingsUiState,
+    playerCustomization: PlayerCustomizationSettings = PlayerCustomizationSettings(),
     onSearchChanged: (String) -> Unit,
     onNavigate: (SettingsDestination) -> Unit,
     onResetDisclaimer: () -> Unit,
@@ -855,6 +884,13 @@ private fun SettingsHubPage(
                 keywords = "app layout app theme system black white purple navigation bar adaptive compact expanded classic glow phone tv auto android tv",
                 icon = Icons.Outlined.DashboardCustomize,
                 destination = SettingsDestination.APP_LAYOUT
+            ),
+            SettingsSearchEntry(
+                title = "App UI Editor Studio",
+                breadcrumb = "Studio • Resize Header Live, Corner Drag, Ulta-Palto Posters & Dock",
+                keywords = "app ui editor studio garage modify redesign header resize corner roundness ulta palto poster tilt dock home layout",
+                icon = Icons.Outlined.AutoAwesome,
+                destination = SettingsDestination.APP_UI_EDITOR_STUDIO
             ),
             SettingsSearchEntry(
                 title = "App Customize",
@@ -914,8 +950,8 @@ private fun SettingsHubPage(
             ),
             SettingsSearchEntry(
                 title = "Player",
-                breadcrumb = "Player • Landscape orientation, speed & gestures",
-                keywords = "player landscape portrait auto orientation drawer speed gestures",
+                breadcrumb = "Player • 200% Volume Booster, Auto Quality & Audio, Subtitles, Speed",
+                keywords = "player volume booster 200 quiet audio subtitles default quality 1080p 4k 720p audio language fallback landscape orientation speed gestures",
                 icon = Icons.Outlined.PlayCircle,
                 destination = SettingsDestination.PLAYER
             ),
@@ -1122,6 +1158,22 @@ private fun SettingsHubPage(
             }
             item(key = "group_app_customize") {
                 OledGroupCard {
+                    val studioState = state.appCustomize.studio
+                    val studioSummary = if (studioState.enabled) {
+                        "Active • ${studioState.headerStyle.displayName} • ${studioState.headerHeightDp}dp header"
+                    } else {
+                        "Live resizable header, Ulta-Palto posters, corners & dock"
+                    }
+                    SettingsMenuRow(
+                        icon = Icons.Outlined.AutoAwesome,
+                        title = "App UI Editor Studio",
+                        subtitle = studioSummary,
+                        onClick = { onNavigate(SettingsDestination.APP_UI_EDITOR_STUDIO) }
+                    )
+                    HorizontalDivider(
+                        color = DividerLine,
+                        modifier = Modifier.padding(start = 68.dp, end = 16.dp)
+                    )
                     val appearanceSummary = "${state.appAppearance.themePreset.displayName} • ${if (state.appAppearance.amoledBlack) "AMOLED Black" else "Dark Slate"}"
                     SettingsMenuRow(
                         icon = Icons.Outlined.Palette,
@@ -1277,10 +1329,12 @@ private fun SettingsHubPage(
                         color = DividerLine,
                         modifier = Modifier.padding(start = 68.dp, end = 16.dp)
                     )
+                    val boostBadge = if (playerCustomization.volumeBoosterEnabled) "200% Boost" else "100% Vol"
+                    val qualityBadge = playerCustomization.defaultPlaybackQuality.displayName
                     SettingsMenuRow(
                         icon = Icons.Outlined.PlayCircle,
                         title = "Player",
-                        subtitle = "$orientLabel • $speedLabel default speed • Orientation & gestures",
+                        subtitle = "$orientLabel • $qualityBadge • $boostBadge • $speedLabel",
                         onClick = { onNavigate(SettingsDestination.PLAYER) }
                     )
                     HorizontalDivider(
@@ -1381,12 +1435,22 @@ private fun SettingsHubPage(
 @Composable
 private fun PlayerSettingsPage(
     state: SettingsUiState,
+    playerCustomization: PlayerCustomizationSettings,
     onBack: () -> Unit,
     onSelectOrientationMode: (PlayerOrientationMode) -> Unit,
-    onSelectPlaybackSpeed: (Float) -> Unit
+    onSelectPlaybackSpeed: (Float) -> Unit,
+    onSetVolumeBooster: (Boolean) -> Unit,
+    onSetSubtitlesOnByDefault: (Boolean) -> Unit,
+    onSelectDefaultQuality: (DefaultPlaybackQuality) -> Unit,
+    onSelectDefaultAudio: (PreferredAudioLanguage) -> Unit,
+    onSelectFallbackAudio: (PreferredAudioLanguage) -> Unit
 ) {
     val navClearance = kestrelNavClearance()
     val speedOptions = remember { listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f) }
+
+    var showQualityPicker by remember { mutableStateOf(false) }
+    var showPrimaryAudioPicker by remember { mutableStateOf(false) }
+    var showFallbackAudioPicker by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier
@@ -1401,6 +1465,89 @@ private fun PlayerSettingsPage(
                 title = "Player",
                 onBack = onBack
             )
+        }
+
+        // 1. Volume Booster (up to 200%)
+        item(key = "player_volume_booster_card") {
+            PlayerGlassToggleFeatureCard(
+                headerIcon = Icons.Outlined.VolumeUp,
+                headerLabel = "Volume booster",
+                title = "Boost quiet audio",
+                subtitle = "Turns the volume up to 200% for films with quiet dialogue",
+                checked = playerCustomization.volumeBoosterEnabled,
+                onCheckedChange = onSetVolumeBooster
+            )
+        }
+
+        // 2. Subtitles on by default
+        item(key = "player_subtitles_default_card") {
+            PlayerGlassToggleFeatureCard(
+                headerIcon = Icons.Outlined.Subtitles,
+                headerLabel = "Subtitles",
+                title = "Subtitles on by default",
+                subtitle = "Automatically show subtitles when a video opens.",
+                checked = playerCustomization.subtitlesOnByDefault,
+                onCheckedChange = onSetSubtitlesOnByDefault
+            )
+        }
+
+        // 3. Default Quality & Audio
+        item(key = "player_default_quality_audio_card") {
+            OledGroupCard {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(CrimsonIconBg),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Tune,
+                                contentDescription = null,
+                                tint = CrimsonAccent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Text(
+                            text = "Default quality & audio",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = CrimsonAccent
+                        )
+                    }
+
+                    PlayerGlassPickerTile(
+                        icon = Icons.Outlined.Tune,
+                        title = "Quality: ${playerCustomization.defaultPlaybackQuality.displayName}",
+                        subtitle = "Every video starts on this quality. If it is not offered, the next closest one is used.",
+                        onClick = { showQualityPicker = true }
+                    )
+
+                    PlayerGlassPickerTile(
+                        icon = Icons.Outlined.Language,
+                        title = "Audio: ${playerCustomization.defaultAudioLanguage.displayName}",
+                        subtitle = "Every video starts with this voice. If the stream does not have it, a server that carries it is used.",
+                        onClick = { showPrimaryAudioPicker = true }
+                    )
+
+                    PlayerGlassPickerTile(
+                        icon = Icons.Outlined.Translate,
+                        title = "If not found: ${playerCustomization.fallbackAudioLanguage.displayName}",
+                        subtitle = "The voice to try next when the audio above is not available anywhere.",
+                        onClick = { showFallbackAudioPicker = true }
+                    )
+                }
+            }
         }
 
         item(key = "player_orientation_label") {
@@ -1472,7 +1619,11 @@ private fun PlayerSettingsPage(
                 SettingsMenuRow(
                     icon = Icons.Outlined.SwipeVertical,
                     title = "Edge Brightness & Volume",
-                    subtitle = "Swipe vertically on the left side for brightness or right side for volume.",
+                    subtitle = if (playerCustomization.volumeBoosterEnabled) {
+                        "Swipe left for brightness or right for 0%–200% boosted volume."
+                    } else {
+                        "Swipe vertically on the left side for brightness or right side for volume."
+                    },
                     showChevron = false,
                     onClick = {}
                 )
@@ -1490,6 +1641,294 @@ private fun PlayerSettingsPage(
             }
         }
     }
+
+    if (showQualityPicker) {
+        PlayerOptionPickerDialog(
+            title = "Default Video Quality",
+            subtitle = "Automatically picks your chosen resolution, or the next closest available stream.",
+            options = DefaultPlaybackQuality.entries,
+            selected = playerCustomization.defaultPlaybackQuality,
+            labelOf = { it.displayName },
+            detailOf = { q ->
+                when (q) {
+                    DefaultPlaybackQuality.AUTO -> "Adapts smoothly to network speed"
+                    DefaultPlaybackQuality.UHD_4K -> "Ultra HD 2160p (best sharpness)"
+                    DefaultPlaybackQuality.QHD_1440 -> "Quad HD 1440p"
+                    DefaultPlaybackQuality.FHD_1080 -> "Full HD 1080p (recommended balance)"
+                    DefaultPlaybackQuality.HD_720 -> "HD 720p (fast loading)"
+                    DefaultPlaybackQuality.SD_480 -> "SD 480p (data saver)"
+                    DefaultPlaybackQuality.LOW_360 -> "360p (slow connections)"
+                }
+            },
+            onSelect = {
+                onSelectDefaultQuality(it)
+                showQualityPicker = false
+            },
+            onDismiss = { showQualityPicker = false }
+        )
+    }
+
+    if (showPrimaryAudioPicker) {
+        PlayerOptionPickerDialog(
+            title = "Default Audio Language",
+            subtitle = "Every video starts with this voice and prefers servers that carry it.",
+            options = PreferredAudioLanguage.entries,
+            selected = playerCustomization.defaultAudioLanguage,
+            labelOf = { it.displayName },
+            detailOf = { lang ->
+                if (lang == PreferredAudioLanguage.STREAM_DEFAULT) {
+                    "Use the stream's original audio track"
+                } else {
+                    "Auto-select ${lang.displayName} track or matching server"
+                }
+            },
+            onSelect = {
+                onSelectDefaultAudio(it)
+                showPrimaryAudioPicker = false
+            },
+            onDismiss = { showPrimaryAudioPicker = false }
+        )
+    }
+
+    if (showFallbackAudioPicker) {
+        PlayerOptionPickerDialog(
+            title = "Fallback Audio Language",
+            subtitle = "Tried automatically when your primary audio language isn't available.",
+            options = PreferredAudioLanguage.entries,
+            selected = playerCustomization.fallbackAudioLanguage,
+            labelOf = { it.displayName },
+            detailOf = { lang ->
+                if (lang == PreferredAudioLanguage.STREAM_DEFAULT) {
+                    "Fall back to whatever default track the stream provides"
+                } else {
+                    "Use ${lang.displayName} when primary audio is missing"
+                }
+            },
+            onSelect = {
+                onSelectFallbackAudio(it)
+                showFallbackAudioPicker = false
+            },
+            onDismiss = { showFallbackAudioPicker = false }
+        )
+    }
+}
+
+@Composable
+private fun PlayerGlassToggleFeatureCard(
+    headerIcon: ImageVector,
+    headerLabel: String,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    OledGroupCard {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onCheckedChange(!checked) }
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(CrimsonIconBg),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = headerIcon,
+                        contentDescription = null,
+                        tint = CrimsonAccent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Text(
+                    text = headerLabel,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = CrimsonAccent
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = InkPrimary
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = InkSecondary
+                    )
+                }
+                Switch(
+                    checked = checked,
+                    onCheckedChange = onCheckedChange,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = OnCrimson,
+                        checkedTrackColor = CrimsonAccent,
+                        uncheckedThumbColor = InkSecondary,
+                        uncheckedTrackColor = PillSurface
+                    )
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerGlassPickerTile(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .kestrelCrystalGlass(cornerRadius = 18.dp, elevated = false)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(CrimsonIconBg),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = CrimsonAccent,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = InkPrimary
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = InkSecondary
+            )
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+            contentDescription = null,
+            tint = InkSecondary,
+            modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
+@Composable
+private fun <T> PlayerOptionPickerDialog(
+    title: String,
+    subtitle: String,
+    options: List<T>,
+    selected: T,
+    labelOf: (T) -> String,
+    detailOf: (T) -> String,
+    onSelect: (T) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = CardSurface,
+        titleContentColor = InkPrimary,
+        textContentColor = InkSecondary,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = InkPrimary
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = InkSecondary
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 380.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                options.forEach { option ->
+                    val isSelected = option == selected
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (isSelected) CrimsonIconBg else Color.Transparent)
+                            .clickable { onSelect(option) }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        RadioButton(
+                            selected = isSelected,
+                            onClick = { onSelect(option) },
+                            colors = RadioButtonDefaults.colors(
+                                selectedColor = CrimsonAccent,
+                                unselectedColor = InkSecondary
+                            )
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = labelOf(option),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (isSelected) CrimsonAccent else InkPrimary
+                            )
+                            Text(
+                                text = detailOf(option),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = InkSecondary
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close", color = CrimsonAccent)
+            }
+        }
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -4781,4 +5220,3 @@ private fun MangaActionButton(
         )
     }
 }
-

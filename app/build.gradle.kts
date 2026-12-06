@@ -10,7 +10,7 @@ plugins {
 // versionName  = what users see (e.g. 0.2.1). Change it by hand for every update.
 // versionCode  = what Android compares to allow "update over the old app". It is automatic on
 //                GitHub (build number + 100), so every new build is higher than the previous one.
-val appVersionName = "0.4.0"
+val appVersionName = "0.5.0"
 val appVersionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0) + 100
 // ─────────────────────────────────────────────────────────────────────────────────────────
 

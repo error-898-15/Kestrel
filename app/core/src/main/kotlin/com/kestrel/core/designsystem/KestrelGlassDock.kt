@@ -79,7 +79,10 @@ fun KestrelGlassDock(
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    activeColor: Color = KestrelTheme.colors.accent
+    activeColor: Color = KestrelTheme.colors.accent,
+    dockHeightDp: Int = 64,
+    dockCornerRadiusDp: Int = 32,
+    dockCompactMode: Boolean = false
 ) {
     if (items.isEmpty()) return
     val colors = KestrelTheme.colors
@@ -96,12 +99,14 @@ fun KestrelGlassDock(
     )
     val inactiveColor = if (light) Color(0xFF3E424F) else Color(0xD9FFFFFF)
 
+    val resolvedDockHeight = dockHeightDp.coerceIn(52, 76).dp
+    val resolvedCorner = dockCornerRadiusDp.coerceIn(12, 40).dp
     BoxWithConstraints(
         modifier = modifier
-            .widthIn(max = 420.dp)
+            .widthIn(max = if (dockCompactMode) 336.dp else 420.dp)
             .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .height(DockHeight)
+            .padding(horizontal = if (dockCompactMode) 28.dp else 16.dp)
+            .height(resolvedDockHeight)
     ) {
         val totalWidthPx = with(density) { maxWidth.toPx() }
         val innerPadPx = with(density) { DockInnerPadding.toPx() }
@@ -134,7 +139,7 @@ fun KestrelGlassDock(
         val glassModifier = if (liquid.enabled) {
             Modifier.iosLiquidGlass(
                 tokens = liquid,
-                cornerRadius = DockHeight / 2,
+                cornerRadius = resolvedCorner,
                 elevated = true
             )
         } else {

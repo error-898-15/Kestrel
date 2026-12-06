@@ -165,6 +165,9 @@ import coil3.compose.AsyncImage
 import com.kestrel.core.designsystem.rememberKestrelImageRequest
 import com.kestrel.domain.model.ContentAdvisoryItem
 import com.kestrel.domain.model.PlayerIconSlot
+import com.kestrel.domain.model.DefaultPlaybackQuality
+import com.kestrel.domain.model.PreferredAudioLanguage
+import com.kestrel.domain.model.StreamAutoSelector
 import com.kestrel.domain.model.PlayerOrientationMode
 import com.kestrel.domain.model.StreamFormat
 import com.kestrel.domain.model.StreamSource
@@ -352,10 +355,18 @@ fun PlayerScreen(
         val current = activity?.window?.attributes?.screenBrightness ?: -1f
         mutableFloatStateOf(if (current in 0.05f..1f) current else 0.55f)
     }
+    val maxVolumeFraction = if (playerCust.volumeBoosterEnabled) 2.0f else 1.0f
     var volumeFraction by remember {
         val currentVol = audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 8
         mutableFloatStateOf((currentVol.toFloat() / maxVolume.toFloat()).coerceIn(0f, 1f))
     }
+    LaunchedEffect(playerCust.volumeBoosterEnabled) {
+        if (!playerCust.volumeBoosterEnabled && volumeFraction > 1f) {
+            volumeFraction = 1f
+        }
+    }
+    val latestPlayerCust by rememberUpdatedState(playerCust)
+    var appliedAutoTrackKey by remember { mutableStateOf<String?>(null) }
     var activeDragHud by remember { mutableStateOf(EdgeDragHud.NONE) }
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
 
@@ -584,19 +595,77 @@ fun PlayerScreen(
         exoPlayer.setPlaybackSpeed(state.playbackSpeed)
     }
 
-    DisposableEffect(exoPlayer, audioGainDb, hasReachedReadyForSource) {
-        val enhancer = if (audioGainDb > 0 && exoPlayer.audioSessionId != C.AUDIO_SESSION_ID_UNSET && exoPlayer.audioSessionId != 0) {
-            runCatching {
-                LoudnessEnhancer(exoPlayer.audioSessionId).apply {
-                    setTargetGain(audioGainDb * 100)
-                    enabled = true
-                }
-            }.getOrNull()
+    // Real 200% Volume Booster using Android LoudnessEnhancer (0%..100% system stream, 101%..200% +0..+15 dB gain)
+    val effectiveBoostGainMb = remember(playerCust.volumeBoosterEnabled, volumeFraction, audioGainDb) {
+        val swipeBoostMb = if (playerCust.volumeBoosterEnabled && volumeFraction > 1.0f) {
+            ((volumeFraction - 1.0f).coerceIn(0f, 1f) * 1500f).roundToInt()
+        } else if (playerCust.volumeBoosterEnabled && volumeFraction >= 0.96f) {
+            // Subtle quiet-dialogue boost floor when booster is enabled at max system volume
+            450
+        } else {
+            0
+        }
+        (audioGainDb * 100 + swipeBoostMb).coerceIn(0, 2000)
+    }
+
+    var activeLoudnessEnhancer by remember { mutableStateOf<LoudnessEnhancer?>(null) }
+    DisposableEffect(exoPlayer, hasReachedReadyForSource) {
+        val sessionId = exoPlayer.audioSessionId
+        val enhancer = if (sessionId != C.AUDIO_SESSION_ID_UNSET && sessionId != 0) {
+            runCatching { LoudnessEnhancer(sessionId) }.getOrNull()
         } else {
             null
         }
+        activeLoudnessEnhancer = enhancer
         onDispose {
+            activeLoudnessEnhancer = null
             runCatching { enhancer?.release() }
+        }
+    }
+    LaunchedEffect(activeLoudnessEnhancer, effectiveBoostGainMb) {
+        val enhancer = activeLoudnessEnhancer ?: return@LaunchedEffect
+        runCatching {
+            if (effectiveBoostGainMb > 0) {
+                enhancer.setTargetGain(effectiveBoostGainMb)
+                enhancer.enabled = true
+            } else {
+                enhancer.setTargetGain(0)
+                enhancer.enabled = false
+            }
+        }
+    }
+
+    // Apply Default Quality, Primary/Fallback Audio Languages & Default Subtitles to ExoPlayer TrackSelector
+    LaunchedEffect(
+        exoPlayer,
+        playerCust.defaultPlaybackQuality,
+        playerCust.defaultAudioLanguage,
+        playerCust.fallbackAudioLanguage,
+        playerCust.subtitlesOnByDefault
+    ) {
+        runCatching {
+            val builder = exoPlayer.trackSelectionParameters.buildUpon()
+            val targetH = playerCust.defaultPlaybackQuality.targetHeight
+            if (targetH > 0) {
+                builder.setMaxVideoSize(Int.MAX_VALUE, targetH)
+            } else {
+                builder.clearVideoSizeConstraints()
+            }
+            val prefLangs = buildList {
+                if (playerCust.defaultAudioLanguage != PreferredAudioLanguage.STREAM_DEFAULT) {
+                    addAll(playerCust.defaultAudioLanguage.isoCodes)
+                }
+                if (playerCust.fallbackAudioLanguage != PreferredAudioLanguage.STREAM_DEFAULT) {
+                    addAll(playerCust.fallbackAudioLanguage.isoCodes)
+                }
+            }.distinct()
+            if (prefLangs.isNotEmpty()) {
+                builder.setPreferredAudioLanguages(*prefLangs.toTypedArray())
+            }
+            if (playerCust.subtitlesOnByDefault) {
+                builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            }
+            exoPlayer.trackSelectionParameters = builder.build()
         }
     }
 
@@ -634,24 +703,107 @@ fun PlayerScreen(
 
             override fun onTracksChanged(tracks: Tracks) {
                 currentTracks = tracks
+                val cust = latestPlayerCust
+                val sourceKey = "${latestSession.selectedSource.id}|${latestSession.selectedEpisode?.id.orEmpty()}"
                 if (tvPlaybackManager != null) {
                     tvPlaybackManager.ensureAudioTrackSelected(tracks)
                 } else {
+                    val paramsBuilder = exoPlayer.trackSelectionParameters.buildUpon()
+                    var paramsChanged = false
+
+                    // 1. Auto-select Primary Audio -> Fallback Audio -> First supported audio track
                     val audioGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
-                    if (audioGroups.isNotEmpty() && audioGroups.none { it.isSelected }) {
-                        val fallback = audioGroups.firstNotNullOfOrNull { g ->
-                            (0 until g.length).firstOrNull { idx ->
-                                g.isTrackSupported(idx, /* allowExceedsCapabilities= */ true)
-                            }?.let { idx -> g to idx }
-                        } ?: (audioGroups.first() to 0)
-                        runCatching {
-                            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
-                                .buildUpon()
+                    if (audioGroups.isNotEmpty()) {
+                        if (appliedAutoTrackKey != sourceKey &&
+                            (cust.defaultAudioLanguage != PreferredAudioLanguage.STREAM_DEFAULT ||
+                                cust.fallbackAudioLanguage != PreferredAudioLanguage.STREAM_DEFAULT)
+                        ) {
+                            fun findAudioMatch(lang: PreferredAudioLanguage): Pair<Tracks.Group, Int>? {
+                                if (lang == PreferredAudioLanguage.STREAM_DEFAULT) return null
+                                return audioGroups.firstNotNullOfOrNull { g ->
+                                    (0 until g.length).firstOrNull { idx ->
+                                        val fmt = g.getTrackFormat(idx)
+                                        val desc = "${fmt.language.orEmpty()} ${fmt.label.orEmpty()}"
+                                        g.isTrackSupported(idx, true) && StreamAutoSelector.matchesAudioLanguage(desc, lang)
+                                    }?.let { idx -> g to idx }
+                                }
+                            }
+                            val matchedAudio = findAudioMatch(cust.defaultAudioLanguage)
+                                ?: findAudioMatch(cust.fallbackAudioLanguage)
+                            if (matchedAudio != null) {
+                                paramsBuilder
+                                    .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                                    .setOverrideForType(
+                                        TrackSelectionOverride(matchedAudio.first.mediaTrackGroup, matchedAudio.second)
+                                    )
+                                paramsChanged = true
+                            }
+                        }
+                        if (!paramsChanged && audioGroups.none { it.isSelected }) {
+                            val fallback = audioGroups.firstNotNullOfOrNull { g ->
+                                (0 until g.length).firstOrNull { idx ->
+                                    g.isTrackSupported(idx, /* allowExceedsCapabilities= */ true)
+                                }?.let { idx -> g to idx }
+                            } ?: (audioGroups.first() to 0)
+                            paramsBuilder
                                 .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
                                 .setOverrideForType(
                                     TrackSelectionOverride(fallback.first.mediaTrackGroup, fallback.second)
                                 )
-                                .build()
+                            paramsChanged = true
+                        }
+                    }
+
+                    // 2. Auto-select exact or next-closest Video Quality on multi-variant HLS/DASH streams
+                    if (appliedAutoTrackKey != sourceKey && cust.defaultPlaybackQuality != DefaultPlaybackQuality.AUTO) {
+                        val targetH = cust.defaultPlaybackQuality.targetHeight
+                        val videoCandidates = tracks.groups
+                            .filter { it.type == C.TRACK_TYPE_VIDEO }
+                            .flatMap { g ->
+                                (0 until g.length).mapNotNull { idx ->
+                                    val h = g.getTrackFormat(idx).height
+                                    if (h > 0 && g.isTrackSupported(idx, true)) Triple(g, idx, h) else null
+                                }
+                            }
+                        if (videoCandidates.size > 1) {
+                            val bestVideo = videoCandidates.minByOrNull { (_, _, h) ->
+                                val diff = kotlin.math.abs(h - targetH)
+                                // Tie-break slightly in favor of <= targetH
+                                diff * 10 + if (h > targetH) 3 else 0
+                            }
+                            if (bestVideo != null) {
+                                paramsBuilder.setOverrideForType(
+                                    TrackSelectionOverride(bestVideo.first.mediaTrackGroup, bestVideo.second)
+                                )
+                                paramsChanged = true
+                            }
+                        }
+                    }
+
+                    // 3. Auto-enable Subtitles when 'Subtitles on by default' is enabled
+                    if (appliedAutoTrackKey != sourceKey && cust.subtitlesOnByDefault) {
+                        val textGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+                        if (textGroups.isNotEmpty() && textGroups.none { it.isSelected }) {
+                            val firstSub = textGroups.firstNotNullOfOrNull { g ->
+                                (0 until g.length).firstOrNull { idx -> g.isTrackSupported(idx, true) }?.let { g to it }
+                            }
+                            if (firstSub != null) {
+                                paramsBuilder
+                                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                                    .setOverrideForType(
+                                        TrackSelectionOverride(firstSub.first.mediaTrackGroup, firstSub.second)
+                                    )
+                                paramsChanged = true
+                            }
+                        }
+                    }
+
+                    if (tracks.groups.isNotEmpty()) {
+                        appliedAutoTrackKey = sourceKey
+                    }
+                    if (paramsChanged) {
+                        runCatching {
+                            exoPlayer.trackSelectionParameters = paramsBuilder.build()
                             exoPlayer.volume = 1f
                         }
                     }
@@ -998,8 +1150,10 @@ fun PlayerScreen(
                                 activeDragHud = EdgeDragHud.BRIGHTNESS
                             }
                             EdgeDragHud.VOLUME -> {
-                                volumeFraction = (volumeFraction + delta).coerceIn(0f, 1f)
-                                val targetVol = (volumeFraction * maxVolume).toInt().coerceIn(0, maxVolume)
+                                val cap = if (latestPlayerCust.volumeBoosterEnabled) 2.0f else 1.0f
+                                volumeFraction = (volumeFraction + delta * cap).coerceIn(0f, cap)
+                                val sysFrac = volumeFraction.coerceIn(0f, 1f)
+                                val targetVol = (sysFrac * maxVolume).roundToInt().coerceIn(0, maxVolume)
                                 audioManager?.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0)
                                 activeDragHud = EdgeDragHud.VOLUME
                             }
@@ -1131,6 +1285,7 @@ fun PlayerScreen(
                         level = volumeFraction,
                         customization = playerCust,
                         defaultAccent = colors.accent,
+                        maxLevel = maxVolumeFraction,
                         modifier = Modifier.offset { IntOffset(sbX, sbY) }
                     )
                 }
@@ -1141,6 +1296,7 @@ fun PlayerScreen(
                     level = volumeFraction,
                     customization = playerCust,
                     defaultAccent = colors.accent,
+                    maxLevel = maxVolumeFraction,
                     modifier = Modifier
                         .align(if (leftIsVolume) Alignment.CenterStart else Alignment.CenterEnd)
                         .padding(horizontal = 24.dp)

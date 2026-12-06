@@ -2,6 +2,13 @@
 
 All notable changes to **Kestrel** are listed here. Newest version on top.
 
+## [0.5.0] - 2026-12-06
+
+- Added App UI Editor Studio (Settings → Appearance & Layout): live-edit the Home header, poster cards, top bar and dock with ready-made presets.
+- Added a 200% volume booster, "Subtitles on by default", and default Quality / Audio / fallback-language pickers that auto-pick the best matching stream.
+- Updated Home and the Glass Dock to follow your Studio layout live (dock height, corner radius, compact mode, custom header).
+- Added Studio entries to Settings search and removed the duplicate top bar when the custom Studio header is on.
+
 ## [0.4.0] - 2026-12-06
 
 - Added Player UI customization with an on-device Icon Creator Studio: restyle or draw your own icon for every player button.

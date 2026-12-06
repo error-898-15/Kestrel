@@ -355,8 +355,9 @@ fun KestrelAppShell(
         KestrelRoute.Novels.route
     )
 
-    // Floating hub top bar only on Modern Hub (Spotlight Simple uses its own clean integrated top bar).
+    // Floating hub top bar only on Modern Hub (Spotlight Simple & App UI Editor Studio render their own integrated top bar).
     val showModernTopBar = !isTvLayout && !useAmbientCinemaUi &&
+        !customize.studio.enabled &&
         customize.uiLayoutMode == UiLayoutMode.MODERN_HUB &&
         currentRoute == KestrelRoute.Home.route
 
@@ -771,6 +772,9 @@ fun KestrelAppShell(
                         5 -> openSettingsAt(SettingsDestination.HUB)
                     }
                 },
+                dockHeightDp = if (customize.studio.enabled) customize.studio.dockHeightDp else 64,
+                dockCornerRadiusDp = if (customize.studio.enabled) customize.studio.dockCornerRadiusDp else 32,
+                dockCompactMode = customize.studio.enabled && customize.studio.dockCompactMode,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
@@ -1305,4 +1309,3 @@ private fun AmbientDockSlot(
         )
     }
 }
-

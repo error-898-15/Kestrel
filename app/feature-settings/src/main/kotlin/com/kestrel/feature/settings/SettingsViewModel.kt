@@ -52,7 +52,10 @@ import com.kestrel.domain.repository.ExtensionRepository
 import com.kestrel.domain.repository.LibraryRepository
 import com.kestrel.core.watchparty.WatchPartySyncManager
 import com.kestrel.domain.model.CustomPlayerIcon
+import com.kestrel.domain.model.AppUiStudioSettings
+import com.kestrel.domain.model.DefaultPlaybackQuality
 import com.kestrel.domain.model.PlayerCustomizationSettings
+import com.kestrel.domain.model.PreferredAudioLanguage
 import com.kestrel.domain.model.PlayerIconSlot
 import com.kestrel.domain.model.UserProfile
 import com.kestrel.domain.model.WatchPartyUiState
@@ -1778,5 +1781,75 @@ class SettingsViewModel @Inject constructor(
             watchPartySyncManager.configureRelayUrl(url)
         }
     }
-}
 
+    // ==================== 200% VOLUME BOOST, AUTO QUALITY/AUDIO & APP UI STUDIO ====================
+
+    fun setVolumeBoosterEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.updatePlayerCustomizationSettings { cur ->
+                cur.copy(volumeBoosterEnabled = enabled)
+            }
+            notifyBanner(
+                if (enabled) "Volume booster enabled (up to 200%)"
+                else "Volume booster disabled (100% max)"
+            )
+        }
+    }
+
+    fun setSubtitlesOnByDefault(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.updatePlayerCustomizationSettings { cur ->
+                cur.copy(subtitlesOnByDefault = enabled)
+            }
+            notifyBanner(
+                if (enabled) "Subtitles will turn on automatically"
+                else "Auto-subtitles turned off"
+            )
+        }
+    }
+
+    fun setDefaultPlaybackQuality(quality: DefaultPlaybackQuality) {
+        viewModelScope.launch {
+            settingsRepository.updatePlayerCustomizationSettings { cur ->
+                cur.copy(defaultPlaybackQuality = quality)
+            }
+            notifyBanner("Default quality set to ${quality.displayName}")
+        }
+    }
+
+    fun setDefaultAudioLanguage(language: PreferredAudioLanguage) {
+        viewModelScope.launch {
+            settingsRepository.updatePlayerCustomizationSettings { cur ->
+                cur.copy(defaultAudioLanguage = language)
+            }
+            notifyBanner("Default audio set to ${language.displayName}")
+        }
+    }
+
+    fun setFallbackAudioLanguage(language: PreferredAudioLanguage) {
+        viewModelScope.launch {
+            settingsRepository.updatePlayerCustomizationSettings { cur ->
+                cur.copy(fallbackAudioLanguage = language)
+            }
+            notifyBanner("Fallback audio set to ${language.displayName}")
+        }
+    }
+
+    fun saveAppUiStudioSettings(studio: AppUiStudioSettings) {
+        viewModelScope.launch {
+            settingsRepository.updateAppCustomizeSettings { current ->
+                current.copy(studio = studio)
+            }
+            notifyBanner("App UI Editor Studio changes applied")
+        }
+    }
+
+    fun resetAppUiStudioSettings() {
+        viewModelScope.launch {
+            settingsRepository.updateAppCustomizeSettings { current ->
+                current.copy(studio = AppUiStudioSettings(enabled = false))
+            }
+            notifyBanner("App UI Studio reset to default Kestrel layout")
+        }
+    }
+}
