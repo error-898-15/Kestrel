@@ -132,7 +132,9 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import com.kestrel.pluginhost.scraper.DisguisedHlsMediaInterceptor
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -435,9 +437,21 @@ fun PlayerScreen(
                 ?.value
                 ?.takeIf { it.isNotBlank() }
                 ?: DEFAULT_PLAYER_UA
-            val requestHeaders = rawHeaders.filterKeys { !it.equals("user-agent", ignoreCase = true) }
+            val streamAuthority = runCatching { java.net.URI(session.selectedSource.url).authority }.getOrNull()
+            val requestHeaders = rawHeaders.filterKeys { k ->
+                !k.equals("user-agent", ignoreCase = true) &&
+                    !(k.equals("origin", ignoreCase = true) && streamAuthority != null &&
+                        !(rawHeaders[k]?.contains(streamAuthority, ignoreCase = true) == true))
+            }
 
-            val okHttpFactory = OkHttpDataSource.Factory(viewModel.okHttpClient)
+            // Dedicated player OkHttpClient with DisguisedHlsMediaInterceptor:
+            // strips fake PNG/GIF/JPEG preambles from TS segments, normalizes #EXTM3U MIME,
+            // bridges WebView cookies, and self-heals 403/416 CDN rejections per host.
+            val playerOkHttpClient = viewModel.okHttpClient.newBuilder()
+                .addInterceptor(DisguisedHlsMediaInterceptor())
+                .build()
+
+            val okHttpFactory = OkHttpDataSource.Factory(playerOkHttpClient)
                 .setUserAgent(userAgent)
                 .setDefaultRequestProperties(requestHeaders)
 
@@ -515,9 +529,30 @@ fun PlayerScreen(
                 .setUri(src.url)
                 .setSubtitleConfigurations(subtitleConfigs)
             if (mimeType != null) mediaItemBuilder.setMimeType(mimeType)
+            val builtItem = mediaItemBuilder.build()
 
             exoPlayer.volume = 1f
-            exoPlayer.setMediaItem(mediaItemBuilder.build())
+            if (mimeType == MimeTypes.APPLICATION_M3U8) {
+                val playerHttp = viewModel.okHttpClient.newBuilder()
+                    .addInterceptor(DisguisedHlsMediaInterceptor())
+                    .build()
+                val rawHeaders = buildMap {
+                    putAll(src.headers)
+                    src.referer?.takeIf { it.isNotBlank() }?.let { ref ->
+                        if (keys.none { it.equals("referer", ignoreCase = true) }) put("Referer", ref)
+                    }
+                }
+                val ua = rawHeaders.entries.firstOrNull { it.key.equals("user-agent", true) }?.value ?: DEFAULT_PLAYER_UA
+                val dsFactory = OkHttpDataSource.Factory(playerHttp)
+                    .setUserAgent(ua)
+                    .setDefaultRequestProperties(rawHeaders.filterKeys { !it.equals("user-agent", true) && !it.equals("origin", true) })
+                val hlsSource = HlsMediaSource.Factory(dsFactory)
+                    .setAllowChunklessPreparation(true)
+                    .createMediaSource(builtItem)
+                exoPlayer.setMediaSource(hlsSource)
+            } else {
+                exoPlayer.setMediaItem(builtItem)
+            }
             exoPlayer.prepare()
             if (session.resumePositionMs > 0L) {
                 exoPlayer.seekTo(session.resumePositionMs)
@@ -2947,3 +2982,5 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     is ContextWrapper -> baseContext.findActivity()
     else -> null
 }
+
+

@@ -116,8 +116,10 @@ class UniversalEpisodeStreamResolver @Inject constructor(
     private data class HeaderProbeOutcome(
         val alive: Boolean,
         val isHtmlOrGone: Boolean = false,
+        val confirmedDecoyOr404: Boolean = false,
         val detectedFormat: StreamFormat? = null,
-        val detectedQuality: String? = null
+        val detectedQuality: String? = null,
+        val winningHeaders: Map<String, String>? = null
     )
 
     suspend fun resolveEpisodeStreams(
@@ -167,6 +169,7 @@ class UniversalEpisodeStreamResolver @Inject constructor(
         ) {
             val clean = url.trim().replace("\\/", "/").replace("&amp;", "&")
             if (clean.isBlank() || UniversalAdBlocker.isAdOrTrackerUrl(clean)) return
+            if (isTrackingOrPreviewStreamUrl(clean, extractorName)) return
             if (!clean.startsWith("http://", true) && !clean.startsWith("https://", true)) return
             if (!seenStreamUrls.add(clean)) return
 
@@ -360,6 +363,29 @@ class UniversalEpisodeStreamResolver @Inject constructor(
                             val rawBody = fetched.body
                             val pageUrl = fetched.finalUrl
 
+                            // 5B. Unescape JS/HTML-escaped iframes (\u003ciframe / &lt;iframe) & JS player setup configs
+                            val unescapedBody = rawBody
+                                .replace("\\u003c", "<").replace("\\u003e", ">")
+                                .replace("&lt;iframe", "<iframe").replace("&gt;", ">")
+                                .replace("\\/", "/")
+                            Regex("""<iframe[^>]+src\s*=\s*['"](https?:[^"'>]+)['"]""", RegexOption.IGNORE_CASE)
+                                .findAll(unescapedBody)
+                                .forEach { m ->
+                                    val ifrUrl = m.groupValues[1].trim()
+                                    if (!UniversalAdBlocker.isAdOrTrackerUrl(ifrUrl) && !ifrUrl.equals(pageUrl, true)) {
+                                        nextWaveRaw.add(QueueNode(ifrUrl, depth + 1, pageUrl, hostOf(ifrUrl)))
+                                        externalEmbeds.add(Triple(ifrUrl, pageUrl, hostOf(ifrUrl)))
+                                    }
+                                }
+                            Regex("""(?:jwplayer|Artplayer|Plyr|videojs|Clappr)[^;]{0,400}?(?:file|src|url)\s*[:=]\s*['"](https?:[^"']+)['"]""", RegexOption.IGNORE_CASE)
+                                .findAll(unescapedBody)
+                                .forEach { m ->
+                                    val u = m.groupValues[1].trim()
+                                    if (isDirectMediaUrl(u) || u.contains("m3u8", true) || u.contains("/hls/", true)) {
+                                        addStream(u, "${node.label} · PlayerJS", pageUrl, serverKey = node.label)
+                                    }
+                                }
+
                             // 6. Scan raw HTML + unpacked Packer JS + JS escapes + decoded base64
                             val directScan = scanTextForDirectMediaUrls(
                                 rawText = rawBody,
@@ -517,6 +543,33 @@ class UniversalEpisodeStreamResolver @Inject constructor(
                                 val ajaxSources = resolveModernAjaxEpisodeServers(site, origin, pageUrl, epIdParam)
                                 ajaxSources.forEach { (embedUrl, srvLabel) ->
                                     enqueue(embedUrl, srvLabel)
+                                }
+                            }
+
+                            // 13B. Movie & Series Watch/Stream CTA + #VideoOption tabs + onclick server handlers
+                            if (depth == 0) {
+                                doc.select("a.btn-play[href], a.watch-btn[href], a.btn-watch[href], a.button[href], a.btn[href], a[href*='/watch'], a[href*='play'], a[href*='stream']")
+                                    .take(20)
+                                    .forEach { a ->
+                                        val txt = cleanText(a.text()).lowercase()
+                                        val href = UniversalAdBlocker.resolveAbsoluteUrl(a.attr("href"), pageUrl) ?: return@forEach
+                                        if (UniversalAdBlocker.isAdOrTrackerUrl(href) || href.equals(pageUrl, true)) return@forEach
+                                        val isPlayCta = Regex("""(watch|play|stream|server\s*\d|hd\s*player|online)""", RegexOption.IGNORE_CASE).containsMatchIn(txt) ||
+                                            href.contains("/watch/", true) || href.contains("trembed=", true)
+                                        if (isPlayCta) {
+                                            enqueue(href, cleanText(a.text()).ifBlank { "Watch Server" }.take(28))
+                                        }
+                                    }
+                            }
+                            doc.select("[onclick*='http'], [onclick*='embed'], [onclick*='player']").forEach { el ->
+                                val onclick = el.attr("onclick")
+                                if (onclick.isNotBlank()) {
+                                    Regex("""(https?://[^'"\s)]+)""").findAll(onclick).forEach { m ->
+                                        val u = m.groupValues[1]
+                                        if (!UniversalAdBlocker.isAdOrTrackerUrl(u)) {
+                                            enqueue(u, cleanText(el.text()).ifBlank { hostOf(u) }.take(28))
+                                        }
+                                    }
                                 }
                             }
 
@@ -920,7 +973,9 @@ class UniversalEpisodeStreamResolver @Inject constructor(
         return if (live.isNotEmpty()) {
             live
         } else {
-            outcomes.filter { !it.hardDead }.map { it.source }
+            // Non-destructive fallback: drop only confirmed 404/410/HTML/short-decoy URLs; keep soft-blocked fallbacks
+            val soft = outcomes.filter { !it.hardDead }.map { it.source }
+            if (soft.isNotEmpty()) soft else outcomes.map { it.source }
         }
     }
 
@@ -973,26 +1028,29 @@ class UniversalEpisodeStreamResolver @Inject constructor(
             src.url.contains(".mpd", true)
         var sawHardDead = false
 
+        var sawConfirmedDecoyOrGone = false
         for (profile in profiles) {
             val res = runSingleHeaderProbe(probeClient, src.url, profile, isLikelyManifest)
             if (res.alive) {
+                val finalHeaders = res.winningHeaders ?: profile
                 val detectedFmt = res.detectedFormat ?: src.format
                 val detectedQuality = res.detectedQuality ?: src.qualityLabel
-                val winningRef = profile.entries.firstOrNull { it.key.equals("Referer", true) }?.value
+                val winningRef = finalHeaders.entries.firstOrNull { it.key.equals("Referer", true) }?.value
                 val upgraded = src.copy(
                     format = detectedFmt,
                     qualityLabel = detectedQuality,
-                    qualityScore = scoreStream(src.url, detectedQuality, detectedFmt) + 600,
-                    headers = profile,
+                    qualityScore = scoreStream(src.url, detectedQuality, detectedFmt) + 900,
+                    headers = finalHeaders,
                     referer = winningRef
                 )
                 return SingleProbeResult(upgraded, verified = true, hardDead = false)
             }
             if (res.isHtmlOrGone) {
                 sawHardDead = true
+                if (res.confirmedDecoyOr404) sawConfirmedDecoyOrGone = true
             }
         }
-        return SingleProbeResult(src, verified = false, hardDead = sawHardDead)
+        return SingleProbeResult(src, verified = false, hardDead = sawConfirmedDecoyOrGone || sawHardDead)
     }
 
     private fun runSingleHeaderProbe(
@@ -1023,24 +1081,29 @@ class UniversalEpisodeStreamResolver @Inject constructor(
                         }
                     }
                     return@runCatching probeClient.newCall(plainBuilder.build()).execute().use { r2 ->
-                        evaluateProbeResponse(r2)
+                        evaluateProbeResponse(probeClient, r2, headers)
                     }
                 }
-                evaluateProbeResponse(resp)
+                evaluateProbeResponse(probeClient, resp, headers)
             }
         }.getOrDefault(HeaderProbeOutcome(alive = false, isHtmlOrGone = false))
     }
 
-    private fun evaluateProbeResponse(resp: okhttp3.Response): HeaderProbeOutcome {
+    private fun evaluateProbeResponse(
+        probeClient: OkHttpClient,
+        resp: okhttp3.Response,
+        usedHeaders: Map<String, String>
+    ): HeaderProbeOutcome {
         val code = resp.code
-        if (code == 404 || code == 410) return HeaderProbeOutcome(alive = false, isHtmlOrGone = true)
-        if (code !in 200..299) return HeaderProbeOutcome(alive = false, isHtmlOrGone = code == 403)
+        if (code == 404 || code == 410) return HeaderProbeOutcome(alive = false, isHtmlOrGone = true, confirmedDecoyOr404 = true)
+        if (code !in 200..299) return HeaderProbeOutcome(alive = false, isHtmlOrGone = code == 403, confirmedDecoyOr404 = false)
 
+        val finalUrl = resp.request.url.toString()
         val ct = resp.header("Content-Type").orEmpty().lowercase()
         val peekBytes = runCatching {
             val source = resp.body?.source() ?: return@runCatching ByteArray(0)
-            source.request(8192L)
-            val avail = minOf(source.buffer.size, 8192L)
+            source.request(16384L)
+            val avail = minOf(source.buffer.size, 16384L)
             if (avail > 0L) source.buffer.clone().readByteArray(avail) else ByteArray(0)
         }.getOrDefault(ByteArray(0))
 
@@ -1048,52 +1111,215 @@ class UniversalEpisodeStreamResolver @Inject constructor(
         val headLower = headText.lowercase()
         val totalLen = parseTotalContentLength(resp)
 
-        // 1. Genuine HLS playlist (#EXTM3U) — reject < 45s decoy loops automatically!
+        // 1. Genuine HLS playlist (#EXTM3U) — deep-verify child variant playlist + first TS segment!
         if (headText.startsWith("#EXTM3U") || headText.take(256).contains("#EXTM3U") || ct.contains("mpegurl")) {
-            if (isShortHlsDecoy(headText)) {
-                return HeaderProbeOutcome(alive = false, isHtmlOrGone = true)
+            val fullPlaylistText = if (peekBytes.size >= 16384) {
+                runCatching { resp.body?.string().orEmpty() }.getOrDefault(headText)
+            } else {
+                headText
             }
-            val quality = parseHlsMasterMaxQuality(headText)
-            return HeaderProbeOutcome(alive = true, detectedFormat = StreamFormat.HLS, detectedQuality = quality)
+            return verifyHlsChain(probeClient, finalUrl, fullPlaylistText, usedHeaders)
         }
 
         // 2. Genuine DASH manifest (<MPD)
         if (headText.contains("<MPD", ignoreCase = true) || ct.contains("dash+xml")) {
-            return HeaderProbeOutcome(alive = true, detectedFormat = StreamFormat.DASH)
+            return HeaderProbeOutcome(alive = true, detectedFormat = StreamFormat.DASH, winningHeaders = usedHeaders)
         }
 
         // 3. Reject HTML error pages / Cloudflare interstitials / JSON error payloads
         if (ct.contains("text/html") || headLower.startsWith("<!doctype") || headLower.startsWith("<html") ||
             (ct.contains("application/json") && (headLower.contains("\"error\"") || headLower.contains("\"status\":4")))
         ) {
-            return HeaderProbeOutcome(alive = false, isHtmlOrGone = true)
+            return HeaderProbeOutcome(alive = false, isHtmlOrGone = true, confirmedDecoyOr404 = true)
         }
 
-        // 4. Genuine video/* or binary MP4/MKV/WebM/MPEG-TS stream
+        // 4. Genuine video/* or binary MP4/MKV/WebM/MPEG-TS stream (including PNG/GIF disguised TS)
         val looksLikeMp4Box = peekBytes.size >= 8 &&
             peekBytes[4] == 'f'.code.toByte() && peekBytes[5] == 't'.code.toByte() &&
             peekBytes[6] == 'y'.code.toByte() && peekBytes[7] == 'p'.code.toByte()
         val looksLikeEbml = peekBytes.size >= 4 &&
             peekBytes[0] == 0x1A.toByte() && peekBytes[1] == 0x45.toByte() &&
             peekBytes[2] == 0xDF.toByte() && peekBytes[3] == 0xA3.toByte()
-        val looksLikeTs = peekBytes.size >= 189 &&
-            peekBytes[0] == 0x47.toByte() && peekBytes[188] == 0x47.toByte()
+        val looksLikeTs = hasVerifiedTsSync(peekBytes)
 
         if (ct.startsWith("video/") || looksLikeMp4Box || looksLikeEbml || looksLikeTs ||
             (code == 206 && !resp.header("Content-Range").isNullOrBlank()) ||
             (ct.contains("octet-stream") && peekBytes.size >= 256)
         ) {
             if (totalLen != null && totalLen in 1L until 850_000L) {
-                return HeaderProbeOutcome(alive = false, isHtmlOrGone = true)
+                return HeaderProbeOutcome(alive = false, isHtmlOrGone = true, confirmedDecoyOr404 = true)
             }
             val mp4Dur = parseMp4MvhdDurationSeconds(peekBytes)
             if (mp4Dur != null && mp4Dur > 0.5 && mp4Dur < 45.0) {
-                return HeaderProbeOutcome(alive = false, isHtmlOrGone = true)
+                return HeaderProbeOutcome(alive = false, isHtmlOrGone = true, confirmedDecoyOr404 = true)
             }
-            return HeaderProbeOutcome(alive = true, detectedFormat = StreamFormat.MP4)
+            return HeaderProbeOutcome(alive = true, detectedFormat = StreamFormat.MP4, winningHeaders = usedHeaders)
         }
 
         return HeaderProbeOutcome(alive = false, isHtmlOrGone = false)
+    }
+
+    private fun verifyHlsChain(
+        probeClient: OkHttpClient,
+        manifestUrl: String,
+        manifestText: String,
+        usedHeaders: Map<String, String>
+    ): HeaderProbeOutcome {
+        val masterQuality = parseHlsMasterMaxQuality(manifestText)
+        val ua = usedHeaders.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value ?: DESKTOP_UA
+        val ref = usedHeaders.entries.firstOrNull { it.key.equals("Referer", true) }?.value
+
+        val candidateProfiles = buildList {
+            add(usedHeaders)
+            if (!ref.isNullOrBlank()) add(linkedMapOf("User-Agent" to ua, "Referer" to ref))
+            add(linkedMapOf("User-Agent" to ua))
+            runCatching { originOf(manifestUrl) + "/" }.getOrNull()?.let { add(linkedMapOf("User-Agent" to ua, "Referer" to it)) }
+        }.distinct()
+
+        // If Master playlist, follow first child media playlist
+        var mediaPlaylistUrl = manifestUrl
+        var mediaPlaylistBody = manifestText
+        if (manifestText.contains("#EXT-X-STREAM-INF", ignoreCase = true)) {
+            val lines = manifestText.lines().map { it.trim() }
+            var childRel: String? = null
+            for (i in lines.indices) {
+                if (lines[i].startsWith("#EXT-X-STREAM-INF", ignoreCase = true)) {
+                    val next = lines.drop(i + 1).firstOrNull { it.isNotBlank() && !it.startsWith("#") }
+                    if (!next.isNullOrBlank()) {
+                        childRel = next
+                        break
+                    }
+                }
+            }
+            val resolvedChild = childRel?.let { UniversalAdBlocker.resolveAbsoluteUrl(it, manifestUrl) }
+            if (resolvedChild != null) {
+                var childFetched = false
+                for (prof in candidateProfiles) {
+                    val childResp = fetchSmallText(probeClient, resolvedChild, prof) ?: continue
+                    if (childResp.first in 200..299 && childResp.second.contains("#EXTM3U", ignoreCase = true)) {
+                        mediaPlaylistUrl = resolvedChild
+                        mediaPlaylistBody = childResp.second
+                        childFetched = true
+                        break
+                    }
+                }
+                if (!childFetched) {
+                    return HeaderProbeOutcome(alive = false, isHtmlOrGone = true, confirmedDecoyOr404 = true)
+                }
+            }
+        }
+
+        // Check total duration of media playlist (catches hidden < 45s decoys in child variants!)
+        if (isShortHlsDecoy(mediaPlaylistBody)) {
+            return HeaderProbeOutcome(alive = false, isHtmlOrGone = true, confirmedDecoyOr404 = true)
+        }
+
+        // Probe first media segment so ExoPlayer never hits 403/HTML Source error
+        val firstSegRel = mediaPlaylistBody.lines()
+            .map { it.trim() }
+            .firstOrNull { it.isNotBlank() && !it.startsWith("#") }
+        val firstSegUrl = firstSegRel?.let { UniversalAdBlocker.resolveAbsoluteUrl(it, mediaPlaylistUrl) }
+        if (firstSegUrl != null) {
+            for (prof in candidateProfiles) {
+                if (probeFirstHlsSegment(probeClient, firstSegUrl, prof)) {
+                    val bestHeaders = if (prof == usedHeaders) usedHeaders else prof
+                    return HeaderProbeOutcome(
+                        alive = true,
+                        detectedFormat = StreamFormat.HLS,
+                        detectedQuality = masterQuality,
+                        winningHeaders = bestHeaders
+                    )
+                }
+            }
+            return HeaderProbeOutcome(alive = false, isHtmlOrGone = true, confirmedDecoyOr404 = false)
+        }
+
+        return HeaderProbeOutcome(
+            alive = true,
+            detectedFormat = StreamFormat.HLS,
+            detectedQuality = masterQuality,
+            winningHeaders = usedHeaders
+        )
+    }
+
+    private fun fetchSmallText(
+        client: OkHttpClient,
+        url: String,
+        headers: Map<String, String>
+    ): Pair<Int, String>? = runCatching {
+        val b = Request.Builder().url(url).header("Accept", "*/*")
+        headers.forEach { (k, v) ->
+            if (k.isNotBlank() && v.isNotBlank() && !k.equals("Range", true) && !k.equals("Accept-Encoding", true)) {
+                b.header(k, v)
+            }
+        }
+        client.newCall(b.build()).execute().use { r ->
+            r.code to r.body?.string().orEmpty().take(128_000)
+        }
+    }.getOrNull()
+
+    private fun probeFirstHlsSegment(
+        client: OkHttpClient,
+        segUrl: String,
+        headers: Map<String, String>
+    ): Boolean = runCatching {
+        val b = Request.Builder().url(segUrl).header("Accept", "*/*").header("Range", "bytes=0-4095")
+        headers.forEach { (k, v) ->
+            if (k.isNotBlank() && v.isNotBlank() && !k.equals("Range", true) && !k.equals("Accept-Encoding", true)) {
+                b.header(k, v)
+            }
+        }
+        client.newCall(b.build()).execute().use { r ->
+            if (r.code == 416 || r.code == 400) {
+                val plain = Request.Builder().url(segUrl).header("Accept", "*/*")
+                headers.forEach { (k, v) ->
+                    if (k.isNotBlank() && v.isNotBlank() && !k.equals("Range", true)) plain.header(k, v)
+                }
+                return@runCatching client.newCall(plain.build()).execute().use { r2 ->
+                    isValidSegmentPayload(r2)
+                }
+            }
+            isValidSegmentPayload(r)
+        }
+    }.getOrDefault(false)
+
+    private fun isValidSegmentPayload(resp: okhttp3.Response): Boolean {
+        if (resp.code !in 200..299) return false
+        val ct = resp.header("Content-Type").orEmpty().lowercase()
+        if (ct.contains("text/html")) return false
+        val bytes = runCatching {
+            val s = resp.body?.source() ?: return@runCatching ByteArray(0)
+            s.request(2048L)
+            val avail = minOf(s.buffer.size, 2048L)
+            if (avail > 0L) s.buffer.clone().readByteArray(avail) else ByteArray(0)
+        }.getOrDefault(ByteArray(0))
+        if (bytes.isEmpty()) return false
+        val txt = String(bytes.copyOfRange(0, minOf(128, bytes.size)), Charsets.UTF_8).trimStart().lowercase()
+        if (txt.startsWith("<!doctype") || txt.startsWith("<html")) return false
+        return true
+    }
+
+    private fun hasVerifiedTsSync(buf: ByteArray): Boolean {
+        val maxOff = minOf(1024, buf.size - 377)
+        if (maxOff < 0) return false
+        for (off in 0..maxOff) {
+            if (buf[off] == 0x47.toByte() && buf[off + 188] == 0x47.toByte() && buf[off + 376] == 0x47.toByte()) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun isTrackingOrPreviewStreamUrl(url: String, label: String): Boolean {
+        val lower = url.lowercase()
+        val lblLower = label.lowercase()
+        if (Regex("""(jwpltx\.com/.*\.(?:gif|png|jpg|webp|vtt|json)|/v2/sites/.*/ping|ping\.gif|storyboard|thumbnails?\.vtt|preview\.m3u8)""", RegexOption.IGNORE_CASE).containsMatchIn(lower)) {
+            return true
+        }
+        if (Regex("""(how[-_ ]to[-_ ]download|guide[-_ ]video|promo\.mp4|sample\.mp4|blocked\.mp4)""", RegexOption.IGNORE_CASE).containsMatchIn("$lower $lblLower")) {
+            return true
+        }
+        return false
     }
 
     private fun parseHlsMasterMaxQuality(m3u8Head: String): String? {
@@ -1891,3 +2117,4 @@ class UniversalEpisodeStreamResolver @Inject constructor(
         return out
     }
 }
+

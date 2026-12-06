@@ -23,6 +23,7 @@ android {
 dependencies {
     implementation(project(":core"))
     implementation(project(":domain"))
+    implementation(project(":plugin-host"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.okhttp)

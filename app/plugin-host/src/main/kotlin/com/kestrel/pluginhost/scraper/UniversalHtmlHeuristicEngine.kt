@@ -492,6 +492,15 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         }
 
         var fetched = fetchHtmlWithSpaFallback(normalizedInput, customHeaders, timeoutMs = 12_000L)
+        if (fetched.statusCode == 0 || fetched.statusCode == 404 || fetched.statusCode == 410 || fetched.statusCode >= 500 || fetched.body.length < 250) {
+            val healedUrl = runCatching { UniversalDomainResolver(okHttpClient).findLiveMirror(normalizedInput) }.getOrNull()
+            if (!healedUrl.isNullOrBlank()) {
+                val retried = runCatching { fetchHtmlWithSpaFallback(healedUrl, customHeaders, timeoutMs = 12_000L) }.getOrNull()
+                if (retried != null && retried.body.length > fetched.body.length) {
+                    fetched = retried
+                }
+            }
+        }
         var baseUrl = normalizeCatalogBaseUrl(fetched.finalUrl)
         var cleaned = UniversalAdBlocker.stripAds(fetched.body, baseUrl)
         var doc = cleaned.document
@@ -682,6 +691,15 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
 
         val targetUrl = resolvePageUrl(site, page, null)
         var fetched = fetchHtmlWithSpaFallback(targetUrl, site.customHeaders, timeoutMs = 11_000L)
+        if (page == 1 && (fetched.statusCode == 0 || fetched.statusCode == 404 || fetched.statusCode == 410 || fetched.statusCode >= 500 || fetched.body.length < 250)) {
+            val healed = runCatching { UniversalDomainResolver(okHttpClient).findLiveMirror(site.baseUrl) }.getOrNull()
+            if (!healed.isNullOrBlank()) {
+                val retried = runCatching { fetchHtmlWithSpaFallback(healed, site.customHeaders, timeoutMs = 11_000L) }.getOrNull()
+                if (retried != null && retried.body.length > fetched.body.length) {
+                    fetched = retried
+                }
+            }
+        }
         var doc = if (site.adBlockEnabled) {
             UniversalAdBlocker.stripAds(fetched.body, fetched.finalUrl).document
         } else {
@@ -1441,19 +1459,25 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             "a.watch-btn[href]",
             "a.btn-watch[href]",
             "a.film-buttons[href]",
-            ".film-buttons a[href*='/watch']",
+            ".film-buttons a[href]",
             ".anime_info_body a[href*='episode']",
             "a[href*='/watch/']",
-            "a[href*='-episode-1']"
+            "a[href*='/play/']",
+            "a[href*='-episode-1']",
+            "main a.btn[href], main a.button[href], .entry-content a.btn[href], .entry-content a.button[href]"
         )
         for (sel in ctaSelectors) {
-            for (a in doc.select(sel).take(8)) {
+            for (a in doc.select(sel).take(12)) {
                 val txt = cleanText(a.text()).lowercase()
                 val href = UniversalAdBlocker.resolveAbsoluteUrl(a.attr("href"), pageUrl) ?: continue
-                if (!sameHost(href, pageUrl) || UniversalAdBlocker.isAdOrTrackerUrl(href)) continue
+                if (UniversalAdBlocker.isAdOrTrackerUrl(href) || isLikelyNavOrNoise(href, txt.ifBlank { title }, pageUrl)) continue
                 if (href.equals(pageUrl, ignoreCase = true)) continue
-                val isCtaText = txt.contains("watch") || txt.contains("play") || txt.contains("start") || txt.contains("episode 1")
-                if (isCtaText && (matchesShowSlug(href, pageUrl, title) || sel.contains("btn-play") || sel.contains("btn-watch"))) {
+                val sameRoot = rootDomainOf(hostOf(href)) == rootDomainOf(hostOf(pageUrl))
+                if (!sameRoot && !looksLikeEmbedOrMirrorHost(href)) continue
+                val isCtaText = txt.contains("watch") || txt.contains("play") || txt.contains("start") ||
+                    txt.contains("stream") || txt.contains("episode 1") || txt.contains("server") ||
+                    href.contains("/watch/", true) || href.contains("/play/", true)
+                if (isCtaText && (matchesShowSlug(href, pageUrl, title) || sel.contains("btn-play") || sel.contains("btn-watch") || href.contains("/watch/", true) || looksLikeEmbedOrMirrorHost(href))) {
                     return href
                 }
             }
@@ -1613,13 +1637,22 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         // Query-based episode switcher on the exact same path (e.g. ?ep=12345) always belongs to this show!
         if (candPath.equals(pagePath, ignoreCase = true) && candQuery.isNotBlank()) return true
 
+        // Explicit episode URL patterns inside cleaned main content (sidebars already stripped)
+        if (Regex("""(?:/episode/|/watch/|-\d{1,2}x\d{1,3}|-episode-\d+|s\d{1,2}e\d{1,3}|[?&]ep=)""", RegexOption.IGNORE_CASE).containsMatchIn(candidateUrl)) {
+            val showTokens = extractTokens(pagePath) + extractTokens(pageTitle)
+            val candTokens = extractTokens(candPath)
+            if (showTokens.isEmpty() || candTokens.isEmpty() || showTokens.intersect(candTokens).isNotEmpty()) {
+                return true
+            }
+        }
+
         val showTokens = extractTokens(pagePath) + extractTokens(pageTitle)
         if (showTokens.isEmpty()) return true
         val candTokens = extractTokens(candPath)
         if (candTokens.isEmpty()) return true
 
         val overlap = showTokens.intersect(candTokens).size
-        return overlap >= minOf(2, showTokens.size)
+        return overlap >= 1
     }
 
     private fun fetchGogoAnimeAjaxEpisodes(
@@ -3757,6 +3790,14 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         }
 
         if (bestItems.size < 4) {
+            val clustered = extractStructuralClusterCards(doc, baseUrl, siteId, siteName, mediaHint, true, customHeaders)
+            if (clustered.size > bestItems.size) {
+                bestItems = clustered
+                method = "Structural DOM Cluster Blueprint"
+            }
+        }
+
+        if (bestItems.size < 4) {
             val fallback = extractFallbackAnchorCards(doc, baseUrl, siteId, siteName, mediaHint, true, customHeaders)
             if (fallback.size > bestItems.size) {
                 bestItems = fallback
@@ -3803,6 +3844,13 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             if (sd.size > best.size) {
                 best = sd
                 label = "Structured Data"
+            }
+        }
+        if (best.size < 4) {
+            val clustered = extractStructuralClusterCards(doc, baseUrl, siteId, siteName, mediaHint, stripRedirects, customHeaders)
+            if (clustered.size > best.size) {
+                best = clustered
+                label = "Structural DOM Cluster"
             }
         }
         if (best.size < 4) {
@@ -4053,6 +4101,80 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         return items
     }
 
+    /**
+     * Structure-Aware DOM Card Clustering:
+     * When a site uses an unknown CMS/custom CSS layout, clusters repeating sibling containers
+     * (>= 3 items sharing tag + primary class signature with a link + poster/title) outside
+     * header/nav/footer and synthesizes clean catalog entries.
+     */
+    private fun extractStructuralClusterCards(
+        doc: Document,
+        baseUrl: String,
+        siteId: String,
+        siteName: String,
+        mediaHint: MediaType,
+        stripRedirects: Boolean,
+        customHeaders: Map<String, String>
+    ): List<MediaSummary> {
+        val groups = LinkedHashMap<String, MutableList<Element>>()
+        doc.select("main, #main, #content, .content, .site-content, body").firstOrNull()
+            ?.select("article, li, div.card, div[class*='post'], div[class*='item'], div[class*='movie'], div[class*='anime'], div[class*='video'], section > div > div")
+            ?.forEach { el ->
+                if (el.closest("header, nav, footer, .menu, .navbar, #sidebar, aside") != null) return@forEach
+                val anchor = el.selectFirst("a[href]") ?: return@forEach
+                val href = anchor.attr("href").trim()
+                if (href.isBlank() || href.startsWith("#") || href.startsWith("javascript:", true)) return@forEach
+                val hasVisual = el.selectFirst("img, picture, [style*='url('], [data-bg]") != null
+                if (!hasVisual) return@forEach
+                val parentSig = el.parent()?.let { p -> "${p.tagName()}#${p.id()}.${p.className().split(' ').firstOrNull().orEmpty()}" }.orEmpty()
+                val selfSig = "${el.tagName()}.${el.className().split(' ').firstOrNull().orEmpty()}"
+                val key = "$parentSig->$selfSig"
+                groups.getOrPut(key) { mutableListOf() }.add(el)
+            }
+
+        val bestCluster = groups.values
+            .filter { it.size >= 3 }
+            .maxByOrNull { it.size }
+            ?: return emptyList()
+
+        val out = mutableListOf<MediaSummary>()
+        val seen = HashSet<String>()
+        for (card in bestCluster) {
+            val anchor = card.selectFirst("a[href]") ?: continue
+            val rawHref = anchor.attr("href")
+            val resolved = if (stripRedirects) {
+                UniversalAdBlocker.unwrapRedirectUrl(rawHref, baseUrl).url
+            } else {
+                UniversalAdBlocker.resolveAbsoluteUrl(rawHref, baseUrl) ?: continue
+            }
+            if (!seen.add(resolved)) continue
+
+            val title = cleanText(card.selectFirst("h1, h2, h3, h4, .title, .entry-title, [class*='title']")?.text())
+                .ifBlank { cleanText(anchor.attr("title")) }
+                .ifBlank { cleanText(card.selectFirst("img")?.attr("alt")) }
+                .ifBlank { cleanText(anchor.text()) }
+            if (isLikelyNavOrNoise(resolved, title, baseUrl)) continue
+
+            val poster = findBestPosterInContainer(card, "", baseUrl)
+            val txt = cleanText(card.text())
+            out.add(
+                MediaSummary(
+                    id = "${siteId}_${sha1Short(resolved)}",
+                    providerId = siteId,
+                    providerName = siteName,
+                    title = title,
+                    url = resolved,
+                    type = inferMediaType("$title $txt", mediaHint),
+                    posterUrl = poster,
+                    posterHeaders = buildPosterHeaders(poster, baseUrl, customHeaders),
+                    year = inferYear("$title $txt"),
+                    qualityLabel = inferQuality("$title $txt")
+                )
+            )
+        }
+        return out
+    }
+
     private fun extractFallbackAnchorCards(
         doc: Document,
         baseUrl: String,
@@ -4195,6 +4317,13 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             val best = extractBestSrcsetUrl(src.attr("data-srcset").ifBlank { src.attr("srcset") })
             if (!best.isNullOrBlank()) {
                 UniversalAdBlocker.normalizePosterUrl(best, baseUrl)?.let { return it }
+            }
+        }
+        // Scan <noscript><img> fallbacks (common on WordPress lazy-load plugins)
+        for (ns in container.select("noscript")) {
+            val nsDoc = Jsoup.parseBodyFragment(ns.html(), baseUrl)
+            for (img in nsDoc.select("img")) {
+                resolveImageUrl(img, baseUrl)?.let { return it }
             }
         }
         // Scan CSS background-image / data-bg / data-poster / data-image
@@ -5049,3 +5178,4 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         )
     }
 }
+

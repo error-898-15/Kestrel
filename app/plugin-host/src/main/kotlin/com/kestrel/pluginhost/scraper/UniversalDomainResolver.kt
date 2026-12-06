@@ -16,15 +16,12 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Automatic Domain & Multi-Mirror Discovery Engine for Kestrel's Universal Scraper.
+ * Automatic Domain & Multi-Mirror Discovery + Auto-Healing Engine for Kestrel's Universal Scraper.
  *
- * When a user types a bare site name without any TLD (e.g. "animepahe", "animephe",
- * "hianime", "blakiteanime", "animeverse"), this resolver:
- * 1. Matches against a curated streaming mirror registry (with fuzzy typo tolerance).
- * 2. Parallel-probes common streaming TLDs (.si, .ru, .to, .tv, .com, .buzz, .cx, etc.),
- *    GitHub Pages (.github.io / -web.github.io), and Blogger (.blogspot.com).
- * 3. Filters parked/404/error domains and returns all live reachable domains with title,
- *    HTTP status, latency, and detected CMS/platform signature.
+ * 1. Resolves bare site names without any TLD (e.g. "animedekho", "animepahe", "hianime")
+ *    across known streaming mirrors (with fuzzy typo matching) + 25+ streaming TLDs.
+ * 2. Auto-heals dead, rotated, or parked domains (`findLiveMirror`) when an existing site moves
+ *    (e.g. animedekho.tv -> animedekho.co / .net / .app).
  */
 @Singleton
 class UniversalDomainResolver @Inject constructor(
@@ -37,7 +34,7 @@ class UniversalDomainResolver @Inject constructor(
         private val STREAMING_TLDS = listOf(
             "com", "tv", "to", "si", "ru", "org", "net", "io",
             "me", "cc", "bz", "buzz", "cx", "one", "club", "watch",
-            "stream", "xyz", "co", "in", "vip", "fans", "deal"
+            "stream", "xyz", "co", "in", "vip", "fans", "deal", "app", "site", "pro"
         )
 
         private val PARKED_MARKERS = listOf(
@@ -47,12 +44,26 @@ class UniversalDomainResolver @Inject constructor(
             "sedo domain parking",
             "account suspended",
             "there is no site here",
-            "404 not found"
+            "404 not found",
+            "this site can’t be reached",
+            "site not found"
         )
 
         private data class MirrorEntry(val aliases: List<String>, val urls: List<String>)
 
         private val KNOWN_MIRRORS = listOf(
+            MirrorEntry(
+                aliases = listOf("animedekho", "animedekhoapp"),
+                urls = listOf(
+                    "https://animedekho.co/",
+                    "https://animedekho.net/",
+                    "https://animedekho.tv/",
+                    "https://animedekho.app/",
+                    "https://animedekho.org/",
+                    "https://animedekho.com/",
+                    "https://animedekho.site/"
+                )
+            ),
             MirrorEntry(
                 aliases = listOf("animepahe", "animephe", "pahe"),
                 urls = listOf(
@@ -70,6 +81,7 @@ class UniversalDomainResolver @Inject constructor(
                     "https://hianime.sx/",
                     "https://hianime.nz/",
                     "https://hianime.mn/",
+                    "https://hianime.pe/",
                     "https://aniwatchtv.to/"
                 )
             ),
@@ -77,6 +89,7 @@ class UniversalDomainResolver @Inject constructor(
                 aliases = listOf("gogoanime", "gogo", "anitaku"),
                 urls = listOf(
                     "https://anitaku.bz/",
+                    "https://anitaku.pe/",
                     "https://gogoanime3.co/",
                     "https://gogoanime.by/",
                     "https://gogoanimes.fi/"
@@ -104,7 +117,7 @@ class UniversalDomainResolver @Inject constructor(
             ),
             MirrorEntry(
                 aliases = listOf("movielandbd", "movieland"),
-                urls = listOf("https://movielandbd.com/")
+                urls = listOf("https://movielandbd.com/", "https://movielandbd.net/")
             ),
             MirrorEntry(
                 aliases = listOf("blakiteanime", "blakite"),
@@ -112,19 +125,15 @@ class UniversalDomainResolver @Inject constructor(
             ),
             MirrorEntry(
                 aliases = listOf("animesalt"),
-                urls = listOf("https://animesalt.cx/", "https://animesalt.cc/", "https://animesalt.tv/")
-            ),
-            MirrorEntry(
-                aliases = listOf("animedekho"),
-                urls = listOf("https://animedekho.tv/", "https://animedekho.net/", "https://animedekho.co/")
+                urls = listOf("https://animesalt.cx/", "https://animesalt.cc/", "https://animesalt.tv/", "https://animesalt.top/")
             ),
             MirrorEntry(
                 aliases = listOf("bollyflix"),
-                urls = listOf("https://bollyflix.deal/", "https://bollyflix.diy/")
+                urls = listOf("https://bollyflix.deal/", "https://bollyflix.diy/", "https://bollyflix.mov/")
             ),
             MirrorEntry(
                 aliases = listOf("4khdhub", "hdhub4u"),
-                urls = listOf("https://4khdhub.one/", "https://hdhub4u.tv/")
+                urls = listOf("https://4khdhub.one/", "https://4khdhub.fans/", "https://hdhub4u.tv/")
             ),
             MirrorEntry(
                 aliases = listOf("mkvking"),
@@ -142,6 +151,18 @@ class UniversalDomainResolver @Inject constructor(
         if (trimmed.isEmpty()) return false
         if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) return false
         return !trimmed.contains('.')
+    }
+
+    suspend fun findLiveMirror(brokenUrl: String): String? {
+        val slug = runCatching {
+            URI(brokenUrl).host?.removePrefix("www.")?.substringBefore('.')
+        }.getOrNull()?.let(::normalizeSlug).orEmpty()
+        if (slug.length < 3) return null
+        val candidates = discoverDomains(slug)
+        val brokenHost = runCatching { URI(brokenUrl).host?.removePrefix("www.")?.lowercase() }.getOrNull()
+        return candidates.firstOrNull {
+            it.statusCode in 200..399 && !it.host.equals(brokenHost, ignoreCase = true)
+        }?.url ?: candidates.firstOrNull { it.statusCode in 200..399 }?.url
     }
 
     suspend fun discoverDomains(rawInput: String): List<UniversalDomainCandidate> {
@@ -189,7 +210,7 @@ class UniversalDomainResolver @Inject constructor(
 
         val sem = Semaphore(10)
         val probed = coroutineScope {
-            targets.take(28).mapIndexed { index, url ->
+            targets.take(32).mapIndexed { index, url ->
                 async {
                     sem.withPermit {
                         probeCandidate(probeClient, url, isPrimaryHint = index == 0)
@@ -270,6 +291,7 @@ class UniversalDomainResolver @Inject constructor(
             url.contains("bilibili.tv", true) -> "Bilibili OGV"
             lowerHtml.contains("firebaseio.com") || lowerHtml.contains("firebase-database") -> "Firebase SPA"
             srv.contains("gse") || lowerHtml.contains("blogger.com/static") || lowerHtml.contains("feeds/posts/default") -> "Google Blogger"
+            lowerHtml.contains("tpost") || lowerHtml.contains("trembed") || lowerHtml.contains("torofilm") || lowerHtml.contains("toroplay") -> "WordPress ToroPlay"
             lowerHtml.contains("haz-card") -> "WordPress HAZ"
             lowerHtml.contains("mp-movie-card") || lowerHtml.contains("dooplay") -> "WordPress DooPlay"
             lowerHtml.contains("wp-theme-kadence") || lowerHtml.contains("wp-content") -> "WordPress CMS"

@@ -1,0 +1,44 @@
+name: Publish Release
+
+# Makes the already-tested DRAFT release public (same APK files, no rebuild).
+# Run it by hand: Actions -> Publish Release -> Run workflow.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Draft release tag to publish, e.g. v0.3.1'
+        required: true
+        type: string
+      notes:
+        description: 'Public release notes (optional, replaces the draft text)'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Publish the draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          set -euo pipefail
+          ID="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" --jq ".[] | select(.draft == true and .tag_name == \"${TAG}\") | .id" | head -n1)"
+          if [ -z "$ID" ]; then
+            echo "::error::No draft release named ${TAG}. Run 'Android CI' first and check the tag (example: v0.3.1)."
+            exit 1
+          fi
+
+          args=(-X PATCH "repos/${GITHUB_REPOSITORY}/releases/${ID}" -F draft=false -F prerelease=false -f make_latest=true)
+          if [ -n "$NOTES" ]; then
+            args+=(-f "body=${NOTES}")
+          fi
+          gh api "${args[@]}" --jq '.html_url' | tee -a "$GITHUB_STEP_SUMMARY"
