@@ -511,9 +511,9 @@ fun StudioCustomHomeHeader(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    if (studio.showHeroOverview && !currentItem.overview.isNullOrBlank()) {
+                    if (studio.showHeroOverview && currentItem.genres.isNotEmpty()) {
                         Text(
-                            text = currentItem.overview!!,
+                            text = currentItem.genres.take(4).joinToString(" \u2022 "),
                             fontSize = 12.sp,
                             color = Color.White.copy(alpha = 0.68f),
                             textAlign = textAlign,
