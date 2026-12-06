@@ -299,8 +299,8 @@ fun LibraryScreen(
                         showProgress = state.selectedTab != LibraryTab.FAVORITES && entry.durationMs > 0L,
                         onOpen = { onOpenEntry(entry) },
                         onRemove = when (state.selectedTab) {
-                            LibraryTab.FAVORITES -> { { viewModel.removeFavorite(entry) } }
-                            else -> { { viewModel.removeFromHistory(entry) } }
+                            LibraryTab.FAVORITES -> { { viewModel.removeFavorite(entry.mediaId) } }
+                            else -> { { viewModel.removeFromHistory(entry.mediaId) } }
                         }
                     )
                 }

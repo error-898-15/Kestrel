@@ -182,8 +182,8 @@ fun WatchPartySettingsPage(
                             }
                         }
                     }
-                    if (!partyState.statusMessage.isNullOrBlank()) {
-                        Text(partyState.statusMessage, fontSize = 12.sp, color = colors.accent)
+                    partyState.statusMessage?.takeIf { it.isNotBlank() }?.let { statusText ->
+                        Text(statusText, fontSize = 12.sp, color = colors.accent)
                     }
                 }
             }

@@ -51,6 +51,9 @@ interface LibraryDao {
     @Query("UPDATE library SET lastPositionMs = 0, durationMs = 0, lastEpisodeId = NULL, lastEpisodeLabel = NULL WHERE mediaId = :mediaId")
     suspend fun clearProgress(mediaId: String)
 
+    @Query("UPDATE library SET isFavorite = 0 WHERE mediaId = :mediaId")
+    suspend fun clearFavorite(mediaId: String)
+
     @Query("DELETE FROM library WHERE isFavorite = 0")
     suspend fun deleteNonFavorites()
 

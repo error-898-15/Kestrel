@@ -240,8 +240,8 @@ fun WatchPartySidePanel(
                         Text("Join", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
                     }
                 }
-                if (!state.statusMessage.isNullOrBlank()) {
-                    Text(state.statusMessage, fontSize = 12.sp, color = colors.accent)
+                state.statusMessage?.takeIf { it.isNotBlank() }?.let { statusText ->
+                    Text(statusText, fontSize = 12.sp, color = colors.accent)
                 }
             }
         } else if (selectedTab == 0) {
@@ -377,9 +377,10 @@ fun WatchPartySidePanel(
                 }
 
                 // Shared Stream Card (for Guests when Host shares stream)
-                if (!state.isHost && state.sharedStream != null) {
+                val hostSharedStream = state.sharedStream
+                if (!state.isHost && hostSharedStream != null) {
                     item(key = "shared_stream") {
-                        val stream = state.sharedStream
+                        val stream = hostSharedStream
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()

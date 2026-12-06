@@ -14,5 +14,6 @@ interface LibraryRepository {
     suspend fun toggleFavorite(details: MediaDetails): Boolean
     suspend fun saveProgress(entry: LibraryEntry)
     suspend fun removeFromHistory(mediaId: String)
+    suspend fun removeFavorite(mediaId: String)
     suspend fun clearHistory()
 }

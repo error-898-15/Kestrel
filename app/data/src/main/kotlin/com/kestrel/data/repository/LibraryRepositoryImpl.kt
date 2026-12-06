@@ -74,6 +74,10 @@ class LibraryRepositoryImpl @Inject constructor(
         libraryDao.clearProgress(mediaId)
     }
 
+    override suspend fun removeFavorite(mediaId: String) = withContext(ioDispatcher) {
+        libraryDao.clearFavorite(mediaId)
+    }
+
     override suspend fun clearHistory() = withContext(ioDispatcher) {
         libraryDao.deleteNonFavorites()
         libraryDao.clearAllProgress()

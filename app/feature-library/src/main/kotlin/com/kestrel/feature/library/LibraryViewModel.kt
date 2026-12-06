@@ -62,6 +62,12 @@ class LibraryViewModel @Inject constructor(
         }
     }
 
+    fun removeFavorite(mediaId: String) {
+        viewModelScope.launch {
+            libraryRepository.removeFavorite(mediaId)
+        }
+    }
+
     fun clearHistory() {
         viewModelScope.launch {
             libraryRepository.clearHistory()
