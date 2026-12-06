@@ -92,7 +92,8 @@ enum class PlayerPreviewTheme(val displayName: String) {
 }
 
 /**
- * Normalized (0f..1f) 2D coordinate in a square vector canvas.
+ * Normalized (0f..1f) 2D coordinate used both for vector canvas points and
+ * free-placed icon positions on the video player screen.
  */
 @Serializable
 data class VectorPoint(
@@ -136,7 +137,8 @@ data class CustomPlayerIcon(
 data class CustomIconPackExport(
     val packName: String = "Kestrel Custom Pack",
     val version: Int = 1,
-    val icons: Map<PlayerIconSlot, CustomPlayerIcon> = emptyMap()
+    val icons: Map<PlayerIconSlot, CustomPlayerIcon> = emptyMap(),
+    val positions: Map<PlayerIconSlot, VectorPoint> = emptyMap()
 )
 
 /**
@@ -150,7 +152,9 @@ data class ContentAdvisoryItem(
 
 /**
  * Complete persisted Player UI Customization configuration.
- * All color hex fields default to null/empty so Kestrel's active theme colors apply automatically.
+ * All color hex fields default to empty so Kestrel's active theme colors apply automatically.
+ * [customIconPositions] maps any [PlayerIconSlot] to a normalized (0.06..0.94) screen coordinate
+ * set interactively by dragging or tapping on the Live Player Preview.
  */
 @Serializable
 data class PlayerCustomizationSettings(
@@ -171,7 +175,8 @@ data class PlayerCustomizationSettings(
     val showNextPrevious: Boolean = true,
     val showTimeOnSeek: Boolean = true,
     val showContentAdvisory: Boolean = true,
-    val customIcons: Map<PlayerIconSlot, CustomPlayerIcon> = emptyMap()
+    val customIcons: Map<PlayerIconSlot, CustomPlayerIcon> = emptyMap(),
+    val customIconPositions: Map<PlayerIconSlot, VectorPoint> = emptyMap()
 )
 
 // ---------------------------------------------------------------------------------------------

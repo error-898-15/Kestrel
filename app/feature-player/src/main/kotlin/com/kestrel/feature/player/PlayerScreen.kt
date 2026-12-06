@@ -28,6 +28,17 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
+import androidx.compose.material.icons.outlined.Cast
+import androidx.compose.material.icons.outlined.Fullscreen
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.SkipPrevious
+import androidx.compose.material.icons.outlined.VolumeOff
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -1078,29 +1089,63 @@ fun PlayerScreen(
         val showVolumeBar = playerCust.showVolumeControl &&
             (activeDragHud == EdgeDragHud.VOLUME || (!isTvLayout && controlsVisible && !isControlsLocked && sheetMode == PlayerSheetMode.NONE && !showWatchPartyDrawer && isLandscapeLayout))
 
+        val customBrightnessPos = playerCust.customIconPositions[PlayerIconSlot.BRIGHTNESS]
+        val customVolumePos = playerCust.customIconPositions[PlayerIconSlot.VOLUME]
         if (showBrightnessBar) {
-            CustomSideBarMeter(
-                slot = PlayerIconSlot.BRIGHTNESS,
-                fallbackIcon = Icons.Outlined.WbSunny,
-                level = brightnessLevel,
-                customization = playerCust,
-                defaultAccent = colors.accent,
-                modifier = Modifier
-                    .align(if (leftIsVolume) Alignment.CenterEnd else Alignment.CenterStart)
-                    .padding(horizontal = 24.dp)
-            )
+            if (customBrightnessPos != null) {
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val sbDensity = LocalDensity.current
+                    val sbX = (customBrightnessPos.x * with(sbDensity) { maxWidth.toPx() } - with(sbDensity) { 26.dp.toPx() }).roundToInt()
+                    val sbY = (customBrightnessPos.y * with(sbDensity) { maxHeight.toPx() } - with(sbDensity) { 90.dp.toPx() }).roundToInt()
+                    CustomSideBarMeter(
+                        slot = PlayerIconSlot.BRIGHTNESS,
+                        fallbackIcon = Icons.Outlined.WbSunny,
+                        level = brightnessLevel,
+                        customization = playerCust,
+                        defaultAccent = colors.accent,
+                        modifier = Modifier.offset { IntOffset(sbX, sbY) }
+                    )
+                }
+            } else {
+                CustomSideBarMeter(
+                    slot = PlayerIconSlot.BRIGHTNESS,
+                    fallbackIcon = Icons.Outlined.WbSunny,
+                    level = brightnessLevel,
+                    customization = playerCust,
+                    defaultAccent = colors.accent,
+                    modifier = Modifier
+                        .align(if (leftIsVolume) Alignment.CenterEnd else Alignment.CenterStart)
+                        .padding(horizontal = 24.dp)
+                )
+            }
         }
         if (showVolumeBar) {
-            CustomSideBarMeter(
-                slot = PlayerIconSlot.VOLUME,
-                fallbackIcon = Icons.Outlined.VolumeUp,
-                level = volumeFraction,
-                customization = playerCust,
-                defaultAccent = colors.accent,
-                modifier = Modifier
-                    .align(if (leftIsVolume) Alignment.CenterStart else Alignment.CenterEnd)
-                    .padding(horizontal = 24.dp)
-            )
+            if (customVolumePos != null) {
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val sbDensity = LocalDensity.current
+                    val sbX = (customVolumePos.x * with(sbDensity) { maxWidth.toPx() } - with(sbDensity) { 26.dp.toPx() }).roundToInt()
+                    val sbY = (customVolumePos.y * with(sbDensity) { maxHeight.toPx() } - with(sbDensity) { 90.dp.toPx() }).roundToInt()
+                    CustomSideBarMeter(
+                        slot = PlayerIconSlot.VOLUME,
+                        fallbackIcon = Icons.Outlined.VolumeUp,
+                        level = volumeFraction,
+                        customization = playerCust,
+                        defaultAccent = colors.accent,
+                        modifier = Modifier.offset { IntOffset(sbX, sbY) }
+                    )
+                }
+            } else {
+                CustomSideBarMeter(
+                    slot = PlayerIconSlot.VOLUME,
+                    fallbackIcon = Icons.Outlined.VolumeUp,
+                    level = volumeFraction,
+                    customization = playerCust,
+                    defaultAccent = colors.accent,
+                    modifier = Modifier
+                        .align(if (leftIsVolume) Alignment.CenterStart else Alignment.CenterEnd)
+                        .padding(horizontal = 24.dp)
+                )
+            }
         }
 
         // TV Cinematic Loading Overlay (before first frame renders)
@@ -1642,7 +1687,7 @@ fun PlayerScreen(
                     onInteract = { interactionNonce++ }
                 )
             } else {
-            Box(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
@@ -1657,6 +1702,13 @@ fun PlayerScreen(
                     .navigationBarsPadding()
                     .padding(horizontal = if (isLandscapeLayout) 22.dp else 14.dp, vertical = 12.dp)
             ) {
+                val customPositions = playerCust.customIconPositions
+                val playPauseCustomPos = customPositions[if (isPlaying) PlayerIconSlot.PAUSE else PlayerIconSlot.PLAY]
+                    ?: customPositions[PlayerIconSlot.PLAY]
+                    ?: customPositions[PlayerIconSlot.PAUSE]
+                val hudDensity = LocalDensity.current
+                val hudWidthPx = with(hudDensity) { maxWidth.toPx() }.coerceAtLeast(1f)
+                val hudHeightPx = with(hudDensity) { maxHeight.toPx() }.coerceAtLeast(1f)
                 // Top Bar
                 Row(
                     modifier = Modifier
@@ -1712,60 +1764,71 @@ fun PlayerScreen(
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         // Watch Party Button (with live participant / unread chat dot)
-                        Box {
-                            IconButton(onClick = {
-                                showWatchPartyDrawer = !showWatchPartyDrawer
-                                if (showWatchPartyDrawer) {
-                                    sheetMode = PlayerSheetMode.NONE
+                        if (!customPositions.containsKey(PlayerIconSlot.WATCH_PARTY)) {
+                            Box {
+                                IconButton(onClick = {
+                                    showWatchPartyDrawer = !showWatchPartyDrawer
+                                    if (showWatchPartyDrawer) {
+                                        sheetMode = PlayerSheetMode.NONE
+                                    }
+                                    interactionNonce++
+                                }) {
+                                    CustomPlayerSlotIcon(
+                                        slot = PlayerIconSlot.WATCH_PARTY,
+                                        fallbackIcon = Icons.Outlined.Group,
+                                        contentDescription = "Watch Party",
+                                        customization = playerCust,
+                                        baseSize = 23.dp,
+                                        defaultTint = if (watchParty.isInParty) colors.accent else Color.White
+                                    )
                                 }
+                                if (watchParty.unreadChatCount > 0 || watchParty.isInParty) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(top = 8.dp, end = 8.dp)
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(if (watchParty.unreadChatCount > 0) colors.accent else Color(0xFF34D399))
+                                    )
+                                }
+                            }
+                        }
+                        if (!customPositions.containsKey(PlayerIconSlot.FULLSCREEN)) {
+                            IconButton(onClick = {
+                                resizeModeIndex = (resizeModeIndex + 1) % resizeModes.size
                                 interactionNonce++
                             }) {
                                 CustomPlayerSlotIcon(
-                                    slot = PlayerIconSlot.WATCH_PARTY,
-                                    fallbackIcon = Icons.Outlined.Group,
-                                    contentDescription = "Watch Party",
+                                    slot = PlayerIconSlot.FULLSCREEN,
+                                    fallbackIcon = Icons.Outlined.AspectRatio,
+                                    contentDescription = "Resize Mode",
                                     customization = playerCust,
-                                    baseSize = 23.dp,
-                                    defaultTint = if (watchParty.isInParty) colors.accent else Color.White
-                                )
-                            }
-                            if (watchParty.unreadChatCount > 0 || watchParty.isInParty) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(top = 8.dp, end = 8.dp)
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(if (watchParty.unreadChatCount > 0) colors.accent else Color(0xFF34D399))
+                                    baseSize = 22.dp
                                 )
                             }
                         }
-                        IconButton(onClick = {
-                            resizeModeIndex = (resizeModeIndex + 1) % resizeModes.size
-                            interactionNonce++
-                        }) {
-                            Icon(
-                                imageVector = Icons.Outlined.AspectRatio,
-                                contentDescription = "Resize Mode",
-                                tint = Color.White,
-                                modifier = Modifier.size(22.dp)
-                            )
+                        if (!customPositions.containsKey(PlayerIconSlot.PIP)) {
+                            IconButton(onClick = { enterPip(context) }) {
+                                CustomPlayerSlotIcon(
+                                    slot = PlayerIconSlot.PIP,
+                                    fallbackIcon = Icons.Outlined.PictureInPictureAlt,
+                                    contentDescription = "Picture in Picture",
+                                    customization = playerCust,
+                                    baseSize = 22.dp
+                                )
+                            }
                         }
-                        IconButton(onClick = { enterPip(context) }) {
-                            Icon(
-                                imageVector = Icons.Outlined.PictureInPictureAlt,
-                                contentDescription = "Picture in Picture",
-                                tint = Color.White,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                        IconButton(onClick = { sheetMode = PlayerSheetMode.SOURCES }) {
-                            Icon(
-                                imageVector = Icons.Outlined.Dns,
-                                contentDescription = "Sources",
-                                tint = Color.White,
-                                modifier = Modifier.size(22.dp)
-                            )
+                        if (!customPositions.containsKey(PlayerIconSlot.SERVER)) {
+                            IconButton(onClick = { sheetMode = PlayerSheetMode.SOURCES }) {
+                                CustomPlayerSlotIcon(
+                                    slot = PlayerIconSlot.SERVER,
+                                    fallbackIcon = Icons.Outlined.Dns,
+                                    contentDescription = "Sources",
+                                    customization = playerCust,
+                                    baseSize = 22.dp
+                                )
+                            }
                         }
                     }
                 }
@@ -1777,23 +1840,30 @@ fun PlayerScreen(
                         horizontalArrangement = Arrangement.spacedBy(if (isLandscapeLayout) 44.dp else 28.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(
-                            onClick = {
-                                exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L))
-                                interactionNonce++
-                            },
-                            modifier = Modifier
-                                .size(52.dp)
-                                .clip(CircleShape)
-                                .then(
-                                    if (liquid.enabled) {
-                                        Modifier.iosLiquidGlass(tokens = liquid, cornerRadius = 36.dp, elevated = true)
-                                    } else {
-                                        Modifier
-                                    }
-                                )
-                        ) {
-                            if (playerCust.showSkipButtons) {
+                        if (playerCust.showSkipButtons && !customPositions.containsKey(PlayerIconSlot.REWIND_10)) {
+                            IconButton(
+                                onClick = {
+                                    val targetMs = (exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)
+                                    exoPlayer.seekTo(targetMs)
+                                    viewModel.broadcastWatchPartyPlayback(
+                                        isPlaying = exoPlayer.playWhenReady,
+                                        positionMs = targetMs,
+                                        speed = state.playbackSpeed,
+                                        force = true
+                                    )
+                                    interactionNonce++
+                                },
+                                modifier = Modifier
+                                    .size(52.dp)
+                                    .clip(CircleShape)
+                                    .then(
+                                        if (liquid.enabled) {
+                                            Modifier.iosLiquidGlass(tokens = liquid, cornerRadius = 36.dp, elevated = true)
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
+                            ) {
                                 CustomPlayerSlotIcon(
                                     slot = PlayerIconSlot.REWIND_10,
                                     fallbackIcon = Icons.Outlined.Replay10,
@@ -1804,65 +1874,81 @@ fun PlayerScreen(
                             }
                         }
 
-                        Box(
-                            modifier = Modifier
-                                .size(64.dp)
-                                .clip(CircleShape)
-                                .then(
-                                    if (liquid.enabled) {
-                                        Modifier.iosLiquidGlass(tokens = liquid, cornerRadius = 36.dp, elevated = true)
-                                    } else {
-                                        Modifier
-                                    }
-                                )
-                                .clickable {
-                                    if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
-                                    interactionNonce++
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (isBuffering) {
-                                val hudBufferingPack = plugState.activeBufferingUiPack
-                                if (hudBufferingPack != null) {
-                                    PlugAnimatedBufferingOverlay(
-                                        pack = hudBufferingPack,
-                                        compact = true
+                        if (playPauseCustomPos == null) {
+                            Box(
+                                modifier = Modifier
+                                    .size(64.dp)
+                                    .clip(CircleShape)
+                                    .then(
+                                        if (liquid.enabled) {
+                                            Modifier.iosLiquidGlass(tokens = liquid, cornerRadius = 36.dp, elevated = true)
+                                        } else {
+                                            Modifier
+                                        }
                                     )
+                                    .clickable {
+                                        val nextPlaying = !exoPlayer.isPlaying
+                                        if (nextPlaying) exoPlayer.play() else exoPlayer.pause()
+                                        viewModel.broadcastWatchPartyPlayback(
+                                            isPlaying = nextPlaying,
+                                            positionMs = exoPlayer.currentPosition,
+                                            speed = state.playbackSpeed,
+                                            force = true
+                                        )
+                                        interactionNonce++
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (isBuffering) {
+                                    val hudBufferingPack = plugState.activeBufferingUiPack
+                                    if (hudBufferingPack != null) {
+                                        PlugAnimatedBufferingOverlay(
+                                            pack = hudBufferingPack,
+                                            compact = true
+                                        )
+                                    } else {
+                                        CircularProgressIndicator(
+                                            color = Color.White,
+                                            strokeWidth = 3.dp,
+                                            modifier = Modifier.size(40.dp)
+                                        )
+                                    }
                                 } else {
-                                    CircularProgressIndicator(
-                                        color = Color.White,
-                                        strokeWidth = 3.dp,
-                                        modifier = Modifier.size(40.dp)
+                                    CustomPlayerSlotIcon(
+                                        slot = if (isPlaying) PlayerIconSlot.PAUSE else PlayerIconSlot.PLAY,
+                                        fallbackIcon = if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                                        contentDescription = if (isPlaying) "Pause" else "Play",
+                                        customization = playerCust,
+                                        baseSize = 44.dp
                                     )
                                 }
-                            } else {
-                                CustomPlayerSlotIcon(
-                                    slot = if (isPlaying) PlayerIconSlot.PAUSE else PlayerIconSlot.PLAY,
-                                    fallbackIcon = if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
-                                    contentDescription = if (isPlaying) "Pause" else "Play",
-                                    customization = playerCust,
-                                    baseSize = 44.dp
-                                )
                             }
                         }
 
-                        IconButton(
-                            onClick = {
-                                exoPlayer.seekTo(exoPlayer.currentPosition + 10_000L)
-                                interactionNonce++
-                            },
-                            modifier = Modifier
-                                .size(52.dp)
-                                .clip(CircleShape)
-                                .then(
-                                    if (liquid.enabled) {
-                                        Modifier.iosLiquidGlass(tokens = liquid, cornerRadius = 36.dp, elevated = true)
-                                    } else {
-                                        Modifier
-                                    }
-                                )
-                        ) {
-                            if (playerCust.showSkipButtons) {
+                        if (playerCust.showSkipButtons && !customPositions.containsKey(PlayerIconSlot.FORWARD_10)) {
+                            IconButton(
+                                onClick = {
+                                    val targetMs = exoPlayer.currentPosition + 10_000L
+                                    exoPlayer.seekTo(targetMs)
+                                    viewModel.broadcastWatchPartyPlayback(
+                                        isPlaying = exoPlayer.playWhenReady,
+                                        positionMs = targetMs,
+                                        speed = state.playbackSpeed,
+                                        force = true
+                                    )
+                                    interactionNonce++
+                                },
+                                modifier = Modifier
+                                    .size(52.dp)
+                                    .clip(CircleShape)
+                                    .then(
+                                        if (liquid.enabled) {
+                                            Modifier.iosLiquidGlass(tokens = liquid, cornerRadius = 36.dp, elevated = true)
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
+                            ) {
                                 CustomPlayerSlotIcon(
                                     slot = PlayerIconSlot.FORWARD_10,
                                     fallbackIcon = Icons.Outlined.Forward10,
@@ -1954,12 +2040,14 @@ fun PlayerScreen(
                                 onClick = { sheetMode = PlayerSheetMode.SOURCES }
                             )
                         }
-                        item(key = "act_audio_subs") {
-                            PlayerBottomAction(
-                                icon = Icons.Outlined.Subtitles,
-                                label = "Audio & Subtitles",
-                                onClick = { sheetMode = PlayerSheetMode.AUDIO }
-                            )
+                        if (!customPositions.containsKey(PlayerIconSlot.SUBTITLES)) {
+                            item(key = "act_audio_subs") {
+                                PlayerBottomAction(
+                                    icon = Icons.Outlined.Subtitles,
+                                    label = "Audio & Subtitles",
+                                    onClick = { sheetMode = PlayerSheetMode.AUDIO }
+                                )
+                            }
                         }
                         if (session.details.episodes.size > 1) {
                             item(key = "act_episodes") {
@@ -1970,14 +2058,16 @@ fun PlayerScreen(
                                 )
                             }
                         }
-                        item(key = "act_lock") {
-                            PlayerBottomAction(
-                                icon = Icons.Outlined.Lock,
-                                label = "Lock",
-                                onClick = { isControlsLocked = true }
-                            )
+                        if (!customPositions.containsKey(PlayerIconSlot.LOCK)) {
+                            item(key = "act_lock") {
+                                PlayerBottomAction(
+                                    icon = Icons.Outlined.Lock,
+                                    label = "Lock",
+                                    onClick = { isControlsLocked = true }
+                                )
+                            }
                         }
-                        if (nextEp != null) {
+                        if (nextEp != null && playerCust.showNextPrevious && !customPositions.containsKey(PlayerIconSlot.NEXT)) {
                             item(key = "act_next") {
                                 Row(
                                     modifier = Modifier
@@ -2002,6 +2092,310 @@ fun PlayerScreen(
                                     )
                                 }
                             }
+                        }
+                    }
+                }
+
+                // Free-Positioned Custom Player Icons Layer (placed by dragging/tapping in Player UI Customization)
+                if (customPositions.isNotEmpty() && playerError == null) {
+                    @Composable
+                    fun PlacedCustomControl(
+                        pos: com.kestrel.domain.model.VectorPoint,
+                        boxSizeDp: androidx.compose.ui.unit.Dp,
+                        onClick: () -> Unit,
+                        content: @Composable () -> Unit
+                    ) {
+                        val halfPx = with(hudDensity) { (boxSizeDp / 2f).toPx() }
+                        val pxX = (pos.x * hudWidthPx - halfPx).roundToInt()
+                        val pxY = (pos.y * hudHeightPx - halfPx).roundToInt()
+                        Box(
+                            modifier = Modifier
+                                .offset { IntOffset(pxX, pxY) }
+                                .size(boxSizeDp)
+                                .clip(CircleShape)
+                                .then(
+                                    if (liquid.enabled) {
+                                        Modifier.iosLiquidGlass(tokens = liquid, cornerRadius = 36.dp, elevated = true)
+                                    } else {
+                                        Modifier.background(Color(0x55000000))
+                                    }
+                                )
+                                .clickable {
+                                    onClick()
+                                    interactionNonce++
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            content()
+                        }
+                    }
+
+                    // Play / Pause at custom coordinates
+                    if (playPauseCustomPos != null) {
+                        PlacedCustomControl(
+                            pos = playPauseCustomPos,
+                            boxSizeDp = 64.dp,
+                            onClick = {
+                                val nextPlaying = !exoPlayer.isPlaying
+                                if (nextPlaying) exoPlayer.play() else exoPlayer.pause()
+                                viewModel.broadcastWatchPartyPlayback(
+                                    isPlaying = nextPlaying,
+                                    positionMs = exoPlayer.currentPosition,
+                                    speed = state.playbackSpeed,
+                                    force = true
+                                )
+                            }
+                        ) {
+                            if (isBuffering) {
+                                CircularProgressIndicator(
+                                    color = Color.White,
+                                    strokeWidth = 3.dp,
+                                    modifier = Modifier.size(38.dp)
+                                )
+                            } else {
+                                CustomPlayerSlotIcon(
+                                    slot = if (isPlaying) PlayerIconSlot.PAUSE else PlayerIconSlot.PLAY,
+                                    fallbackIcon = if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                                    contentDescription = if (isPlaying) "Pause" else "Play",
+                                    customization = playerCust,
+                                    baseSize = 42.dp
+                                )
+                            }
+                        }
+                    }
+
+                    // Rewind 10s at custom coordinates
+                    customPositions[PlayerIconSlot.REWIND_10]?.takeIf { playerCust.showSkipButtons }?.let { pos ->
+                        PlacedCustomControl(
+                            pos = pos,
+                            boxSizeDp = 52.dp,
+                            onClick = {
+                                val targetMs = (exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)
+                                exoPlayer.seekTo(targetMs)
+                                viewModel.broadcastWatchPartyPlayback(
+                                    isPlaying = exoPlayer.playWhenReady,
+                                    positionMs = targetMs,
+                                    speed = state.playbackSpeed,
+                                    force = true
+                                )
+                            }
+                        ) {
+                            CustomPlayerSlotIcon(
+                                slot = PlayerIconSlot.REWIND_10,
+                                fallbackIcon = Icons.Outlined.Replay10,
+                                contentDescription = "Rewind 10s",
+                                customization = playerCust,
+                                baseSize = 32.dp
+                            )
+                        }
+                    }
+
+                    // Forward 10s at custom coordinates
+                    customPositions[PlayerIconSlot.FORWARD_10]?.takeIf { playerCust.showSkipButtons }?.let { pos ->
+                        PlacedCustomControl(
+                            pos = pos,
+                            boxSizeDp = 52.dp,
+                            onClick = {
+                                val targetMs = exoPlayer.currentPosition + 10_000L
+                                exoPlayer.seekTo(targetMs)
+                                viewModel.broadcastWatchPartyPlayback(
+                                    isPlaying = exoPlayer.playWhenReady,
+                                    positionMs = targetMs,
+                                    speed = state.playbackSpeed,
+                                    force = true
+                                )
+                            }
+                        ) {
+                            CustomPlayerSlotIcon(
+                                slot = PlayerIconSlot.FORWARD_10,
+                                fallbackIcon = Icons.Outlined.Forward10,
+                                contentDescription = "Forward 10s",
+                                customization = playerCust,
+                                baseSize = 32.dp
+                            )
+                        }
+                    }
+
+                    // Watch Party at custom coordinates
+                    customPositions[PlayerIconSlot.WATCH_PARTY]?.let { pos ->
+                        PlacedCustomControl(
+                            pos = pos,
+                            boxSizeDp = 46.dp,
+                            onClick = {
+                                showWatchPartyDrawer = !showWatchPartyDrawer
+                                if (showWatchPartyDrawer) sheetMode = PlayerSheetMode.NONE
+                            }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                CustomPlayerSlotIcon(
+                                    slot = PlayerIconSlot.WATCH_PARTY,
+                                    fallbackIcon = Icons.Outlined.Group,
+                                    contentDescription = "Watch Party",
+                                    customization = playerCust,
+                                    baseSize = 23.dp,
+                                    defaultTint = if (watchParty.isInParty) colors.accent else Color.White
+                                )
+                                if (watchParty.unreadChatCount > 0 || watchParty.isInParty) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(if (watchParty.unreadChatCount > 0) colors.accent else Color(0xFF34D399))
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Picture-in-Picture at custom coordinates
+                    customPositions[PlayerIconSlot.PIP]?.let { pos ->
+                        PlacedCustomControl(pos = pos, boxSizeDp = 44.dp, onClick = { enterPip(context) }) {
+                            CustomPlayerSlotIcon(
+                                slot = PlayerIconSlot.PIP,
+                                fallbackIcon = Icons.Outlined.PictureInPictureAlt,
+                                contentDescription = "Picture in Picture",
+                                customization = playerCust,
+                                baseSize = 22.dp
+                            )
+                        }
+                    }
+
+                    // Server / Sources at custom coordinates
+                    customPositions[PlayerIconSlot.SERVER]?.let { pos ->
+                        PlacedCustomControl(pos = pos, boxSizeDp = 44.dp, onClick = { sheetMode = PlayerSheetMode.SOURCES }) {
+                            CustomPlayerSlotIcon(
+                                slot = PlayerIconSlot.SERVER,
+                                fallbackIcon = Icons.Outlined.Dns,
+                                contentDescription = "Sources",
+                                customization = playerCust,
+                                baseSize = 22.dp
+                            )
+                        }
+                    }
+
+                    // Subtitles / Audio at custom coordinates
+                    customPositions[PlayerIconSlot.SUBTITLES]?.let { pos ->
+                        PlacedCustomControl(pos = pos, boxSizeDp = 44.dp, onClick = { sheetMode = PlayerSheetMode.AUDIO }) {
+                            CustomPlayerSlotIcon(
+                                slot = PlayerIconSlot.SUBTITLES,
+                                fallbackIcon = Icons.Outlined.Subtitles,
+                                contentDescription = "Audio & Subtitles",
+                                customization = playerCust,
+                                baseSize = 22.dp
+                            )
+                        }
+                    }
+
+                    // Lock Controls at custom coordinates
+                    customPositions[PlayerIconSlot.LOCK]?.let { pos ->
+                        PlacedCustomControl(pos = pos, boxSizeDp = 44.dp, onClick = { isControlsLocked = true }) {
+                            CustomPlayerSlotIcon(
+                                slot = PlayerIconSlot.LOCK,
+                                fallbackIcon = Icons.Outlined.Lock,
+                                contentDescription = "Lock",
+                                customization = playerCust,
+                                baseSize = 22.dp
+                            )
+                        }
+                    }
+
+                    // Fullscreen / Aspect Ratio at custom coordinates
+                    customPositions[PlayerIconSlot.FULLSCREEN]?.let { pos ->
+                        PlacedCustomControl(
+                            pos = pos,
+                            boxSizeDp = 44.dp,
+                            onClick = { resizeModeIndex = (resizeModeIndex + 1) % resizeModes.size }
+                        ) {
+                            CustomPlayerSlotIcon(
+                                slot = PlayerIconSlot.FULLSCREEN,
+                                fallbackIcon = Icons.Outlined.Fullscreen,
+                                contentDescription = "Resize Mode",
+                                customization = playerCust,
+                                baseSize = 22.dp
+                            )
+                        }
+                    }
+
+                    // Next Episode at custom coordinates
+                    customPositions[PlayerIconSlot.NEXT]?.takeIf { playerCust.showNextPrevious && nextEp != null }?.let { pos ->
+                        PlacedCustomControl(pos = pos, boxSizeDp = 44.dp, onClick = { viewModel.playEpisode(nextEp!!) }) {
+                            CustomPlayerSlotIcon(
+                                slot = PlayerIconSlot.NEXT,
+                                fallbackIcon = Icons.Outlined.SkipNext,
+                                contentDescription = "Next Episode",
+                                customization = playerCust,
+                                baseSize = 22.dp
+                            )
+                        }
+                    }
+
+                    // Previous Episode at custom coordinates
+                    customPositions[PlayerIconSlot.PREVIOUS]?.takeIf { playerCust.showNextPrevious && prevEp != null }?.let { pos ->
+                        PlacedCustomControl(pos = pos, boxSizeDp = 44.dp, onClick = { viewModel.playEpisode(prevEp!!) }) {
+                            CustomPlayerSlotIcon(
+                                slot = PlayerIconSlot.PREVIOUS,
+                                fallbackIcon = Icons.Outlined.SkipPrevious,
+                                contentDescription = "Previous Episode",
+                                customization = playerCust,
+                                baseSize = 22.dp
+                            )
+                        }
+                    }
+
+                    // More Options at custom coordinates
+                    customPositions[PlayerIconSlot.MORE]?.let { pos ->
+                        PlacedCustomControl(pos = pos, boxSizeDp = 44.dp, onClick = { sheetMode = PlayerSheetMode.MORE }) {
+                            CustomPlayerSlotIcon(
+                                slot = PlayerIconSlot.MORE,
+                                fallbackIcon = Icons.Outlined.MoreVert,
+                                contentDescription = "More Options",
+                                customization = playerCust,
+                                baseSize = 22.dp
+                            )
+                        }
+                    }
+
+                    // Settings at custom coordinates
+                    customPositions[PlayerIconSlot.SETTINGS]?.let { pos ->
+                        PlacedCustomControl(pos = pos, boxSizeDp = 44.dp, onClick = { sheetMode = PlayerSheetMode.SPEED }) {
+                            CustomPlayerSlotIcon(
+                                slot = PlayerIconSlot.SETTINGS,
+                                fallbackIcon = Icons.Outlined.Settings,
+                                contentDescription = "Player Settings",
+                                customization = playerCust,
+                                baseSize = 22.dp
+                            )
+                        }
+                    }
+
+                    // Cast at custom coordinates
+                    customPositions[PlayerIconSlot.CAST]?.let { pos ->
+                        PlacedCustomControl(pos = pos, boxSizeDp = 44.dp, onClick = { sheetMode = PlayerSheetMode.SOURCES }) {
+                            CustomPlayerSlotIcon(
+                                slot = PlayerIconSlot.CAST,
+                                fallbackIcon = Icons.Outlined.Cast,
+                                contentDescription = "Cast / Sources",
+                                customization = playerCust,
+                                baseSize = 22.dp
+                            )
+                        }
+                    }
+
+                    // Mute toggle at custom coordinates
+                    customPositions[PlayerIconSlot.MUTE]?.let { pos ->
+                        PlacedCustomControl(
+                            pos = pos,
+                            boxSizeDp = 44.dp,
+                            onClick = { exoPlayer.volume = if (exoPlayer.volume > 0f) 0f else 1f }
+                        ) {
+                            CustomPlayerSlotIcon(
+                                slot = PlayerIconSlot.MUTE,
+                                fallbackIcon = Icons.Outlined.VolumeOff,
+                                contentDescription = "Mute Toggle",
+                                customization = playerCust,
+                                baseSize = 22.dp
+                            )
                         }
                     }
                 }
@@ -3117,6 +3511,3 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     is ContextWrapper -> baseContext.findActivity()
     else -> null
 }
-
-
-

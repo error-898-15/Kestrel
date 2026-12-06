@@ -5,19 +5,22 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -38,6 +41,7 @@ import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.OpenWith
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PictureInPictureAlt
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -53,7 +57,6 @@ import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
@@ -65,6 +68,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,8 +82,14 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kestrel.core.designsystem.KestrelTheme
@@ -95,6 +105,8 @@ import com.kestrel.domain.model.PlayerIconSlot
 import com.kestrel.domain.model.PlayerPreviewTheme
 import com.kestrel.domain.model.ProgressBarStyle
 import com.kestrel.domain.model.SideBarSliderStyle
+import com.kestrel.domain.model.VectorPoint
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private val PlayerColorSwatches = listOf(
@@ -117,6 +129,7 @@ fun PlayerCustomizationPage(
     onOpenIconCreator: (PlayerIconSlot, PlayerCustomizationSettings) -> Unit
 ) {
     val colors = KestrelTheme.colors
+    val haptics = LocalHapticFeedback.current
     var draft by remember(initialSettings) { mutableStateOf(initialSettings) }
     var selectedSlot by remember { mutableStateOf(PlayerIconSlot.PLAY) }
     var customIconHexInput by remember(draft.iconColorHex) { mutableStateOf(draft.iconColorHex) }
@@ -137,6 +150,16 @@ fun PlayerCustomizationPage(
             it.category.equals(selectedSlot.category, ignoreCase = true) ||
                 it.category == "Player Controls"
         }.take(12)
+    }
+
+    fun updateSlotPosition(slot: PlayerIconSlot, point: VectorPoint) {
+        val clamped = VectorPoint(
+            x = point.x.coerceIn(0.06f, 0.94f),
+            y = point.y.coerceIn(0.08f, 0.92f)
+        )
+        val updated = draft.customIconPositions.toMutableMap()
+        updated[slot] = clamped
+        draft = draft.copy(customIconPositions = updated)
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -180,7 +203,7 @@ fun PlayerCustomizationPage(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "Customize icons, sliders, progress bar & layout",
+                            text = "Tap or drag any icon on the preview to move it anywhere",
                             fontSize = 12.sp,
                             color = colors.textSecondary,
                             maxLines = 1,
@@ -210,20 +233,159 @@ fun PlayerCustomizationPage(
                             text = "Reset",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = colors.textPrimary
+                            color = colors.textPrimary,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
             }
 
-            // Live Video Player Preview
+            // Interactive Live Video Player Preview (Click-anywhere + Drag-anywhere icon placement)
             item(key = "live_preview") {
-                LivePlayerPreviewCard(
-                    settings = draft,
-                    resolvedIconColor = resolvedIconColor,
-                    resolvedAccent = resolvedAccent,
-                    resolvedSideBarColor = resolvedSideBarColor
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LivePlayerPreviewCard(
+                        settings = draft,
+                        resolvedIconColor = resolvedIconColor,
+                        resolvedAccent = resolvedAccent,
+                        resolvedSideBarColor = resolvedSideBarColor,
+                        selectedSlot = selectedSlot,
+                        onSelectSlot = { slot ->
+                            selectedSlot = slot
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        },
+                        onMoveSlot = { slot, pos ->
+                            updateSlotPosition(slot, pos)
+                        }
+                    )
+
+                    // Interactive Placement Bar directly below the Live Player Preview
+                    val activePos = draft.customIconPositions[selectedSlot]
+                    val displayPos = activePos ?: defaultPreviewPositionFor(selectedSlot, draft)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .kestrelCrystalGlass(cornerRadius = 16.dp, elevated = false)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.OpenWith,
+                                contentDescription = null,
+                                tint = colors.accent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Moving: ${selectedSlot.displayName}",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colors.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "Drag any icon or tap anywhere on the preview screen  •  X ${(displayPos.x * 100).roundToInt()}%  Y ${(displayPos.y * 100).roundToInt()}%",
+                                    fontSize = 11.sp,
+                                    color = colors.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (activePos != null) {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(colors.surfaceHigh.copy(alpha = 0.85f))
+                                        .border(1.dp, colors.borderStrong, RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            val updated = draft.customIconPositions.toMutableMap()
+                                            updated.remove(selectedSlot)
+                                            draft = draft.copy(customIconPositions = updated)
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Refresh,
+                                        contentDescription = null,
+                                        tint = colors.accent,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = "Reset Icon Pos",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.textPrimary,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                            if (draft.customIconPositions.isNotEmpty()) {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(colors.statusErrorDim)
+                                        .clickable {
+                                            draft = draft.copy(customIconPositions = emptyMap())
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = "Reset All Pos (${draft.customIconPositions.size})",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.statusError,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.weight(1f))
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(colors.accent.copy(alpha = 0.16f))
+                                    .border(1.dp, colors.accent.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                                    .clickable { onOpenIconCreator(selectedSlot, draft) }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = colors.accent,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = "Edit Icon",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.accent,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             // Launch Icon Creator Studio CTA Banner
@@ -261,7 +423,7 @@ fun PlayerCustomizationPage(
                             color = colors.textPrimary
                         )
                         Text(
-                            text = "Draw any icon with your finger -> generates 12 clean designs offline",
+                            text = "Auto-straightens crooked lines & connects gaps into 12 clean designs",
                             fontSize = 12.sp,
                             color = colors.textSecondary
                         )
@@ -287,7 +449,7 @@ fun PlayerCustomizationPage(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         listOf("Small" to 0.80f, "Medium" to 1.00f, "Large" to 1.22f).forEach { (label, scale) ->
-                            val selected = kotlin.math.abs(draft.iconScale - scale) < 0.08f
+                            val selected = abs(draft.iconScale - scale) < 0.08f
                             PresetTile(
                                 label = label,
                                 selected = selected,
@@ -359,11 +521,11 @@ fun PlayerCustomizationPage(
                 }
             }
 
-            // Icon Customization (Per-Slot Replacement)
+            // Icon Customization (Per-Slot Replacement + Selection for Free Placement)
             item(key = "icon_slots") {
                 CustomizerCard(
                     title = "Icon Customization",
-                    subtitle = "Select any player icon to replace or draw custom",
+                    subtitle = "Pick any player icon to move on preview, replace, or draw",
                     trailingActionText = "Reset Icons",
                     onTrailingAction = { draft = draft.copy(customIcons = emptyMap()) }
                 ) {
@@ -376,9 +538,10 @@ fun PlayerCustomizationPage(
                         PlayerIconSlot.entries.forEach { slot ->
                             val selected = selectedSlot == slot
                             val custom = draft.customIcons[slot]
+                            val hasCustomPos = draft.customIconPositions.containsKey(slot)
                             Column(
                                 modifier = Modifier
-                                    .width(74.dp)
+                                    .width(76.dp)
                                     .clip(RoundedCornerShape(14.dp))
                                     .background(
                                         if (selected) colors.accent.copy(alpha = 0.16f)
@@ -386,7 +549,7 @@ fun PlayerCustomizationPage(
                                     )
                                     .border(
                                         width = if (selected) 1.5.dp else 1.dp,
-                                        color = if (selected) colors.accent else colors.borderSubtle,
+                                        color = if (selected) colors.accent else if (hasCustomPos) colors.accent.copy(alpha = 0.45f) else colors.borderSubtle,
                                         shape = RoundedCornerShape(14.dp)
                                     )
                                     .clickable { selectedSlot = slot }
@@ -786,15 +949,54 @@ fun PlayerCustomizationPage(
     }
 }
 
+/**
+ * Default normalized (0..1) placement for each icon in the Live Player Preview.
+ */
+internal fun defaultPreviewPositionFor(
+    slot: PlayerIconSlot,
+    settings: PlayerCustomizationSettings
+): VectorPoint = when (slot) {
+    PlayerIconSlot.PLAY, PlayerIconSlot.PAUSE -> VectorPoint(0.50f, 0.48f)
+    PlayerIconSlot.REWIND_10 -> VectorPoint(0.32f, 0.48f)
+    PlayerIconSlot.FORWARD_10 -> VectorPoint(0.68f, 0.48f)
+    PlayerIconSlot.WATCH_PARTY -> VectorPoint(0.75f, 0.11f)
+    PlayerIconSlot.PIP -> VectorPoint(0.82f, 0.11f)
+    PlayerIconSlot.CAST -> VectorPoint(0.87f, 0.11f)
+    PlayerIconSlot.MORE -> VectorPoint(0.93f, 0.11f)
+    PlayerIconSlot.PREVIOUS -> VectorPoint(0.11f, 0.90f)
+    PlayerIconSlot.NEXT -> VectorPoint(0.20f, 0.90f)
+    PlayerIconSlot.SUBTITLES -> VectorPoint(0.30f, 0.90f)
+    PlayerIconSlot.SERVER -> VectorPoint(0.40f, 0.90f)
+    PlayerIconSlot.LOCK -> VectorPoint(0.50f, 0.90f)
+    PlayerIconSlot.SETTINGS -> VectorPoint(0.84f, 0.90f)
+    PlayerIconSlot.FULLSCREEN -> VectorPoint(0.93f, 0.90f)
+    PlayerIconSlot.BRIGHTNESS -> if (settings.swapSideBars) VectorPoint(0.92f, 0.48f) else VectorPoint(0.08f, 0.48f)
+    PlayerIconSlot.VOLUME, PlayerIconSlot.MUTE -> if (settings.swapSideBars) VectorPoint(0.08f, 0.48f) else VectorPoint(0.92f, 0.48f)
+}
+
 @Composable
 internal fun LivePlayerPreviewCard(
     settings: PlayerCustomizationSettings,
     resolvedIconColor: Color,
     resolvedAccent: Color,
     resolvedSideBarColor: Color,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    selectedSlot: PlayerIconSlot? = null,
+    onSelectSlot: (PlayerIconSlot) -> Unit = {},
+    onMoveSlot: (PlayerIconSlot, VectorPoint) -> Unit = { _, _ -> }
 ) {
     val colors = KestrelTheme.colors
+    val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
+
+    val currentSettings by rememberUpdatedState(settings)
+    val currentSelectedSlot by rememberUpdatedState(selectedSlot)
+    val currentOnMoveSlot by rememberUpdatedState(onMoveSlot)
+
+    var draggingSlot by remember { mutableStateOf<PlayerIconSlot?>(null) }
+    var snapCenterX by remember { mutableStateOf(false) }
+    var snapCenterY by remember { mutableStateOf(false) }
+
     val backdropBrush = remember(settings.previewTheme) {
         when (settings.previewTheme) {
             PlayerPreviewTheme.DARK -> Brush.verticalGradient(
@@ -809,43 +1011,80 @@ internal fun LivePlayerPreviewCard(
         }
     }
     val scaledIconDp = (22f * settings.iconScale).coerceIn(15f, 34f).dp
+    val playCircleDp = (42f * settings.iconScale).coerceIn(34f, 56f).dp
 
-    Box(
+    fun applyMagneticSnap(nx: Float, ny: Float): VectorPoint {
+        val nearX = abs(nx - 0.50f) < 0.025f
+        val nearY = abs(ny - 0.50f) < 0.028f
+        snapCenterX = nearX
+        snapCenterY = nearY
+        return VectorPoint(
+            x = (if (nearX) 0.50f else nx).coerceIn(0.06f, 0.94f),
+            y = (if (nearY) 0.50f else ny).coerceIn(0.08f, 0.92f)
+        )
+    }
+
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .aspectRatio(16f / 9.5f)
             .clip(RoundedCornerShape(20.dp))
             .background(backdropBrush)
             .border(1.dp, colors.borderStrong.copy(alpha = 0.7f), RoundedCornerShape(20.dp))
-            .padding(12.dp)
-    ) {
-        // Top HUD row
-        Row(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text("The Last Horizon", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(resolvedAccent.copy(alpha = 0.28f))
-                        .border(1.dp, resolvedAccent.copy(alpha = 0.6f), RoundedCornerShape(6.dp))
-                        .padding(horizontal = 5.dp, vertical = 1.dp)
-                ) {
-                    Text("1080p", fontSize = 9.5.sp, color = Color.White, fontWeight = FontWeight.SemiBold)
+            .pointerInput(Unit) {
+                detectTapGestures { tapOffset ->
+                    val target = currentSelectedSlot ?: return@detectTapGestures
+                    val nx = tapOffset.x / size.width.toFloat().coerceAtLeast(1f)
+                    val ny = tapOffset.y / size.height.toFloat().coerceAtLeast(1f)
+                    val snapped = applyMagneticSnap(nx, ny)
+                    currentOnMoveSlot(target, snapped)
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    snapCenterX = false
+                    snapCenterY = false
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                PreviewSlotIcon(settings, PlayerIconSlot.WATCH_PARTY, resolvedIconColor, 16.dp)
-                PreviewSlotIcon(settings, PlayerIconSlot.CAST, resolvedIconColor, 16.dp)
-                PreviewSlotIcon(settings, PlayerIconSlot.MORE, resolvedIconColor, 16.dp)
+    ) {
+        val widthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+        val heightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
+
+        // Subtle alignment grid + live magnetic center crosshair when dragging
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val dashEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f)
+            if (draggingSlot != null) {
+                drawLine(
+                    color = if (snapCenterX) resolvedAccent.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.12f),
+                    start = Offset(size.width * 0.5f, 0f),
+                    end = Offset(size.width * 0.5f, size.height),
+                    strokeWidth = if (snapCenterX) 2.2f else 1f,
+                    pathEffect = dashEffect
+                )
+                drawLine(
+                    color = if (snapCenterY) resolvedAccent.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.12f),
+                    start = Offset(0f, size.height * 0.5f),
+                    end = Offset(size.width, size.height * 0.5f),
+                    strokeWidth = if (snapCenterY) 2.2f else 1f,
+                    pathEffect = dashEffect
+                )
+            }
+        }
+
+        // Top-left non-interactive title & quality badge
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(start = 12.dp, top = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text("The Last Horizon", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(resolvedAccent.copy(alpha = 0.28f))
+                    .border(1.dp, resolvedAccent.copy(alpha = 0.6f), RoundedCornerShape(6.dp))
+                    .padding(horizontal = 5.dp, vertical = 1.dp)
+            ) {
+                Text("1080p", fontSize = 9.sp, color = Color.White, fontWeight = FontWeight.SemiBold)
             }
         }
 
@@ -854,73 +1093,25 @@ internal fun LivePlayerPreviewCard(
             Row(
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .padding(top = 24.dp),
+                    .padding(start = 12.dp, top = 30.dp),
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
                     modifier = Modifier
                         .width(2.dp)
-                        .height(22.dp)
+                        .height(20.dp)
                         .background(Color.White.copy(alpha = 0.85f))
                 )
                 Column {
-                    Text("Violence · Severe", fontSize = 8.5.sp, color = Color.White.copy(alpha = 0.85f), lineHeight = 10.sp)
-                    Text("Frightening · Moderate", fontSize = 8.5.sp, color = Color.White.copy(alpha = 0.65f), lineHeight = 10.sp)
+                    Text("Violence · Severe", fontSize = 8.sp, color = Color.White.copy(alpha = 0.85f), lineHeight = 10.sp)
+                    Text("Frightening · Moderate", fontSize = 8.sp, color = Color.White.copy(alpha = 0.65f), lineHeight = 10.sp)
                 }
             }
         }
 
-        // Left & Right Sidebars (Brightness / Volume)
-        val leftIsVolume = settings.swapSideBars
-        if (if (leftIsVolume) settings.showVolumeControl else settings.showBrightnessControl) {
-            PreviewVerticalSlider(
-                style = settings.sideBarSliderStyle,
-                slot = if (leftIsVolume) PlayerIconSlot.VOLUME else PlayerIconSlot.BRIGHTNESS,
-                settings = settings,
-                iconTint = resolvedIconColor,
-                barColor = resolvedSideBarColor,
-                level = 0.62f,
-                modifier = Modifier.align(Alignment.CenterStart)
-            )
-        }
-        if (if (leftIsVolume) settings.showBrightnessControl else settings.showVolumeControl) {
-            PreviewVerticalSlider(
-                style = settings.sideBarSliderStyle,
-                slot = if (leftIsVolume) PlayerIconSlot.BRIGHTNESS else PlayerIconSlot.VOLUME,
-                settings = settings,
-                iconTint = resolvedIconColor,
-                barColor = resolvedSideBarColor,
-                level = 0.80f,
-                modifier = Modifier.align(Alignment.CenterEnd)
-            )
-        }
-
-        // Center Transport Controls
+        // Seekbar Track (anchored according to ControlsPosition)
         Row(
-            modifier = Modifier.align(Alignment.Center),
-            horizontalArrangement = Arrangement.spacedBy(18.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (settings.showSkipButtons) {
-                PreviewSlotIcon(settings, PlayerIconSlot.REWIND_10, resolvedIconColor, scaledIconDp)
-            }
-            Box(
-                modifier = Modifier
-                    .size((42f * settings.iconScale).coerceIn(34f, 56f).dp)
-                    .clip(CircleShape)
-                    .background(resolvedAccent),
-                contentAlignment = Alignment.Center
-            ) {
-                PreviewSlotIcon(settings, PlayerIconSlot.PLAY, Color.White, scaledIconDp)
-            }
-            if (settings.showSkipButtons) {
-                PreviewSlotIcon(settings, PlayerIconSlot.FORWARD_10, resolvedIconColor, scaledIconDp)
-            }
-        }
-
-        // Bottom Timeline & Action Icons
-        Column(
             modifier = Modifier
                 .align(
                     when (settings.controlsPosition) {
@@ -929,76 +1120,222 @@ internal fun LivePlayerPreviewCard(
                         ControlsPosition.BOTTOM -> Alignment.BottomCenter
                     }
                 )
-                .fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+                .fillMaxWidth()
+                .padding(
+                    horizontal = 12.dp,
+                    vertical = if (settings.controlsPosition == ControlsPosition.TOP) 34.dp else 30.dp
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            if (settings.showTimeOnSeek) {
+                Text("42:10", fontSize = 9.5.sp, color = Color.White.copy(alpha = 0.85f))
+            }
+            Canvas(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(14.dp)
             ) {
-                if (settings.showTimeOnSeek) {
-                    Text("42:10", fontSize = 10.sp, color = Color.White.copy(alpha = 0.85f))
-                }
-                Canvas(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(14.dp)
-                ) {
-                    val y = size.height / 2f
-                    val strokePx = settings.progressBarThicknessDp.dp.toPx().coerceIn(2f, 22f)
-                    val activeEnd = size.width * 0.56f
-                    drawLine(
-                        color = Color.White.copy(alpha = 0.24f),
+                val y = size.height / 2f
+                val strokePx = settings.progressBarThicknessDp.dp.toPx().coerceIn(2f, 22f)
+                val activeEnd = size.width * 0.56f
+                drawLine(
+                    color = Color.White.copy(alpha = 0.24f),
+                    start = Offset(0f, y),
+                    end = Offset(size.width, y),
+                    strokeWidth = strokePx,
+                    cap = StrokeCap.Round
+                )
+                when (settings.progressBarStyle) {
+                    ProgressBarStyle.SOLID -> drawLine(
+                        color = resolvedAccent,
                         start = Offset(0f, y),
-                        end = Offset(size.width, y),
+                        end = Offset(activeEnd, y),
                         strokeWidth = strokePx,
                         cap = StrokeCap.Round
                     )
-                    when (settings.progressBarStyle) {
-                        ProgressBarStyle.SOLID -> drawLine(
-                            color = resolvedAccent,
-                            start = Offset(0f, y),
-                            end = Offset(activeEnd, y),
-                            strokeWidth = strokePx,
-                            cap = StrokeCap.Round
-                        )
-                        ProgressBarStyle.DASHED -> drawLine(
-                            color = resolvedAccent,
-                            start = Offset(0f, y),
-                            end = Offset(activeEnd, y),
-                            strokeWidth = strokePx,
-                            cap = StrokeCap.Round,
-                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f), 0f)
-                        )
-                        ProgressBarStyle.GRADIENT -> drawLine(
-                            brush = Brush.horizontalGradient(listOf(resolvedAccent, Color.White)),
-                            start = Offset(0f, y),
-                            end = Offset(activeEnd, y),
-                            strokeWidth = strokePx,
-                            cap = StrokeCap.Round
-                        )
-                    }
-                    drawCircle(color = Color.White, radius = (strokePx * 0.9f).coerceAtLeast(5.dp.toPx()), center = Offset(activeEnd, y))
+                    ProgressBarStyle.DASHED -> drawLine(
+                        color = resolvedAccent,
+                        start = Offset(0f, y),
+                        end = Offset(activeEnd, y),
+                        strokeWidth = strokePx,
+                        cap = StrokeCap.Round,
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f), 0f)
+                    )
+                    ProgressBarStyle.GRADIENT -> drawLine(
+                        brush = Brush.horizontalGradient(listOf(resolvedAccent, Color.White)),
+                        start = Offset(0f, y),
+                        end = Offset(activeEnd, y),
+                        strokeWidth = strokePx,
+                        cap = StrokeCap.Round
+                    )
                 }
-                if (settings.showTimeOnSeek) {
-                    Text("2:10:45", fontSize = 10.sp, color = Color.White.copy(alpha = 0.85f))
-                }
+                drawCircle(
+                    color = Color.White,
+                    radius = (strokePx * 0.9f).coerceAtLeast(4.5.dp.toPx()),
+                    center = Offset(activeEnd, y)
+                )
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (settings.showNextPrevious) {
-                        PreviewSlotIcon(settings, PlayerIconSlot.PREVIOUS, resolvedIconColor, 15.dp)
-                        PreviewSlotIcon(settings, PlayerIconSlot.NEXT, resolvedIconColor, 15.dp)
+            if (settings.showTimeOnSeek) {
+                Text("2:10:45", fontSize = 9.5.sp, color = Color.White.copy(alpha = 0.85f))
+            }
+        }
+
+        // Helper for placing any interactive icon or side-bar freely on the preview canvas
+        @Composable
+        fun FreePositionedSlot(
+            slot: PlayerIconSlot,
+            hitWidth: Dp,
+            hitHeight: Dp,
+            content: @Composable () -> Unit
+        ) {
+            val pos = settings.customIconPositions[slot] ?: defaultPreviewPositionFor(slot, settings)
+            val isSelected = selectedSlot == slot
+            val halfW = with(density) { (hitWidth / 2f).toPx() }
+            val halfH = with(density) { (hitHeight / 2f).toPx() }
+            val offsetX = (pos.x * widthPx - halfW).roundToInt()
+            val offsetY = (pos.y * heightPx - halfH).roundToInt()
+
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(offsetX, offsetY) }
+                    .size(hitWidth, hitHeight)
+                    .clip(RoundedCornerShape(12.dp))
+                    .then(
+                        if (isSelected) {
+                            Modifier
+                                .background(resolvedAccent.copy(alpha = 0.18f))
+                                .border(1.4.dp, resolvedAccent, RoundedCornerShape(12.dp))
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .pointerInput(slot, widthPx, heightPx) {
+                        detectTapGestures {
+                            onSelectSlot(slot)
+                        }
                     }
-                    PreviewSlotIcon(settings, PlayerIconSlot.SUBTITLES, resolvedIconColor, 15.dp)
-                    PreviewSlotIcon(settings, PlayerIconSlot.SERVER, resolvedIconColor, 15.dp)
-                }
-                PreviewSlotIcon(settings, PlayerIconSlot.FULLSCREEN, resolvedIconColor, 15.dp)
+                    .pointerInput(slot, widthPx, heightPx) {
+                        detectDragGestures(
+                            onDragStart = {
+                                draggingSlot = slot
+                                onSelectSlot(slot)
+                            },
+                            onDragEnd = {
+                                draggingSlot = null
+                                snapCenterX = false
+                                snapCenterY = false
+                            },
+                            onDragCancel = {
+                                draggingSlot = null
+                                snapCenterX = false
+                                snapCenterY = false
+                            },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                val cur = currentSettings.customIconPositions[slot]
+                                    ?: defaultPreviewPositionFor(slot, currentSettings)
+                                val nextX = cur.x + (dragAmount.x / widthPx)
+                                val nextY = cur.y + (dragAmount.y / heightPx)
+                                currentOnMoveSlot(slot, applyMagneticSnap(nextX, nextY))
+                            }
+                        )
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                content()
+            }
+        }
+
+        // Brightness & Volume Side Sliders (can also be dragged/tapped anywhere!)
+        if (settings.showBrightnessControl) {
+            FreePositionedSlot(slot = PlayerIconSlot.BRIGHTNESS, hitWidth = 34.dp, hitHeight = 88.dp) {
+                PreviewVerticalSlider(
+                    style = settings.sideBarSliderStyle,
+                    slot = PlayerIconSlot.BRIGHTNESS,
+                    settings = settings,
+                    iconTint = resolvedIconColor,
+                    barColor = resolvedSideBarColor,
+                    level = 0.62f
+                )
+            }
+        }
+        if (settings.showVolumeControl) {
+            FreePositionedSlot(slot = PlayerIconSlot.VOLUME, hitWidth = 34.dp, hitHeight = 88.dp) {
+                PreviewVerticalSlider(
+                    style = settings.sideBarSliderStyle,
+                    slot = PlayerIconSlot.VOLUME,
+                    settings = settings,
+                    iconTint = resolvedIconColor,
+                    barColor = resolvedSideBarColor,
+                    level = 0.80f
+                )
+            }
+        }
+
+        // Top HUD Interactive Icons
+        FreePositionedSlot(slot = PlayerIconSlot.WATCH_PARTY, hitWidth = 28.dp, hitHeight = 28.dp) {
+            PreviewSlotIcon(settings, PlayerIconSlot.WATCH_PARTY, resolvedIconColor, 16.dp)
+        }
+        FreePositionedSlot(slot = PlayerIconSlot.PIP, hitWidth = 28.dp, hitHeight = 28.dp) {
+            PreviewSlotIcon(settings, PlayerIconSlot.PIP, resolvedIconColor, 15.dp)
+        }
+        FreePositionedSlot(slot = PlayerIconSlot.CAST, hitWidth = 28.dp, hitHeight = 28.dp) {
+            PreviewSlotIcon(settings, PlayerIconSlot.CAST, resolvedIconColor, 16.dp)
+        }
+        FreePositionedSlot(slot = PlayerIconSlot.MORE, hitWidth = 28.dp, hitHeight = 28.dp) {
+            PreviewSlotIcon(settings, PlayerIconSlot.MORE, resolvedIconColor, 16.dp)
+        }
+
+        // Center Transport Interactive Icons
+        if (settings.showSkipButtons) {
+            FreePositionedSlot(slot = PlayerIconSlot.REWIND_10, hitWidth = scaledIconDp + 14.dp, hitHeight = scaledIconDp + 14.dp) {
+                PreviewSlotIcon(settings, PlayerIconSlot.REWIND_10, resolvedIconColor, scaledIconDp)
+            }
+        }
+        FreePositionedSlot(slot = PlayerIconSlot.PLAY, hitWidth = playCircleDp + 8.dp, hitHeight = playCircleDp + 8.dp) {
+            Box(
+                modifier = Modifier
+                    .size(playCircleDp)
+                    .clip(CircleShape)
+                    .background(resolvedAccent),
+                contentAlignment = Alignment.Center
+            ) {
+                PreviewSlotIcon(settings, PlayerIconSlot.PLAY, Color.White, scaledIconDp)
+            }
+        }
+        if (settings.showSkipButtons) {
+            FreePositionedSlot(slot = PlayerIconSlot.FORWARD_10, hitWidth = scaledIconDp + 14.dp, hitHeight = scaledIconDp + 14.dp) {
+                PreviewSlotIcon(settings, PlayerIconSlot.FORWARD_10, resolvedIconColor, scaledIconDp)
+            }
+        }
+
+        // Bottom Interactive Action Icons
+        if (settings.showNextPrevious) {
+            FreePositionedSlot(slot = PlayerIconSlot.PREVIOUS, hitWidth = 28.dp, hitHeight = 28.dp) {
+                PreviewSlotIcon(settings, PlayerIconSlot.PREVIOUS, resolvedIconColor, 15.dp)
+            }
+            FreePositionedSlot(slot = PlayerIconSlot.NEXT, hitWidth = 28.dp, hitHeight = 28.dp) {
+                PreviewSlotIcon(settings, PlayerIconSlot.NEXT, resolvedIconColor, 15.dp)
+            }
+        }
+        FreePositionedSlot(slot = PlayerIconSlot.SUBTITLES, hitWidth = 28.dp, hitHeight = 28.dp) {
+            PreviewSlotIcon(settings, PlayerIconSlot.SUBTITLES, resolvedIconColor, 15.dp)
+        }
+        FreePositionedSlot(slot = PlayerIconSlot.SERVER, hitWidth = 28.dp, hitHeight = 28.dp) {
+            PreviewSlotIcon(settings, PlayerIconSlot.SERVER, resolvedIconColor, 15.dp)
+        }
+        FreePositionedSlot(slot = PlayerIconSlot.LOCK, hitWidth = 28.dp, hitHeight = 28.dp) {
+            PreviewSlotIcon(settings, PlayerIconSlot.LOCK, resolvedIconColor, 15.dp)
+        }
+        FreePositionedSlot(slot = PlayerIconSlot.FULLSCREEN, hitWidth = 28.dp, hitHeight = 28.dp) {
+            PreviewSlotIcon(settings, PlayerIconSlot.FULLSCREEN, resolvedIconColor, 15.dp)
+        }
+
+        // Also render any extra selected slot (e.g. SETTINGS, PAUSE, MUTE) if user selected it from the slot picker
+        if (selectedSlot != null && selectedSlot in listOf(PlayerIconSlot.SETTINGS, PlayerIconSlot.PAUSE, PlayerIconSlot.MUTE)) {
+            FreePositionedSlot(slot = selectedSlot, hitWidth = 30.dp, hitHeight = 30.dp) {
+                PreviewSlotIcon(settings, selectedSlot, resolvedIconColor, 16.dp)
             }
         }
     }
@@ -1017,10 +1354,10 @@ private fun PreviewVerticalSlider(
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
-        PreviewSlotIcon(settings, slot, iconTint, 14.dp)
-        Canvas(modifier = Modifier.size(16.dp, 54.dp)) {
+        PreviewSlotIcon(settings, slot, iconTint, 13.dp)
+        Canvas(modifier = Modifier.size(16.dp, 50.dp)) {
             val cx = size.width / 2f
             val clamped = level.coerceIn(0f, 1f)
             val thumbY = size.height * (1f - clamped)
@@ -1057,7 +1394,7 @@ private fun PreviewVerticalSlider(
                 }
             }
         }
-        Text("${(level * 100).roundToInt()}%", fontSize = 8.5.sp, color = Color.White.copy(alpha = 0.78f))
+        Text("${(level * 100).roundToInt()}%", fontSize = 8.sp, color = Color.White.copy(alpha = 0.78f))
     }
 }
 
@@ -1066,7 +1403,7 @@ private fun PreviewSlotIcon(
     settings: PlayerCustomizationSettings,
     slot: PlayerIconSlot,
     tint: Color,
-    size: androidx.compose.ui.unit.Dp
+    size: Dp
 ) {
     val custom = settings.customIcons[slot]
     if (custom != null) {

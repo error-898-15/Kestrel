@@ -45,6 +45,7 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Straighten
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -53,6 +54,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -135,6 +138,7 @@ fun IconCreatorStudioPage(
 
     var targetSlot by remember { mutableStateOf(initialSlot) }
     var activeTool by remember { mutableStateOf(DrawTool.PEN) }
+    var autoStraightenAndConnect by remember { mutableStateOf(true) }
     var strokeWidthDp by remember { mutableFloatStateOf(2.8f) }
     var capStyle by remember { mutableStateOf(IconStrokeCapStyle.ROUND) }
     var iconColorHex by remember { mutableStateOf("#FFFFFF") }
@@ -178,19 +182,24 @@ fun IconCreatorStudioPage(
                     baseName = targetSlot.displayName,
                     category = targetSlot.category,
                     baseStrokeWidthDp = strokeWidthDp,
-                    colorHex = iconColorHex
+                    colorHex = iconColorHex,
+                    autoStraightenAndConnect = autoStraightenAndConnect
                 )
             }
             generatedVariations = variants
             if (variants.isNotEmpty()) {
                 selectedIcon = variants.first()
-                statusNotice = "Auto-Fix generated ${variants.size} clean designs offline"
+                statusNotice = if (autoStraightenAndConnect) {
+                    "Lines straightened & gaps connected — ${variants.size} clean designs ready"
+                } else {
+                    "Auto-Fix generated ${variants.size} clean designs offline"
+                }
             }
         }
     }
 
-    // Auto-refine seamlessly after each stroke lift
-    LaunchedEffect(strokeRevision) {
+    // Auto-refine seamlessly after each stroke lift or toggle change
+    LaunchedEffect(strokeRevision, autoStraightenAndConnect) {
         if (committedStrokes.isNotEmpty()) {
             runAutoFix()
         }
@@ -214,7 +223,7 @@ fun IconCreatorStudioPage(
             verticalArrangement = Arrangement.spacedBy(14.dp),
             flingBehavior = rememberKestrelFling()
         ) {
-            // Top Header with Undo / Redo / Reset / Close
+            // Top Header with Undo / Redo / Close
             item(key = "studio_header") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -232,7 +241,7 @@ fun IconCreatorStudioPage(
                             color = colors.textPrimary
                         )
                         Text(
-                            text = "Draw freely — offline Auto Fix creates 12 designs",
+                            text = "Draw freely — crooked lines straighten & gaps connect automatically",
                             fontSize = 11.5.sp,
                             color = colors.textSecondary,
                             maxLines = 1,
@@ -315,7 +324,14 @@ fun IconCreatorStudioPage(
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Icon(Icons.Outlined.Refresh, contentDescription = null, tint = colors.accent, modifier = Modifier.size(14.dp))
-                        Text("Reset Slot", fontSize = 11.5.sp, color = colors.textPrimary, fontWeight = FontWeight.Medium)
+                        Text(
+                            text = "Reset Slot",
+                            fontSize = 11.5.sp,
+                            color = colors.textPrimary,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                 }
             }
@@ -330,14 +346,28 @@ fun IconCreatorStudioPage(
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    // Fixed header row: Column gets weight(1f) so Clear button never wraps vertically
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
-                            Text("1. Draw Your Icon", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
-                            Text("Use your finger — server, play, volume, sun, anything", fontSize = 11.5.sp, color = colors.textSecondary)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "1. Draw Your Icon",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Use your finger — server, play, volume, sun, anything",
+                                fontSize = 11.5.sp,
+                                color = colors.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         Row(
                             modifier = Modifier
@@ -348,13 +378,26 @@ fun IconCreatorStudioPage(
                                     redoStack.clear()
                                     activeDragPoints.clear()
                                     generatedVariations = emptyList()
+                                    statusNotice = null
                                 }
                                 .padding(horizontal = 10.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Icon(Icons.Outlined.DeleteOutline, contentDescription = "Clear", tint = colors.statusError, modifier = Modifier.size(14.dp))
-                            Text("Clear", fontSize = 11.5.sp, color = colors.textPrimary)
+                            Icon(
+                                imageVector = Icons.Outlined.DeleteOutline,
+                                contentDescription = "Clear",
+                                tint = colors.statusError,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "Clear",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
 
@@ -422,7 +465,6 @@ fun IconCreatorStudioPage(
                                 }
                         ) {
                             Canvas(modifier = Modifier.fillMaxSize()) {
-                                // Subtle engineering grid
                                 val gridStep = size.width / 10f
                                 for (i in 1..9) {
                                     val pos = gridStep * i
@@ -519,8 +561,66 @@ fun IconCreatorStudioPage(
                         ) {
                             Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = colors.onAccent, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(5.dp))
-                            Text("Auto Fix", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = colors.onAccent)
+                            Text(
+                                text = "Auto Fix",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.onAccent,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
+                    }
+
+                    // Auto-Straighten & Auto-Connect Switch Row (ON by default)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(13.dp))
+                            .background(colors.surface.copy(alpha = 0.72f))
+                            .border(
+                                width = 1.dp,
+                                color = if (autoStraightenAndConnect) colors.accent.copy(alpha = 0.45f) else colors.borderSubtle,
+                                shape = RoundedCornerShape(13.dp)
+                            )
+                            .clickable { autoStraightenAndConnect = !autoStraightenAndConnect }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Straighten,
+                            contentDescription = null,
+                            tint = if (autoStraightenAndConnect) colors.accent else colors.textSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Auto-Straighten & Connect Lines",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Straightens crooked lines, trims overshoots & welds gaps",
+                                fontSize = 10.5.sp,
+                                color = colors.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Switch(
+                            checked = autoStraightenAndConnect,
+                            onCheckedChange = { autoStraightenAndConnect = it },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = colors.onAccent,
+                                checkedTrackColor = colors.accent,
+                                uncheckedThumbColor = colors.textSecondary,
+                                uncheckedTrackColor = colors.surfaceHigh
+                            )
+                        )
                     }
 
                     if (statusNotice != null) {
@@ -901,7 +1001,10 @@ fun IconCreatorStudioPage(
                                 .background(colors.surfaceHigh)
                                 .clickable {
                                     val exportJson = Json.encodeToString(
-                                        CustomIconPackExport(icons = currentCustomization.customIcons + (targetSlot to previewCustomizedIcon))
+                                        CustomIconPackExport(
+                                            icons = currentCustomization.customIcons + (targetSlot to previewCustomizedIcon),
+                                            positions = currentCustomization.customIconPositions
+                                        )
                                     )
                                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                                     cm?.setPrimaryClip(ClipData.newPlainText("Kestrel Icon Pack", exportJson))
@@ -997,7 +1100,14 @@ private fun StudioToolChip(
     ) {
         Icon(icon, contentDescription = label, tint = if (selected) colors.accent else colors.textPrimary, modifier = Modifier.size(16.dp))
         Spacer(modifier = Modifier.width(5.dp))
-        Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = if (selected) colors.accent else colors.textPrimary)
+        Text(
+            text = label,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (selected) colors.accent else colors.textPrimary,
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }
 
