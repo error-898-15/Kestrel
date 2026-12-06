@@ -1783,7 +1783,7 @@ class SettingsViewModel @Inject constructor(
         watchPartySyncManager.joinParty(
             rawCode = normalized,
             profile = active,
-            knownRoomName = matchedPublic?.roomName,
+            knownRoomName = matchedPublic?.roomName.orEmpty(),
             knownIsPublic = matchedPublic != null
         )
     }

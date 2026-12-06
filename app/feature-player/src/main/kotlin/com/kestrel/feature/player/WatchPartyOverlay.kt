@@ -475,7 +475,7 @@ fun WatchPartySidePanel(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "Host: ${room.hostName}${if (!room.watchingTitle.isNullOrBlank()) " • ${room.watchingTitle}" else ""}",
+                                        text = "Host: ${room.hostName}${if (room.mediaTitle.isNotBlank()) " • ${room.mediaTitle}" else ""}",
                                         fontSize = 11.sp,
                                         color = Color.White.copy(alpha = 0.6f),
                                         maxLines = 1,

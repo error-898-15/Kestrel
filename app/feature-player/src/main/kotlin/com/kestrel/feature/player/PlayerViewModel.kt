@@ -174,7 +174,7 @@ class PlayerViewModel @Inject constructor(
         watchPartySyncManager.joinParty(
             rawCode = normalized,
             profile = activeProfile.value,
-            knownRoomName = matchedPublic?.roomName,
+            knownRoomName = matchedPublic?.roomName.orEmpty(),
             knownIsPublic = matchedPublic != null
         )
     }
