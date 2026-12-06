@@ -881,8 +881,9 @@ class HighSpeedDownloadManager @Inject constructor(
                 "Mozilla/5.0 (Linux; Android 14; Pixel 8 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
             )
         }
-        if (!hasReferer && !task.referer.isNullOrBlank()) {
-            builder.header("Referer", task.referer)
+        val refererValue = task.referer
+        if (!hasReferer && !refererValue.isNullOrBlank()) {
+            builder.header("Referer", refererValue)
         }
         if (rangeHeader != null) {
             builder.header("Range", rangeHeader)
