@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Bookmarks
 import androidx.compose.material.icons.outlined.DeleteSweep
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
@@ -44,8 +45,11 @@ import coil3.compose.AsyncImage
 import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.rememberKestrelImageRequest
 import com.kestrel.core.designsystem.tvFocusable
+import com.kestrel.domain.model.DownloadStatus
+import com.kestrel.domain.model.DownloadTask
 import com.kestrel.domain.model.LibraryEntry
 import com.kestrel.domain.model.MediaType
+import com.kestrel.domain.model.StreamMetadataParser
 
 @Composable
 fun TvLibraryScreen(
@@ -53,6 +57,7 @@ fun TvLibraryScreen(
     onSelectTab: (LibraryTab) -> Unit,
     onClearHistory: () -> Unit,
     onOpenEntry: (LibraryEntry) -> Unit,
+    onPlayOfflineDownload: (DownloadTask) -> Unit = {},
     posterScale: Float = 1.0f,
     modifier: Modifier = Modifier
 ) {
@@ -61,13 +66,17 @@ fun TvLibraryScreen(
     var typeFilter by remember { mutableStateOf<MediaType?>(null) }
 
     val baseItems = when (state.selectedTab) {
-        LibraryTab.CONTINUE_WATCHING -> state.continueWatching
+        LibraryTab.DOWNLOADS -> emptyList()
         LibraryTab.FAVORITES -> state.favorites
         LibraryTab.HISTORY -> state.history
     }
     val items = remember(baseItems, typeFilter) {
         val f = typeFilter
         if (f == null) baseItems else baseItems.filter { it.type == f }
+    }
+    val filteredDownloads = remember(state.downloads, typeFilter) {
+        val f = typeFilter
+        if (f == null) state.downloads else state.downloads.filter { it.mediaType == f }
     }
 
     Column(
@@ -148,7 +157,7 @@ fun TvLibraryScreen(
             }
         }
 
-        // Type Filter Chips (Matching Video 1 01:50 Library screen)
+        // Type Filter Chips
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             item(key = "lib_type_all") {
                 val selected = typeFilter == null
@@ -186,7 +195,113 @@ fun TvLibraryScreen(
             }
         }
 
-        if (items.isEmpty()) {
+        if (state.selectedTab == LibraryTab.DOWNLOADS) {
+            if (filteredDownloads.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Download,
+                            contentDescription = null,
+                            tint = colors.textMuted,
+                            modifier = Modifier.size(44.dp)
+                        )
+                        Text(
+                            text = "No downloads yet",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.textPrimary
+                        )
+                        Text(
+                            text = "Download movies or episodes from any details screen for offline playback.",
+                            fontSize = 13.sp,
+                            color = colors.textSecondary
+                        )
+                    }
+                }
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = 180.dp * scale),
+                    contentPadding = PaddingValues(bottom = 32.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    items(filteredDownloads, key = { it.id }) { task ->
+                        val req = rememberKestrelImageRequest(task.posterUrl, emptyMap(), 360, 220)
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(130.dp * scale)
+                                    .tvFocusable(
+                                        shape = RoundedCornerShape(14.dp),
+                                        focusedScale = 1.05f,
+                                        focusedBorderColor = Color.White,
+                                        unfocusedBorderColor = colors.borderSubtle,
+                                        focusedBackground = colors.surfaceHigh,
+                                        unfocusedBackground = colors.surfaceLow,
+                                        onClick = {
+                                            if (task.status == DownloadStatus.COMPLETED) {
+                                                onPlayOfflineDownload(task)
+                                            }
+                                        }
+                                    )
+                            ) {
+                                if (req != null) {
+                                    AsyncImage(
+                                        model = req,
+                                        contentDescription = task.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            Brush.verticalGradient(
+                                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.80f))
+                                            )
+                                        )
+                                )
+                                LinearProgressIndicator(
+                                    progress = { task.progressFraction },
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .fillMaxWidth()
+                                        .padding(10.dp)
+                                        .height(3.dp)
+                                        .clip(CircleShape),
+                                    color = if (task.status == DownloadStatus.COMPLETED) colors.statusSuccess else colors.accent,
+                                    trackColor = Color.White.copy(alpha = 0.25f)
+                                )
+                            }
+                            Text(
+                                text = task.title,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${task.qualityLabel} • ${task.languageLabel} • ${
+                                    if (task.status == DownloadStatus.COMPLETED) "Offline Ready"
+                                    else StreamMetadataParser.formatSpeed(task.speedBytesPerSec)
+                                }",
+                                fontSize = 11.sp,
+                                color = colors.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        } else if (items.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,

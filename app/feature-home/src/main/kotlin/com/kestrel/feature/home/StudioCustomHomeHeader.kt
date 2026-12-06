@@ -115,9 +115,13 @@ fun StudioCustomHomeHeader(
 
     val currentItem = heroItems[pagerState.currentPage.coerceIn(0, heroItems.lastIndex)]
     val isInWatchlist = "${currentItem.providerId}:${currentItem.id}" in watchlistKeys
-    val headerHeight = studio.headerHeightDp.coerceIn(260, 620).dp
-    val posterCorner = studio.headerCornerRadiusDp.coerceIn(0, 36).dp
+    val headerHeight = studio.headerHeightDp.coerceIn(180, 780).dp
+    val posterCorner = studio.headerCornerRadiusDp.coerceIn(0, 44).dp
+    val cropLeft = studio.headerCropLeftDp.coerceIn(0, 120).dp
+    val cropRight = studio.headerCropRightDp.coerceIn(0, 120).dp
     val screenWidthDp = LocalConfiguration.current.screenWidthDp
+    val effectiveHeaderWidthDp = (screenWidthDp - studio.headerCropLeftDp.coerceIn(0, 120) - studio.headerCropRightDp.coerceIn(0, 120))
+        .coerceAtLeast(180)
     val horizontalAlign = when (studio.headerContentAlignment) {
         StudioAlignment.START -> Alignment.Start
         StudioAlignment.CENTER -> Alignment.CenterHorizontally
@@ -128,11 +132,15 @@ fun StudioCustomHomeHeader(
         StudioAlignment.CENTER -> TextAlign.Center
         StudioAlignment.END -> TextAlign.End
     }
+    val hasHorizontalCrop = cropLeft > 0.dp || cropRight > 0.dp
+    val headerFrameShape = if (hasHorizontalCrop) RoundedCornerShape(posterCorner.coerceAtLeast(12.dp)) else RoundedCornerShape(0.dp)
 
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .padding(start = cropLeft, end = cropRight)
             .height(headerHeight)
+            .then(if (hasHorizontalCrop) Modifier.clip(headerFrameShape) else Modifier)
     ) {
         // Blurred / Ambient Hero Backdrop
         KestrelFadeImage(
@@ -168,7 +176,7 @@ fun StudioCustomHomeHeader(
                 .padding(top = 8.dp, bottom = 12.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // 1. Custom Top Bar
+            // 1. Clean Top Bar: Kestrel Brand + Search + Provider Select Dropdown ONLY (no All/Movies/Series chips)
             if (studio.showTopBar && studio.topBarStyle != StudioTopBarStyle.HIDDEN) {
                 Row(
                     modifier = Modifier
@@ -256,63 +264,32 @@ fun StudioCustomHomeHeader(
                 }
             }
 
-            // 2. Category Chips (All / Movies / Series)
-            if (studio.showCategoryChips) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    listOf(
-                        HomeFeedFilter.ALL to "All",
-                        HomeFeedFilter.MOVIES to "Movies",
-                        HomeFeedFilter.SERIES to "Series"
-                    ).forEach { (filter, label) ->
-                        val active = feedFilter == filter
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (active) Color.White else Color.White.copy(alpha = 0.13f))
-                                .border(
-                                    0.8.dp,
-                                    if (active) Color.White else Color.White.copy(alpha = 0.18f),
-                                    RoundedCornerShape(10.dp)
-                                )
-                                .clickable { onSelectFeedFilter(filter) }
-                                .padding(horizontal = 14.dp, vertical = 6.dp)
-                        ) {
-                            Text(
-                                text = label,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (active) Color.Black else Color.White
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 3. Hero Stage (All 6 Studio Header Architectures)
+            // 2. Hero Stage (All 6 Studio Header Architectures + Freehand Size & Position)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
                 contentAlignment = Alignment.Center
             ) {
+                val posterHeightFrac = studio.headerPosterHeightFraction.coerceIn(0.25f, 1.0f)
+                val posterOffX = studio.headerPosterOffsetX.dp
+                val posterOffY = studio.headerPosterOffsetY.dp
+
                 when (studio.headerStyle) {
                     StudioHeaderStyle.SPOTLIGHT_3D,
                     StudioHeaderStyle.TILTED_FAN,
                     StudioHeaderStyle.STACKED_DECK -> {
-                        val pageWidth = (screenWidthDp * studio.headerPosterWidthFraction.coerceIn(0.42f, 0.78f)).dp
-                        val horizontalPad = ((screenWidthDp.dp - pageWidth) / 2f).coerceAtLeast(16.dp)
+                        val pageWidth = (effectiveHeaderWidthDp * studio.headerPosterWidthFraction.coerceIn(0.24f, 1.0f)).dp
+                        val horizontalPad = ((effectiveHeaderWidthDp.dp - pageWidth) / 2f).coerceAtLeast(8.dp)
                         HorizontalPager(
                             state = pagerState,
                             pageSize = PageSize.Fixed(pageWidth),
                             contentPadding = PaddingValues(horizontal = horizontalPad),
                             pageSpacing = if (studio.headerStyle == StudioHeaderStyle.STACKED_DECK) (-28).dp else 10.dp,
                             beyondViewportPageCount = 2,
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .offset(x = posterOffX, y = posterOffY)
                         ) { page ->
                             val item = heroItems[page]
                             val signedOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
@@ -333,41 +310,47 @@ fun StudioCustomHomeHeader(
                             val shape = RoundedCornerShape(posterCorner)
 
                             Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(vertical = 8.dp)
-                                    .zIndex(1f - absOffset)
-                                    .graphicsLayer {
-                                        scaleX = scale
-                                        scaleY = scale
-                                        rotationZ = tiltAngle
-                                        alpha = lerp(1f, 0.62f, absOffset)
-                                        translationY = absOffset * (16f * studio.headerParallaxDepth)
-                                    }
-                                    .shadow(if (absOffset < 0.2f) 18.dp else 6.dp, shape)
-                                    .clip(shape)
-                                    .border(
-                                        width = if (studio.headerGlowIntensity > 0.25f && absOffset < 0.25f) 1.5.dp else 0.8.dp,
-                                        color = if (studio.headerGlowIntensity > 0.25f && absOffset < 0.25f) {
-                                            colors.accent.copy(alpha = studio.headerGlowIntensity.coerceIn(0.25f, 0.9f))
-                                        } else {
-                                            Color.White.copy(alpha = 0.18f)
-                                        },
-                                        shape = shape
-                                    )
-                                    .clickable { onOpenMedia(item) }
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
                             ) {
-                                KestrelFadeImage(
-                                    model = rememberKestrelFadeRequest(
-                                        url = item.posterUrl ?: item.backdropUrl,
-                                        headers = item.posterHeaders,
-                                        width = POSTER_REQUEST_WIDTH,
-                                        height = POSTER_REQUEST_HEIGHT
-                                    ),
-                                    contentDescription = item.title,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .fillMaxHeight(posterHeightFrac)
+                                        .padding(vertical = 6.dp)
+                                        .zIndex(1f - absOffset)
+                                        .graphicsLayer {
+                                            scaleX = scale
+                                            scaleY = scale
+                                            rotationZ = tiltAngle
+                                            alpha = lerp(1f, 0.62f, absOffset)
+                                            translationY = absOffset * (16f * studio.headerParallaxDepth)
+                                        }
+                                        .shadow(if (absOffset < 0.2f) 18.dp else 6.dp, shape)
+                                        .clip(shape)
+                                        .border(
+                                            width = if (studio.headerGlowIntensity > 0.25f && absOffset < 0.25f) 1.5.dp else 0.8.dp,
+                                            color = if (studio.headerGlowIntensity > 0.25f && absOffset < 0.25f) {
+                                                colors.accent.copy(alpha = studio.headerGlowIntensity.coerceIn(0.25f, 0.9f))
+                                            } else {
+                                                Color.White.copy(alpha = 0.18f)
+                                            },
+                                            shape = shape
+                                        )
+                                        .clickable { onOpenMedia(item) }
+                                ) {
+                                    KestrelFadeImage(
+                                        model = rememberKestrelFadeRequest(
+                                            url = item.posterUrl ?: item.backdropUrl,
+                                            headers = item.posterHeaders,
+                                            width = POSTER_REQUEST_WIDTH,
+                                            height = POSTER_REQUEST_HEIGHT
+                                        ),
+                                        contentDescription = item.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
                             }
                         }
                     }
@@ -378,8 +361,10 @@ fun StudioCustomHomeHeader(
                             state = pagerState,
                             beyondViewportPageCount = 1,
                             modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = if (posterCorner > 0.dp) 14.dp else 0.dp, vertical = 6.dp)
+                                .fillMaxWidth(studio.headerPosterWidthFraction.coerceIn(0.45f, 1.0f))
+                                .fillMaxHeight(posterHeightFrac)
+                                .offset(x = posterOffX, y = posterOffY)
+                                .padding(horizontal = if (posterCorner > 0.dp) 10.dp else 0.dp, vertical = 4.dp)
                         ) { page ->
                             val item = heroItems[page]
                             val shape = RoundedCornerShape(posterCorner)
@@ -420,7 +405,8 @@ fun StudioCustomHomeHeader(
                             val shape = RoundedCornerShape(posterCorner)
                             Box(
                                 modifier = Modifier
-                                    .fillMaxHeight(0.92f)
+                                    .offset(x = posterOffX, y = posterOffY)
+                                    .fillMaxHeight(posterHeightFrac)
                                     .aspectRatio(0.67f)
                                     .graphicsLayer { rotationZ = studio.headerPosterTiltDeg.coerceIn(-18f, 18f) }
                                     .clip(shape)
@@ -440,7 +426,9 @@ fun StudioCustomHomeHeader(
                                 )
                             }
                             Column(
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .offset(x = studio.titleBlockOffsetX.dp, y = studio.titleBlockOffsetY.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 if (studio.showSpotlightBadge) {
@@ -455,7 +443,7 @@ fun StudioCustomHomeHeader(
                                 if (studio.showHeroTitle) {
                                     Text(
                                         text = if (studio.heroTitleUppercase) currentItem.title.uppercase(Locale.US) else currentItem.title,
-                                        fontSize = (20f * studio.heroTitleScale).coerceIn(16f, 28f).sp,
+                                        fontSize = (20f * studio.heroTitleScale).coerceIn(14f, 30f).sp,
                                         fontWeight = FontWeight.Black,
                                         color = Color.White,
                                         maxLines = 2,
@@ -471,6 +459,23 @@ fun StudioCustomHomeHeader(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
+                                if (studio.showHeroOverview) {
+                                    val synopsisText = currentItem.genres.take(4).joinToString(" • ").ifBlank {
+                                        currentItem.providerName.takeIf { it.isNotBlank() }?.let { "Featured on $it" }.orEmpty()
+                                    }
+                                    if (synopsisText.isNotBlank()) {
+                                        Text(
+                                            text = synopsisText,
+                                            fontSize = 11.5.sp,
+                                            color = Color.White.copy(alpha = 0.72f),
+                                            maxLines = 3,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier
+                                                .fillMaxWidth(studio.synopsisWidthFraction.coerceIn(0.35f, 1.0f))
+                                                .offset(x = studio.synopsisOffsetX.dp, y = studio.synopsisOffsetY.dp)
+                                        )
+                                    }
+                                }
                                 StudioCtaRow(
                                     studio = studio,
                                     isInWatchlist = isInWatchlist,
@@ -483,67 +488,83 @@ fun StudioCustomHomeHeader(
                 }
             }
 
-            // 4. Header Metadata, CTA & Pagination Dots
+            // 3. Header Title, Independent Synopsis, Play/CTA & Pagination Dots (Unrestricted Freehand Positioning)
             if (studio.headerStyle != StudioHeaderStyle.SPLIT_SHOWCASE) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp)
-                        .offset(x = studio.titleBlockOffsetX.dp, y = studio.titleBlockOffsetY.dp)
-                        .then(
-                            if (studio.headerContentPlacement == StudioContentPlacement.FLOATING_GLASS_CARD) {
-                                Modifier
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .background(Color.Black.copy(alpha = 0.42f))
-                                    .border(0.8.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(18.dp))
-                                    .padding(horizontal = 14.dp, vertical = 10.dp)
-                            } else {
-                                Modifier
-                            }
-                        ),
+                        .padding(horizontal = 20.dp),
                     horizontalAlignment = horizontalAlign,
                     verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    if (studio.showSpotlightBadge) {
-                        Text(
-                            text = studio.spotlightBadgeLabel.ifBlank { "SPOTLIGHT" },
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.4.sp,
-                            color = colors.accent
-                        )
+                    Column(
+                        modifier = Modifier
+                            .offset(x = studio.titleBlockOffsetX.dp, y = studio.titleBlockOffsetY.dp)
+                            .then(
+                                if (studio.headerContentPlacement == StudioContentPlacement.FLOATING_GLASS_CARD) {
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(Color.Black.copy(alpha = 0.42f))
+                                        .border(0.8.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(18.dp))
+                                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                                } else {
+                                    Modifier
+                                }
+                            ),
+                        horizontalAlignment = horizontalAlign,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (studio.showSpotlightBadge) {
+                            Text(
+                                text = studio.spotlightBadgeLabel.ifBlank { "SPOTLIGHT" },
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.4.sp,
+                                color = colors.accent
+                            )
+                        }
+                        if (studio.showHeroTitle) {
+                            Text(
+                                text = if (studio.heroTitleUppercase) currentItem.title.uppercase(Locale.US) else currentItem.title,
+                                fontSize = (22f * studio.heroTitleScale).coerceIn(14f, 34f).sp,
+                                fontWeight = FontWeight.Black,
+                                color = Color.White,
+                                textAlign = textAlign,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (studio.showHeroMetadata) {
+                            Text(
+                                text = buildStudioMetaLine(currentItem),
+                                fontSize = 12.5.sp,
+                                color = Color.White.copy(alpha = 0.78f),
+                                textAlign = textAlign,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
-                    if (studio.showHeroTitle) {
-                        Text(
-                            text = if (studio.heroTitleUppercase) currentItem.title.uppercase(Locale.US) else currentItem.title,
-                            fontSize = (22f * studio.heroTitleScale).coerceIn(16f, 32f).sp,
-                            fontWeight = FontWeight.Black,
-                            color = Color.White,
-                            textAlign = textAlign,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
+
+                    if (studio.showHeroOverview) {
+                        val synopsisLine = currentItem.genres.take(4).joinToString(" \u2022 ")
+                            .ifBlank { buildStudioMetaLine(currentItem) }
+                        if (synopsisLine.isNotBlank()) {
+                            Text(
+                                text = synopsisLine,
+                                fontSize = 12.sp,
+                                color = Color.White.copy(alpha = 0.74f),
+                                textAlign = textAlign,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .fillMaxWidth(studio.synopsisWidthFraction.coerceIn(0.35f, 1.0f))
+                                    .offset(x = studio.synopsisOffsetX.dp, y = studio.synopsisOffsetY.dp)
+                            )
+                        }
                     }
-                    if (studio.showHeroMetadata) {
-                        Text(
-                            text = buildStudioMetaLine(currentItem),
-                            fontSize = 12.5.sp,
-                            color = Color.White.copy(alpha = 0.78f),
-                            textAlign = textAlign,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    if (studio.showHeroOverview && currentItem.genres.isNotEmpty()) {
-                        Text(
-                            text = currentItem.genres.take(4).joinToString(" \u2022 "),
-                            fontSize = 12.sp,
-                            color = Color.White.copy(alpha = 0.68f),
-                            textAlign = textAlign,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+
                     if (studio.showPrimaryCtaButton || studio.showWatchlistButton) {
                         Spacer(modifier = Modifier.height(2.dp))
                         StudioCtaRow(
@@ -553,6 +574,7 @@ fun StudioCustomHomeHeader(
                             onToggleWatchlist = { onToggleWatchlist(currentItem) }
                         )
                     }
+
                     if (studio.showPaginationDots && heroItems.size > 1) {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -586,8 +608,14 @@ private fun StudioCtaRow(
     onToggleWatchlist: () -> Unit
 ) {
     val colors = KestrelTheme.colors
+    val btnScale = studio.ctaScale.coerceIn(0.65f, 1.55f)
     Row(
-        modifier = Modifier.offset(x = studio.ctaOffsetX.dp, y = studio.ctaOffsetY.dp),
+        modifier = Modifier
+            .offset(x = studio.ctaOffsetX.dp, y = studio.ctaOffsetY.dp)
+            .graphicsLayer {
+                scaleX = btnScale
+                scaleY = btnScale
+            },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {

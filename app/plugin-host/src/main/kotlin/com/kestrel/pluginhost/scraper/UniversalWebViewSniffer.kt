@@ -98,7 +98,7 @@ class UniversalWebViewSniffer @Inject constructor(
         )
 
         private val DISGUISED_STREAM_HOST_HINT = Regex(
-            """(megavid\.|megacloud\.|vidcloud\.|vidplay\.|rabbitstream\.|owocdn\.|sunburst|stormshade|rainveil|frostbyte|lightningbolt|breezy|rapid-cloud|gogocdn\.|kwik\.|vidcdn\.|hubcdn\.|pixeldrain\.com/api/file/|r2\.dev/|workers\.dev/|akamaized\.net/|b-cdn\.net/|fsl-|as-cdn|zephyrflick|cdnstream|playcdn|streamcdn|vidmoly|upns|rpmhub|p2pplay|streamp2p|abyss|short\.icu|filemoon|streamwish|vidhide|filelions|dood|ds2play|streamtape|voe\.)""",
+            """(megavid\.|megacloud\.|vidcloud\.|vidplay\.|rabbitstream\.|owocdn\.|sunburst|stormshade|rainveil|frostbyte|lightningbolt|breezy|rapid-cloud|gogocdn\.|kwik\.|vidcdn\.|hubcdn\.|hubcloud\.|gamerxyt\.|pixeldrain\.(?:com|dev|net)/api/file/|buzzheavier\.|r2\.dev/|workers\.dev/|akamaized\.net/|b-cdn\.net/|fsl-|fsl\.|as-cdn|zephyrflick|cdnstream|playcdn|streamcdn|vidmoly|upns|rpmhub|p2pplay|streamp2p|abyss|short\.icu|filemoon|streamwish|vidhide|filelions|dood|ds2play|streamtape|voe\.)""",
             RegexOption.IGNORE_CASE
         )
 
@@ -108,7 +108,7 @@ class UniversalWebViewSniffer @Inject constructor(
         )
 
         private val EMBED_HINT_REGEX = Regex(
-            """(embed|player|stream|video/|/e/|trembed=|kwik\.|megacloud|megavid|vidcloud|vidplay|vidstream|filemoon|streamwish|vidhide|filelions|dood|d000|ds2play|streamtape|voe\.|mixdrop|mp4upload|luluvdo|lulustream|rapid-cloud|rabbitstream|ok\.ru|dailymotion|vimeo|as-cdn|zephyrflick|short\.icu|abysscdn|abyss\.|embtaku|gotaku|s3taku|playtaku|aniwave|hianime|anix|mycloud|mcloud|vizcloud|moon|wish|hide|tape|cloud|taku|hoshi|gogo|rpmhub|upns|vidmoly|p2pplay|watchx|earnvids|vidguard|smoothpre|callistanise|minochinos|premilkyway|bembed)""",
+            """(embed|player|stream|video/|/e/|trembed=|kwik\.|megacloud|megavid|vidcloud|vidplay|vidstream|filemoon|streamwish|vidhide|filelions|dood|d000|ds2play|streamtape|voe\.|mixdrop|mp4upload|luluvdo|lulustream|rapid-cloud|rabbitstream|ok\.ru|dailymotion|vimeo|as-cdn|zephyrflick|short\.icu|abysscdn|abyss\.|embtaku|gotaku|s3taku|playtaku|aniwave|hianime|anix|mycloud|mcloud|vizcloud|moon|wish|hide|tape|cloud|taku|hoshi|gogo|rpmhub|upns|vidmoly|p2pplay|watchx|earnvids|vidguard|smoothpre|callistanise|minochinos|premilkyway|bembed|hubcloud|vcloud|gamerxyt|gadgetsweb|hblinks|hubdrive|hubcdn|gdflix|fastdl|filepress|pixeldrain|buzzheavier|cryptoinsights|taazabull|carnewz|techyboy4u|r2\.dev|workers\.dev|fsl)""",
             RegexOption.IGNORE_CASE
         )
 
@@ -344,6 +344,26 @@ class UniversalWebViewSniffer @Inject constructor(
                     var pBox = document.querySelector('#player, #player-embed, .player-wrapper, .video-player, #iframe-embed, .TPlayer');
                     if (pBox && !pBox.querySelector('iframe[src*="http"], video[src*="http"]')) {
                         try { pBox.click(); } catch(e) {}
+                    }
+                    // Sweep PerformanceResourceTiming API for media/CDN URLs loaded before hooks attached
+                    if (window.performance && typeof window.performance.getEntriesByType === 'function') {
+                        try {
+                            var perfEntries = window.performance.getEntriesByType('resource') || [];
+                            for (var p = 0; p < perfEntries.length; p++) {
+                                var pname = perfEntries[p] && perfEntries[p].name;
+                                if (pname && /(\.m3u8|\.mpd|\.mp4|\.mkv|\.webm|r2\.dev|workers\.dev|fsl\.|fslv2|pixeldrain|hubcdn|hubcloud|vidhide|streamwish|filemoon|megacloud|vidcloud|embed)/i.test(pname)) {
+                                    emit(pname, 'perf');
+                                }
+                            }
+                        } catch(e) {}
+                    }
+                    // Harvest live mirror/hub download & stream buttons (4KHDHub, HubCloud, GamerXYT, VCloud, HubDrive, GDFlix, PixelDrain, FSL, R2)
+                    var mirrorLinks = document.querySelectorAll('a#download[href], a.btn[href], .card-body a[href], a[href*="hubcloud"], a[href*="gamerxyt"], a[href*="vcloud"], a[href*="hubdrive"], a[href*="hubcdn"], a[href*="gdflix"], a[href*="pixeldrain"], a[href*="buzzheavier"], a[href*="r2.dev"], a[href*="workers.dev"], a[href*="fsl"], a[href*="gadgetsweb"], a[href*="hblinks"]');
+                    for (var m = 0; m < mirrorLinks.length && m < 40; m++) {
+                        var mhref = mirrorLinks[m].href || mirrorLinks[m].getAttribute('href');
+                        if (mhref && /^https?:\/\//i.test(mhref)) {
+                            emit(mhref, 'mirror');
+                        }
                     }
                 } catch(e) {}
             })();
@@ -731,8 +751,14 @@ class UniversalWebViewSniffer @Inject constructor(
                                 val allowed = nextHost == initialHost ||
                                     nextHost.endsWith(".$initialHost") ||
                                     EMBED_HINT_REGEX.containsMatchIn(next) ||
+                                    DISGUISED_STREAM_HOST_HINT.containsMatchIn(next) ||
                                     DIRECT_MEDIA_REGEX.containsMatchIn(next)
                                 return !allowed
+                            }
+
+                            override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                                if (!url.isNullOrBlank()) latestUrl = url
+                                runCatching { view?.evaluateJavascript(SNIFFER_HOOK_JS, null) }
                             }
 
                             override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {

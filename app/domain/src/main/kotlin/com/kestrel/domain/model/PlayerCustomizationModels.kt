@@ -361,8 +361,21 @@ data class WatchPartyPlaybackCommand(
     val sentAtEpochMs: Long = System.currentTimeMillis()
 )
 
+@Serializable
+data class PublicWatchPartyRoom(
+    val roomCode: String,
+    val roomName: String,
+    val hostName: String = "Host",
+    val mediaTitle: String = "",
+    val memberCount: Int = 1,
+    val maxSeats: Int = 8,
+    val updatedAtEpochMs: Long = 0L
+)
+
 data class WatchPartyUiState(
     val roomCode: String? = null,
+    val roomName: String = "",
+    val isPublic: Boolean = false,
     val localUserId: String = "",
     val isHost: Boolean = false,
     val maxSeats: Int = 8,
@@ -374,7 +387,9 @@ data class WatchPartyUiState(
     val messages: List<WatchPartyChatMessage> = emptyList(),
     val sharedStream: WatchPartySharedStream? = null,
     val latestPlaybackCommand: WatchPartyPlaybackCommand? = null,
-    val unreadChatCount: Int = 0
+    val unreadChatCount: Int = 0,
+    val publicRooms: List<PublicWatchPartyRoom> = emptyList(),
+    val isLoadingPublicRooms: Boolean = false
 ) {
     val isInParty: Boolean get() = !roomCode.isNullOrBlank()
     val canControlPlayback: Boolean get() = !isInParty || isHost || !onlyHostCanControl

@@ -524,8 +524,16 @@ fun SettingsScreen(
                         savedRelayUrl = watchPartyRelayUrl,
                         onBack = navigateBack,
                         onJoinParty = { code -> viewModel.joinWatchPartyFromSettings(code, activeProfile) },
-                        onCreateParty = { viewModel.createWatchPartyFromSettings(activeProfile) },
+                        onCreateParty = { roomName, isPublic ->
+                            viewModel.createWatchPartyFromSettings(
+                                profile = activeProfile,
+                                roomName = roomName,
+                                isPublic = isPublic
+                            )
+                        },
                         onLeaveParty = viewModel::leaveWatchPartyFromSettings,
+                        onRefreshPublicRooms = viewModel::refreshPublicWatchParties,
+                        onSendChat = viewModel::sendWatchPartyChatFromSettings,
                         onSaveRelayUrl = viewModel::saveWatchPartyRelayUrl
                     )
                 }

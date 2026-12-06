@@ -108,9 +108,11 @@ import com.kestrel.domain.model.MediaDetails
 import com.kestrel.domain.model.MediaSummary
 import com.kestrel.domain.model.ProviderServerProgress
 import com.kestrel.domain.model.SeasonInfo
+import com.kestrel.domain.model.StreamMetadataParser
 import com.kestrel.domain.model.StreamSource
 import com.kestrel.domain.model.TrailerInfo
 import com.kestrel.domain.model.DetailPageStyle
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -152,6 +154,13 @@ fun DetailsScreen(
     LaunchedEffect(state.autoPlayEvent) {
         if (state.autoPlayEvent > 0) {
             onPlayStarted()
+        }
+    }
+
+    LaunchedEffect(state.downloadNotice) {
+        if (!state.downloadNotice.isNullOrBlank()) {
+            delay(4_000L)
+            viewModel.clearDownloadNotice()
         }
     }
 
@@ -268,7 +277,7 @@ fun DetailsScreen(
                             )
                         }
 
-                        // 2. Primary Action Row (White Play Capsule + Watchlist + + Stream Sources ↓)
+                        // 2. Primary Action Row (White Play Capsule + Watchlist + + High-Speed Download ↓)
                         item(key = "modern_actions") {
                             ModernHubActionRow(
                                 primaryEpisode = primaryEpisode,
@@ -277,12 +286,7 @@ fun DetailsScreen(
                                 isFavorite = isFavorite,
                                 onPlay = { viewModel.resolveForPlay(primaryEpisode) },
                                 onToggleFavorite = viewModel::toggleFavorite,
-                                onSelectStreams = {
-                                    viewModel.resolveForPlay(
-                                        episode = primaryEpisode,
-                                        forceShowSheet = true
-                                    )
-                                },
+                                onDownload = { viewModel.openDownloadPicker(primaryEpisode) },
                                 modifier = Modifier.padding(horizontal = 20.dp)
                             )
                         }
@@ -390,6 +394,7 @@ fun DetailsScreen(
                                         fallbackPoster = details.backdropUrl ?: details.posterUrl,
                                         headers = details.posterHeaders,
                                         onClick = { viewModel.resolveForPlay(ep) },
+                                        onDownload = { viewModel.openDownloadPicker(ep) },
                                         modifier = Modifier.padding(horizontal = 20.dp)
                                     )
                                 }
@@ -404,7 +409,8 @@ fun DetailsScreen(
                                                 episode = ep,
                                                 fallbackPoster = details.backdropUrl ?: details.posterUrl,
                                                 headers = details.posterHeaders,
-                                                onClick = { viewModel.resolveForPlay(ep) }
+                                                onClick = { viewModel.resolveForPlay(ep) },
+                                                onDownload = { viewModel.openDownloadPicker(ep) }
                                             )
                                         }
                                     }
@@ -631,6 +637,7 @@ fun DetailsScreen(
                                 isFavorite = isFavorite,
                                 isWatched = isWatched,
                                 onPlay = { viewModel.resolveForPlay(primaryEpisode) },
+                                onDownload = { viewModel.openDownloadPicker(primaryEpisode) },
                                 onToggleWatched = viewModel::markWatched,
                                 onToggleFavorite = viewModel::toggleFavorite,
                                 onMore = { showMoreSheet = true },
@@ -830,7 +837,8 @@ fun DetailsScreen(
                                                 episode = ep,
                                                 fallbackPoster = details.backdropUrl ?: details.posterUrl,
                                                 headers = details.posterHeaders,
-                                                onClick = { viewModel.resolveForPlay(ep) }
+                                                onClick = { viewModel.resolveForPlay(ep) },
+                                                onDownload = { viewModel.openDownloadPicker(ep) }
                                             )
                                         }
                                     }
@@ -840,6 +848,7 @@ fun DetailsScreen(
                                     CompactEpisodeRow(
                                         episode = ep,
                                         onClick = { viewModel.resolveForPlay(ep) },
+                                        onDownload = { viewModel.openDownloadPicker(ep) },
                                         modifier = Modifier.padding(horizontal = 20.dp)
                                     )
                                 }
@@ -985,6 +994,39 @@ fun DetailsScreen(
                     onSelect = { source ->
                         viewModel.startPlayback(source)
                         onPlayStarted()
+                    },
+                    onDownloadSource = { source ->
+                        viewModel.startHighSpeedDownload(
+                            source = source,
+                            overrideEpisode = state.resolvingEpisode
+                        )
+                    }
+                )
+            }
+        }
+
+        if (state.isDownloadSheetOpen && state.details != null) {
+            ModalBottomSheet(
+                onDismissRequest = viewModel::dismissDownloadPicker,
+                containerColor = colors.surfaceLow.copy(alpha = 0.96f)
+            ) {
+                HighSpeedDownloadSheet(
+                    title = state.details!!.title,
+                    episode = state.downloadTargetEpisode,
+                    streams = state.downloadStreams,
+                    providers = state.downloadServerProgress,
+                    isResolving = state.isResolvingDownloads,
+                    completedCount = state.downloadCompletedCount,
+                    totalCount = state.downloadTotalCount,
+                    errorMessage = state.downloadError,
+                    onRefresh = viewModel::refreshDownloadSources,
+                    onStartDownload = { source, quality, language ->
+                        viewModel.startHighSpeedDownload(
+                            source = source,
+                            qualityLabel = quality,
+                            languageLabel = language,
+                            overrideEpisode = state.downloadTargetEpisode
+                        )
                     }
                 )
             }
@@ -1109,7 +1151,60 @@ fun DetailsScreen(
                             Text("Select stream source", color = colors.textPrimary)
                         }
                     }
+                    KestrelCard(
+                        onClick = {
+                            showMoreSheet = false
+                            val ep = d.episodes.firstOrNull { it.id == state.libraryEntry?.lastEpisodeId }
+                                ?: d.episodes.firstOrNull()
+                            viewModel.openDownloadPicker(ep)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(14.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(Icons.Outlined.Download, contentDescription = null, tint = colors.accent)
+                            Text("High-Speed Download (Quality / Language / Server)", color = colors.textPrimary)
+                        }
+                    }
                 }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = !state.downloadNotice.isNullOrBlank(),
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 18.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(colors.accent)
+                    .clickable { viewModel.clearDownloadNotice() }
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Download,
+                    contentDescription = null,
+                    tint = colors.onAccent,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = state.downloadNotice.orEmpty(),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.onAccent,
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
     }
@@ -1317,7 +1412,7 @@ private fun ModernHubActionRow(
     isFavorite: Boolean,
     onPlay: () -> Unit,
     onToggleFavorite: () -> Unit,
-    onSelectStreams: () -> Unit,
+    onDownload: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colors = KestrelTheme.colors
@@ -1414,12 +1509,12 @@ private fun ModernHubActionRow(
                             .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
                     }
                 )
-                .clickable(onClick = onSelectStreams),
+                .clickable(onClick = onDownload),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = Icons.Outlined.Download,
-                contentDescription = "Stream Sources",
+                contentDescription = "High-Speed Download",
                 tint = Color.White
             )
         }
@@ -1432,6 +1527,7 @@ private fun ModernHubEpisodeRow(
     fallbackPoster: String?,
     headers: Map<String, String>,
     onClick: () -> Unit,
+    onDownload: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val colors = KestrelTheme.colors
@@ -1508,6 +1604,23 @@ private fun ModernHubEpisodeRow(
                 )
             }
         }
+
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.10f))
+                .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                .clickable(onClick = onDownload),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Download,
+                contentDescription = "Download Episode",
+                tint = Color.White,
+                modifier = Modifier.size(18.dp)
+            )
+        }
     }
 }
 
@@ -1521,6 +1634,7 @@ private fun CinematicHeroSection(
     isFavorite: Boolean,
     isWatched: Boolean,
     onPlay: () -> Unit,
+    onDownload: () -> Unit,
     onToggleWatched: () -> Unit,
     onToggleFavorite: () -> Unit,
     onMore: () -> Unit,
@@ -1695,6 +1809,14 @@ private fun CinematicHeroSection(
                     diameter = 50.dp
                 )
             }
+
+            GlassCircleButton(
+                icon = Icons.Outlined.Download,
+                contentDescription = "High-Speed Download",
+                onClick = onDownload,
+                tint = Color.White,
+                diameter = 50.dp
+            )
 
             GlassCircleButton(
                 icon = if (isFavorite) Icons.Outlined.Check else Icons.Outlined.Add,
@@ -1932,7 +2054,8 @@ private fun LandscapeEpisodeCard(
     episode: Episode,
     fallbackPoster: String?,
     headers: Map<String, String>,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onDownload: () -> Unit = {}
 ) {
     val colors = KestrelTheme.colors
     val req = rememberKestrelImageRequest(episode.posterUrl ?: fallbackPoster, headers, 580, 326)
@@ -1992,6 +2115,24 @@ private fun LandscapeEpisodeCard(
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                         color = Color.White
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(10.dp)
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(colors.canvas.copy(alpha = 0.72f))
+                        .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                        .clickable(onClick = onDownload),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Download,
+                        contentDescription = "Download Episode",
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp)
                     )
                 }
             }
@@ -2055,6 +2196,7 @@ private fun LandscapeEpisodeCard(
 private fun CompactEpisodeRow(
     episode: Episode,
     onClick: () -> Unit,
+    onDownload: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val colors = KestrelTheme.colors
@@ -2106,6 +2248,22 @@ private fun CompactEpisodeRow(
                     text = formatRuntime(mins),
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.textMuted
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.08f))
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                    .clickable(onClick = onDownload),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Download,
+                    contentDescription = "Download Episode",
+                    tint = colors.textPrimary,
+                    modifier = Modifier.size(17.dp)
                 )
             }
         }
@@ -2189,7 +2347,8 @@ private fun SourcePickerSheet(
     linkError: String?,
     onSelectFilter: (String?) -> Unit,
     onRefresh: () -> Unit,
-    onSelect: (StreamSource) -> Unit
+    onSelect: (StreamSource) -> Unit,
+    onDownloadSource: (StreamSource) -> Unit = {}
 ) {
     val colors = KestrelTheme.colors
     val visibleStreams = remember(streams, selectedProviderId) {
@@ -2363,13 +2522,32 @@ private fun SourcePickerSheet(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         SourceBadge(
                             label = source.qualityLabel,
                             accent = colors.accentAmber,
                             container = colors.accentAmberDim
                         )
                         SourceBadge(label = source.format.name)
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(colors.accent.copy(alpha = 0.18f))
+                                .border(1.dp, colors.accent.copy(alpha = 0.45f), CircleShape)
+                                .clickable { onDownloadSource(source) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Download,
+                                contentDescription = "Download from this server",
+                                tint = colors.accent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -2400,6 +2578,328 @@ private fun SourcePickerSheet(
                                 color = colors.accentTeal
                             )
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HighSpeedDownloadSheet(
+    title: String,
+    episode: Episode?,
+    streams: List<StreamSource>,
+    providers: List<ProviderServerProgress>,
+    isResolving: Boolean,
+    completedCount: Int,
+    totalCount: Int,
+    errorMessage: String?,
+    onRefresh: () -> Unit,
+    onStartDownload: (source: StreamSource, quality: String, language: String) -> Unit
+) {
+    val colors = KestrelTheme.colors
+    var selectedQuality by remember { mutableStateOf<String?>(null) }
+    var selectedLanguage by remember { mutableStateOf<String?>(null) }
+    var selectedProviderId by remember { mutableStateOf<String?>(null) }
+
+    val parsedStreams = remember(streams) {
+        streams.map { src ->
+            Triple(
+                src,
+                StreamMetadataParser.parseQuality(src),
+                StreamMetadataParser.parseLanguage(src)
+            )
+        }
+    }
+    val availableQualities = remember(parsedStreams) {
+        parsedStreams.map { it.second }.distinct().sortedByDescending { StreamMetadataParser.qualityRank(it) }
+    }
+    val availableLanguages = remember(parsedStreams) {
+        parsedStreams.map { it.third }.distinct()
+    }
+    val activeProviders = remember(providers) {
+        providers.filter { it.isFetching || it.streams.isNotEmpty() }
+    }
+    val filteredStreams = remember(parsedStreams, selectedQuality, selectedLanguage, selectedProviderId) {
+        parsedStreams.filter { (src, q, lang) ->
+            (selectedQuality == null || q.equals(selectedQuality, ignoreCase = true)) &&
+                (selectedLanguage == null || lang.equals(selectedLanguage, ignoreCase = true)) &&
+                (selectedProviderId == null || src.providerId == selectedProviderId)
+        }
+    }
+
+    val episodeSubtitle = buildString {
+        if (episode != null) {
+            if (episode.season != null && episode.episodeNumber != null) {
+                append("S${episode.season}E${episode.episodeNumber} • ")
+            }
+            append(episode.name)
+            append(" • ")
+        }
+        append("Multi-Thread Turbo (30–50+ MB/s)")
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+        contentPadding = PaddingValues(bottom = 30.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item(key = "dl_sheet_header") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Download • $title",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = episodeSubtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.accent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                GlassCircleButton(
+                    icon = Icons.Outlined.Refresh,
+                    contentDescription = "Refresh download servers",
+                    onClick = onRefresh,
+                    diameter = 38.dp
+                )
+            }
+        }
+
+        // Quality Selector Row
+        if (availableQualities.isNotEmpty()) {
+            item(key = "dl_quality_row") {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "1. Select Quality",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.textSecondary
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item(key = "q_all") {
+                            GlassChip(
+                                text = "All Quality",
+                                selected = selectedQuality == null,
+                                onClick = { selectedQuality = null }
+                            )
+                        }
+                        items(availableQualities, key = { "q_$it" }) { quality ->
+                            GlassChip(
+                                text = quality,
+                                selected = selectedQuality == quality,
+                                onClick = { selectedQuality = if (selectedQuality == quality) null else quality }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Language / Audio Selector Row
+        if (availableLanguages.isNotEmpty()) {
+            item(key = "dl_language_row") {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "2. Select Language / Audio",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.textSecondary
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item(key = "l_all") {
+                            GlassChip(
+                                text = "All Languages",
+                                selected = selectedLanguage == null,
+                                onClick = { selectedLanguage = null }
+                            )
+                        }
+                        items(availableLanguages, key = { "l_$it" }) { lang ->
+                            GlassChip(
+                                text = lang,
+                                selected = selectedLanguage == lang,
+                                onClick = { selectedLanguage = if (selectedLanguage == lang) null else lang }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Server / Provider Filter Row
+        if (activeProviders.isNotEmpty()) {
+            item(key = "dl_provider_row") {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "3. Choose Download Server",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.textSecondary
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item(key = "p_all") {
+                            GlassChip(
+                                text = "All Servers (${streams.size})",
+                                selected = selectedProviderId == null,
+                                onClick = { selectedProviderId = null }
+                            )
+                        }
+                        items(activeProviders, key = { "p_${it.providerId}" }) { prov ->
+                            val suffix = if (prov.isFetching) "…" else "${prov.streams.size}"
+                            GlassChip(
+                                text = "${prov.providerName} ($suffix)",
+                                selected = selectedProviderId == prov.providerId,
+                                onClick = {
+                                    selectedProviderId = if (selectedProviderId == prov.providerId) null else prov.providerId
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (isResolving) {
+            item(key = "dl_resolving") {
+                KestrelCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = colors.accent
+                        )
+                        Text(
+                            text = if (totalCount > 0) {
+                                "Finding high-speed servers ($completedCount/$totalCount checked)..."
+                            } else {
+                                "Finding high-speed download servers..."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.textSecondary
+                        )
+                    }
+                }
+            }
+        }
+
+        if (filteredStreams.isEmpty() && !isResolving) {
+            item(key = "dl_empty") {
+                KestrelCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(16.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = if (streams.isNotEmpty()) {
+                                "No server matched the selected Quality/Language filter. Tap 'All' above to view all ${streams.size} servers."
+                            } else {
+                                errorMessage ?: "No downloadable servers found right now."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (streams.isNotEmpty()) colors.textSecondary else colors.statusError
+                        )
+                        if (streams.isEmpty()) {
+                            KestrelPrimaryButton(
+                                text = "Retry Server Search",
+                                onClick = onRefresh
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        itemsIndexed(
+            items = filteredStreams,
+            key = { idx, triple -> "dl_srv_${triple.first.id}_$idx" }
+        ) { _, (source, quality, language) ->
+            KestrelCard(
+                onClick = { onStartDownload(source, quality, language) },
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = source.extractorName.ifBlank { source.providerName },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            SourceBadge(
+                                label = quality,
+                                accent = colors.accentAmber,
+                                container = colors.accentAmberDim
+                            )
+                            SourceBadge(
+                                label = language,
+                                accent = colors.accent,
+                                container = colors.accent.copy(alpha = 0.16f)
+                            )
+                            SourceBadge(label = source.format.name)
+                        }
+                        Text(
+                            text = "Provider: ${source.providerName}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(colors.accent)
+                            .clickable { onStartDownload(source, quality, language) }
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Download,
+                            contentDescription = null,
+                            tint = colors.onAccent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Download",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.onAccent
+                        )
                     }
                 }
             }

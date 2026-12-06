@@ -607,7 +607,7 @@ data class AppUiStudioSettings(
     val showTopBar: Boolean = true,
     val topBarStyle: StudioTopBarStyle = StudioTopBarStyle.FLOATING_GLASS,
     val showBrandTitle: Boolean = true,
-    val showCategoryChips: Boolean = true,
+    val showCategoryChips: Boolean = false,
     val showSearchButton: Boolean = true,
     val showNotificationButton: Boolean = false,
     val showProviderButton: Boolean = true,
@@ -615,7 +615,7 @@ data class AppUiStudioSettings(
     val spotlightBadgeLabel: String = "SPOTLIGHT",
     val showHeroTitle: Boolean = true,
     val showHeroMetadata: Boolean = true,
-    val showHeroOverview: Boolean = false,
+    val showHeroOverview: Boolean = true,
     val showPrimaryCtaButton: Boolean = true,
     val primaryCtaLabel: String = "View details",
     val ctaButtonStyle: StudioCtaStyle = StudioCtaStyle.SOLID_PILL,
@@ -642,13 +642,22 @@ data class AppUiStudioSettings(
     val dockCornerRadiusDp: Int = 32,
     val dockHeightDp: Int = 64,
     val dockCompactMode: Boolean = false,
-    // 5. Direct-Manipulation Header Text Offsets (dp)
+    // 5. Direct-Manipulation Header Offsets, Side Crop & Freehand Sizing (dp / fraction)
     val brandOffsetX: Int = 0,
     val brandOffsetY: Int = 0,
     val titleBlockOffsetX: Int = 0,
     val titleBlockOffsetY: Int = 0,
     val ctaOffsetX: Int = 0,
-    val ctaOffsetY: Int = 0
+    val ctaOffsetY: Int = 0,
+    val headerCropLeftDp: Int = 0,
+    val headerCropRightDp: Int = 0,
+    val headerPosterHeightFraction: Float = 0.88f,
+    val headerPosterOffsetX: Int = 0,
+    val headerPosterOffsetY: Int = 0,
+    val synopsisOffsetX: Int = 0,
+    val synopsisOffsetY: Int = 0,
+    val synopsisWidthFraction: Float = 0.90f,
+    val ctaScale: Float = 1.0f
 ) {
     companion object {
         fun fromPreset(preset: StudioGaragePreset): AppUiStudioSettings = when (preset) {
@@ -663,7 +672,7 @@ data class AppUiStudioSettings(
                 headerSidePosterScale = 0.82f,
                 headerContentAlignment = StudioAlignment.CENTER,
                 headerContentPlacement = StudioContentPlacement.BELOW_POSTER,
-                showCategoryChips = true,
+                showCategoryChips = false,
                 showSpotlightBadge = true,
                 spotlightBadgeLabel = "SPOTLIGHT",
                 primaryCtaLabel = "View details",

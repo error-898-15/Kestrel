@@ -35,9 +35,13 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Group
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -85,7 +89,7 @@ import java.util.Locale
 fun WatchPartySidePanel(
     state: WatchPartyUiState,
     onClose: () -> Unit,
-    onCreateParty: () -> Unit,
+    onCreateParty: (roomName: String, isPublic: Boolean) -> Unit,
     onJoinParty: (String) -> Unit,
     onLeaveParty: () -> Unit,
     onToggleHostOnlyControl: (Boolean) -> Unit,
@@ -93,13 +97,21 @@ fun WatchPartySidePanel(
     onApplySharedStream: (WatchPartySharedStream) -> Unit,
     onSendChat: (String) -> Unit,
     onOpenedChatTab: () -> Unit,
+    onRefreshPublicRooms: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val colors = KestrelTheme.colors
     val context = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Party, 1 = Chat
     var joinCodeInput by remember { mutableStateOf("") }
+    var partyNameInput by remember { mutableStateOf("") }
+    var isPublicParty by remember { mutableStateOf(true) }
+    var expandedPublicRoomCode by remember { mutableStateOf<String?>(null) }
     var copiedNotice by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        if (!state.isInParty) onRefreshPublicRooms()
+    }
 
     LaunchedEffect(selectedTab) {
         if (selectedTab == 1) onOpenedChatTab()
@@ -169,83 +181,375 @@ fun WatchPartySidePanel(
         Spacer(modifier = Modifier.height(14.dp))
 
         if (!state.isInParty) {
-            // Zero-State: Host a new party or Join with 6-character code
-            Column(
+            // Zero-State: Host Public/Private Party with custom name, Join with code, or browse Live Public Parties
+            LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(bottom = 16.dp)
             ) {
-                Text(
-                    text = "Watch together in real-time sync and chat with up to 8 friends.",
-                    fontSize = 13.sp,
-                    color = Color.White.copy(alpha = 0.72f)
-                )
-                Button(
-                    onClick = onCreateParty,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.accent,
-                        contentColor = colors.onAccent
+                item(key = "create_party_header") {
+                    Text(
+                        text = "Host a Public party for everyone to join & chat, or a Private party for invited friends only.",
+                        fontSize = 12.5.sp,
+                        color = Color.White.copy(alpha = 0.72f),
+                        lineHeight = 17.sp
                     )
-                ) {
-                    Icon(Icons.Outlined.Group, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Start Watch Party", fontWeight = FontWeight.Bold)
                 }
 
-                HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
-
-                Text("Join with Party Code", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Color.White.copy(alpha = 0.08f))
-                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    BasicTextField(
-                        value = joinCodeInput,
-                        onValueChange = { next ->
-                            joinCodeInput = next.uppercase().filter { it.isLetterOrDigit() }.take(6)
-                        },
-                        singleLine = true,
-                        textStyle = TextStyle(
-                            color = Color.White,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 4.sp
-                        ),
-                        cursorBrush = SolidColor(colors.accent),
-                        modifier = Modifier.weight(1f),
-                        decorationBox = { inner ->
-                            if (joinCodeInput.isEmpty()) {
-                                Text("e.g. WCHM5V", color = Color.White.copy(alpha = 0.35f), fontSize = 14.sp)
-                            }
-                            inner()
+                item(key = "party_name_field") {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Party Name",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White.copy(alpha = 0.85f)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color.White.copy(alpha = 0.08f))
+                                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
+                                .padding(horizontal = 12.dp, vertical = 11.dp)
+                        ) {
+                            BasicTextField(
+                                value = partyNameInput,
+                                onValueChange = { partyNameInput = it.take(36) },
+                                singleLine = true,
+                                textStyle = TextStyle(
+                                    color = Color.White,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Medium
+                                ),
+                                cursorBrush = SolidColor(colors.accent),
+                                modifier = Modifier.fillMaxWidth(),
+                                decorationBox = { inner ->
+                                    if (partyNameInput.isEmpty()) {
+                                        Text(
+                                            text = "e.g. Anime Night / Movie Squad",
+                                            color = Color.White.copy(alpha = 0.38f),
+                                            fontSize = 13.sp
+                                        )
+                                    }
+                                    inner()
+                                }
+                            )
                         }
-                    )
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (joinCodeInput.length == 6) colors.accent else Color.White.copy(alpha = 0.14f))
-                            .clickable(enabled = joinCodeInput.length == 6) {
-                                onJoinParty(joinCodeInput)
-                            }
-                            .padding(horizontal = 14.dp, vertical = 7.dp)
-                    ) {
-                        Text("Join", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
                     }
                 }
+
+                item(key = "visibility_toggle") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (isPublicParty) colors.accent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.06f))
+                                .border(
+                                    width = 1.dp,
+                                    color = if (isPublicParty) colors.accent else Color.White.copy(alpha = 0.14f),
+                                    shape = RoundedCornerShape(12.dp)
+                                )
+                                .clickable { isPublicParty = true }
+                                .padding(horizontal = 10.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Public,
+                                contentDescription = null,
+                                tint = if (isPublicParty) colors.accent else Color.White.copy(alpha = 0.65f),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Public",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isPublicParty) Color.White else Color.White.copy(alpha = 0.7f)
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (!isPublicParty) colors.accent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.06f))
+                                .border(
+                                    width = 1.dp,
+                                    color = if (!isPublicParty) colors.accent else Color.White.copy(alpha = 0.14f),
+                                    shape = RoundedCornerShape(12.dp)
+                                )
+                                .clickable { isPublicParty = false }
+                                .padding(horizontal = 10.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Lock,
+                                contentDescription = null,
+                                tint = if (!isPublicParty) colors.accent else Color.White.copy(alpha = 0.65f),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Private",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (!isPublicParty) Color.White else Color.White.copy(alpha = 0.7f)
+                            )
+                        }
+                    }
+                }
+
+                item(key = "create_party_cta") {
+                    Button(
+                        onClick = { onCreateParty(partyNameInput.trim(), isPublicParty) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(46.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.accent,
+                            contentColor = colors.onAccent
+                        )
+                    ) {
+                        Icon(
+                            imageVector = if (isPublicParty) Icons.Outlined.Public else Icons.Outlined.Lock,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (isPublicParty) "Start Public Party" else "Start Private Party",
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                item(key = "join_divider") {
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
+                }
+
+                item(key = "join_code_box") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Join with Party Code", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color.White.copy(alpha = 0.08f))
+                                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            BasicTextField(
+                                value = joinCodeInput,
+                                onValueChange = { next ->
+                                    joinCodeInput = next.uppercase().filter { it.isLetterOrDigit() }.take(6)
+                                },
+                                singleLine = true,
+                                textStyle = TextStyle(
+                                    color = Color.White,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 4.sp
+                                ),
+                                cursorBrush = SolidColor(colors.accent),
+                                modifier = Modifier.weight(1f),
+                                decorationBox = { inner ->
+                                    if (joinCodeInput.isEmpty()) {
+                                        Text("e.g. WCHM5V", color = Color.White.copy(alpha = 0.35f), fontSize = 14.sp)
+                                    }
+                                    inner()
+                                }
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (joinCodeInput.length == 6) colors.accent else Color.White.copy(alpha = 0.14f))
+                                    .clickable(enabled = joinCodeInput.length == 6) {
+                                        onJoinParty(joinCodeInput)
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 7.dp)
+                            ) {
+                                Text("Join", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                            }
+                        }
+                    }
+                }
+
+                item(key = "public_rooms_header") {
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Public,
+                                contentDescription = null,
+                                tint = colors.accent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Live Public Parties (${state.publicRooms.size})",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        }
+                        if (state.isLoadingPublicRooms) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = colors.accent
+                            )
+                        } else {
+                            IconButton(
+                                onClick = onRefreshPublicRooms,
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Refresh,
+                                    contentDescription = "Refresh Public Parties",
+                                    tint = Color.White.copy(alpha = 0.8f),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (state.publicRooms.isEmpty()) {
+                    item(key = "public_rooms_empty") {
+                        Text(
+                            text = if (state.isLoadingPublicRooms) {
+                                "Checking live public rooms..."
+                            } else {
+                                "No live public parties yet. Start one above and others can join!"
+                            },
+                            fontSize = 12.sp,
+                            color = Color.White.copy(alpha = 0.55f),
+                            lineHeight = 17.sp
+                        )
+                    }
+                } else {
+                    items(state.publicRooms, key = { it.roomCode }) { room ->
+                        val isExpanded = expandedPublicRoomCode == room.roomCode
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color.White.copy(alpha = if (isExpanded) 0.11f else 0.06f))
+                                .border(
+                                    1.dp,
+                                    if (isExpanded) colors.accent.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.12f),
+                                    RoundedCornerShape(14.dp)
+                                )
+                                .clickable {
+                                    expandedPublicRoomCode = if (isExpanded) null else room.roomCode
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = room.roomName.ifBlank { "${room.hostName}'s Party" },
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "Host: ${room.hostName}${if (!room.watchingTitle.isNullOrBlank()) " • ${room.watchingTitle}" else ""}",
+                                        fontSize = 11.sp,
+                                        color = Color.White.copy(alpha = 0.6f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(colors.accent.copy(alpha = 0.22f))
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = room.roomCode,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        letterSpacing = 1.sp,
+                                        color = colors.accent
+                                    )
+                                }
+                            }
+                            if (isExpanded) {
+                                HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Group,
+                                            contentDescription = null,
+                                            tint = colors.statusSuccess,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Text(
+                                            text = "${room.memberCount} of ${room.maxSeats} watching",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color.White
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(colors.accent)
+                                            .clickable { onJoinParty(room.roomCode) }
+                                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                                    ) {
+                                        Text(
+                                            text = "Join & Chat",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = colors.onAccent
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 state.statusMessage?.takeIf { it.isNotBlank() }?.let { statusText ->
-                    Text(statusText, fontSize = 12.sp, color = colors.accent)
+                    item(key = "status_msg") {
+                        Text(statusText, fontSize = 12.sp, color = colors.accent)
+                    }
                 }
             }
         } else if (selectedTab == 0) {
-            // PARTY TAB (Matches screen recording)
+            // PARTY TAB (Shows Room Name + Public/Private badge + 6-char code + live members)
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -254,6 +558,48 @@ fun WatchPartySidePanel(
                 item(key = "party_code") {
                     val code = state.roomCode.orEmpty()
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        // Room name + Public/Private pill
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = state.roomName.ifBlank { "Watch Party" },
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(
+                                        if (state.isPublic) colors.accent.copy(alpha = 0.22f)
+                                        else Color.White.copy(alpha = 0.12f)
+                                    )
+                                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (state.isPublic) Icons.Outlined.Public else Icons.Outlined.Lock,
+                                    contentDescription = null,
+                                    tint = if (state.isPublic) colors.accent else Color.White.copy(alpha = 0.8f),
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = if (state.isPublic) "Public" else "Private",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (state.isPublic) colors.accent else Color.White
+                                )
+                            }
+                        }
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,

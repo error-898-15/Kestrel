@@ -4,6 +4,7 @@ package com.kestrel.feature.details
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.kestrel.core.download.HighSpeedDownloadManager
 import com.kestrel.domain.model.AppCustomizeSettings
 import com.kestrel.domain.model.Episode
 import com.kestrel.domain.model.LibraryEntry
@@ -54,7 +55,16 @@ data class DetailsUiState(
     val completedServerCount: Int = 0,
     val totalServerCount: Int = 0,
     val isWaitingForAutoPlay: Boolean = false,
-    val autoPlayEvent: Int = 0
+    val autoPlayEvent: Int = 0,
+    val isDownloadSheetOpen: Boolean = false,
+    val downloadTargetEpisode: Episode? = null,
+    val isResolvingDownloads: Boolean = false,
+    val downloadStreams: List<StreamSource> = emptyList(),
+    val downloadServerProgress: List<ProviderServerProgress> = emptyList(),
+    val downloadCompletedCount: Int = 0,
+    val downloadTotalCount: Int = 0,
+    val downloadError: String? = null,
+    val downloadNotice: String? = null
 )
 
 @HiltViewModel
@@ -63,7 +73,8 @@ class DetailsViewModel @Inject constructor(
     private val catalogRepository: CatalogRepository,
     private val libraryRepository: LibraryRepository,
     private val settingsRepository: SettingsRepository,
-    private val playbackSessionManager: PlaybackSessionManager
+    private val playbackSessionManager: PlaybackSessionManager,
+    private val highSpeedDownloadManager: HighSpeedDownloadManager
 ) : ViewModel() {
 
     private val providerId: String = decodeArg(savedStateHandle["providerId"])
@@ -84,6 +95,7 @@ class DetailsViewModel @Inject constructor(
     val uiState: StateFlow<DetailsUiState> = _uiState.asStateFlow()
 
     private var resolutionJob: Job? = null
+    private var downloadResolutionJob: Job? = null
     private var enrichJob: Job? = null
     private var lastOnlyOriginProvider: Boolean = false
     private var autoPlayedInCurrentSearch: Boolean = false
@@ -418,8 +430,119 @@ class DetailsViewModel @Inject constructor(
         _uiState.update { it.copy(isSourceSheetOpen = false) }
     }
 
+    // ==================== HIGH-SPEED DOWNLOAD PICKER ====================
+
+    fun openDownloadPicker(episode: Episode? = null) {
+        val details = _uiState.value.details ?: return
+        val targetEpisode = episode ?: details.episodes.firstOrNull()
+        val settings = serverSettings.value
+        val dataUrl = targetEpisode?.dataUrl
+            ?: details.playDataUrl
+            ?: details.url
+
+        val searchTarget = ServerSearchTarget(
+            originProviderId = details.providerId,
+            originDataUrl = dataUrl,
+            title = details.title,
+            mediaType = details.type,
+            year = details.year,
+            season = targetEpisode?.season,
+            episode = targetEpisode?.episodeNumber,
+            rawMediaUrl = details.url
+        )
+
+        downloadResolutionJob?.cancel()
+        downloadResolutionJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isDownloadSheetOpen = true,
+                    downloadTargetEpisode = targetEpisode,
+                    isResolvingDownloads = true,
+                    downloadStreams = emptyList(),
+                    downloadServerProgress = emptyList(),
+                    downloadCompletedCount = 0,
+                    downloadTotalCount = 0,
+                    downloadError = null
+                )
+            }
+
+            catalogRepository.resolveLinksMultiServer(
+                target = searchTarget,
+                settings = settings,
+                onlyOriginProvider = false
+            )
+                .catch { err ->
+                    _uiState.update {
+                        it.copy(
+                            isResolvingDownloads = false,
+                            downloadError = err.message ?: "Failed to load download servers"
+                        )
+                    }
+                }
+                .collect { update ->
+                    val noStreamsAtEnd = update.isComplete && update.allStreams.isEmpty()
+                    _uiState.update { state ->
+                        state.copy(
+                            isResolvingDownloads = !update.isComplete,
+                            downloadStreams = update.allStreams,
+                            downloadServerProgress = update.providers,
+                            downloadCompletedCount = update.completedCount,
+                            downloadTotalCount = update.totalCount,
+                            downloadError = if (noStreamsAtEnd) {
+                                buildNoStreamsErrorMessage(update.providers)
+                            } else null
+                        )
+                    }
+                }
+        }
+    }
+
+    fun refreshDownloadSources() {
+        openDownloadPicker(_uiState.value.downloadTargetEpisode)
+    }
+
+    fun dismissDownloadPicker() {
+        downloadResolutionJob?.cancel()
+        downloadResolutionJob = null
+        _uiState.update {
+            it.copy(
+                isDownloadSheetOpen = false,
+                isResolvingDownloads = false
+            )
+        }
+    }
+
+    fun startHighSpeedDownload(
+        source: StreamSource,
+        qualityLabel: String? = null,
+        languageLabel: String? = null,
+        overrideEpisode: Episode? = null
+    ) {
+        val state = _uiState.value
+        val details = state.details ?: return
+        val ep = overrideEpisode ?: state.downloadTargetEpisode ?: state.resolvingEpisode
+        val task = highSpeedDownloadManager.enqueueDownload(
+            details = details,
+            episode = ep,
+            source = source,
+            qualityLabel = qualityLabel,
+            languageLabel = languageLabel
+        )
+        _uiState.update {
+            it.copy(
+                isDownloadSheetOpen = false,
+                downloadNotice = "High-speed download started (${task.qualityLabel} • ${task.languageLabel}) — view in Library → Downloads"
+            )
+        }
+    }
+
+    fun clearDownloadNotice() {
+        _uiState.update { it.copy(downloadNotice = null) }
+    }
+
     override fun onCleared() {
         resolutionJob?.cancel()
+        downloadResolutionJob?.cancel()
         enrichJob?.cancel()
         super.onCleared()
     }

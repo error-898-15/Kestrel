@@ -1363,8 +1363,9 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         var rawEpisodes = extractAllEpisodes(site, scopedEpisodeDoc, activeHtml, activeUrl)
 
         // If info/category page has a "Watch Now" / "Watch Episode 1" CTA pointing to /watch/...,
-        // follow it automatically so both episodes and playDataUrl point to the real player page!
-        val watchCtaUrl = findWatchNowCtaUrl(doc, activeUrl, title)
+        // follow it ONLY within the sidebar-stripped scoped document so trending/related shows
+        // (e.g. Solo Leveling links inside Naruto's page) can NEVER hijack playDataUrl!
+        val watchCtaUrl = findWatchNowCtaUrl(scopedEpisodeDoc, activeUrl, title)
         if (watchCtaUrl != null && !watchCtaUrl.equals(activeUrl, ignoreCase = true)) {
             playUrl = watchCtaUrl
             if (rawEpisodes.isEmpty()) {
@@ -1477,7 +1478,10 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
                 val isCtaText = txt.contains("watch") || txt.contains("play") || txt.contains("start") ||
                     txt.contains("stream") || txt.contains("episode 1") || txt.contains("server") ||
                     href.contains("/watch/", true) || href.contains("/play/", true)
-                if (isCtaText && (matchesShowSlug(href, pageUrl, title) || sel.contains("btn-play") || sel.contains("btn-watch") || href.contains("/watch/", true) || looksLikeEmbedOrMirrorHost(href))) {
+                val slugMatches = matchesShowSlug(href, pageUrl, title)
+                val isPrimaryBtnWithMatchingOrNumericPath = (sel.contains("btn-play") || sel.contains("btn-watch")) &&
+                    (slugMatches || Regex("""/(watch|play)/[0-9]+/?$""", RegexOption.IGNORE_CASE).containsMatchIn(href))
+                if (isCtaText && (slugMatches || isPrimaryBtnWithMatchingOrNumericPath || looksLikeEmbedOrMirrorHost(href))) {
                     return href
                 }
             }

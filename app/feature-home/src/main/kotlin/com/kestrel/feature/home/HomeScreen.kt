@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -42,10 +43,12 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -725,42 +728,82 @@ fun HomeScreen(
             }
         }
 
-        if (!isModern) {
+        // Clean Top Bar (Kestrel brand + Search + Provider Select dropdown) — never overlap Studio header
+        val studioHeaderRendered = customizeSettings.studio.enabled && heroItems.isNotEmpty()
+        if (!isModern && !studioHeaderRendered) {
+            val activeProviderLabel = state.selectedProviderId?.let { providersById[it]?.name }
+                ?.takeIf { it.isNotBlank() } ?: "Providers"
             Row(
                 modifier = Modifier
-                    .align(Alignment.TopStart)
+                    .align(Alignment.TopCenter)
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                LazyRow(
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(start = 20.dp, end = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Text(
+                    text = customizeSettings.studio.customBrandTitle.ifBlank { "Kestrel" },
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = if (colors.isLightTheme && heroItems.isEmpty()) colors.textPrimary else Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    item {
-                        GlassChip(
-                            text = "All",
-                            selected = state.selectedProviderId == null,
-                            onClick = { viewModel.chooseProvider(null) }
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(Color.Black.copy(alpha = 0.42f))
+                            .border(0.8.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(11.dp))
+                            .clickable(onClick = onOpenSearch),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Search,
+                            contentDescription = "Search",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
-                    items(state.providers, key = { it.providerId }) { p ->
-                        GlassChip(
-                            text = p.name,
-                            selected = state.selectedProviderId == p.providerId,
-                            onClick = { viewModel.selectProvider(p.providerId) }
+                    Row(
+                        modifier = Modifier
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(Color.Black.copy(alpha = 0.48f))
+                            .border(0.8.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(11.dp))
+                            .clickable(onClick = onOpenProviders)
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.VideoLibrary,
+                            contentDescription = "Select Provider",
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = activeProviderLabel,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 120.dp)
+                        )
+                        Icon(
+                            imageVector = Icons.Outlined.KeyboardArrowDown,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.80f),
+                            modifier = Modifier.size(15.dp)
                         )
                     }
                 }
-                GlassCircleButton(
-                    icon = Icons.Outlined.Refresh,
-                    contentDescription = "Refresh Catalogs",
-                    onClick = viewModel::refreshCatalogs,
-                    tint = colors.accent,
-                    modifier = Modifier.padding(end = 20.dp)
-                )
             }
         }
     }

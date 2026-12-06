@@ -1759,16 +1759,42 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    fun createWatchPartyFromSettings(profile: UserProfile?) {
+    fun createWatchPartyFromSettings(
+        profile: UserProfile?,
+        roomName: String = "",
+        isPublic: Boolean = false
+    ) {
         val active = profile ?: UserProfile(id = "guest", name = "Guest")
         watchPartySyncManager.configureRelayUrl(watchPartyRelayUrl.value)
-        watchPartySyncManager.createParty(profile = active)
+        watchPartySyncManager.createParty(
+            profile = active,
+            roomName = roomName,
+            isPublic = isPublic
+        )
     }
 
     fun joinWatchPartyFromSettings(code: String, profile: UserProfile?) {
         val active = profile ?: UserProfile(id = "guest", name = "Guest")
         watchPartySyncManager.configureRelayUrl(watchPartyRelayUrl.value)
-        watchPartySyncManager.joinParty(rawCode = code, profile = active)
+        val normalized = code.trim().uppercase()
+        val matchedPublic = watchPartySyncManager.state.value.publicRooms.firstOrNull {
+            it.roomCode.equals(normalized, ignoreCase = true)
+        }
+        watchPartySyncManager.joinParty(
+            rawCode = normalized,
+            profile = active,
+            knownRoomName = matchedPublic?.roomName,
+            knownIsPublic = matchedPublic != null
+        )
+    }
+
+    fun refreshPublicWatchParties() {
+        watchPartySyncManager.configureRelayUrl(watchPartyRelayUrl.value)
+        watchPartySyncManager.refreshPublicRooms()
+    }
+
+    fun sendWatchPartyChatFromSettings(text: String) {
+        watchPartySyncManager.sendChatMessage(text)
     }
 
     fun leaveWatchPartyFromSettings() {
@@ -1779,6 +1805,7 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             settingsRepository.setWatchPartyRelayUrl(url)
             watchPartySyncManager.configureRelayUrl(url)
+            watchPartySyncManager.refreshPublicRooms()
         }
     }
 

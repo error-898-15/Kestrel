@@ -18,6 +18,7 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -84,6 +85,7 @@ class TvPlaybackManager(
     private var activeCustomize: AppCustomizeSettings = initialCustomize
 
     private val dataSourceFactory = DynamicHeadersDataSourceFactory(
+        appContext = appContext,
         okHttpClient = serverManager.streamingOkHttpClient,
         defaultUserAgent = defaultUserAgent
     )
@@ -687,6 +689,7 @@ class TvPlaybackManager(
      * segment threads never race on mutable RequestProperties.
      */
     private class DynamicHeadersDataSourceFactory(
+        private val appContext: Context,
         private val okHttpClient: OkHttpClient,
         defaultUserAgent: String
     ) : DataSource.Factory {
@@ -704,10 +707,10 @@ class TvPlaybackManager(
 
         override fun createDataSource(): DataSource {
             val snapshot = config
-            return OkHttpDataSource.Factory(okHttpClient)
+            val httpFactory = OkHttpDataSource.Factory(okHttpClient)
                 .setUserAgent(snapshot.userAgent)
                 .setDefaultRequestProperties(snapshot.headers)
-                .createDataSource()
+            return DefaultDataSource.Factory(appContext, httpFactory).createDataSource()
         }
     }
 

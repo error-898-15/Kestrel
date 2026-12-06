@@ -520,6 +520,7 @@ fun KestrelAppShell(
                     LibraryScreen(
                         onOpenEntry = { entry -> navController.navigate(detailsRoute(entry.providerId, entry.url)) },
                         onOpenExtensions = { openSettingsAt(SettingsDestination.REPO_INSTALLS) },
+                        onPlayOffline = { navController.navigate("player") },
                         appDeviceMode = customize.appDeviceMode,
                         tvPosterScale = customize.tvPosterScale
                     )

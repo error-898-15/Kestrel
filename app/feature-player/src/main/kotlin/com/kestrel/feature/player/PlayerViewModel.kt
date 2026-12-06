@@ -140,7 +140,12 @@ class PlayerViewModel @Inject constructor(
 
     // --- Watch Party Actions ---
 
-    fun startWatchParty(currentPositionMs: Long, isPlaying: Boolean) {
+    fun startWatchParty(
+        currentPositionMs: Long,
+        isPlaying: Boolean,
+        roomName: String = "",
+        isPublic: Boolean = false
+    ) {
         val session = _uiState.value.session
         val stream = session?.let {
             WatchPartySharedStream(
@@ -155,12 +160,27 @@ class PlayerViewModel @Inject constructor(
             profile = activeProfile.value,
             currentStream = stream,
             initialPositionMs = currentPositionMs,
-            initialPlaying = isPlaying
+            initialPlaying = isPlaying,
+            roomName = roomName.ifBlank { session?.details?.title.orEmpty() },
+            isPublic = isPublic
         )
     }
 
     fun joinWatchParty(code: String) {
-        watchPartySyncManager.joinParty(code, activeProfile.value)
+        val normalized = code.trim().uppercase()
+        val matchedPublic = watchPartySyncManager.state.value.publicRooms.firstOrNull {
+            it.roomCode.equals(normalized, ignoreCase = true)
+        }
+        watchPartySyncManager.joinParty(
+            rawCode = normalized,
+            profile = activeProfile.value,
+            knownRoomName = matchedPublic?.roomName,
+            knownIsPublic = matchedPublic != null
+        )
+    }
+
+    fun refreshPublicWatchParties() {
+        watchPartySyncManager.refreshPublicRooms()
     }
 
     fun leaveWatchParty() {

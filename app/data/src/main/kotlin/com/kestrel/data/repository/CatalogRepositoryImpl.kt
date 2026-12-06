@@ -720,10 +720,20 @@ class CatalogRepositoryImpl @Inject constructor(
                 val linkData = if (loaded.episodes.isNotEmpty()) {
                     val s = target.season ?: 1
                     val e = target.episode ?: 1
-                    loaded.episodes.firstOrNull { ep ->
+                    val matchedEp = loaded.episodes.firstOrNull { ep ->
                         (ep.season == null || ep.season == s) && ep.episodeNumber == e
-                    }?.dataUrl ?: loaded.episodes.first().dataUrl
+                    } ?: if (target.season == null && target.episode == null) {
+                        loaded.episodes.firstOrNull()
+                    } else {
+                        // Never silently play Episode 1 of another season or wrong content when a specific episode was requested
+                        loaded.episodes.firstOrNull { ep -> ep.season == s && ep.episodeNumber == e }
+                    }
+                    matchedEp?.dataUrl ?: return Result.success(ResolvedLinks())
                 } else {
+                    if (target.mediaType != MediaType.MOVIE && (target.season != null || target.episode != null)) {
+                        // Series target matched a movie-only entry with no episodes — skip to avoid wrong content
+                        if (loaded.type == MediaType.MOVIE) return Result.success(ResolvedLinks())
+                    }
                     loaded.playDataUrl ?: loaded.url
                 }
                 getCachedLinks(provider.providerId, linkData)?.let { return Result.success(it) }
@@ -751,24 +761,54 @@ class CatalogRepositoryImpl @Inject constructor(
     ): com.kestrel.domain.model.MediaSummary? {
         if (results.isEmpty()) return null
         val normTarget = normalizeTitle(title)
+        if (normTarget.length < 2) return null
+        val targetTokens = tokenizeTitle(title)
+        val targetSeasonNum = extractTrailingSeasonOrPart(title)
+
         var best: com.kestrel.domain.model.MediaSummary? = null
         var bestScore = 0
         for (item in results) {
             val normItem = normalizeTitle(item.title)
+            if (normItem.isBlank()) continue
+
+            // Reject glaring year mismatches (> 2 years apart) so remakes / unrelated titles don't collide
+            if (year != null && item.year != null && abs(year - item.year!!) > 2) continue
+
+            // Reject mismatched season/part numbers (e.g. target has Season 2, candidate has Season 1 or 3)
+            val itemSeasonNum = extractTrailingSeasonOrPart(item.title)
+            if (targetSeasonNum != null && itemSeasonNum != null && targetSeasonNum != itemSeasonNum) continue
+
+            val itemTokens = tokenizeTitle(item.title)
             var score = 0
             if (normItem == normTarget) {
-                score += 100
-            } else if (normItem.contains(normTarget) || normTarget.contains(normItem)) {
-                score += 45
+                score += 120
+            } else if (targetTokens.isNotEmpty() && itemTokens.isNotEmpty()) {
+                val intersection = targetTokens.intersect(itemTokens).size
+                val union = targetTokens.union(itemTokens).size
+                val jaccard = intersection.toDouble() / union.coerceAtLeast(1)
+                val targetCoverage = intersection.toDouble() / targetTokens.size
+                val itemCoverage = intersection.toDouble() / itemTokens.size
+
+                when {
+                    // All meaningful words match cleanly (ignoring language/quality tags stripped by tokenizeTitle)
+                    targetCoverage >= 0.99 && itemCoverage >= 0.70 -> score += 95
+                    jaccard >= 0.72 -> score += (80 * jaccard).toInt()
+                    // Allow strict prefix containment ONLY when target is sufficiently specific (>= 2 tokens or >= 6 chars)
+                    // and the candidate does not add a completely different franchise subtitle
+                    (targetTokens.size >= 2 || normTarget.length >= 6) &&
+                        targetCoverage >= 0.85 && itemCoverage >= 0.55 -> score += 62
+                    else -> continue
+                }
             } else {
                 continue
             }
+
             if (item.type == mediaType) score += 20
             if (year != null && item.year != null) {
                 val diff = abs(year - item.year!!)
                 if (diff == 0) score += 40 else if (diff == 1) score += 15
             }
-            if (score > bestScore) {
+            if (score >= 65 && score > bestScore) {
                 bestScore = score
                 best = item
             }
@@ -776,8 +816,33 @@ class CatalogRepositoryImpl @Inject constructor(
         return best
     }
 
+    private fun tokenizeTitle(raw: String): Set<String> {
+        val stopWords = setOf(
+            "the", "a", "an", "of", "and", "in", "on", "to", "for", "with",
+            "sub", "dub", "eng", "hindi", "dual", "audio", "hd", "4k", "1080p",
+            "720p", "480p", "webrip", "webdl", "bluray", "uncensored", "full", "movie", "series"
+        )
+        return raw
+            .lowercase(Locale.US)
+            .replace(Regex("""\(\d{4}\)"""), " ")
+            .replace(Regex("""\[[^\]]*]"""), " ")
+            .replace(Regex("""[^a-z0-9]+"""), " ")
+            .trim()
+            .split(" ")
+            .filter { it.length >= 2 && it !in stopWords }
+            .toSet()
+    }
+
+    private fun extractTrailingSeasonOrPart(raw: String): Int? {
+        val m = Regex("""\b(?:season|s|part|cour)\s*0?(\d{1,2})\b""", RegexOption.IGNORE_CASE).find(raw)
+        return m?.groupValues?.getOrNull(1)?.toIntOrNull()
+    }
+
     private fun normalizeTitle(raw: String): String = raw
         .lowercase(Locale.US)
+        .replace(Regex("""\(\d{4}\)"""), "")
+        .replace(Regex("""\[[^\]]*]"""), "")
+        .replace(Regex("""\b(hindi|english|bengali|dual audio|sub|dub|4k|1080p|720p|480p|web-?dl|bluray)\b"""), "")
         .replace(Regex("[^a-z0-9]"), "")
 
     private fun findConfiguredTmdbKey(providers: List<SourceProvider>): String? {

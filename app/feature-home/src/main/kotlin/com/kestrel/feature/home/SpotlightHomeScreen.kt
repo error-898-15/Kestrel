@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -39,6 +40,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.VideoLibrary
@@ -232,18 +234,29 @@ fun SpotlightHomeScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 flingBehavior = rememberKestrelFling()
             ) {
-                // 1. Ultra-clean Top Header: ONLY Search + Provider Select buttons, lifted up
+                // 1. Clean Top Header: Kestrel brand name + Search + Provider Select dropdown bar ONLY
                 item(key = "spotlight_top_header", contentType = "spotlight_header") {
+                    val activeProviderName = state.providers.firstOrNull {
+                        it.providerId == state.selectedProviderId
+                    }?.name?.takeIf { it.isNotBlank() } ?: "Providers"
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .statusBarsPadding()
-                            .padding(start = 18.dp, end = 18.dp, top = 6.dp),
+                            .padding(start = 18.dp, end = 18.dp, top = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.End
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
+                        Text(
+                            text = customizeSettings.studio.customBrandTitle.ifBlank { "Kestrel" },
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (colors.isLightTheme) colors.textPrimary else Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             SpotlightHeaderOrb(
@@ -251,11 +264,46 @@ fun SpotlightHomeScreen(
                                 contentDescription = "Search",
                                 onClick = onOpenSearch
                             )
-                            SpotlightHeaderOrb(
-                                icon = Icons.Outlined.VideoLibrary,
-                                contentDescription = "Select Provider",
-                                onClick = onOpenProviders
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .height(38.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        if (colors.isLightTheme) colors.surfaceHigh.copy(alpha = 0.92f)
+                                        else Color.White.copy(alpha = 0.12f)
+                                    )
+                                    .border(
+                                        0.9.dp,
+                                        if (colors.isLightTheme) colors.borderSubtle else Color.White.copy(alpha = 0.22f),
+                                        RoundedCornerShape(12.dp)
+                                    )
+                                    .clickable(onClick = onOpenProviders)
+                                    .padding(horizontal = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.VideoLibrary,
+                                    contentDescription = "Select Provider",
+                                    tint = if (colors.isLightTheme) colors.textPrimary else Color.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = activeProviderName,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (colors.isLightTheme) colors.textPrimary else Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 120.dp)
+                                )
+                                Icon(
+                                    imageVector = Icons.Outlined.KeyboardArrowDown,
+                                    contentDescription = null,
+                                    tint = if (colors.isLightTheme) colors.textSecondary else Color.White.copy(alpha = 0.80f),
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
                         }
                     }
                 }

@@ -139,6 +139,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -505,9 +506,11 @@ fun PlayerScreen(
                 .setUsage(C.USAGE_MEDIA)
                 .build()
 
+            val defaultDataSourceFactory = DefaultDataSource.Factory(context, okHttpFactory)
+
             ExoPlayer.Builder(context, renderersFactory)
                 .setTrackSelector(phoneTrackSelector)
-                .setMediaSourceFactory(DefaultMediaSourceFactory(okHttpFactory))
+                .setMediaSourceFactory(DefaultMediaSourceFactory(defaultDataSourceFactory))
                 .setLoadControl(loadControl)
                 .setAudioAttributes(audioAttrs, true)
                 .build()
@@ -561,7 +564,8 @@ fun PlayerScreen(
             val builtItem = mediaItemBuilder.build()
 
             exoPlayer.volume = 1f
-            if (mimeType == MimeTypes.APPLICATION_M3U8) {
+            val isLocalFile = src.url.startsWith("file:", ignoreCase = true) || src.url.startsWith("/")
+            if (mimeType == MimeTypes.APPLICATION_M3U8 && !isLocalFile) {
                 val playerHttp = viewModel.okHttpClient.newBuilder()
                     .addInterceptor(DisguisedHlsMediaInterceptor())
                     .build()
@@ -576,6 +580,12 @@ fun PlayerScreen(
                     .setUserAgent(ua)
                     .setDefaultRequestProperties(rawHeaders.filterKeys { !it.equals("user-agent", true) && !it.equals("origin", true) })
                 val hlsSource = HlsMediaSource.Factory(dsFactory)
+                    .setAllowChunklessPreparation(true)
+                    .createMediaSource(builtItem)
+                exoPlayer.setMediaSource(hlsSource)
+            } else if (mimeType == MimeTypes.APPLICATION_M3U8 && isLocalFile) {
+                val localDsFactory = DefaultDataSource.Factory(context)
+                val hlsSource = HlsMediaSource.Factory(localDsFactory)
                     .setAllowChunklessPreparation(true)
                     .createMediaSource(builtItem)
                 exoPlayer.setMediaSource(hlsSource)
@@ -2563,10 +2573,12 @@ fun PlayerScreen(
                 WatchPartySidePanel(
                     state = watchParty,
                     onClose = { showWatchPartyDrawer = false },
-                    onCreateParty = {
+                    onCreateParty = { roomName, isPublic ->
                         viewModel.startWatchParty(
                             currentPositionMs = exoPlayer.currentPosition,
-                            isPlaying = exoPlayer.playWhenReady
+                            isPlaying = exoPlayer.playWhenReady,
+                            roomName = roomName,
+                            isPublic = isPublic
                         )
                     },
                     onJoinParty = { code -> viewModel.joinWatchParty(code) },
@@ -2578,6 +2590,7 @@ fun PlayerScreen(
                     },
                     onSendChat = viewModel::sendWatchPartyChat,
                     onOpenedChatTab = viewModel::clearWatchPartyUnreadChat,
+                    onRefreshPublicRooms = viewModel::refreshPublicWatchParties,
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
                         .fillMaxWidth(if (isLandscapeLayout) 0.48f else 0.88f)
