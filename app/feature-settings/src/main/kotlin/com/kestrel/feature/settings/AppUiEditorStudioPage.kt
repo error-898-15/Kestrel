@@ -7,7 +7,6 @@ import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,22 +33,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DragHandle
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Movie
-import androidx.compose.material.icons.outlined.Notifications
-import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.RoundedCorner
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Tv
 import androidx.compose.material.icons.outlined.VideoLibrary
-import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -63,6 +58,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.material.icons.outlined.LiveTv
+import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -75,6 +73,21 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.outlined.DesignServices
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.OpenWith
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -127,12 +140,14 @@ fun AppUiEditorStudioPage(
     var activeTab by remember { mutableStateOf(StudioSectionTab.HEADER) }
     var activePreset by remember { mutableStateOf<StudioGaragePreset?>(null) }
     var statusNotice by remember { mutableStateOf<String?>(null) }
+    var isCanvasGestureActive by remember { mutableStateOf(false) }
 
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding(),
+            userScrollEnabled = !isCanvasGestureActive,
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 108.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
             flingBehavior = rememberKestrelFling()
@@ -213,14 +228,11 @@ fun AppUiEditorStudioPage(
             item(key = "live_fake_header") {
                 LiveInteractiveHomeHeaderPreview(
                     studio = draft,
-                    onResizeHeightDp = { nextH ->
-                        draft = draft.copy(enabled = true, headerHeightDp = nextH.coerceIn(260, 620))
+                    onUpdateStudio = { transform ->
+                        draft = transform(draft).copy(enabled = true)
                     },
-                    onResizeCornerDp = { nextCorner ->
-                        draft = draft.copy(enabled = true, headerCornerRadiusDp = nextCorner.coerceIn(0, 36))
-                    },
-                    onToggleStudioEnabled = { enabled ->
-                        draft = draft.copy(enabled = enabled)
+                    onCanvasGestureActiveChanged = { active ->
+                        isCanvasGestureActive = active
                     }
                 )
             }
@@ -392,7 +404,7 @@ fun AppUiEditorStudioPage(
 
                     item(key = "tab_header_geometry") {
                         StudioGlassCard(
-                            title = "Header Size, Corners & Ulta-Palto Tilt",
+                            title = "Header Size, Corners & Poster Tilt",
                             subtitle = "Fine-tune or drag directly on the live header above"
                         ) {
                             StudioSliderControl(
@@ -417,7 +429,7 @@ fun AppUiEditorStudioPage(
                                 onChange = { draft = draft.copy(enabled = true, headerPosterWidthFraction = it) }
                             )
                             StudioSliderControl(
-                                label = "Hero Poster Tilt (Ulta-Palto)",
+                                label = "Hero Poster Tilt",
                                 valueLabel = "${draft.headerPosterTiltDeg.roundToInt()}°",
                                 value = draft.headerPosterTiltDeg,
                                 range = -24f..24f,
@@ -572,10 +584,10 @@ fun AppUiEditorStudioPage(
                             title = "Header Elements Visibility",
                             subtitle = "Choose exactly what appears in your Home Header"
                         ) {
-                            StudioToggleRow("Show Top Bar", "Logo, Search, Bell & Provider controls", draft.showTopBar) {
+                            StudioToggleRow("Show Top Bar", "Brand title, Search & Provider selection bar", draft.showTopBar) {
                                 draft = draft.copy(enabled = true, showTopBar = it)
                             }
-                            StudioToggleRow("Show Brand Title", "App name beside logo in top bar", draft.showBrandTitle) {
+                            StudioToggleRow("Show Brand Title", "Editable app title on the left of top bar", draft.showBrandTitle) {
                                 draft = draft.copy(enabled = true, showBrandTitle = it)
                             }
                             StudioToggleRow("Show Category Chips", "All / Movies / Series quick filter row", draft.showCategoryChips) {
@@ -584,10 +596,7 @@ fun AppUiEditorStudioPage(
                             StudioToggleRow("Show Search Button", "Quick search icon in header bar", draft.showSearchButton) {
                                 draft = draft.copy(enabled = true, showSearchButton = it)
                             }
-                            StudioToggleRow("Show Notifications Bell", "Alerts & update indicator in header bar", draft.showNotificationButton) {
-                                draft = draft.copy(enabled = true, showNotificationButton = it)
-                            }
-                            StudioToggleRow("Show Provider Shortcut", "Switch streaming plugins from header bar", draft.showProviderButton) {
+                            StudioToggleRow("Show Provider Selection Bar", "Quick provider picker bar beside Search", draft.showProviderButton) {
                                 draft = draft.copy(enabled = true, showProviderButton = it)
                             }
                             StudioToggleRow("Show Spotlight Tag", "Featured label above title", draft.showSpotlightBadge) {
@@ -621,7 +630,7 @@ fun AppUiEditorStudioPage(
                 StudioSectionTab.POSTERS -> {
                     item(key = "tab_posters_mod") {
                         StudioGlassCard(
-                            title = "Poster Sculptor & Ulta-Palto Chaos Mode",
+                            title = "Poster Sculptor & Angled Tilt Mode",
                             subtitle = "Reshape, tilt, scale, and frame every poster across Home"
                         ) {
                             Text("Poster Shape / Aspect Ratio", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
@@ -648,14 +657,14 @@ fun AppUiEditorStudioPage(
                                 onChange = { draft = draft.copy(enabled = true, cardScaleFactor = it) }
                             )
                             StudioSliderControl(
-                                label = "Poster Tilt Angle (Ulta-Palto)",
+                                label = "Poster Tilt Angle",
                                 valueLabel = "${String.format(Locale.US, "%.1f", draft.cardTiltDeg)}°",
                                 value = draft.cardTiltDeg,
                                 range = -16f..16f,
                                 onChange = { draft = draft.copy(enabled = true, cardTiltDeg = it) }
                             )
                             StudioToggleRow(
-                                title = "Alternating Ulta-Palto Tilt",
+                                title = "Alternating Poster Tilt",
                                 subtitle = "Even & odd posters tilt in opposite playful directions",
                                 checked = draft.cardAlternatingTilt,
                                 onCheckedChange = { draft = draft.copy(enabled = true, cardAlternatingTilt = it) }
@@ -847,23 +856,89 @@ fun AppUiEditorStudioPage(
  * Interactive Live Fake Home Header Preview with direct finger-drag Height Resize bar
  * and direct finger-drag Corner Radius handle right on the hero poster!
  */
+private enum class StudioEditableTextTarget(
+    val displayName: String,
+    val placeholder: String
+) {
+    BRAND("Brand Title", "Enter brand name..."),
+    EYEBROW("Spotlight Label", "Enter label text..."),
+    CTA("Action Button", "Enter button label...")
+}
+
+private fun Modifier.studioDirectDrag(
+    key: Any = Unit,
+    onGestureActive: (Boolean) -> Unit,
+    onTap: (() -> Unit)? = null,
+    onDragStart: (() -> Unit)? = null,
+    onDrag: (dx: Float, dy: Float) -> Unit
+): Modifier = pointerInput(key) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        down.consume()
+        onGestureActive(true)
+        onDragStart?.invoke()
+        var movedDistance = 0f
+        var pointerId = down.id
+        try {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val change = event.changes.firstOrNull { it.id == pointerId }
+                    ?: event.changes.firstOrNull()
+                    ?: break
+                pointerId = change.id
+                if (!change.pressed) {
+                    change.consume()
+                    break
+                }
+                val delta = change.positionChange()
+                if (delta != Offset.Zero) {
+                    movedDistance += delta.getDistance()
+                    change.consume()
+                    onDrag(delta.x, delta.y)
+                }
+            }
+            if (movedDistance < 14f && onTap != null) {
+                onTap()
+            }
+        } finally {
+            onGestureActive(false)
+        }
+    }
+}
+
 @Composable
 private fun LiveInteractiveHomeHeaderPreview(
     studio: AppUiStudioSettings,
-    onResizeHeightDp: (Int) -> Unit,
-    onResizeCornerDp: (Int) -> Unit,
-    onToggleStudioEnabled: (Boolean) -> Unit
+    onUpdateStudio: ((AppUiStudioSettings) -> AppUiStudioSettings) -> Unit,
+    onCanvasGestureActiveChanged: (Boolean) -> Unit
 ) {
     val colors = KestrelTheme.colors
     val haptics = LocalHapticFeedback.current
-    val currentStudio by rememberUpdatedState(studio)
-    var dragAccumY by remember { mutableStateOf(0f) }
-    var dragCornerAccum by remember { mutableStateOf(0f) }
-    var activeChipIndex by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current.density.coerceAtLeast(1f)
+    val keyboardController = LocalSoftwareKeyboardController.current
 
-    val previewHeaderHeightDp = (studio.headerHeightDp * 0.62f).coerceIn(170f, 385f).dp
-    val posterCorner = studio.headerCornerRadiusDp.dp
-    val cardCorner = studio.cardCornerRadiusDp.dp
+    val currentStudio by rememberUpdatedState(studio)
+    val currentUpdate by rememberUpdatedState(onUpdateStudio)
+    val currentGestureLock by rememberUpdatedState(onCanvasGestureActiveChanged)
+
+    var activeChipIndex by remember { mutableIntStateOf(0) }
+    var selectedTextTarget by remember { mutableStateOf<StudioEditableTextTarget?>(null) }
+    var isResizingHeight by remember { mutableStateOf(false) }
+    var isResizingCorner by remember { mutableStateOf(false) }
+    val inlineFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(selectedTextTarget) {
+        if (selectedTextTarget != null) {
+            runCatching {
+                inlineFocusRequester.requestFocus()
+                keyboardController?.show()
+            }
+        }
+    }
+
+    val previewHeaderHeightDp = ((studio.headerHeightDp - 260f) / 360f * 195f + 220f)
+        .coerceIn(220f, 415f).dp
+    val posterCorner = studio.headerCornerRadiusDp.coerceIn(0, 36).dp
     val alignHorizontal = when (studio.headerContentAlignment) {
         StudioAlignment.START -> Alignment.Start
         StudioAlignment.CENTER -> Alignment.CenterHorizontally
@@ -875,6 +950,16 @@ private fun LiveInteractiveHomeHeaderPreview(
         StudioAlignment.END -> TextAlign.End
     }
 
+    var dragHeightAccum by remember { mutableFloatStateOf(0f) }
+    var dragCornerAccum by remember { mutableFloatStateOf(0f) }
+    var dragTiltAccum by remember { mutableFloatStateOf(0f) }
+    var dragBrandXAccum by remember { mutableFloatStateOf(0f) }
+    var dragBrandYAccum by remember { mutableFloatStateOf(0f) }
+    var dragTitleXAccum by remember { mutableFloatStateOf(0f) }
+    var dragTitleYAccum by remember { mutableFloatStateOf(0f) }
+    var dragCtaXAccum by remember { mutableFloatStateOf(0f) }
+    var dragCtaYAccum by remember { mutableFloatStateOf(0f) }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -883,7 +968,6 @@ private fun LiveInteractiveHomeHeaderPreview(
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Preview Header Caption + Enable Switch
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -892,9 +976,9 @@ private fun LiveInteractiveHomeHeaderPreview(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = colors.accent, modifier = Modifier.size(15.dp))
+                Icon(Icons.Outlined.DesignServices, contentDescription = null, tint = colors.accent, modifier = Modifier.size(15.dp))
                 Text(
-                    text = "LIVE APP PREVIEW",
+                    text = "LIVE HEADER CANVAS",
                     fontSize = 11.sp,
                     fontWeight = FontWeight.ExtraBold,
                     letterSpacing = 1.sp,
@@ -902,20 +986,25 @@ private fun LiveInteractiveHomeHeaderPreview(
                 )
             }
             Text(
-                text = "H ${studio.headerHeightDp}dp • R ${studio.headerCornerRadiusDp}dp",
-                fontSize = 11.sp,
+                text = "H ${studio.headerHeightDp}dp • R ${studio.headerCornerRadiusDp}dp • Tap text to edit",
+                fontSize = 10.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = colors.textSecondary
+                color = colors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
 
-        // Fake Mobile Screen Stage
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(18.dp))
                 .background(Color(0xFF0A0D12))
-                .border(1.dp, colors.borderStrong.copy(alpha = 0.65f), RoundedCornerShape(18.dp))
+                .border(
+                    width = if (isResizingHeight || isResizingCorner) 1.5.dp else 1.dp,
+                    color = if (isResizingHeight || isResizingCorner) colors.accent else colors.borderStrong.copy(alpha = 0.65f),
+                    shape = RoundedCornerShape(18.dp)
+                )
         ) {
             // --- LIVE FAKE HEADER ---
             Box(
@@ -925,7 +1014,7 @@ private fun LiveInteractiveHomeHeaderPreview(
                     .background(
                         Brush.verticalGradient(
                             listOf(
-                                colors.accent.copy(alpha = (0.34f * studio.headerGlowIntensity).coerceIn(0.08f, 0.45f)),
+                                colors.accent.copy(alpha = (0.28f * studio.headerGlowIntensity).coerceIn(0.06f, 0.38f)),
                                 Color(0xFF101822).copy(alpha = studio.headerBackdropDimAlpha),
                                 Color(0xFF0A0D12).copy(alpha = studio.headerGradientStrength)
                             )
@@ -937,7 +1026,7 @@ private fun LiveInteractiveHomeHeaderPreview(
                     modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    // 1. Live Top Bar
+                    // 1. Clean Live Top Bar: Editable Brand Title + Search + Provider Selector Bar ONLY
                     if (studio.showTopBar && studio.topBarStyle != StudioTopBarStyle.HIDDEN) {
                         Row(
                             modifier = Modifier
@@ -959,20 +1048,50 @@ private fun LiveInteractiveHomeHeaderPreview(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Box(
+                            if (studio.showBrandTitle) {
+                                val brandSelected = selectedTextTarget == StudioEditableTextTarget.BRAND
+                                Row(
                                     modifier = Modifier
-                                        .size(20.dp)
-                                        .clip(CircleShape)
-                                        .background(colors.accent),
-                                    contentAlignment = Alignment.Center
+                                        .offset(x = studio.brandOffsetX.dp, y = studio.brandOffsetY.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (brandSelected) colors.accent.copy(alpha = 0.20f) else Color.Transparent)
+                                        .border(
+                                            width = if (brandSelected) 1.dp else 0.5.dp,
+                                            color = if (brandSelected) colors.accent else Color.White.copy(alpha = 0.14f),
+                                            shape = RoundedCornerShape(8.dp)
+                                        )
+                                        .studioDirectDrag(
+                                            key = "brand_drag",
+                                            onGestureActive = { active -> currentGestureLock(active) },
+                                            onDragStart = {
+                                                dragBrandXAccum = 0f
+                                                dragBrandYAccum = 0f
+                                            },
+                                            onTap = {
+                                                selectedTextTarget = StudioEditableTextTarget.BRAND
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            },
+                                            onDrag = { dx, dy ->
+                                                dragBrandXAccum += dx / density
+                                                dragBrandYAccum += dy / density
+                                                val stepX = dragBrandXAccum.roundToInt()
+                                                val stepY = dragBrandYAccum.roundToInt()
+                                                if (stepX != 0 || stepY != 0) {
+                                                    dragBrandXAccum -= stepX
+                                                    dragBrandYAccum -= stepY
+                                                    currentUpdate { cur ->
+                                                        cur.copy(
+                                                            brandOffsetX = (cur.brandOffsetX + stepX).coerceIn(-60, 120),
+                                                            brandOffsetY = (cur.brandOffsetY + stepY).coerceIn(-16, 48)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        )
+                                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    Icon(Icons.Outlined.PlayArrow, contentDescription = null, tint = colors.onAccent, modifier = Modifier.size(13.dp))
-                                }
-                                if (studio.showBrandTitle) {
                                     Text(
                                         text = studio.customBrandTitle.ifBlank { "Kestrel" },
                                         fontSize = 13.sp,
@@ -980,12 +1099,56 @@ private fun LiveInteractiveHomeHeaderPreview(
                                         color = Color.White,
                                         maxLines = 1
                                     )
+                                    Icon(
+                                        imageVector = Icons.Outlined.Edit,
+                                        contentDescription = "Tap to edit title",
+                                        tint = colors.accent.copy(alpha = 0.85f),
+                                        modifier = Modifier.size(10.dp)
+                                    )
                                 }
+                            } else {
+                                Spacer(modifier = Modifier.width(4.dp))
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                if (studio.showSearchButton) PreviewTopBarIcon(Icons.Outlined.Search)
-                                if (studio.showNotificationButton) PreviewTopBarIcon(Icons.Outlined.Notifications, showDot = true, dotColor = colors.accent)
-                                if (studio.showProviderButton) PreviewTopBarIcon(Icons.Outlined.Videocam)
+
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (studio.showSearchButton) {
+                                    PreviewTopBarIcon(Icons.Outlined.Search)
+                                }
+                                if (studio.showProviderButton) {
+                                    Row(
+                                        modifier = Modifier
+                                            .height(24.dp)
+                                            .clip(RoundedCornerShape(7.dp))
+                                            .background(Color.White.copy(alpha = 0.12f))
+                                            .border(0.6.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(7.dp))
+                                            .padding(horizontal = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.VideoLibrary,
+                                            contentDescription = "Providers",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                        Text(
+                                            text = "Providers",
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color.White,
+                                            maxLines = 1
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Outlined.KeyboardArrowDown,
+                                            contentDescription = null,
+                                            tint = Color.White.copy(alpha = 0.75f),
+                                            modifier = Modifier.size(11.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -1016,55 +1179,67 @@ private fun LiveInteractiveHomeHeaderPreview(
                         }
                     }
 
-                    // 3. Live Poster Stage (All 6 Header Styles + Interactive Corner Drag Handle!)
+                    // 3. Live Poster Stage (All 6 Header Styles + Direct Corner Drag & Poster Tilt)
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
-                            .padding(vertical = 4.dp),
+                            .padding(vertical = 6.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        val centerTilt = studio.headerPosterTiltDeg
-                        val leftTilt = if (studio.headerAlternatingTilt) -centerTilt - 6f else centerTilt * 0.4f
-                        val rightTilt = if (studio.headerAlternatingTilt) centerTilt + 6f else -centerTilt * 0.4f
-                        val sideScale = studio.headerSidePosterScale
+                        val centerTilt = when {
+                            studio.headerStyle == StudioHeaderStyle.TILTED_FAN && studio.headerPosterTiltDeg == 0f -> -2.5f
+                            else -> studio.headerPosterTiltDeg
+                        }
+                        val leftTilt = if (studio.headerStyle == StudioHeaderStyle.TILTED_FAN) {
+                            -(kotlin.math.abs(centerTilt).coerceAtLeast(8f) + 5f)
+                        } else if (studio.headerAlternatingTilt) {
+                            -centerTilt - 6f
+                        } else {
+                            centerTilt
+                        }
+                        val rightTilt = if (studio.headerStyle == StudioHeaderStyle.TILTED_FAN) {
+                            (kotlin.math.abs(centerTilt).coerceAtLeast(8f) + 5f)
+                        } else if (studio.headerAlternatingTilt) {
+                            -centerTilt + 6f
+                        } else {
+                            centerTilt
+                        }
 
                         when (studio.headerStyle) {
                             StudioHeaderStyle.SPOTLIGHT_3D, StudioHeaderStyle.TILTED_FAN, StudioHeaderStyle.STACKED_DECK -> {
-                                val xSpread = if (studio.headerStyle == StudioHeaderStyle.STACKED_DECK) 34.dp else 72.dp
-                                // Left Peeking Poster
+                                val sideScale = studio.headerSidePosterScale.coerceIn(0.65f, 0.96f)
+                                val spreadFactor = if (studio.headerStyle == StudioHeaderStyle.STACKED_DECK) 0.16f else 0.34f
                                 FakeMoviePosterTile(
-                                    title = "DUNE III",
-                                    topColor = Color(0xFF4B3D2A),
-                                    bottomColor = Color(0xFF1F1912),
+                                    title = "DUNE",
+                                    topColor = Color(0xFF3E3528),
+                                    bottomColor = Color(0xFF1A1610),
                                     cornerDp = studio.headerCornerRadiusDp,
                                     accentGlow = false,
                                     modifier = Modifier
-                                        .offset(x = -xSpread, y = 4.dp)
                                         .fillMaxHeight(0.84f * sideScale)
-                                        .aspectRatio(0.68f)
+                                        .fillMaxWidth(studio.headerPosterWidthFraction * 0.72f)
                                         .graphicsLayer {
-                                            rotationZ = if (studio.headerStyle == StudioHeaderStyle.TILTED_FAN) leftTilt.coerceIn(-24f, 24f) else leftTilt * 0.35f
-                                            alpha = 0.72f
+                                            translationX = -size.width * spreadFactor
+                                            rotationZ = leftTilt.coerceIn(-24f, 24f)
+                                            alpha = if (studio.headerStyle == StudioHeaderStyle.STACKED_DECK) 0.62f else 0.78f
                                         }
                                 )
-                                // Right Peeking Poster
                                 FakeMoviePosterTile(
-                                    title = "FRIEREN",
-                                    topColor = Color(0xFF284359),
-                                    bottomColor = Color(0xFF111C28),
+                                    title = "LANDERS",
+                                    topColor = Color(0xFF1F3647),
+                                    bottomColor = Color(0xFF0E1B26),
                                     cornerDp = studio.headerCornerRadiusDp,
                                     accentGlow = false,
                                     modifier = Modifier
-                                        .offset(x = xSpread, y = 4.dp)
                                         .fillMaxHeight(0.84f * sideScale)
-                                        .aspectRatio(0.68f)
+                                        .fillMaxWidth(studio.headerPosterWidthFraction * 0.72f)
                                         .graphicsLayer {
-                                            rotationZ = if (studio.headerStyle == StudioHeaderStyle.TILTED_FAN) rightTilt.coerceIn(-24f, 24f) else rightTilt * 0.35f
-                                            alpha = 0.72f
+                                            translationX = size.width * spreadFactor
+                                            rotationZ = rightTilt.coerceIn(-24f, 24f)
+                                            alpha = if (studio.headerStyle == StudioHeaderStyle.STACKED_DECK) 0.62f else 0.78f
                                         }
                                 )
-                                // Center Hero Spotlight Poster + LIVE CORNER RADIUS DRAG HANDLE
                                 Box(
                                     modifier = Modifier
                                         .zIndex(2f)
@@ -1073,6 +1248,23 @@ private fun LiveInteractiveHomeHeaderPreview(
                                         .graphicsLayer {
                                             rotationZ = centerTilt.coerceIn(-24f, 24f)
                                         }
+                                        .studioDirectDrag(
+                                            key = "poster_tilt_drag",
+                                            onGestureActive = { active -> currentGestureLock(active) },
+                                            onDragStart = { dragTiltAccum = 0f },
+                                            onDrag = { dx, _ ->
+                                                dragTiltAccum += (dx / density) * 0.25f
+                                                if (kotlin.math.abs(dragTiltAccum) >= 1f) {
+                                                    val step = dragTiltAccum.roundToInt()
+                                                    dragTiltAccum -= step
+                                                    currentUpdate { cur ->
+                                                        cur.copy(
+                                                            headerPosterTiltDeg = (cur.headerPosterTiltDeg + step).coerceIn(-22f, 22f)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        )
                                 ) {
                                     FakeMoviePosterTile(
                                         title = "DOOMSDAY",
@@ -1083,37 +1275,50 @@ private fun LiveInteractiveHomeHeaderPreview(
                                         glowAlpha = studio.headerGlowIntensity,
                                         modifier = Modifier.fillMaxSize()
                                     )
-                                    // Direct Corner-Radius Finger Drag Handle!
                                     Box(
                                         modifier = Modifier
                                             .align(Alignment.TopEnd)
-                                            .padding(4.dp)
-                                            .size(22.dp)
-                                            .clip(CircleShape)
-                                            .background(colors.accent)
-                                            .border(1.5.dp, Color.White, CircleShape)
-                                            .pointerInput(Unit) {
-                                                detectDragGestures(
-                                                    onDragStart = { dragCornerAccum = 0f },
-                                                    onDrag = { change, dragAmount ->
-                                                        change.consume()
-                                                        dragCornerAccum += (-dragAmount.x + dragAmount.y) * 0.22f
-                                                        if (kotlin.math.abs(dragCornerAccum) >= 1f) {
-                                                            val step = dragCornerAccum.roundToInt()
-                                                            dragCornerAccum -= step
-                                                            onResizeCornerDp(currentStudio.headerCornerRadiusDp + step)
+                                            .size(36.dp)
+                                            .studioDirectDrag(
+                                                key = "corner_handle_3d",
+                                                onGestureActive = { active ->
+                                                    isResizingCorner = active
+                                                    currentGestureLock(active)
+                                                },
+                                                onDragStart = {
+                                                    dragCornerAccum = 0f
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                },
+                                                onDrag = { dx, dy ->
+                                                    dragCornerAccum += ((-dx + dy) / density) * 0.55f
+                                                    if (kotlin.math.abs(dragCornerAccum) >= 1f) {
+                                                        val step = dragCornerAccum.roundToInt()
+                                                        dragCornerAccum -= step
+                                                        currentUpdate { cur ->
+                                                            cur.copy(
+                                                                headerCornerRadiusDp = (cur.headerCornerRadiusDp + step).coerceIn(0, 36)
+                                                            )
                                                         }
                                                     }
-                                                )
-                                            },
+                                                }
+                                            ),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.RoundedCorner,
-                                            contentDescription = "Drag corner radius",
-                                            tint = colors.onAccent,
-                                            modifier = Modifier.size(12.dp)
-                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .size(26.dp)
+                                                .clip(CircleShape)
+                                                .background(colors.accent)
+                                                .border(1.5.dp, Color.White, CircleShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.RoundedCorner,
+                                                contentDescription = "Drag corner radius",
+                                                tint = colors.onAccent,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1133,33 +1338,52 @@ private fun LiveInteractiveHomeHeaderPreview(
                                             colors.accent.copy(alpha = studio.headerGlowIntensity.coerceIn(0.15f, 0.8f)),
                                             RoundedCornerShape(posterCorner)
                                         )
-                                        .padding(10.dp),
+                                        .padding(6.dp),
                                     contentAlignment = Alignment.TopEnd
                                 ) {
-                                    // Corner drag handle
                                     Box(
                                         modifier = Modifier
-                                            .size(22.dp)
-                                            .clip(CircleShape)
-                                            .background(colors.accent)
-                                            .border(1.5.dp, Color.White, CircleShape)
-                                            .pointerInput(Unit) {
-                                                detectDragGestures(
-                                                    onDragStart = { dragCornerAccum = 0f },
-                                                    onDrag = { change, dragAmount ->
-                                                        change.consume()
-                                                        dragCornerAccum += (-dragAmount.x + dragAmount.y) * 0.22f
-                                                        if (kotlin.math.abs(dragCornerAccum) >= 1f) {
-                                                            val step = dragCornerAccum.roundToInt()
-                                                            dragCornerAccum -= step
-                                                            onResizeCornerDp(currentStudio.headerCornerRadiusDp + step)
+                                            .size(36.dp)
+                                            .studioDirectDrag(
+                                                key = "corner_handle_banner",
+                                                onGestureActive = { active ->
+                                                    isResizingCorner = active
+                                                    currentGestureLock(active)
+                                                },
+                                                onDragStart = {
+                                                    dragCornerAccum = 0f
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                },
+                                                onDrag = { dx, dy ->
+                                                    dragCornerAccum += ((-dx + dy) / density) * 0.55f
+                                                    if (kotlin.math.abs(dragCornerAccum) >= 1f) {
+                                                        val step = dragCornerAccum.roundToInt()
+                                                        dragCornerAccum -= step
+                                                        currentUpdate { cur ->
+                                                            cur.copy(
+                                                                headerCornerRadiusDp = (cur.headerCornerRadiusDp + step).coerceIn(0, 36)
+                                                            )
                                                         }
                                                     }
-                                                )
-                                            },
+                                                }
+                                            ),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Icon(Icons.Outlined.RoundedCorner, contentDescription = null, tint = colors.onAccent, modifier = Modifier.size(12.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .size(26.dp)
+                                                .clip(CircleShape)
+                                                .background(colors.accent)
+                                                .border(1.5.dp, Color.White, CircleShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.RoundedCorner,
+                                                contentDescription = "Drag corner radius",
+                                                tint = colors.onAccent,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1179,87 +1403,198 @@ private fun LiveInteractiveHomeHeaderPreview(
                                         glowAlpha = studio.headerGlowIntensity,
                                         modifier = Modifier
                                             .fillMaxHeight(0.92f)
-                                            .aspectRatio(0.68f)
-                                            .graphicsLayer { rotationZ = centerTilt.coerceIn(-18f, 18f) }
+                                            .fillMaxWidth(0.38f)
+                                            .graphicsLayer { rotationZ = centerTilt.coerceIn(-16f, 16f) }
                                     )
                                     Column(
                                         modifier = Modifier.weight(1f),
                                         verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         if (studio.showSpotlightBadge) {
-                                            Text(studio.spotlightBadgeLabel, fontSize = 8.5.sp, fontWeight = FontWeight.Bold, color = colors.accent)
+                                            Text(
+                                                text = studio.spotlightBadgeLabel.ifBlank { "SPOTLIGHT" },
+                                                fontSize = 8.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                letterSpacing = 1.sp,
+                                                color = colors.accent,
+                                                modifier = Modifier.clickable {
+                                                    selectedTextTarget = StudioEditableTextTarget.EYEBROW
+                                                }
+                                            )
                                         }
-                                        Text("Avengers: Doomsday", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = Color.White, maxLines = 2)
-                                        Text("Movie • 2026 • ★ 8.9", fontSize = 9.5.sp, color = Color.White.copy(alpha = 0.72f))
+                                        if (studio.showHeroTitle) {
+                                            Text(
+                                                text = if (studio.heroTitleUppercase) "AVENGERS: DOOMSDAY" else "Avengers: Doomsday",
+                                                fontSize = (13f * studio.heroTitleScale).sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = Color.White,
+                                                maxLines = 2
+                                            )
+                                        }
+                                        if (studio.showHeroMetadata) {
+                                            Text("Movie • 2026 • ★ 8.9", fontSize = 9.5.sp, color = Color.White.copy(alpha = 0.72f))
+                                        }
                                     }
                                 }
                             }
                         }
                     }
 
-                    // 4. Live Header Info Block (Title, Metadata, CTA, Dots)
+                    // 4. Interactive Movable & Tap-to-Edit Header Text + CTA Block
                     if (studio.headerStyle != StudioHeaderStyle.SPLIT_SHOWCASE) {
+                        val titleSelected = selectedTextTarget == StudioEditableTextTarget.EYEBROW
+                        val ctaSelected = selectedTextTarget == StudioEditableTextTarget.CTA
+
                         Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .then(
-                                    if (studio.headerContentPlacement == StudioContentPlacement.FLOATING_GLASS_CARD) {
-                                        Modifier
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .background(Color.White.copy(alpha = 0.10f))
-                                            .border(0.8.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(14.dp))
-                                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                                    } else {
-                                        Modifier
-                                    }
-                                ),
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalAlignment = alignHorizontal,
-                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            if (studio.showSpotlightBadge) {
-                                Text(
-                                    text = studio.spotlightBadgeLabel.ifBlank { "SPOTLIGHT" },
-                                    fontSize = 8.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 1.2.sp,
-                                    color = colors.accent
-                                )
+                            Column(
+                                modifier = Modifier
+                                    .offset(x = studio.titleBlockOffsetX.dp, y = studio.titleBlockOffsetY.dp)
+                                    .then(
+                                        if (studio.headerContentPlacement == StudioContentPlacement.FLOATING_GLASS_CARD) {
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(Color.Black.copy(alpha = 0.45f))
+                                                .border(
+                                                    width = if (titleSelected) 1.2.dp else 0.8.dp,
+                                                    color = if (titleSelected) colors.accent else Color.White.copy(alpha = 0.16f),
+                                                    shape = RoundedCornerShape(14.dp)
+                                                )
+                                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                        } else {
+                                            Modifier
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(if (titleSelected) colors.accent.copy(alpha = 0.14f) else Color.Transparent)
+                                                .border(
+                                                    width = if (titleSelected) 1.dp else 0.dp,
+                                                    color = if (titleSelected) colors.accent else Color.Transparent,
+                                                    shape = RoundedCornerShape(10.dp)
+                                                )
+                                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                                        }
+                                    )
+                                    .studioDirectDrag(
+                                        key = "title_block_drag",
+                                        onGestureActive = { active -> currentGestureLock(active) },
+                                        onDragStart = {
+                                            dragTitleXAccum = 0f
+                                            dragTitleYAccum = 0f
+                                        },
+                                        onTap = {
+                                            selectedTextTarget = StudioEditableTextTarget.EYEBROW
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        },
+                                        onDrag = { dx, dy ->
+                                            dragTitleXAccum += dx / density
+                                            dragTitleYAccum += dy / density
+                                            val stepX = dragTitleXAccum.roundToInt()
+                                            val stepY = dragTitleYAccum.roundToInt()
+                                            if (stepX != 0 || stepY != 0) {
+                                                dragTitleXAccum -= stepX
+                                                dragTitleYAccum -= stepY
+                                                currentUpdate { cur ->
+                                                    cur.copy(
+                                                        titleBlockOffsetX = (cur.titleBlockOffsetX + stepX).coerceIn(-90, 90),
+                                                        titleBlockOffsetY = (cur.titleBlockOffsetY + stepY).coerceIn(-80, 40)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    ),
+                                horizontalAlignment = alignHorizontal,
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                if (studio.showSpotlightBadge) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = studio.spotlightBadgeLabel.ifBlank { "SPOTLIGHT" },
+                                            fontSize = 8.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            letterSpacing = 1.2.sp,
+                                            color = colors.accent
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Outlined.OpenWith,
+                                            contentDescription = "Drag or tap text",
+                                            tint = colors.accent.copy(alpha = 0.7f),
+                                            modifier = Modifier.size(9.dp)
+                                        )
+                                    }
+                                }
+                                if (studio.showHeroTitle) {
+                                    val rawTitle = "Avengers: Doomsday"
+                                    Text(
+                                        text = if (studio.heroTitleUppercase) rawTitle.uppercase(Locale.US) else rawTitle,
+                                        fontSize = (14f * studio.heroTitleScale).coerceIn(11f, 20f).sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color.White,
+                                        textAlign = textAlign,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (studio.showHeroMetadata) {
+                                    Text(
+                                        text = "Movie • 2026 • ★ 8.9",
+                                        fontSize = 9.5.sp,
+                                        color = Color.White.copy(alpha = 0.72f),
+                                        textAlign = textAlign
+                                    )
+                                }
+                                if (studio.showHeroOverview) {
+                                    Text(
+                                        text = "Earth's mightiest heroes collide across shattered realms.",
+                                        fontSize = 9.sp,
+                                        color = Color.White.copy(alpha = 0.62f),
+                                        textAlign = textAlign,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
-                            if (studio.showHeroTitle) {
-                                val rawTitle = "Avengers: Doomsday"
-                                Text(
-                                    text = if (studio.heroTitleUppercase) rawTitle.uppercase(Locale.US) else rawTitle,
-                                    fontSize = (14f * studio.heroTitleScale).coerceIn(11f, 20f).sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = Color.White,
-                                    textAlign = textAlign,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            if (studio.showHeroMetadata) {
-                                Text(
-                                    text = "Movie • 2026 • ★ 8.9",
-                                    fontSize = 9.5.sp,
-                                    color = Color.White.copy(alpha = 0.72f),
-                                    textAlign = textAlign
-                                )
-                            }
-                            if (studio.showHeroOverview) {
-                                Text(
-                                    text = "Earth's mightiest heroes collide across shattered realms.",
-                                    fontSize = 9.sp,
-                                    color = Color.White.copy(alpha = 0.62f),
-                                    textAlign = textAlign,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+
                             if (studio.showPrimaryCtaButton || studio.showWatchlistButton) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    modifier = Modifier.padding(top = 2.dp)
+                                    modifier = Modifier
+                                        .offset(x = studio.ctaOffsetX.dp, y = studio.ctaOffsetY.dp)
+                                        .padding(top = 1.dp)
+                                        .studioDirectDrag(
+                                            key = "cta_drag",
+                                            onGestureActive = { active -> currentGestureLock(active) },
+                                            onDragStart = {
+                                                dragCtaXAccum = 0f
+                                                dragCtaYAccum = 0f
+                                            },
+                                            onTap = {
+                                                selectedTextTarget = StudioEditableTextTarget.CTA
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            },
+                                            onDrag = { dx, dy ->
+                                                dragCtaXAccum += dx / density
+                                                dragCtaYAccum += dy / density
+                                                val stepX = dragCtaXAccum.roundToInt()
+                                                val stepY = dragCtaYAccum.roundToInt()
+                                                if (stepX != 0 || stepY != 0) {
+                                                    dragCtaXAccum -= stepX
+                                                    dragCtaYAccum -= stepY
+                                                    currentUpdate { cur ->
+                                                        cur.copy(
+                                                            ctaOffsetX = (cur.ctaOffsetX + stepX).coerceIn(-90, 90),
+                                                            ctaOffsetY = (cur.ctaOffsetY + stepY).coerceIn(-60, 30)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        )
                                 ) {
                                     if (studio.showPrimaryCtaButton) {
                                         val ctaShape = when (studio.ctaButtonStyle) {
@@ -1278,6 +1613,10 @@ private fun LiveInteractiveHomeHeaderPreview(
                                                         StudioCtaStyle.OUTLINED_PILL -> Modifier
                                                             .border(1.2.dp, colors.accent, ctaShape)
                                                     }
+                                                )
+                                                .then(
+                                                    if (ctaSelected) Modifier.border(1.5.dp, Color.White, ctaShape)
+                                                    else Modifier
                                                 )
                                                 .padding(horizontal = 12.dp, vertical = 5.dp),
                                             verticalAlignment = Alignment.CenterVertically,
@@ -1327,43 +1666,153 @@ private fun LiveInteractiveHomeHeaderPreview(
                 }
             }
 
-            // --- INTERACTIVE FINGER-DRAG RESIZE BAR (Pull Down = Taller, Pull Up = Shorter!) ---
+            // --- LARGE 44DP FINGER-DRAG RESIZE BAR (Pull Down = Expand, Pull Up = Shrink!) ---
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(colors.accent.copy(alpha = 0.18f))
-                    .border(0.8.dp, colors.accent.copy(alpha = 0.45f))
-                    .pointerInput(Unit) {
-                        detectDragGestures(
-                            onDragStart = {
-                                dragAccumY = 0f
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            },
-                            onDrag = { change, dragAmount ->
-                                change.consume()
-                                dragAccumY += dragAmount.y * 0.9f
-                                if (kotlin.math.abs(dragAccumY) >= 2f) {
-                                    val deltaDp = dragAccumY.roundToInt()
-                                    dragAccumY -= deltaDp
-                                    onResizeHeightDp(currentStudio.headerHeightDp + deltaDp)
+                    .height(44.dp)
+                    .background(
+                        if (isResizingHeight) colors.accent.copy(alpha = 0.32f)
+                        else colors.accent.copy(alpha = 0.16f)
+                    )
+                    .border(
+                        width = if (isResizingHeight) 1.2.dp else 0.8.dp,
+                        color = colors.accent.copy(alpha = if (isResizingHeight) 0.90f else 0.45f)
+                    )
+                    .studioDirectDrag(
+                        key = "header_height_resize_bar",
+                        onGestureActive = { active ->
+                            isResizingHeight = active
+                            currentGestureLock(active)
+                        },
+                        onDragStart = {
+                            dragHeightAccum = 0f
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        },
+                        onDrag = { _, dy ->
+                            dragHeightAccum += (dy / density) * 1.65f
+                            if (kotlin.math.abs(dragHeightAccum) >= 1f) {
+                                val deltaDp = dragHeightAccum.roundToInt()
+                                dragHeightAccum -= deltaDp
+                                currentUpdate { cur ->
+                                    cur.copy(headerHeightDp = (cur.headerHeightDp + deltaDp).coerceIn(260, 620))
                                 }
                             }
-                        )
-                    }
-                    .padding(vertical = 5.dp),
+                        }
+                    )
+                    .padding(horizontal = 12.dp),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Outlined.DragHandle, contentDescription = null, tint = colors.accent, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(5.dp))
+                Icon(Icons.Outlined.DragHandle, contentDescription = null, tint = colors.accent, modifier = Modifier.size(20.dp))
+                Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "Drag Up / Down to Resize Header (${studio.headerHeightDp}dp)  •  Drag Corner Handle (${studio.headerCornerRadiusDp}dp)",
-                    fontSize = 9.5.sp,
+                    text = if (isResizingHeight) {
+                        "Resizing Header: ${studio.headerHeightDp}dp"
+                    } else {
+                        "Hold & Drag Up / Down to Resize Header (${studio.headerHeightDp}dp)"
+                    },
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     color = colors.accent,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+
+            // --- INLINE KEYBOARD TEXT EDITOR BAR ---
+            val activeTarget = selectedTextTarget
+            if (activeTarget != null) {
+                val currentTextValue = when (activeTarget) {
+                    StudioEditableTextTarget.BRAND -> studio.customBrandTitle
+                    StudioEditableTextTarget.EYEBROW -> studio.spotlightBadgeLabel
+                    StudioEditableTextTarget.CTA -> studio.primaryCtaLabel
+                }
+                val currentOffsetLabel = when (activeTarget) {
+                    StudioEditableTextTarget.BRAND -> "X ${studio.brandOffsetX}, Y ${studio.brandOffsetY}"
+                    StudioEditableTextTarget.EYEBROW -> "X ${studio.titleBlockOffsetX}, Y ${studio.titleBlockOffsetY}"
+                    StudioEditableTextTarget.CTA -> "X ${studio.ctaOffsetX}, Y ${studio.ctaOffsetY}"
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(colors.surfaceLow)
+                        .border(0.8.dp, colors.accent.copy(alpha = 0.50f))
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Editing ${activeTarget.displayName} ($currentOffsetLabel)",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.accent
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "Reset Pos",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.textSecondary,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(colors.surfaceHigh)
+                                    .clickable {
+                                        onUpdateStudio { cur ->
+                                            when (activeTarget) {
+                                                StudioEditableTextTarget.BRAND -> cur.copy(brandOffsetX = 0, brandOffsetY = 0)
+                                                StudioEditableTextTarget.EYEBROW -> cur.copy(titleBlockOffsetX = 0, titleBlockOffsetY = 0)
+                                                StudioEditableTextTarget.CTA -> cur.copy(ctaOffsetX = 0, ctaOffsetY = 0)
+                                            }
+                                        }
+                                    }
+                                    .padding(horizontal = 7.dp, vertical = 3.dp)
+                            )
+                            Text(
+                                text = "Done",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.onAccent,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(colors.accent)
+                                    .clickable {
+                                        keyboardController?.hide()
+                                        selectedTextTarget = null
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = currentTextValue,
+                        onValueChange = { typed ->
+                            onUpdateStudio { cur ->
+                                when (activeTarget) {
+                                    StudioEditableTextTarget.BRAND -> cur.copy(customBrandTitle = typed)
+                                    StudioEditableTextTarget.EYEBROW -> cur.copy(spotlightBadgeLabel = typed)
+                                    StudioEditableTextTarget.CTA -> cur.copy(primaryCtaLabel = typed)
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        placeholder = { Text(activeTarget.placeholder, color = colors.textMuted, fontSize = 12.sp) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(inlineFocusRequester),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = colors.accent,
+                            unfocusedBorderColor = colors.borderSubtle,
+                            focusedTextColor = colors.textPrimary,
+                            unfocusedTextColor = colors.textPrimary,
+                            cursorColor = colors.accent
+                        )
+                    )
+                }
             }
 
             // --- LIVE MINI POSTER ROW & DOCK PREVIEW ---
@@ -1383,31 +1832,38 @@ private fun LiveInteractiveHomeHeaderPreview(
                         Triple("The Odyssey", "8.4", Color(0xFF1A3548))
                     )
                     sampleCards.forEachIndexed { idx, (name, rating, bgTint) ->
-                        val cardRot = if (studio.cardAlternatingTilt) {
-                            if (idx % 2 == 0) studio.cardTiltDeg else -studio.cardTiltDeg
+                        val cardTilt = if (studio.cardAlternatingTilt) {
+                            val mag = kotlin.math.abs(studio.cardTiltDeg).coerceAtLeast(3.5f)
+                            if (idx % 2 == 0) -mag else mag
                         } else {
                             studio.cardTiltDeg
+                        }
+                        val cardCorner = studio.cardCornerRadiusDp.coerceIn(0, 32).dp
+                        val cardHeight = when (studio.posterAspectMode) {
+                            StudioPosterAspect.PORTRAIT_2_3 -> 104.dp
+                            StudioPosterAspect.TALL_9_16 -> 118.dp
+                            StudioPosterAspect.SQUARE_1_1 -> 84.dp
+                            StudioPosterAspect.WIDE_16_9 -> 66.dp
                         }
                         Column(
                             modifier = Modifier
                                 .weight(1f)
-                                .graphicsLayer { rotationZ = cardRot },
+                                .graphicsLayer { rotationZ = cardTilt.coerceIn(-16f, 16f) },
                             verticalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .aspectRatio(studio.posterAspectMode.ratio.coerceIn(0.6f, 1.6f))
+                                    .height(cardHeight)
                                     .clip(RoundedCornerShape(cardCorner))
-                                    .background(Brush.verticalGradient(listOf(bgTint, Color(0xFF11141B))))
-                                    .then(
-                                        if (studio.cardGlowBorder) {
-                                            Modifier.border(studio.cardBorderWidthDp.dp, colors.accent.copy(alpha = 0.8f), RoundedCornerShape(cardCorner))
-                                        } else {
-                                            Modifier.border(0.7.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(cardCorner))
-                                        }
+                                    .background(
+                                        Brush.verticalGradient(listOf(bgTint, Color(0xFF0E1117)))
                                     )
-                                    .padding(5.dp)
+                                    .border(
+                                        width = if (studio.cardGlowBorder) studio.cardBorderWidthDp.dp else 0.7.dp,
+                                        color = if (studio.cardGlowBorder) colors.accent.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.14f),
+                                        shape = RoundedCornerShape(cardCorner)
+                                    )
                             ) {
                                 if (studio.showCardRatingBadge && studio.badgePosition != StudioBadgePosition.HIDDEN) {
                                     val badgeAlign = when (studio.badgePosition) {
@@ -1419,14 +1875,15 @@ private fun LiveInteractiveHomeHeaderPreview(
                                     Row(
                                         modifier = Modifier
                                             .align(badgeAlign)
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(Color.Black.copy(alpha = 0.62f))
-                                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                                            .padding(5.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.65f))
+                                            .padding(horizontal = 5.dp, vertical = 2.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
                                         Icon(Icons.Filled.Star, contentDescription = null, tint = colors.accent, modifier = Modifier.size(8.dp))
-                                        Text(rating, fontSize = 8.sp, color = Color.White, fontWeight = FontWeight.Bold)
+                                        Text(rating, fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color.White)
                                     }
                                 }
                             }
@@ -1434,7 +1891,8 @@ private fun LiveInteractiveHomeHeaderPreview(
                                 Text(
                                     text = if (studio.showCardYearBadge) "$name • 2026" else name,
                                     fontSize = 8.5.sp,
-                                    color = Color.White.copy(alpha = 0.82f),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White.copy(alpha = 0.86f),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -1443,27 +1901,43 @@ private fun LiveInteractiveHomeHeaderPreview(
                     }
                 }
 
-                // Mini Live Navigation Dock Preview
-                Box(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentAlignment = Alignment.Center
+                // Mini Liquid Glass Bottom Dock Preview
+                val dockCorner = studio.dockCornerRadiusDp.coerceIn(12, 36).dp
+                val miniDockHeight = ((studio.dockHeightDp - 48f) / 30f * 16f + 30f).coerceIn(28f, 46f).dp
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth(if (studio.dockCompactMode) 0.78f else 0.94f)
+                        .height(miniDockHeight)
+                        .align(Alignment.CenterHorizontally)
+                        .clip(RoundedCornerShape(dockCorner))
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .border(0.8.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(dockCorner))
+                        .padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth(if (studio.dockCompactMode) 0.72f else 0.92f)
-                            .height((studio.dockHeightDp * 0.56f).coerceIn(30f, 44f).dp)
-                            .clip(RoundedCornerShape((studio.dockCornerRadiusDp * 0.7f).dp))
-                            .background(Color.White.copy(alpha = 0.08f))
-                            .border(0.8.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape((studio.dockCornerRadiusDp * 0.7f).dp))
-                            .padding(horizontal = 14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Outlined.Home, contentDescription = null, tint = colors.accent, modifier = Modifier.size(16.dp))
-                        Icon(Icons.Outlined.Movie, contentDescription = null, tint = Color.White.copy(alpha = 0.65f), modifier = Modifier.size(15.dp))
-                        Icon(Icons.Outlined.Tv, contentDescription = null, tint = Color.White.copy(alpha = 0.65f), modifier = Modifier.size(15.dp))
-                        Icon(Icons.Outlined.VideoLibrary, contentDescription = null, tint = Color.White.copy(alpha = 0.65f), modifier = Modifier.size(15.dp))
-                        Icon(Icons.Outlined.Settings, contentDescription = null, tint = Color.White.copy(alpha = 0.65f), modifier = Modifier.size(15.dp))
+                    val dockIcons = listOf(
+                        Icons.Outlined.Home,
+                        Icons.Outlined.LiveTv,
+                        Icons.Outlined.MenuBook,
+                        Icons.Outlined.VideoLibrary,
+                        Icons.Outlined.Settings
+                    )
+                    dockIcons.forEachIndexed { idx, icon ->
+                        Box(
+                            modifier = Modifier
+                                .size(if (idx == 0) 26.dp else 22.dp)
+                                .clip(CircleShape)
+                                .background(if (idx == 0) colors.accent.copy(alpha = 0.26f) else Color.Transparent),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                tint = if (idx == 0) colors.accent else Color.White.copy(alpha = 0.65f),
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -1473,29 +1947,17 @@ private fun LiveInteractiveHomeHeaderPreview(
 
 @Composable
 private fun PreviewTopBarIcon(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    showDot: Boolean = false,
-    dotColor: Color = Color.Yellow
+    icon: ImageVector
 ) {
     Box(
         modifier = Modifier
-            .size(22.dp)
+            .size(24.dp)
             .clip(RoundedCornerShape(7.dp))
-            .background(Color.White.copy(alpha = 0.10f))
-            .border(0.6.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(7.dp)),
+            .background(Color.White.copy(alpha = 0.12f))
+            .border(0.6.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(7.dp)),
         contentAlignment = Alignment.Center
     ) {
-        Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
-        if (showDot) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(2.dp)
-                    .size(5.dp)
-                    .clip(CircleShape)
-                    .background(dotColor)
-            )
-        }
+        Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
     }
 }
 

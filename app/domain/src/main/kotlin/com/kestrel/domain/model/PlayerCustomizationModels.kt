@@ -298,7 +298,7 @@ data class PlayerCustomizationSettings(
     val showSkipButtons: Boolean = true,
     val showNextPrevious: Boolean = true,
     val showTimeOnSeek: Boolean = true,
-    val showContentAdvisory: Boolean = true,
+    val showContentAdvisory: Boolean = false,
     val customIcons: Map<PlayerIconSlot, CustomPlayerIcon> = emptyMap(),
     val customIconPositions: Map<PlayerIconSlot, VectorPoint> = emptyMap(),
     val volumeBoosterEnabled: Boolean = false,

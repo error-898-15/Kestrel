@@ -32,7 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
-import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Brush
 import androidx.compose.material.icons.outlined.Cast
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Dns
@@ -369,7 +369,7 @@ fun PlayerCustomizationPage(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.AutoAwesome,
+                                    imageVector = Icons.Outlined.Brush,
                                     contentDescription = null,
                                     tint = colors.accent,
                                     modifier = Modifier.size(13.dp)
@@ -409,7 +409,7 @@ fun PlayerCustomizationPage(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.AutoAwesome,
+                            imageVector = Icons.Outlined.Brush,
                             contentDescription = null,
                             tint = colors.accent,
                             modifier = Modifier.size(22.dp)
@@ -910,9 +910,6 @@ fun PlayerCustomizationPage(
                     OptionSwitchRow("Show Time on Seek", draft.showTimeOnSeek) {
                         draft = draft.copy(showTimeOnSeek = it)
                     }
-                    OptionSwitchRow("Show Content Advisory Overlay", draft.showContentAdvisory) {
-                        draft = draft.copy(showContentAdvisory = it)
-                    }
                 }
             }
         }
@@ -1085,28 +1082,6 @@ internal fun LivePlayerPreviewCard(
                     .padding(horizontal = 5.dp, vertical = 1.dp)
             ) {
                 Text("1080p", fontSize = 9.sp, color = Color.White, fontWeight = FontWeight.SemiBold)
-            }
-        }
-
-        // Optional Content Advisory preview (top-left under title)
-        if (settings.showContentAdvisory) {
-            Row(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(start = 12.dp, top = 30.dp),
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .width(2.dp)
-                        .height(20.dp)
-                        .background(Color.White.copy(alpha = 0.85f))
-                )
-                Column {
-                    Text("Violence · Severe", fontSize = 8.sp, color = Color.White.copy(alpha = 0.85f), lineHeight = 10.sp)
-                    Text("Frightening · Moderate", fontSize = 8.sp, color = Color.White.copy(alpha = 0.65f), lineHeight = 10.sp)
-                }
             }
         }
 

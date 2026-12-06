@@ -360,6 +360,7 @@ fun HomeScreen(
                                 feedFilter = feedFilter,
                                 watchlistKeys = homeWatchlistKeys,
                                 dynamicBgColor = dynamicBgState.value,
+                                selectedProviderName = state.selectedProviderId?.let { providersById[it]?.name },
                                 onSelectFeedFilter = onSelectFeedFilter,
                                 onOpenSearch = onOpenSearch,
                                 onOpenNotifications = onOpenNotifications,

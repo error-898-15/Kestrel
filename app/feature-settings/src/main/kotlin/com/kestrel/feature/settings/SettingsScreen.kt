@@ -82,7 +82,9 @@ import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import com.kestrel.core.designsystem.WithoutPlatformOverscroll
-import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Brush
+import androidx.compose.material.icons.outlined.DesignServices
+import androidx.compose.material.icons.outlined.DisplaySettings
 import androidx.compose.material.icons.outlined.Group
 import com.kestrel.core.designsystem.CrystalGlassAmbientBackdrop
 import com.kestrel.core.designsystem.kestrelCrystalGlass
@@ -853,15 +855,15 @@ private fun SettingsHubPage(
             SettingsSearchEntry(
                 title = "Player UI Customization",
                 breadcrumb = "Player • Custom Icons, Colors, Sizes, Progress Bar & Side Sliders",
-                keywords = "player customize icon draw studio color size slider teardrop progress bar advisory",
-                icon = Icons.Outlined.AutoAwesome,
+                keywords = "player customize icon draw studio color size slider teardrop progress bar",
+                icon = Icons.Outlined.DisplaySettings,
                 destination = SettingsDestination.PLAYER_CUSTOMIZATION
             ),
             SettingsSearchEntry(
                 title = "Icon Creator Studio",
-                breadcrumb = "Player • Draw Your Icon with Finger & Offline AI Auto Fix",
+                breadcrumb = "Player • Draw Your Icon with Finger & Offline Auto Fix",
                 keywords = "draw icon creator studio auto fix server volume play pause sketch vector",
-                icon = Icons.Outlined.AutoAwesome,
+                icon = Icons.Outlined.Brush,
                 destination = SettingsDestination.ICON_CREATOR_STUDIO
             ),
             SettingsSearchEntry(
@@ -887,9 +889,9 @@ private fun SettingsHubPage(
             ),
             SettingsSearchEntry(
                 title = "App UI Editor Studio",
-                breadcrumb = "Studio • Resize Header Live, Corner Drag, Ulta-Palto Posters & Dock",
-                keywords = "app ui editor studio garage modify redesign header resize corner roundness ulta palto poster tilt dock home layout",
-                icon = Icons.Outlined.AutoAwesome,
+                breadcrumb = "Studio • Live Resizable Header, Editable Text, Angled Posters & Dock",
+                keywords = "app ui editor studio garage modify redesign header resize corner roundness angled poster tilt text position dock home layout",
+                icon = Icons.Outlined.DesignServices,
                 destination = SettingsDestination.APP_UI_EDITOR_STUDIO
             ),
             SettingsSearchEntry(
@@ -1162,10 +1164,10 @@ private fun SettingsHubPage(
                     val studioSummary = if (studioState.enabled) {
                         "Active • ${studioState.headerStyle.displayName} • ${studioState.headerHeightDp}dp header"
                     } else {
-                        "Live resizable header, Ulta-Palto posters, corners & dock"
+                        "Live resizable header, editable text, angled posters & dock"
                     }
                     SettingsMenuRow(
-                        icon = Icons.Outlined.AutoAwesome,
+                        icon = Icons.Outlined.DesignServices,
                         title = "App UI Editor Studio",
                         subtitle = studioSummary,
                         onClick = { onNavigate(SettingsDestination.APP_UI_EDITOR_STUDIO) }
@@ -1320,7 +1322,7 @@ private fun SettingsHubPage(
                         modifier = Modifier.padding(start = 68.dp, end = 16.dp)
                     )
                     SettingsMenuRow(
-                        icon = Icons.Outlined.AutoAwesome,
+                        icon = Icons.Outlined.DisplaySettings,
                         title = "Player UI Customization & Icon Studio",
                         subtitle = "Draw icons, AI Auto Fix, sizes, colors, sliders & progress bar",
                         onClick = { onNavigate(SettingsDestination.PLAYER_CUSTOMIZATION) }

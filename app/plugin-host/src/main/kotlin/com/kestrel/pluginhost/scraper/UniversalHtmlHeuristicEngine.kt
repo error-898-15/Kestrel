@@ -4320,9 +4320,9 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             }
         }
         // Scan <noscript><img> fallbacks (common on WordPress lazy-load plugins)
-        for (ns in container.select("noscript")) {
+        container.select("noscript").forEach { ns ->
             val nsDoc = Jsoup.parseBodyFragment(ns.html(), baseUrl)
-            for (img in nsDoc.select("img")) {
+            nsDoc.select("img").forEach { img ->
                 resolveImageUrl(img, baseUrl)?.let { return it }
             }
         }

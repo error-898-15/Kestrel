@@ -97,9 +97,10 @@ import com.kestrel.domain.model.MangaProgressInfo
 import com.kestrel.domain.model.MangaSummary
 import kotlin.math.abs
 
-private val NovelPurple = Color(0xFF8B5CF6)
-private val NovelPurpleBright = Color(0xFFA855F7)
-private val NovelPurpleSoft = Color(0xFF7C3AED)
+private val NovelAccent: Color @Composable get() = KestrelTheme.colors.accent
+private val NovelAccentBright: Color @Composable get() = KestrelTheme.colors.accent
+private val NovelAccentSoft: Color @Composable get() = KestrelTheme.colors.accent
+private val NovelOnAccent: Color @Composable get() = KestrelTheme.colors.onAccent
 
 @Composable
 fun NovelCatalogScreen(
@@ -115,9 +116,9 @@ fun NovelCatalogScreen(
     var showProviderSheet by remember { mutableStateOf(false) }
     var bannerIndex by remember { mutableIntStateOf(0) }
 
-    val canvasBg = if (colors.isLightTheme) colors.canvas else Color(0xFF08070F)
-    val cardBg = if (colors.isLightTheme) colors.surfaceLow else Color(0xFF13121E)
-    val cardBorder = if (colors.isLightTheme) colors.borderSubtle else Color(0xFF232136)
+    val canvasBg = colors.canvas
+    val cardBg = colors.surfaceLow
+    val cardBorder = colors.borderSubtle
 
     Box(
         modifier = Modifier
@@ -156,7 +157,7 @@ fun NovelCatalogScreen(
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(
                                     if (state.selectedCategory != NovelCategoryChip.ALL) {
-                                        NovelPurple.copy(alpha = 0.22f)
+                                        NovelAccent.copy(alpha = 0.22f)
                                     } else {
                                         orbBg
                                     }
@@ -164,7 +165,7 @@ fun NovelCatalogScreen(
                                 .border(
                                     1.dp,
                                     if (state.selectedCategory != NovelCategoryChip.ALL) {
-                                        NovelPurpleBright.copy(alpha = 0.55f)
+                                        NovelAccentBright.copy(alpha = 0.55f)
                                     } else {
                                         orbBorder
                                     },
@@ -202,7 +203,7 @@ fun NovelCatalogScreen(
                                     text = {
                                         Text(
                                             text = genre.label,
-                                            color = if (isSelected) NovelPurpleBright else colors.textPrimary,
+                                            color = if (isSelected) NovelAccentBright else colors.textPrimary,
                                             fontSize = 14.sp,
                                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
                                         )
@@ -212,7 +213,7 @@ fun NovelCatalogScreen(
                                             Icon(
                                                 imageVector = Icons.Filled.Check,
                                                 contentDescription = null,
-                                                tint = NovelPurpleBright,
+                                                tint = NovelAccentBright,
                                                 modifier = Modifier.size(16.dp)
                                             )
                                         }
@@ -278,7 +279,7 @@ fun NovelCatalogScreen(
                             .padding(horizontal = 18.dp)
                             .clip(RoundedCornerShape(16.dp))
                             .background(cardBg)
-                            .border(1.dp, NovelPurpleBright.copy(alpha = 0.4f), RoundedCornerShape(16.dp))
+                            .border(1.dp, NovelAccentBright.copy(alpha = 0.4f), RoundedCornerShape(16.dp))
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -286,7 +287,7 @@ fun NovelCatalogScreen(
                         Icon(
                             imageVector = Icons.Filled.Search,
                             contentDescription = null,
-                            tint = NovelPurpleBright,
+                            tint = NovelAccentBright,
                             modifier = Modifier.size(18.dp)
                         )
                         BasicTextField(
@@ -294,7 +295,7 @@ fun NovelCatalogScreen(
                             onValueChange = viewModel::onQueryChanged,
                             singleLine = true,
                             textStyle = TextStyle(color = colors.textPrimary, fontSize = 14.sp),
-                            cursorBrush = SolidColor(NovelPurpleBright),
+                            cursorBrush = SolidColor(NovelAccentBright),
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                             keyboardActions = KeyboardActions(onSearch = { viewModel.submitSearch() }),
                             modifier = Modifier.weight(1f),
@@ -312,12 +313,12 @@ fun NovelCatalogScreen(
                         if (state.query.isNotBlank()) {
                             Text(
                                 text = "Search",
-                                color = Color.White,
+                                color = NovelOnAccent,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .background(NovelPurpleSoft)
+                                    .background(NovelAccentSoft)
                                     .clickable { viewModel.submitSearch() }
                                     .padding(horizontal = 12.dp, vertical = 6.dp)
                             )
@@ -386,13 +387,13 @@ fun NovelCatalogScreen(
                             modifier = Modifier
                                 .size(54.dp)
                                 .clip(CircleShape)
-                                .background(NovelPurple.copy(alpha = 0.18f)),
+                                .background(NovelAccent.copy(alpha = 0.18f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.MenuBook,
                                 contentDescription = null,
-                                tint = NovelPurpleBright,
+                                tint = NovelAccentBright,
                                 modifier = Modifier.size(28.dp)
                             )
                         }
@@ -411,13 +412,13 @@ fun NovelCatalogScreen(
                         Box(
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(NovelPurpleSoft)
+                                .background(NovelAccentSoft)
                                 .clickable(onClick = onOpenNovelSources)
                                 .padding(horizontal = 22.dp, vertical = 12.dp)
                         ) {
                             Text(
                                 text = "Install LNReader Plugins",
-                                color = Color.White,
+                                color = NovelOnAccent,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -432,7 +433,7 @@ fun NovelCatalogScreen(
                             .padding(vertical = 48.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        CircularProgressIndicator(color = NovelPurpleBright)
+                        CircularProgressIndicator(color = NovelAccentBright)
                     }
                 }
             } else if (state.error != null && state.trendingNovels.isEmpty() && state.searchResults.isEmpty()) {
@@ -455,12 +456,12 @@ fun NovelCatalogScreen(
                         )
                         Text(
                             text = "Retry",
-                            color = Color.White,
+                            color = NovelOnAccent,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(NovelPurpleSoft)
+                                .background(NovelAccentSoft)
                                 .clickable { viewModel.refresh() }
                                 .padding(horizontal = 18.dp, vertical = 8.dp)
                         )
@@ -539,20 +540,20 @@ fun NovelCatalogScreen(
                         ) {
                             if (state.isLoadingMore) {
                                 CircularProgressIndicator(
-                                    color = NovelPurpleBright,
+                                    color = NovelAccentBright,
                                     modifier = Modifier.size(26.dp),
                                     strokeWidth = 2.5.dp
                                 )
                             } else {
                                 Text(
                                     text = "Load More Novels",
-                                    color = NovelPurpleBright,
+                                    color = NovelAccentBright,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier
                                         .clip(CircleShape)
-                                        .background(NovelPurple.copy(alpha = 0.14f))
-                                        .border(1.dp, NovelPurpleBright.copy(alpha = 0.35f), CircleShape)
+                                        .background(NovelAccent.copy(alpha = 0.14f))
+                                        .border(1.dp, NovelAccentBright.copy(alpha = 0.35f), CircleShape)
                                         .clickable { viewModel.loadMore() }
                                         .padding(horizontal = 20.dp, vertical = 10.dp)
                                 )
@@ -606,6 +607,7 @@ private fun NovelJourneyHeroCard(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        val themeColors = KestrelTheme.colors
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -614,13 +616,13 @@ private fun NovelJourneyHeroCard(
                 .background(
                     Brush.linearGradient(
                         listOf(
-                            Color(0xFF141126),
-                            Color(0xFF28184B),
-                            Color(0xFF47216D)
+                            themeColors.surfaceLow,
+                            themeColors.surface,
+                            themeColors.accent.copy(alpha = if (themeColors.isLightTheme) 0.14f else 0.22f)
                         )
                     )
                 )
-                .border(1.dp, Color(0xFF3E2B68).copy(alpha = 0.6f), RoundedCornerShape(22.dp))
+                .border(1.dp, themeColors.borderSubtle, RoundedCornerShape(22.dp))
                 .clickable(onClick = onContinueClick)
         ) {
             if (!coverUrl.isNullOrBlank()) {
@@ -634,16 +636,16 @@ private fun NovelJourneyHeroCard(
                         .align(Alignment.CenterEnd)
                 )
             }
-            // Smooth atmospheric blend from deep midnight left side into right artwork
+            // Smooth atmospheric blend from active theme surface into right artwork
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
                         Brush.horizontalGradient(
-                            0.0f to Color(0xFF0E0C1D),
-                            0.46f to Color(0xEC120E24),
-                            0.74f to Color(0x66271546),
-                            1.0f to Color(0x220E0C1D)
+                            0.0f to themeColors.surfaceLow,
+                            0.46f to themeColors.surfaceLow.copy(alpha = 0.92f),
+                            0.74f to themeColors.surfaceLow.copy(alpha = 0.42f),
+                            1.0f to themeColors.surfaceLow.copy(alpha = 0.12f)
                         )
                     )
             )
@@ -657,7 +659,7 @@ private fun NovelJourneyHeroCard(
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = heading,
-                        color = Color(0xFFF6F4FF),
+                        color = themeColors.textPrimary,
                         fontFamily = FontFamily.Serif,
                         fontSize = 23.sp,
                         lineHeight = 27.sp,
@@ -665,7 +667,7 @@ private fun NovelJourneyHeroCard(
                     )
                     Text(
                         text = subtitle,
-                        color = Color(0xFFC2BED6),
+                        color = themeColors.textSecondary,
                         fontSize = 12.5.sp,
                         lineHeight = 17.sp,
                         maxLines = 2,
@@ -675,17 +677,13 @@ private fun NovelJourneyHeroCard(
                 Box(
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(Color(0xFF6D28D9), Color(0xFF8B5CF6))
-                            )
-                        )
+                        .background(themeColors.accent)
                         .clickable(onClick = onContinueClick)
                         .padding(horizontal = 18.dp, vertical = 9.dp)
                 ) {
                     Text(
                         text = if (continueEntry != null) "Continue Reading" else "Start Reading",
-                        color = Color.White,
+                        color = themeColors.onAccent,
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -693,7 +691,7 @@ private fun NovelJourneyHeroCard(
             }
         }
 
-        // Pagination dots matching screenshot
+        // Pagination dots
         Row(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -705,7 +703,7 @@ private fun NovelJourneyHeroCard(
                         .height(5.dp)
                         .width(if (active) 18.dp else 5.dp)
                         .clip(CircleShape)
-                        .background(if (active) NovelPurpleBright else Color(0xFF3E3B52))
+                        .background(if (active) themeColors.accent else themeColors.borderStrong)
                         .clickable { onSelectDot(idx) }
                 )
             }
@@ -738,10 +736,10 @@ private fun NovelCategoryTile(
         NovelCategoryChip.HISTORICAL -> Icons.Filled.HistoryEdu
         NovelCategoryChip.SLICE_OF_LIFE -> Icons.Filled.Coffee
     }
-    val tileBg = if (selected) NovelPurple.copy(alpha = 0.22f) else cardBg
-    val tileBorder = if (selected) NovelPurpleBright.copy(alpha = 0.55f) else cardBorder
-    val iconTint = if (selected) NovelPurpleBright else colors.textSecondary
-    val textTint = if (selected) NovelPurpleBright else colors.textSecondary
+    val tileBg = if (selected) NovelAccent.copy(alpha = 0.22f) else cardBg
+    val tileBorder = if (selected) NovelAccentBright.copy(alpha = 0.55f) else cardBorder
+    val iconTint = if (selected) NovelAccentBright else colors.textSecondary
+    val textTint = if (selected) NovelAccentBright else colors.textSecondary
 
     Column(
         modifier = Modifier
@@ -780,10 +778,10 @@ private fun SourceFilterChip(
     Box(
         modifier = Modifier
             .clip(CircleShape)
-            .background(if (selected) NovelPurpleSoft else colors.surfaceLow)
+            .background(if (selected) NovelAccentSoft else colors.surfaceLow)
             .border(
                 1.dp,
-                if (selected) NovelPurpleBright else colors.borderSubtle,
+                if (selected) NovelAccentBright else colors.borderSubtle,
                 CircleShape
             )
             .clickable(onClick = onClick)
@@ -791,7 +789,7 @@ private fun SourceFilterChip(
     ) {
         Text(
             text = label,
-            color = if (selected) Color.White else colors.textSecondary,
+            color = if (selected) NovelOnAccent else colors.textSecondary,
             fontSize = 12.sp,
             fontWeight = FontWeight.Medium
         )
@@ -820,7 +818,7 @@ private fun NovelSectionHeader(
         )
         Text(
             text = actionLabel,
-            color = NovelPurpleBright,
+            color = NovelAccentBright,
             fontSize = 13.sp,
             fontWeight = FontWeight.Medium,
             modifier = Modifier.clickable(onClick = onAction)
@@ -848,7 +846,7 @@ private fun NovelTrendingPosterCard(
                 .fillMaxWidth()
                 .aspectRatio(0.68f)
                 .clip(RoundedCornerShape(14.dp))
-                .background(Color(0xFF1A1828))
+                .background(KestrelTheme.colors.surface)
                 .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
         ) {
             if (!novel.coverUrl.isNullOrBlank()) {
@@ -864,7 +862,7 @@ private fun NovelTrendingPosterCard(
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
-                                listOf(Color(0xFF281C48), Color(0xFF141122))
+                                listOf(KestrelTheme.colors.surfaceHigh, KestrelTheme.colors.surfaceLow)
                             )
                         ),
                     contentAlignment = Alignment.Center
@@ -872,7 +870,7 @@ private fun NovelTrendingPosterCard(
                     Icon(
                         imageVector = Icons.Filled.MenuBook,
                         contentDescription = null,
-                        tint = NovelPurpleBright.copy(alpha = 0.7f),
+                        tint = NovelAccentBright.copy(alpha = 0.7f),
                         modifier = Modifier.size(30.dp)
                     )
                 }
@@ -894,7 +892,7 @@ private fun NovelTrendingPosterCard(
             Icon(
                 imageVector = Icons.Filled.Star,
                 contentDescription = null,
-                tint = NovelPurpleBright,
+                tint = NovelAccentBright,
                 modifier = Modifier.size(13.dp)
             )
             Text(
@@ -941,7 +939,7 @@ private fun NovelReleaseRowCard(
                 .width(70.dp)
                 .height(98.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .background(Color(0xFF1D1A2E))
+                .background(KestrelTheme.colors.surface)
         ) {
             if (!novel.coverUrl.isNullOrBlank()) {
                 AsyncImage(
@@ -955,7 +953,7 @@ private fun NovelReleaseRowCard(
                     Icon(
                         imageVector = Icons.Filled.MenuBook,
                         contentDescription = null,
-                        tint = NovelPurpleBright,
+                        tint = NovelAccentBright,
                         modifier = Modifier.size(24.dp)
                     )
                 }
@@ -988,12 +986,12 @@ private fun NovelReleaseRowCard(
                     Icon(
                         imageVector = Icons.Filled.Star,
                         contentDescription = null,
-                        tint = NovelPurpleBright,
+                        tint = NovelAccentBright,
                         modifier = Modifier.size(13.dp)
                     )
                     Text(
                         text = String.format("%.1f", displayRating),
-                        color = NovelPurpleBright,
+                        color = NovelAccentBright,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -1010,7 +1008,7 @@ private fun NovelReleaseRowCard(
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
                             .background(
-                                if (colors.isLightTheme) colors.surface else Color(0xFF201E30)
+                                colors.surface
                             )
                             .padding(horizontal = 7.dp, vertical = 3.dp)
                     )
@@ -1129,7 +1127,7 @@ private fun NovelProviderSelectorSheet(
                         onValueChange = { filterQuery = it },
                         singleLine = true,
                         textStyle = TextStyle(color = colors.textPrimary, fontSize = 13.5.sp),
-                        cursorBrush = SolidColor(NovelPurpleBright),
+                        cursorBrush = SolidColor(NovelAccentBright),
                         modifier = Modifier.weight(1f),
                         decorationBox = { inner ->
                             if (filterQuery.isBlank()) {
@@ -1168,12 +1166,12 @@ private fun NovelProviderSelectorSheet(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
                             .background(
-                                if (isSelected) NovelPurple.copy(alpha = 0.18f)
+                                if (isSelected) NovelAccent.copy(alpha = 0.18f)
                                 else colors.surfaceLow
                             )
                             .border(
                                 1.dp,
-                                if (isSelected) NovelPurpleBright.copy(alpha = 0.55f) else colors.borderSubtle,
+                                if (isSelected) NovelAccentBright.copy(alpha = 0.55f) else colors.borderSubtle,
                                 RoundedCornerShape(14.dp)
                             )
                             .clickable { onSelectSource(null) }
@@ -1191,7 +1189,7 @@ private fun NovelProviderSelectorSheet(
                             Icon(
                                 imageVector = Icons.Filled.Check,
                                 contentDescription = null,
-                                tint = NovelPurpleBright,
+                                tint = NovelAccentBright,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -1205,12 +1203,12 @@ private fun NovelProviderSelectorSheet(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
                             .background(
-                                if (isSelected) NovelPurple.copy(alpha = 0.18f)
+                                if (isSelected) NovelAccent.copy(alpha = 0.18f)
                                 else colors.surfaceLow
                             )
                             .border(
                                 1.dp,
-                                if (isSelected) NovelPurpleBright.copy(alpha = 0.55f) else colors.borderSubtle,
+                                if (isSelected) NovelAccentBright.copy(alpha = 0.55f) else colors.borderSubtle,
                                 RoundedCornerShape(14.dp)
                             )
                             .clickable { onSelectSource(sid) }
@@ -1244,7 +1242,7 @@ private fun NovelProviderSelectorSheet(
                             Icon(
                                 imageVector = Icons.Filled.Check,
                                 contentDescription = null,
-                                tint = NovelPurpleBright,
+                                tint = NovelAccentBright,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -1256,8 +1254,8 @@ private fun NovelProviderSelectorSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
-                    .background(NovelPurple.copy(alpha = 0.16f))
-                    .border(1.dp, NovelPurpleBright.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                    .background(NovelAccent.copy(alpha = 0.16f))
+                    .border(1.dp, NovelAccentBright.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
                     .clickable(onClick = onManageSources)
                     .padding(vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1266,13 +1264,13 @@ private fun NovelProviderSelectorSheet(
                 Icon(
                     imageVector = Icons.Filled.Extension,
                     contentDescription = null,
-                    tint = NovelPurpleBright,
+                    tint = NovelAccentBright,
                     modifier = Modifier.size(16.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = "Manage Novel Sources",
-                    color = NovelPurpleBright,
+                    color = NovelAccentBright,
                     fontSize = 13.5.sp,
                     fontWeight = FontWeight.Bold
                 )
@@ -1289,9 +1287,9 @@ fun NovelDetailsScreen(
 ) {
     val colors = KestrelTheme.colors
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val canvasBg = if (colors.isLightTheme) colors.canvas else Color(0xFF08070F)
-    val cardBg = if (colors.isLightTheme) colors.surfaceLow else Color(0xFF13121E)
-    val cardBorder = if (colors.isLightTheme) colors.borderSubtle else Color(0xFF232136)
+    val canvasBg = colors.canvas
+    val cardBg = colors.surfaceLow
+    val cardBorder = colors.borderSubtle
 
     Box(
         modifier = Modifier
@@ -1301,7 +1299,7 @@ fun NovelDetailsScreen(
         when {
             state.isLoading -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = NovelPurpleBright)
+                    CircularProgressIndicator(color = NovelAccentBright)
                 }
             }
             state.error != null && state.details == null -> {
@@ -1327,10 +1325,10 @@ fun NovelDetailsScreen(
                         )
                         Text(
                             text = "Retry",
-                            color = Color.White,
+                            color = NovelOnAccent,
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(NovelPurpleSoft)
+                                .background(NovelAccentSoft)
                                 .clickable { viewModel.load() }
                                 .padding(horizontal = 18.dp, vertical = 10.dp)
                         )
@@ -1374,7 +1372,7 @@ fun NovelDetailsScreen(
                                 Icon(
                                     imageVector = if (details.isFavorite) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
                                     contentDescription = "Save Novel",
-                                    tint = if (details.isFavorite) NovelPurpleBright else colors.textPrimary
+                                    tint = if (details.isFavorite) NovelAccentBright else colors.textPrimary
                                 )
                             }
                         }
@@ -1393,7 +1391,7 @@ fun NovelDetailsScreen(
                                     .width(114.dp)
                                     .height(164.dp)
                                     .clip(RoundedCornerShape(16.dp))
-                                    .background(Color(0xFF1D1A2E))
+                                    .background(KestrelTheme.colors.surface)
                             ) {
                                 if (!details.summary.coverUrl.isNullOrBlank()) {
                                     AsyncImage(
@@ -1429,12 +1427,12 @@ fun NovelDetailsScreen(
                                 ) {
                                     Text(
                                         text = details.summary.sourceName,
-                                        color = NovelPurpleBright,
+                                        color = NovelAccentBright,
                                         fontSize = 11.5.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(8.dp))
-                                            .background(NovelPurple.copy(alpha = 0.16f))
+                                            .background(NovelAccent.copy(alpha = 0.16f))
                                             .padding(horizontal = 8.dp, vertical = 4.dp)
                                     )
                                     details.summary.status?.takeIf { it.isNotBlank() }?.let { st ->
@@ -1450,7 +1448,7 @@ fun NovelDetailsScreen(
                                         modifier = Modifier
                                             .padding(top = 4.dp)
                                             .clip(CircleShape)
-                                            .background(NovelPurpleSoft)
+                                            .background(NovelAccentSoft)
                                             .clickable {
                                                 onReadChapter(
                                                     viewModel.extensionId,
@@ -1467,7 +1465,7 @@ fun NovelDetailsScreen(
                                             } else {
                                                 "Start Reading"
                                             },
-                                            color = Color.White,
+                                            color = NovelOnAccent,
                                             fontSize = 13.sp,
                                             fontWeight = FontWeight.SemiBold
                                         )
@@ -1555,7 +1553,7 @@ fun NovelDetailsScreen(
                                 Icon(
                                     imageVector = Icons.Filled.SwapVert,
                                     contentDescription = "Sort Chapters",
-                                    tint = NovelPurpleBright,
+                                    tint = NovelAccentBright,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
@@ -1601,7 +1599,7 @@ fun NovelDetailsScreen(
                             if (isRead) {
                                 Text(
                                     text = "Read",
-                                    color = NovelPurpleBright,
+                                    color = NovelAccentBright,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )

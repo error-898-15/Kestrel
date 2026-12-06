@@ -22,12 +22,12 @@ data class KestrelColorTokens(
     val textPrimary: Color = Color(0xFFF5F5F7),
     val textSecondary: Color = Color(0xFFA0A4B4),
     val textMuted: Color = Color(0xFF6B7082),
-    val accent: Color = Color(0xFFE53935),
-    val onAccent: Color = Color.White,
-    val accentDim: Color = Color(0xFF2B1416),
-    val accentBorder: Color = Color(0x66E53935),
-    val accentAmber: Color = Color(0xFFE53935),
-    val accentAmberDim: Color = Color(0x33E53935),
+    val accent: Color = Color(0xFFFFFFFF),
+    val onAccent: Color = Color(0xFF0A0A0D),
+    val accentDim: Color = Color(0x2EFFFFFF),
+    val accentBorder: Color = Color(0x7AFFFFFF),
+    val accentAmber: Color = Color(0xFFFFFFFF),
+    val accentAmberDim: Color = Color(0x33FFFFFF),
     val accentTeal: Color = Color(0xFF2DD4BF),
     val accentTealDim: Color = Color(0x292DD4BF),
     val statusSuccess: Color = Color(0xFF34D399),
@@ -68,7 +68,7 @@ data class KestrelColorTokens(
 
 val DefaultKestrelColors = KestrelColorTokens()
 
-fun parseAccentHex(hex: String, fallback: Color = Color(0xFFEC2E47)): Color {
+fun parseAccentHex(hex: String, fallback: Color = Color.White): Color {
     val clean = hex.trim().removePrefix("#")
     if (clean.length != 6 && clean.length != 8) return fallback
     val value = clean.toLongOrNull(16) ?: return fallback

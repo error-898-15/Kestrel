@@ -163,7 +163,6 @@ import com.kestrel.domain.model.TvPlayerUiStyle
 import androidx.compose.material.icons.outlined.Group
 import coil3.compose.AsyncImage
 import com.kestrel.core.designsystem.rememberKestrelImageRequest
-import com.kestrel.domain.model.ContentAdvisoryItem
 import com.kestrel.domain.model.PlayerIconSlot
 import com.kestrel.domain.model.DefaultPlaybackQuality
 import com.kestrel.domain.model.PreferredAudioLanguage
@@ -1216,24 +1215,6 @@ fun PlayerScreen(
             if (exoPlayer.playWhenReady != cmd.isPlaying) {
                 exoPlayer.playWhenReady = cmd.isPlaying
             }
-        }
-
-        // Optional Top-Left Content Advisory Overlay (shown briefly on start/controls)
-        if (!isTvLayout && playerCust.showContentAdvisory && controlsVisible && !showWatchPartyDrawer && sheetMode == PlayerSheetMode.NONE) {
-            val advisoryItems = remember(session.details.id) {
-                listOf(
-                    ContentAdvisoryItem("Violence", "Moderate"),
-                    ContentAdvisoryItem("Language", "Moderate"),
-                    ContentAdvisoryItem("Intensity", "Elevated")
-                )
-            }
-            ContentAdvisoryOverlay(
-                items = advisoryItems,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .statusBarsPadding()
-                    .padding(top = 58.dp)
-            )
         }
 
         // Edge vertical brightness & volume HUD sliders (Tapered Cone / Pill / Classic)

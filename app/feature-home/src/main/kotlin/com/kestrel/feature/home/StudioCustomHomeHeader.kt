@@ -30,10 +30,11 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.Notifications
-import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.VideoLibrary
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -75,7 +76,7 @@ import kotlin.math.absoluteValue
 
 /**
  * Live Home Header driven 100% by the user's App UI Editor Studio configuration.
- * Supports 6 header architectures (3D Spotlight, Ulta-Palto Tilted Fan, Cinematic Banner,
+ * Supports 6 header architectures (3D Spotlight, Angled Fan, Cinematic Banner,
  * Stacked Deck, Split Showcase, Minimal Compact), live custom height, corner radius,
  * poster scale/tilt, top bar styling, category chips, CTA button style, and glow.
  */
@@ -87,6 +88,7 @@ fun StudioCustomHomeHeader(
     feedFilter: HomeFeedFilter,
     watchlistKeys: Set<String>,
     dynamicBgColor: Color,
+    selectedProviderName: String? = null,
     onSelectFeedFilter: (HomeFeedFilter) -> Unit,
     onOpenSearch: () -> Unit,
     onOpenNotifications: () -> Unit,
@@ -191,23 +193,11 @@ fun StudioCustomHomeHeader(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .offset(x = studio.brandOffsetX.dp, y = studio.brandOffsetY.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(30.dp)
-                                .clip(CircleShape)
-                                .background(colors.accent),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.PlayArrow,
-                                contentDescription = null,
-                                tint = colors.onAccent,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
                         if (studio.showBrandTitle) {
                             Text(
                                 text = studio.customBrandTitle.ifBlank { "Kestrel" },
@@ -220,15 +210,47 @@ fun StudioCustomHomeHeader(
                         }
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         if (studio.showSearchButton) {
                             StudioHeaderIconButton(Icons.Outlined.Search, "Search", onOpenSearch)
                         }
-                        if (studio.showNotificationButton) {
-                            StudioHeaderIconButton(Icons.Outlined.Notifications, "Notifications", onOpenNotifications)
-                        }
                         if (studio.showProviderButton) {
-                            StudioHeaderIconButton(Icons.Outlined.Videocam, "Providers", onOpenProviders)
+                            Row(
+                                modifier = Modifier
+                                    .height(36.dp)
+                                    .clip(RoundedCornerShape(11.dp))
+                                    .background(Color.White.copy(alpha = 0.12f))
+                                    .border(0.8.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(11.dp))
+                                    .clickable(onClick = onOpenProviders)
+                                    .padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.VideoLibrary,
+                                    contentDescription = "Select Provider",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = selectedProviderName?.takeIf { it.isNotBlank() } ?: "Providers",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 112.dp)
+                                )
+                                Icon(
+                                    imageVector = Icons.Outlined.KeyboardArrowDown,
+                                    contentDescription = null,
+                                    tint = Color.White.copy(alpha = 0.78f),
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -467,6 +489,7 @@ fun StudioCustomHomeHeader(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 20.dp)
+                        .offset(x = studio.titleBlockOffsetX.dp, y = studio.titleBlockOffsetY.dp)
                         .then(
                             if (studio.headerContentPlacement == StudioContentPlacement.FLOATING_GLASS_CARD) {
                                 Modifier
@@ -564,6 +587,7 @@ private fun StudioCtaRow(
 ) {
     val colors = KestrelTheme.colors
     Row(
+        modifier = Modifier.offset(x = studio.ctaOffsetX.dp, y = studio.ctaOffsetY.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -663,7 +687,7 @@ private fun buildStudioMetaLine(item: MediaSummary): String = buildList {
 
 /**
  * Modded Home Catalog Poster Card honoring the user's App UI Editor Studio settings
- * (corner radius, aspect ratio, Ulta-Palto tilt, alternating tilt, glow rim, scale & badges).
+ * (corner radius, aspect ratio, poster tilt, alternating tilt, glow rim, scale & badges).
  */
 @Composable
 fun StudioCatalogPosterCard(

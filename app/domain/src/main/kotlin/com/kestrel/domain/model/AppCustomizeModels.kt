@@ -282,7 +282,7 @@ enum class AppThemePreset(
 @Serializable
 data class AppAppearanceSettings(
     val themeMode: AppThemeMode = AppThemeMode.BLACK,
-    val themePreset: AppThemePreset = AppThemePreset.CRIMSON,
+    val themePreset: AppThemePreset = AppThemePreset.WHITE,
     val customAccentHex: String = "#EC2E47",
     val amoledBlack: Boolean = true,
     val tvAppFont: TvAppFont = TvAppFont.INTER,
@@ -516,7 +516,7 @@ data class ProfilesState(
 @Serializable
 enum class StudioHeaderStyle(val displayName: String, val subtitle: String) {
     SPOTLIGHT_3D("3D Spotlight", "Centered elevated poster with peeking side neighbors"),
-    TILTED_FAN("Ulta-Palto Fan", "Playful angled fan of tilted posters with 3D depth"),
+    TILTED_FAN("Angled Fan", "Dynamic angled fan of tilted posters with 3D depth"),
     CINEMATIC_BANNER("Cinematic Banner", "Full-bleed widescreen backdrop with soft fade"),
     STACKED_DECK("Stacked Deck", "Layered card deck stacked behind the hero poster"),
     SPLIT_SHOWCASE("Split Showcase", "Poster on one side with title & actions beside it"),
@@ -572,8 +572,8 @@ enum class StudioBadgePosition(val displayName: String) {
 
 @Serializable
 enum class StudioGaragePreset(val displayName: String, val tagline: String) {
-    YUMEIRO_SPOTLIGHT("Yumeiro Spotlight", "3D center poster, chips & pill CTA"),
-    ULTA_PALTO_CHAOS("Ulta-Palto Fan", "Angled tilted posters & playful cards"),
+    CINEMA_SPOTLIGHT("Cinema Spotlight", "3D center poster, chips & pill CTA"),
+    ANGLED_FAN("Angled Fan", "Angled tilted posters & playful cards"),
     CINEMATIC_IMAX("Cinematic IMAX", "Tall full-bleed banner & bold title"),
     CRYSTAL_MINIMAL("Crystal Minimal", "Liquid glass floating card & clean rows"),
     STACKED_DECK("Stacked Deck", "Layered 3D cards with neon border glow"),
@@ -582,7 +582,7 @@ enum class StudioGaragePreset(val displayName: String, val tagline: String) {
 
 /**
  * Full-app UI Studio settings allowing users to strip down and redesign Kestrel's
- * Home header, poster orientation/tilt ("ulta-palto"), corners, spacing, badges,
+ * Home header, poster orientation/tilt, corners, spacing, badges,
  * top bar, typography, CTA buttons, and bottom navigation dock.
  */
 @Serializable
@@ -609,7 +609,7 @@ data class AppUiStudioSettings(
     val showBrandTitle: Boolean = true,
     val showCategoryChips: Boolean = true,
     val showSearchButton: Boolean = true,
-    val showNotificationButton: Boolean = true,
+    val showNotificationButton: Boolean = false,
     val showProviderButton: Boolean = true,
     val showSpotlightBadge: Boolean = true,
     val spotlightBadgeLabel: String = "SPOTLIGHT",
@@ -622,7 +622,7 @@ data class AppUiStudioSettings(
     val showWatchlistButton: Boolean = true,
     val showPaginationDots: Boolean = true,
     val autoScrollHero: Boolean = true,
-    // 3. Full-App Poster & Card Modding ("Ulta-Palto" & Visual Sculptor)
+    // 3. Full-App Poster & Card Modding (Tilt & Visual Sculptor)
     val posterAspectMode: StudioPosterAspect = StudioPosterAspect.PORTRAIT_2_3,
     val cardCornerRadiusDp: Int = 16,
     val cardTiltDeg: Float = 0f,
@@ -641,11 +641,18 @@ data class AppUiStudioSettings(
     val heroTitleUppercase: Boolean = false,
     val dockCornerRadiusDp: Int = 32,
     val dockHeightDp: Int = 64,
-    val dockCompactMode: Boolean = false
+    val dockCompactMode: Boolean = false,
+    // 5. Direct-Manipulation Header Text Offsets (dp)
+    val brandOffsetX: Int = 0,
+    val brandOffsetY: Int = 0,
+    val titleBlockOffsetX: Int = 0,
+    val titleBlockOffsetY: Int = 0,
+    val ctaOffsetX: Int = 0,
+    val ctaOffsetY: Int = 0
 ) {
     companion object {
         fun fromPreset(preset: StudioGaragePreset): AppUiStudioSettings = when (preset) {
-            StudioGaragePreset.YUMEIRO_SPOTLIGHT -> AppUiStudioSettings(
+            StudioGaragePreset.CINEMA_SPOTLIGHT -> AppUiStudioSettings(
                 enabled = true,
                 headerStyle = StudioHeaderStyle.SPOTLIGHT_3D,
                 headerHeightDp = 470,
@@ -663,7 +670,7 @@ data class AppUiStudioSettings(
                 ctaButtonStyle = StudioCtaStyle.SOLID_PILL,
                 cardCornerRadiusDp = 18
             )
-            StudioGaragePreset.ULTA_PALTO_CHAOS -> AppUiStudioSettings(
+            StudioGaragePreset.ANGLED_FAN -> AppUiStudioSettings(
                 enabled = true,
                 headerStyle = StudioHeaderStyle.TILTED_FAN,
                 headerHeightDp = 480,
