@@ -149,6 +149,11 @@ import com.kestrel.core.designsystem.iosLiquidGlass
 import com.kestrel.core.designsystem.rememberIsTvLayout
 import com.kestrel.domain.model.AppCustomizeSettings
 import com.kestrel.domain.model.TvPlayerUiStyle
+import androidx.compose.material.icons.outlined.Group
+import coil3.compose.AsyncImage
+import com.kestrel.core.designsystem.rememberKestrelImageRequest
+import com.kestrel.domain.model.ContentAdvisoryItem
+import com.kestrel.domain.model.PlayerIconSlot
 import com.kestrel.domain.model.PlayerOrientationMode
 import com.kestrel.domain.model.StreamFormat
 import com.kestrel.domain.model.StreamSource
@@ -206,6 +211,9 @@ fun PlayerScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val appCustomize by viewModel.appCustomize.collectAsStateWithLifecycle()
+    val playerCust by viewModel.playerCustomization.collectAsStateWithLifecycle()
+    val watchParty by viewModel.watchPartyState.collectAsStateWithLifecycle()
+    var showWatchPartyDrawer by remember { mutableStateOf(false) }
     val isTvLayout = rememberIsTvLayout(appCustomize.appDeviceMode)
     val colors = KestrelTheme.colors
     val liquid = KestrelTheme.liquidGlass
@@ -1033,23 +1041,65 @@ fun PlayerScreen(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Edge vertical brightness & volume HUD pills
-        if (activeDragHud == EdgeDragHud.BRIGHTNESS || (!isTvLayout && controlsVisible && !isControlsLocked && sheetMode == PlayerSheetMode.NONE && isLandscapeLayout)) {
-            EdgeVerticalMeter(
-                icon = Icons.Outlined.WbSunny,
-                level = brightnessLevel,
+        // Apply incoming Watch Party playback sync commands (drift-corrected, loop-safe)
+        LaunchedEffect(watchParty.latestPlaybackCommand?.nonce) {
+            val cmd = watchParty.latestPlaybackCommand ?: return@LaunchedEffect
+            val drift = kotlin.math.abs(exoPlayer.currentPosition - cmd.positionMs)
+            if (drift > 1_800L) {
+                exoPlayer.seekTo(cmd.positionMs)
+            }
+            if (exoPlayer.playWhenReady != cmd.isPlaying) {
+                exoPlayer.playWhenReady = cmd.isPlaying
+            }
+        }
+
+        // Optional Top-Left Content Advisory Overlay (shown briefly on start/controls)
+        if (!isTvLayout && playerCust.showContentAdvisory && controlsVisible && !showWatchPartyDrawer && sheetMode == PlayerSheetMode.NONE) {
+            val advisoryItems = remember(session.details.id) {
+                listOf(
+                    ContentAdvisoryItem("Violence", "Moderate"),
+                    ContentAdvisoryItem("Language", "Moderate"),
+                    ContentAdvisoryItem("Intensity", "Elevated")
+                )
+            }
+            ContentAdvisoryOverlay(
+                items = advisoryItems,
                 modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .padding(start = 24.dp)
+                    .align(Alignment.TopStart)
+                    .statusBarsPadding()
+                    .padding(top = 58.dp)
             )
         }
-        if (activeDragHud == EdgeDragHud.VOLUME) {
-            EdgeVerticalMeter(
-                icon = Icons.Outlined.VolumeUp,
-                level = volumeFraction,
+
+        // Edge vertical brightness & volume HUD sliders (Tapered Cone / Pill / Classic)
+        val leftIsVolume = playerCust.swapSideBars
+        val showBrightnessBar = playerCust.showBrightnessControl &&
+            (activeDragHud == EdgeDragHud.BRIGHTNESS || (!isTvLayout && controlsVisible && !isControlsLocked && sheetMode == PlayerSheetMode.NONE && !showWatchPartyDrawer && isLandscapeLayout))
+        val showVolumeBar = playerCust.showVolumeControl &&
+            (activeDragHud == EdgeDragHud.VOLUME || (!isTvLayout && controlsVisible && !isControlsLocked && sheetMode == PlayerSheetMode.NONE && !showWatchPartyDrawer && isLandscapeLayout))
+
+        if (showBrightnessBar) {
+            CustomSideBarMeter(
+                slot = PlayerIconSlot.BRIGHTNESS,
+                fallbackIcon = Icons.Outlined.WbSunny,
+                level = brightnessLevel,
+                customization = playerCust,
+                defaultAccent = colors.accent,
                 modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = 24.dp)
+                    .align(if (leftIsVolume) Alignment.CenterEnd else Alignment.CenterStart)
+                    .padding(horizontal = 24.dp)
+            )
+        }
+        if (showVolumeBar) {
+            CustomSideBarMeter(
+                slot = PlayerIconSlot.VOLUME,
+                fallbackIcon = Icons.Outlined.VolumeUp,
+                level = volumeFraction,
+                customization = playerCust,
+                defaultAccent = colors.accent,
+                modifier = Modifier
+                    .align(if (leftIsVolume) Alignment.CenterStart else Alignment.CenterEnd)
+                    .padding(horizontal = 24.dp)
             )
         }
 
@@ -1661,6 +1711,35 @@ fun PlayerScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
+                        // Watch Party Button (with live participant / unread chat dot)
+                        Box {
+                            IconButton(onClick = {
+                                showWatchPartyDrawer = !showWatchPartyDrawer
+                                if (showWatchPartyDrawer) {
+                                    sheetMode = PlayerSheetMode.NONE
+                                }
+                                interactionNonce++
+                            }) {
+                                CustomPlayerSlotIcon(
+                                    slot = PlayerIconSlot.WATCH_PARTY,
+                                    fallbackIcon = Icons.Outlined.Group,
+                                    contentDescription = "Watch Party",
+                                    customization = playerCust,
+                                    baseSize = 23.dp,
+                                    defaultTint = if (watchParty.isInParty) colors.accent else Color.White
+                                )
+                            }
+                            if (watchParty.unreadChatCount > 0 || watchParty.isInParty) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(top = 8.dp, end = 8.dp)
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(if (watchParty.unreadChatCount > 0) colors.accent else Color(0xFF34D399))
+                                )
+                            }
+                        }
                         IconButton(onClick = {
                             resizeModeIndex = (resizeModeIndex + 1) % resizeModes.size
                             interactionNonce++
@@ -1714,12 +1793,15 @@ fun PlayerScreen(
                                     }
                                 )
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Replay10,
-                                contentDescription = "Rewind 10s",
-                                tint = Color.White,
-                                modifier = Modifier.size(34.dp)
-                            )
+                            if (playerCust.showSkipButtons) {
+                                CustomPlayerSlotIcon(
+                                    slot = PlayerIconSlot.REWIND_10,
+                                    fallbackIcon = Icons.Outlined.Replay10,
+                                    contentDescription = "Rewind 10s",
+                                    customization = playerCust,
+                                    baseSize = 34.dp
+                                )
+                            }
                         }
 
                         Box(
@@ -1754,11 +1836,12 @@ fun PlayerScreen(
                                     )
                                 }
                             } else {
-                                Icon(
-                                    imageVector = if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                                CustomPlayerSlotIcon(
+                                    slot = if (isPlaying) PlayerIconSlot.PAUSE else PlayerIconSlot.PLAY,
+                                    fallbackIcon = if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
                                     contentDescription = if (isPlaying) "Pause" else "Play",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(44.dp)
+                                    customization = playerCust,
+                                    baseSize = 44.dp
                                 )
                             }
                         }
@@ -1779,12 +1862,15 @@ fun PlayerScreen(
                                     }
                                 )
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Forward10,
-                                contentDescription = "Forward 10s",
-                                tint = Color.White,
-                                modifier = Modifier.size(34.dp)
-                            )
+                            if (playerCust.showSkipButtons) {
+                                CustomPlayerSlotIcon(
+                                    slot = PlayerIconSlot.FORWARD_10,
+                                    fallbackIcon = Icons.Outlined.Forward10,
+                                    contentDescription = "Forward 10s",
+                                    customization = playerCust,
+                                    baseSize = 34.dp
+                                )
+                            }
                         }
                     }
                 }
@@ -1816,20 +1902,24 @@ fun PlayerScreen(
                             style = MaterialTheme.typography.labelMedium,
                             color = Color.White.copy(alpha = 0.85f)
                         )
-                        Slider(
-                            value = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f,
-                            onValueChange = { frac ->
+                        CustomPlayerProgressBar(
+                            progress = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f,
+                            customization = playerCust,
+                            defaultAccent = colors.accent,
+                            onSeekFraction = { frac ->
                                 if (durationMs > 0L) {
-                                    exoPlayer.seekTo((frac * durationMs).toLong())
+                                    val targetMs = (frac * durationMs).toLong()
+                                    exoPlayer.seekTo(targetMs)
+                                    viewModel.broadcastWatchPartyPlayback(
+                                        isPlaying = exoPlayer.playWhenReady,
+                                        positionMs = targetMs,
+                                        speed = state.playbackSpeed,
+                                        force = true
+                                    )
                                     interactionNonce++
                                 }
                             },
-                            modifier = Modifier.weight(1f),
-                            colors = SliderDefaults.colors(
-                                thumbColor = Color.White,
-                                activeTrackColor = Color.White,
-                                inactiveTrackColor = Color.White.copy(alpha = 0.24f)
-                            )
+                            modifier = Modifier.weight(1f)
                         )
                         val remainingLabel = if (durationMs > 0L) {
                             "-${formatTime((durationMs - positionMs).coerceAtLeast(0L))}"
@@ -1916,6 +2006,51 @@ fun PlayerScreen(
                     }
                 }
             }
+            }
+        }
+
+        // Watch Party Right-Side Drawer (Party Code, 8 Seats, Host Controls & Real-Time Chat)
+        AnimatedVisibility(
+            visible = showWatchPartyDrawer && !isTvLayout,
+            enter = fadeIn() + slideInHorizontally { it },
+            exit = fadeOut() + slideOutHorizontally { it },
+            modifier = Modifier.align(Alignment.CenterEnd)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0x55000000))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { showWatchPartyDrawer = false }
+                )
+                WatchPartySidePanel(
+                    state = watchParty,
+                    onClose = { showWatchPartyDrawer = false },
+                    onCreateParty = {
+                        viewModel.startWatchParty(
+                            currentPositionMs = exoPlayer.currentPosition,
+                            isPlaying = exoPlayer.playWhenReady
+                        )
+                    },
+                    onJoinParty = { code -> viewModel.joinWatchParty(code) },
+                    onLeaveParty = { viewModel.leaveWatchParty() },
+                    onToggleHostOnlyControl = viewModel::setWatchPartyHostOnlyControl,
+                    onToggleShareMyStream = viewModel::setWatchPartyShareStream,
+                    onApplySharedStream = { shared ->
+                        viewModel.applyHostSharedStream(shared, exoPlayer.currentPosition)
+                    },
+                    onSendChat = viewModel::sendWatchPartyChat,
+                    onOpenedChatTab = viewModel::clearWatchPartyUnreadChat,
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .fillMaxWidth(if (isLandscapeLayout) 0.48f else 0.88f)
+                )
             }
         }
 
@@ -2982,5 +3117,6 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     is ContextWrapper -> baseContext.findActivity()
     else -> null
 }
+
 
 

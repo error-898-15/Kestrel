@@ -50,6 +50,14 @@ import com.kestrel.domain.repository.AppUpdateRepository
 import com.kestrel.domain.repository.CatalogRepository
 import com.kestrel.domain.repository.ExtensionRepository
 import com.kestrel.domain.repository.LibraryRepository
+import com.kestrel.core.watchparty.WatchPartySyncManager
+import com.kestrel.domain.model.CustomPlayerIcon
+import com.kestrel.domain.model.PlayerCustomizationSettings
+import com.kestrel.domain.model.PlayerIconSlot
+import com.kestrel.domain.model.UserProfile
+import com.kestrel.domain.model.WatchPartyUiState
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
 import com.kestrel.domain.repository.SettingsRepository
 import com.kestrel.domain.repository.SmartNotificationRepository
 import com.kestrel.domain.repository.SmartSyncReport
@@ -205,8 +213,19 @@ class SettingsViewModel @Inject constructor(
     private val libraryRepository: LibraryRepository,
     private val tvSpeedTestRunner: TvSpeedTestRunner,
     private val appUpdateRepository: AppUpdateRepository,
-    private val smartNotificationRepository: SmartNotificationRepository
+    private val smartNotificationRepository: SmartNotificationRepository,
+    private val watchPartySyncManager: WatchPartySyncManager
 ) : ViewModel() {
+
+    val playerCustomization: StateFlow<PlayerCustomizationSettings> =
+        settingsRepository.playerCustomizationSettings
+            .stateIn(viewModelScope, SharingStarted.Eagerly, PlayerCustomizationSettings())
+
+    val watchPartyRelayUrl: StateFlow<String> =
+        settingsRepository.watchPartyRelayUrl
+            .stateIn(viewModelScope, SharingStarted.Eagerly, "")
+
+    val watchPartyState: StateFlow<WatchPartyUiState> = watchPartySyncManager.state
 
     private val actionState = MutableStateFlow(SettingsActionState())
     private val _uiState = MutableStateFlow(
@@ -1689,4 +1708,75 @@ class SettingsViewModel @Inject constructor(
             notifyBanner("Notification history cleared")
         }
     }
+
+    // ==================== PLAYER UI CUSTOMIZATION & WATCH PARTY ====================
+
+    fun savePlayerCustomization(updated: PlayerCustomizationSettings) {
+        viewModelScope.launch {
+            settingsRepository.updatePlayerCustomizationSettings { updated }
+            actionState.update {
+                it.copy(bannerMessage = "Player UI customization applied", bannerIsError = false)
+            }
+        }
+    }
+
+    fun resetPlayerCustomizationToDefault() {
+        viewModelScope.launch {
+            settingsRepository.updatePlayerCustomizationSettings { PlayerCustomizationSettings() }
+            actionState.update {
+                it.copy(bannerMessage = "Player UI reset to default", bannerIsError = false)
+            }
+        }
+    }
+
+    fun saveCustomIconToSlot(slot: PlayerIconSlot, icon: CustomPlayerIcon) {
+        viewModelScope.launch {
+            settingsRepository.updatePlayerCustomizationSettings { cur ->
+                cur.copy(customIcons = cur.customIcons + (slot to icon))
+            }
+            actionState.update {
+                it.copy(bannerMessage = "Custom icon applied to ${slot.displayName}", bannerIsError = false)
+            }
+        }
+    }
+
+    fun resetCustomIconSlot(slot: PlayerIconSlot) {
+        viewModelScope.launch {
+            settingsRepository.updatePlayerCustomizationSettings { cur ->
+                cur.copy(customIcons = cur.customIcons - slot)
+            }
+        }
+    }
+
+    fun resetAllCustomIcons() {
+        viewModelScope.launch {
+            settingsRepository.updatePlayerCustomizationSettings { cur ->
+                cur.copy(customIcons = emptyMap())
+            }
+        }
+    }
+
+    fun createWatchPartyFromSettings(profile: UserProfile?) {
+        val active = profile ?: UserProfile(id = "guest", name = "Guest")
+        watchPartySyncManager.configureRelayUrl(watchPartyRelayUrl.value)
+        watchPartySyncManager.createParty(profile = active)
+    }
+
+    fun joinWatchPartyFromSettings(code: String, profile: UserProfile?) {
+        val active = profile ?: UserProfile(id = "guest", name = "Guest")
+        watchPartySyncManager.configureRelayUrl(watchPartyRelayUrl.value)
+        watchPartySyncManager.joinParty(rawCode = code, profile = active)
+    }
+
+    fun leaveWatchPartyFromSettings() {
+        watchPartySyncManager.leaveParty()
+    }
+
+    fun saveWatchPartyRelayUrl(url: String) {
+        viewModelScope.launch {
+            settingsRepository.setWatchPartyRelayUrl(url)
+            watchPartySyncManager.configureRelayUrl(url)
+        }
+    }
 }
+

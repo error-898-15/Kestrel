@@ -82,6 +82,11 @@ import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import com.kestrel.core.designsystem.WithoutPlatformOverscroll
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Group
+import com.kestrel.core.designsystem.CrystalGlassAmbientBackdrop
+import com.kestrel.core.designsystem.kestrelCrystalGlass
+import com.kestrel.domain.model.PlayerIconSlot
 import com.kestrel.core.designsystem.kestrelSettingsGlass
 import com.kestrel.core.designsystem.rememberKestrelFling
 import androidx.compose.material3.AlertDialog
@@ -183,6 +188,9 @@ enum class SettingsDestination {
     SERVERS,
     UNIVERSAL_SCRAPER,
     PLAYER,
+    PLAYER_CUSTOMIZATION,
+    ICON_CREATOR_STUDIO,
+    WATCH_PARTY,
     NOTIFICATIONS
 }
 
@@ -230,6 +238,10 @@ fun SettingsScreen(
     val mangaInstalledCount = mangaSummaryCounts.second
     val backStack = remember { mutableStateListOf(SettingsDestination.HUB) }
     var activePickerFamily by remember { mutableStateOf<RepoType?>(null) }
+    var studioTargetSlot by remember { mutableStateOf(PlayerIconSlot.PLAY) }
+    val playerCustomization by viewModel.playerCustomization.collectAsStateWithLifecycle()
+    val watchPartyState by viewModel.watchPartyState.collectAsStateWithLifecycle()
+    val watchPartyRelayUrl by viewModel.watchPartyRelayUrl.collectAsStateWithLifecycle()
 
     LaunchedEffect(navigationNonce, initialDestination, initialRepoDetailId) {
         if (initialRepoDetailId != null) {
@@ -445,6 +457,46 @@ fun SettingsScreen(
                         onBack = navigateBack,
                         onSelectOrientationMode = viewModel::setPlayerOrientationMode,
                         onSelectPlaybackSpeed = viewModel::setDefaultPlaybackSpeed
+                    )
+                }
+                SettingsDestination.PLAYER_CUSTOMIZATION -> {
+                    PlayerCustomizationPage(
+                        initialSettings = playerCustomization,
+                        onBack = navigateBack,
+                        onApplyChanges = { updated ->
+                            viewModel.savePlayerCustomization(updated)
+                            navigateBack()
+                        },
+                        onResetToDefault = viewModel::resetPlayerCustomizationToDefault,
+                        onOpenIconCreator = { slot, draft ->
+                            viewModel.savePlayerCustomization(draft)
+                            studioTargetSlot = slot
+                            navigateTo(SettingsDestination.ICON_CREATOR_STUDIO)
+                        }
+                    )
+                }
+                SettingsDestination.ICON_CREATOR_STUDIO -> {
+                    IconCreatorStudioPage(
+                        initialSlot = studioTargetSlot,
+                        currentCustomization = playerCustomization,
+                        onBack = navigateBack,
+                        onSaveIconToSlot = { slot, icon ->
+                            viewModel.saveCustomIconToSlot(slot, icon)
+                            navigateBack()
+                        },
+                        onResetSlotIcon = viewModel::resetCustomIconSlot,
+                        onResetAllIcons = viewModel::resetAllCustomIcons
+                    )
+                }
+                SettingsDestination.WATCH_PARTY -> {
+                    WatchPartySettingsPage(
+                        partyState = watchPartyState,
+                        savedRelayUrl = watchPartyRelayUrl,
+                        onBack = navigateBack,
+                        onJoinParty = { code -> viewModel.joinWatchPartyFromSettings(code, activeProfile) },
+                        onCreateParty = { viewModel.createWatchPartyFromSettings(activeProfile) },
+                        onLeaveParty = viewModel::leaveWatchPartyFromSettings,
+                        onSaveRelayUrl = viewModel::saveWatchPartyRelayUrl
                     )
                 }
 
@@ -672,8 +724,8 @@ fun SettingsScreen(
         }
     }
 
-    if (!isTvLayout && liquid.enabled) {
-        KestrelPlugAmbientBackground(modifier = modifier) {
+    if (!isTvLayout) {
+        CrystalGlassAmbientBackdrop(modifier = modifier) {
             settingsRootContent()
         }
     } else {
@@ -769,6 +821,27 @@ private fun SettingsHubPage(
     val installedPluginsCount = state.installedPluginsCount
     val searchableItems = remember {
         listOf(
+            SettingsSearchEntry(
+                title = "Player UI Customization",
+                breadcrumb = "Player • Custom Icons, Colors, Sizes, Progress Bar & Side Sliders",
+                keywords = "player customize icon draw studio color size slider teardrop progress bar advisory",
+                icon = Icons.Outlined.AutoAwesome,
+                destination = SettingsDestination.PLAYER_CUSTOMIZATION
+            ),
+            SettingsSearchEntry(
+                title = "Icon Creator Studio",
+                breadcrumb = "Player • Draw Your Icon with Finger & Offline AI Auto Fix",
+                keywords = "draw icon creator studio auto fix server volume play pause sketch vector",
+                icon = Icons.Outlined.AutoAwesome,
+                destination = SettingsDestination.ICON_CREATOR_STUDIO
+            ),
+            SettingsSearchEntry(
+                title = "Watch Party",
+                breadcrumb = "Social • Join Friends with a 6-Character Party Code & Live Chat",
+                keywords = "watch party room code friends chat sync stream relay",
+                icon = Icons.Outlined.Group,
+                destination = SettingsDestination.WATCH_PARTY
+            ),
             SettingsSearchEntry(
                 title = "App Mode",
                 breadcrumb = "Interface & Visuals • Liquid Glass, Layout Packs & Display Mode",
@@ -885,7 +958,7 @@ private fun SettingsHubPage(
                     modifier = Modifier
                         .size(42.dp)
                         .clip(CircleShape)
-                        .kestrelSettingsGlass(tokens = liquid, cornerRadius = 21.dp, elevated = true)
+                        .kestrelCrystalGlass(cornerRadius = 21.dp, elevated = true)
                         .clickable(onClick = onExitSettings),
                     contentAlignment = Alignment.Center
                 ) {
@@ -920,7 +993,7 @@ private fun SettingsHubPage(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(22.dp))
-                    .kestrelSettingsGlass(tokens = liquid, cornerRadius = 22.dp, elevated = true)
+                    .kestrelCrystalGlass(cornerRadius = 22.dp, elevated = true)
                     .clickable(onClick = onSwitchProfile)
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1184,6 +1257,26 @@ private fun SettingsHubPage(
                     } else {
                         "${state.defaultPlaybackSpeed}x"
                     }
+                    SettingsMenuRow(
+                        icon = Icons.Outlined.Group,
+                        title = "Watch Party",
+                        subtitle = "Join friends with a party code • Sync playback & live chat",
+                        onClick = { onNavigate(SettingsDestination.WATCH_PARTY) }
+                    )
+                    HorizontalDivider(
+                        color = DividerLine,
+                        modifier = Modifier.padding(start = 68.dp, end = 16.dp)
+                    )
+                    SettingsMenuRow(
+                        icon = Icons.Outlined.AutoAwesome,
+                        title = "Player UI Customization & Icon Studio",
+                        subtitle = "Draw icons, AI Auto Fix, sizes, colors, sliders & progress bar",
+                        onClick = { onNavigate(SettingsDestination.PLAYER_CUSTOMIZATION) }
+                    )
+                    HorizontalDivider(
+                        color = DividerLine,
+                        modifier = Modifier.padding(start = 68.dp, end = 16.dp)
+                    )
                     SettingsMenuRow(
                         icon = Icons.Outlined.PlayCircle,
                         title = "Player",
@@ -2661,7 +2754,7 @@ private fun OledGroupCard(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(corner))
-            .kestrelSettingsGlass(tokens = liquid, cornerRadius = corner, fast = true),
+            .kestrelCrystalGlass(cornerRadius = corner, elevated = true),
         content = content
     )
 }
@@ -4688,3 +4781,4 @@ private fun MangaActionButton(
         )
     }
 }
+

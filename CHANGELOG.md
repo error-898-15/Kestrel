@@ -2,6 +2,13 @@
 
 All notable changes to **Kestrel** are listed here. Newest version on top.
 
+## [0.4.0] - 2026-12-06
+
+- Added Player UI customization with an on-device Icon Creator Studio: restyle or draw your own icon for every player button.
+- Added real-time Watch Party (room code, synced playback, chat, optional self-hosted relay) with a live side panel in the player.
+- Redesigned Library, Settings and the dock with the new Liquid Crystal Glass look that follows your active theme.
+- Added Watch Party settings page and new player widgets: custom progress bar, brightness/volume sliders, content advisory overlay.
+
 ## [Unreleased]
 
 ### Added — Liquid-glass dock, poster motion, silkier scrolling

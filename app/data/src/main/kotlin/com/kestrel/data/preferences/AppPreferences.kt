@@ -17,6 +17,7 @@ import com.kestrel.domain.model.MangaReaderSettings
 import com.kestrel.domain.model.NotificationHistoryItem
 import com.kestrel.domain.model.NotificationPreferences
 import com.kestrel.domain.model.NovelReaderSettings
+import com.kestrel.domain.model.PlayerCustomizationSettings
 import com.kestrel.domain.model.PlayerOrientationMode
 import com.kestrel.domain.model.ProfilesState
 import com.kestrel.domain.model.ServerSearchSettings
@@ -100,6 +101,8 @@ class AppPreferences @Inject constructor(
         val NOTIFIED_CONTENT_IDS = stringSetPreferencesKey("smart_sync_notified_content_ids")
         val KNOWN_PROVIDER_TITLES_JSON = stringPreferencesKey("smart_sync_known_provider_titles_json")
         val NOTIFICATION_PERMISSION_REQUESTED = booleanPreferencesKey("notification_permission_requested")
+        val PLAYER_CUSTOMIZATION_SETTINGS = stringPreferencesKey("player_customization_settings_json")
+        val WATCH_PARTY_RELAY_URL = stringPreferencesKey("watch_party_relay_url")
     }
 
     val disclaimerAccepted: Flow<Boolean> = context.kestrelDataStore.data
@@ -181,6 +184,24 @@ class AppPreferences @Inject constructor(
         }
         .distinctUntilChanged()
 
+
+    override val playerCustomizationSettings: Flow<PlayerCustomizationSettings> = context.kestrelDataStore.data
+        .map { prefs -> prefs[Keys.PLAYER_CUSTOMIZATION_SETTINGS] }
+        .distinctUntilChanged()
+        .map { raw ->
+            if (raw.isNullOrBlank()) {
+                PlayerCustomizationSettings()
+            } else {
+                runCatching {
+                    json.decodeFromString(PlayerCustomizationSettings.serializer(), raw)
+                }.getOrDefault(PlayerCustomizationSettings())
+            }
+        }
+        .distinctUntilChanged()
+
+    override val watchPartyRelayUrl: Flow<String> = context.kestrelDataStore.data
+        .map { prefs -> prefs[Keys.WATCH_PARTY_RELAY_URL]?.trim().orEmpty() }
+        .distinctUntilChanged()
     override val profilesState: Flow<ProfilesState> = context.kestrelDataStore.data
         .map { prefs -> prefs[Keys.PROFILES_STATE] }
         .distinctUntilChanged()
@@ -581,4 +602,32 @@ class AppPreferences @Inject constructor(
             prefs[Keys.NOTIFICATION_PERMISSION_REQUESTED] = true
         }
     }
+
+    override suspend fun updatePlayerCustomizationSettings(
+        transform: (PlayerCustomizationSettings) -> PlayerCustomizationSettings
+    ) {
+        context.kestrelDataStore.edit { prefs ->
+            val current = prefs[Keys.PLAYER_CUSTOMIZATION_SETTINGS]
+                ?.takeIf { it.isNotBlank() }
+                ?.let { raw ->
+                    runCatching { json.decodeFromString(PlayerCustomizationSettings.serializer(), raw) }.getOrNull()
+                }
+                ?: PlayerCustomizationSettings()
+            val updated = transform(current)
+            prefs[Keys.PLAYER_CUSTOMIZATION_SETTINGS] =
+                json.encodeToString(PlayerCustomizationSettings.serializer(), updated)
+        }
+    }
+
+    override suspend fun setWatchPartyRelayUrl(url: String) {
+        context.kestrelDataStore.edit { prefs ->
+            val clean = url.trim()
+            if (clean.isEmpty()) {
+                prefs.remove(Keys.WATCH_PARTY_RELAY_URL)
+            } else {
+                prefs[Keys.WATCH_PARTY_RELAY_URL] = clean
+            }
+        }
+    }
 }
+

@@ -30,6 +30,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.foundation.border
+import androidx.compose.ui.layout.ContentScale
+import coil3.compose.AsyncImage
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -526,7 +529,8 @@ fun GlassTabs(
 data class GlassNavItem(
     val label: String,
     val icon: ImageVector,
-    val selectedIcon: ImageVector
+    val selectedIcon: ImageVector,
+    val profileAvatarUrl: String? = null
 )
 
 @Composable
@@ -772,18 +776,43 @@ fun GlassNavBar(
                             },
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = if (closeness > 0.5f) item.selectedIcon else item.icon,
-                            contentDescription = item.label,
-                            tint = tintColor,
-                            modifier = Modifier
-                                .size(22.dp)
-                                .graphicsLayer {
-                                    translationY = iconShiftPx
-                                    scaleX = iconScale
-                                    scaleY = iconScale
-                                }
-                        )
+                        if (!item.profileAvatarUrl.isNullOrBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .graphicsLayer {
+                                        translationY = iconShiftPx
+                                        scaleX = iconScale
+                                        scaleY = iconScale
+                                    }
+                                    .clip(CircleShape)
+                                    .border(
+                                        width = if (closeness > 0.5f) 1.8.dp else 1.dp,
+                                        color = if (closeness > 0.5f) crimsonAccent else Color.White.copy(alpha = 0.5f),
+                                        shape = CircleShape
+                                    )
+                            ) {
+                                AsyncImage(
+                                    model = rememberKestrelImageRequest(item.profileAvatarUrl, emptyMap(), 64, 64),
+                                    contentDescription = item.label,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize().clip(CircleShape)
+                                )
+                            }
+                        } else {
+                            Icon(
+                                imageVector = if (closeness > 0.5f) item.selectedIcon else item.icon,
+                                contentDescription = item.label,
+                                tint = tintColor,
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .graphicsLayer {
+                                        translationY = iconShiftPx
+                                        scaleX = iconScale
+                                        scaleY = iconScale
+                                    }
+                            )
+                        }
                         Text(
                             text = item.label,
                             fontSize = 11.sp,
@@ -805,3 +834,4 @@ fun GlassNavBar(
         }
     }
 }
+

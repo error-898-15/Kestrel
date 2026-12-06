@@ -1,15 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.feature.player
 
+import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.kestrel.core.watchparty.WatchPartySyncManager
 import com.kestrel.domain.model.AppCustomizeSettings
 import com.kestrel.domain.model.Episode
 import com.kestrel.domain.model.LibraryEntry
+import com.kestrel.domain.model.PlayerCustomizationSettings
 import com.kestrel.domain.model.PlayerOrientationMode
+import com.kestrel.domain.model.ProfilesState
 import com.kestrel.domain.model.ResolvedLinks
 import com.kestrel.domain.model.ServerSearchTarget
 import com.kestrel.domain.model.StreamSource
+import com.kestrel.domain.model.UserProfile
+import com.kestrel.domain.model.WatchPartySharedStream
+import com.kestrel.domain.model.WatchPartyUiState
 import com.kestrel.domain.playback.PlaybackSession
 import com.kestrel.domain.playback.PlaybackSessionManager
 import com.kestrel.domain.repository.CatalogRepository
@@ -23,10 +30,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import android.os.SystemClock
 import okhttp3.OkHttpClient
 import javax.inject.Inject
 
@@ -56,7 +63,8 @@ class PlayerViewModel @Inject constructor(
     private val libraryRepository: LibraryRepository,
     private val settingsRepository: SettingsRepository,
     val okHttpClient: OkHttpClient,
-    val tvServerManager: TvServerManager
+    val tvServerManager: TvServerManager,
+    private val watchPartySyncManager: WatchPartySyncManager
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(PlayerUiState(session = playbackSessionManager.session.value))
@@ -64,6 +72,20 @@ class PlayerViewModel @Inject constructor(
 
     val appCustomize: StateFlow<AppCustomizeSettings> = settingsRepository.appCustomizeSettings
         .stateIn(viewModelScope, SharingStarted.Eagerly, AppCustomizeSettings())
+
+    val playerCustomization: StateFlow<PlayerCustomizationSettings> =
+        settingsRepository.playerCustomizationSettings
+            .stateIn(viewModelScope, SharingStarted.Eagerly, PlayerCustomizationSettings())
+
+    val activeProfile: StateFlow<UserProfile> = settingsRepository.profilesState
+        .map { state: ProfilesState ->
+            state.profiles.firstOrNull { it.id == state.activeProfileId }
+                ?: state.profiles.firstOrNull()
+                ?: UserProfile(id = "guest", name = "Guest")
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, UserProfile(id = "guest", name = "Guest"))
+
+    val watchPartyState: StateFlow<WatchPartyUiState> = watchPartySyncManager.state
 
     private val failedSourceIds = mutableSetOf<String>()
     private var lastEpisodeKey: String? = null
@@ -73,6 +95,11 @@ class PlayerViewModel @Inject constructor(
     private var lastTvProgressSaveElapsedMs = 0L
 
     init {
+        viewModelScope.launch {
+            settingsRepository.watchPartyRelayUrl.collect { relayUrl ->
+                watchPartySyncManager.configureRelayUrl(relayUrl)
+            }
+        }
         viewModelScope.launch {
             playbackSessionManager.session.collect { s ->
                 val epKey = "${s?.details?.id.orEmpty()}|${s?.selectedEpisode?.id.orEmpty()}"
@@ -101,6 +128,82 @@ class PlayerViewModel @Inject constructor(
             }
         }
     }
+
+    // --- Watch Party Actions ---
+
+    fun startWatchParty(currentPositionMs: Long, isPlaying: Boolean) {
+        val session = _uiState.value.session
+        val stream = session?.let {
+            WatchPartySharedStream(
+                title = it.details.title,
+                streamUrl = it.selectedSource.url,
+                qualityLabel = it.selectedSource.qualityLabel,
+                extractorName = it.selectedSource.extractorName,
+                posterUrl = it.details.posterUrl
+            )
+        }
+        watchPartySyncManager.createParty(
+            profile = activeProfile.value,
+            currentStream = stream,
+            initialPositionMs = currentPositionMs,
+            initialPlaying = isPlaying
+        )
+    }
+
+    fun joinWatchParty(code: String) {
+        watchPartySyncManager.joinParty(code, activeProfile.value)
+    }
+
+    fun leaveWatchParty() {
+        watchPartySyncManager.leaveParty()
+    }
+
+    fun setWatchPartyHostOnlyControl(enabled: Boolean) {
+        watchPartySyncManager.setOnlyHostCanControl(enabled)
+    }
+
+    fun setWatchPartyShareStream(enabled: Boolean) {
+        val session = _uiState.value.session
+        val stream = session?.let {
+            WatchPartySharedStream(
+                title = it.details.title,
+                streamUrl = it.selectedSource.url,
+                qualityLabel = it.selectedSource.qualityLabel,
+                extractorName = it.selectedSource.extractorName,
+                posterUrl = it.details.posterUrl
+            )
+        }
+        watchPartySyncManager.setShareMyStream(enabled, stream)
+    }
+
+    fun applyHostSharedStream(shared: WatchPartySharedStream, currentPositionMs: Long) {
+        playbackSessionManager.updateSession { current ->
+            val sharedSource = current.selectedSource.copy(
+                id = "wp_shared_${shared.streamUrl.hashCode()}",
+                url = shared.streamUrl,
+                qualityLabel = shared.qualityLabel.ifBlank { "Shared" },
+                extractorName = shared.extractorName.ifBlank { "Watch Party" }
+            )
+            current.copy(
+                selectedSource = sharedSource,
+                resumePositionMs = currentPositionMs.coerceAtLeast(0L)
+            )
+        }
+    }
+
+    fun broadcastWatchPartyPlayback(isPlaying: Boolean, positionMs: Long, speed: Float, force: Boolean = false) {
+        watchPartySyncManager.broadcastPlaybackState(isPlaying, positionMs, speed, force)
+    }
+
+    fun sendWatchPartyChat(text: String) {
+        watchPartySyncManager.sendChatMessage(text)
+    }
+
+    fun clearWatchPartyUnreadChat() {
+        watchPartySyncManager.clearUnreadChat()
+    }
+
+    // --- Existing Playback Logic ---
 
     fun selectStreamSource(source: StreamSource, currentPositionMs: Long) {
         failedSourceIds.clear()
@@ -150,10 +253,6 @@ class PlayerViewModel @Inject constructor(
         return next
     }
 
-    /**
-     * TV-only smart failover: uses [TvServerManager]'s real-time health & lag scoring to
-     * pick the healthiest non-quarantined backup server at [currentPositionMs].
-     */
     fun tryNextHealthyStreamSourceForTv(
         currentPositionMs: Long,
         markCurrentFailed: Boolean = true
@@ -176,9 +275,6 @@ class PlayerViewModel @Inject constructor(
         return next
     }
 
-    /**
-     * TV-only DNS pre-warming for top backup servers so failover & manual switches start fast.
-     */
     fun prewarmTvBackupServers() {
         val session = _uiState.value.session ?: return
         tvServerManager.prewarmBackupServers(
@@ -188,11 +284,6 @@ class PlayerViewModel @Inject constructor(
         )
     }
 
-    /**
-     * TV-only throttled watch-progress persistence: writes to Room at most once every 15s
-     * during playback (or immediately when [force] is true on pause / seek / switch / exit),
-     * avoiding the 1-second SQLite write & app-wide Flow emission storm on low-RAM TVs.
-     */
     fun saveProgressThrottledForTv(positionMs: Long, durationMs: Long, force: Boolean = false) {
         if (positionMs <= 2_000L && !force) return
         val now = SystemClock.elapsedRealtime()

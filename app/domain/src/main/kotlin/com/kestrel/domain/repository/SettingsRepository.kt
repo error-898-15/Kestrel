@@ -6,6 +6,7 @@ import com.kestrel.domain.model.AppCustomizeSettings
 import com.kestrel.domain.model.KestrelPlugState
 import com.kestrel.domain.model.NotificationHistoryItem
 import com.kestrel.domain.model.NotificationPreferences
+import com.kestrel.domain.model.PlayerCustomizationSettings
 import com.kestrel.domain.model.PlayerOrientationMode
 import com.kestrel.domain.model.ProfilesState
 import com.kestrel.domain.model.ServerSearchSettings
@@ -17,6 +18,8 @@ interface SettingsRepository {
     val playerOrientationMode: Flow<PlayerOrientationMode>
     val appCustomizeSettings: Flow<AppCustomizeSettings>
     val appAppearanceSettings: Flow<AppAppearanceSettings>
+    val playerCustomizationSettings: Flow<PlayerCustomizationSettings>
+    val watchPartyRelayUrl: Flow<String>
     val profilesState: Flow<ProfilesState>
     val kestrelPlugState: Flow<KestrelPlugState>
     val recentSearches: Flow<List<String>>
@@ -28,6 +31,10 @@ interface SettingsRepository {
     suspend fun setPlayerOrientationMode(mode: PlayerOrientationMode)
     suspend fun updateAppCustomizeSettings(transform: (AppCustomizeSettings) -> AppCustomizeSettings)
     suspend fun updateAppAppearanceSettings(transform: (AppAppearanceSettings) -> AppAppearanceSettings)
+    suspend fun updatePlayerCustomizationSettings(
+        transform: (PlayerCustomizationSettings) -> PlayerCustomizationSettings
+    )
+    suspend fun setWatchPartyRelayUrl(url: String)
     suspend fun updateProfilesState(transform: (ProfilesState) -> ProfilesState)
     suspend fun updateKestrelPlugState(transform: (KestrelPlugState) -> KestrelPlugState)
     suspend fun addRecentSearch(query: String)

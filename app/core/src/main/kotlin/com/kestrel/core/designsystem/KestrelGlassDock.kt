@@ -6,6 +6,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -28,6 +30,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
@@ -39,6 +42,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
@@ -46,29 +50,22 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
-
-// ---------------------------------------------------------------------------------------------
-// Liquid-glass floating dock (icons only, no labels).
-//
-//  * Wide, translucent glass pill (a bit wider than the old bar, max 420dp).
-//  * ONE glass "lens" slides between the icons. When it moves, its leading edge races ahead on a
-//    stiff spring while the trailing edge lags on a softer spring, so the lens stretches and
-//    squashes like a drop of liquid, then settles. Total travel time is ~0.2s, and because it is
-//    a spring (not a fixed-duration tween) it always runs at the display's native refresh rate
-//    (90 / 120 / 144 / 160 Hz).
-//  * The lens position is read ONLY in the draw phase, so sliding never recomposes anything.
-//  * Pass selectedIndex = -1 (e.g. on the Search screen) to hide the lens.
-// ---------------------------------------------------------------------------------------------
 
 @Immutable
 data class GlassDockItem(
     val id: String,
-    /** Used only for accessibility (TalkBack) - the dock itself never shows text. */
+    /** Used for accessibility (TalkBack) */
     val label: String,
     val icon: ImageVector,
-    val selectedIcon: ImageVector = icon
+    val selectedIcon: ImageVector = icon,
+    /**
+     * When non-blank (user added a custom profile icon), renders the circular profile avatar
+     * instead of [icon]. When null/blank, gracefully falls back to [icon] (Settings gear).
+     */
+    val profileAvatarUrl: String? = null
 )
 
 private val DockHeight = 64.dp
@@ -82,10 +79,9 @@ fun KestrelGlassDock(
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    activeColor: Color = Color(0xFF2EE59D)
+    activeColor: Color = KestrelTheme.colors.accent
 ) {
     if (items.isEmpty()) return
-
     val colors = KestrelTheme.colors
     val liquid = KestrelTheme.liquidGlass
     val light = colors.isLightTheme
@@ -93,38 +89,33 @@ fun KestrelGlassDock(
     val density = LocalDensity.current
     val count = items.size
 
-    val inactiveColor = if (light) Color(0xFF1B1B20).copy(alpha = 0.62f) else Color.White.copy(alpha = 0.74f)
-    val lensTop = if (light) Color.Black.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.30f)
-    val lensBottom = if (light) Color.Black.copy(alpha = 0.05f) else Color.White.copy(alpha = 0.14f)
-    val lensRimTop = if (light) Color.White.copy(alpha = 0.94f) else Color.White.copy(alpha = 0.70f)
-    val lensRimBottom = if (light) Color.Black.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.20f)
+    val lensAlpha by animateFloatAsState(
+        targetValue = if (selectedIndex in items.indices) 1f else 0f,
+        animationSpec = tween(durationMillis = 160),
+        label = "dockLensAlpha"
+    )
+    val inactiveColor = if (light) Color(0xFF3E424F) else Color(0xD9FFFFFF)
 
     BoxWithConstraints(
         modifier = modifier
-            .padding(horizontal = 18.dp)
             .widthIn(max = 420.dp)
             .fillMaxWidth()
+            .padding(horizontal = 16.dp)
             .height(DockHeight)
     ) {
-        val barWidthPx = with(density) { maxWidth.toPx() }
-        val padPx = with(density) { DockInnerPadding.toPx() }
+        val totalWidthPx = with(density) { maxWidth.toPx() }
+        val innerPadPx = with(density) { DockInnerPadding.toPx() }
+        val slotPx = ((totalWidthPx - innerPadPx * 2f) / count).coerceAtLeast(1f)
         val insetPx = with(density) { LensHorizontalInset.toPx() }
-        val slotPx = ((barWidthPx - padPx * 2f) / count).coerceAtLeast(1f)
 
-        // Left / right edge of the glass lens, animated separately => liquid stretch.
         val lensLeft = remember { Animatable(0f) }
         val lensRight = remember { Animatable(0f) }
         var placed by remember { mutableStateOf(false) }
-        val lensAlpha by animateFloatAsState(
-            targetValue = if (selectedIndex in 0 until count) 1f else 0f,
-            animationSpec = tween(durationMillis = 160),
-            label = "dockLensAlpha"
-        )
 
-        LaunchedEffect(selectedIndex, slotPx) {
-            if (selectedIndex !in 0 until count) return@LaunchedEffect
-            val targetLeft = padPx + selectedIndex * slotPx + insetPx
-            val targetRight = padPx + (selectedIndex + 1) * slotPx - insetPx
+        LaunchedEffect(selectedIndex, slotPx, count) {
+            if (selectedIndex !in items.indices) return@LaunchedEffect
+            val targetLeft = innerPadPx + selectedIndex * slotPx + insetPx
+            val targetRight = innerPadPx + (selectedIndex + 1) * slotPx - insetPx
             if (!placed) {
                 lensLeft.snapTo(targetLeft)
                 lensRight.snapTo(targetRight)
@@ -161,14 +152,12 @@ fun KestrelGlassDock(
                     val r = lensRight.value
                     val width = (r - l).coerceAtLeast(1f)
                     val restWidth = (slotPx - insetPx * 2f).coerceAtLeast(1f)
-                    // 0 at rest, up to ~1 while the lens is stretched mid-slide.
                     val stretch = ((width - restWidth) / restWidth).coerceIn(0f, 1.2f)
                     val vInset = LensVerticalInset.toPx()
                     val h = (size.height - vInset * 2f) * (1f - 0.10f * stretch)
                     val top = (size.height - h) / 2f
                     val corner = CornerRadius(h / 2f, h / 2f)
 
-                    // soft accent glow behind the lens
                     val glowPad = 3.dp.toPx()
                     drawRoundRect(
                         color = activeColor.copy(alpha = 0.10f * a),
@@ -176,12 +165,11 @@ fun KestrelGlassDock(
                         size = Size(width + glowPad * 2f, h + glowPad * 2f),
                         cornerRadius = CornerRadius(h / 2f + glowPad)
                     )
-                    // glass body
                     drawRoundRect(
                         brush = Brush.verticalGradient(
                             colors = listOf(
-                                lensTop.copy(alpha = lensTop.alpha * a),
-                                lensBottom.copy(alpha = lensBottom.alpha * a)
+                                Color.White.copy(alpha = (if (light) 0.72f else 0.28f) * a),
+                                Color.White.copy(alpha = (if (light) 0.34f else 0.11f) * a)
                             ),
                             startY = top,
                             endY = top + h
@@ -190,21 +178,20 @@ fun KestrelGlassDock(
                         size = Size(width, h),
                         cornerRadius = corner
                     )
-                    // specular rim
-                    val rim = 1.dp.toPx()
+                    val rimPx = 1.dp.toPx()
                     drawRoundRect(
                         brush = Brush.verticalGradient(
                             colors = listOf(
-                                lensRimTop.copy(alpha = lensRimTop.alpha * a),
-                                lensRimBottom.copy(alpha = lensRimBottom.alpha * a)
+                                Color.White.copy(alpha = 0.65f * a),
+                                Color.White.copy(alpha = 0.12f * a)
                             ),
                             startY = top,
                             endY = top + h
                         ),
-                        topLeft = Offset(l + rim / 2f, top + rim / 2f),
-                        size = Size(width - rim, h - rim),
-                        cornerRadius = CornerRadius(h / 2f - rim / 2f),
-                        style = Stroke(width = rim)
+                        topLeft = Offset(l + rimPx / 2f, top + rimPx / 2f),
+                        size = Size((width - rimPx).coerceAtLeast(0f), (h - rimPx).coerceAtLeast(0f)),
+                        cornerRadius = corner,
+                        style = Stroke(width = rimPx)
                     )
                 }
         ) {
@@ -256,7 +243,6 @@ private fun DockItemButton(
         label = "dockIconScale"
     )
     val interaction = remember { MutableInteractionSource() }
-
     Box(
         modifier = modifier
             .semantics(mergeDescendants = true) {
@@ -271,17 +257,41 @@ private fun DockItemButton(
             ),
         contentAlignment = Alignment.Center
     ) {
-        Icon(
-            imageVector = if (selected) item.selectedIcon else item.icon,
-            contentDescription = null,
-            tint = tint,
-            modifier = Modifier
-                .size(25.dp)
-                .graphicsLayer {
-                    scaleX = iconScale
-                    scaleY = iconScale
-                }
-        )
+        if (!item.profileAvatarUrl.isNullOrBlank()) {
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .graphicsLayer {
+                        scaleX = iconScale
+                        scaleY = iconScale
+                    }
+                    .clip(CircleShape)
+                    .border(
+                        width = if (selected) 2.dp else 1.2.dp,
+                        color = if (selected) activeColor else Color.White.copy(alpha = 0.55f),
+                        shape = CircleShape
+                    )
+            ) {
+                AsyncImage(
+                    model = rememberKestrelImageRequest(item.profileAvatarUrl, emptyMap(), 72, 72),
+                    contentDescription = item.label,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().clip(CircleShape)
+                )
+            }
+        } else {
+            Icon(
+                imageVector = if (selected) item.selectedIcon else item.icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier
+                    .size(25.dp)
+                    .graphicsLayer {
+                        scaleX = iconScale
+                        scaleY = iconScale
+                    }
+            )
+        }
     }
 }
 

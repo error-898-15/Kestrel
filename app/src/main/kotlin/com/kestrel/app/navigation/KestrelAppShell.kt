@@ -730,14 +730,22 @@ fun KestrelAppShell(
             )
         } else if (isSpotlightSimple && isTopLevelModern) {
             // Liquid-glass floating dock with Live TV, Manga, Novels, Settings, Library and sliding glass lens.
-            val dockItems = remember {
+            val profileAvatarUrl = activeProfile.avatarUrl?.takeIf { it.isNotBlank() }
+            val dockItems = remember(profileAvatarUrl, activeProfile.name) {
                 listOf(
                     GlassDockItem("home", "Home", Icons.Outlined.Home, Icons.Filled.Home),
                     GlassDockItem("livetv", "Live TV", Icons.Outlined.LiveTv, Icons.Filled.LiveTv),
                     GlassDockItem("manga", "Manga", Icons.Outlined.AutoStories, Icons.Filled.AutoStories),
                     GlassDockItem("novels", "Novels", Icons.Outlined.MenuBook, Icons.Filled.MenuBook),
-                    GlassDockItem("settings", "Settings", Icons.Outlined.Settings, Icons.Filled.Settings),
-                    GlassDockItem("library", "Library", Icons.Outlined.Subscriptions, Icons.Filled.Subscriptions)
+                    GlassDockItem("library", "Library", Icons.Outlined.Subscriptions, Icons.Filled.Subscriptions),
+                    // Profile slot opens Settings: shows user's profile icon if set, else default Settings icon
+                    GlassDockItem(
+                        id = "profile_settings",
+                        label = if (profileAvatarUrl != null) activeProfile.name else "Settings",
+                        icon = Icons.Outlined.Settings,
+                        selectedIcon = Icons.Filled.Settings,
+                        profileAvatarUrl = profileAvatarUrl
+                    )
                 )
             }
             val dockSelectedIndex = when {
@@ -746,8 +754,8 @@ fun KestrelAppShell(
                 currentRoute == KestrelRoute.LiveTv.route -> 1
                 currentRoute == KestrelRoute.Manga.route -> 2
                 currentRoute == KestrelRoute.Novels.route -> 3
-                currentRoute == KestrelRoute.Settings.route -> 4
-                currentRoute == KestrelRoute.Library.route -> 5
+                currentRoute == KestrelRoute.Library.route -> 4
+                currentRoute == KestrelRoute.Settings.route -> 5
                 else -> -1
             }
             KestrelGlassDock(
@@ -759,8 +767,8 @@ fun KestrelAppShell(
                         1 -> navigateToTopTab(KestrelRoute.LiveTv.route)
                         2 -> navigateToTopTab(KestrelRoute.Manga.route)
                         3 -> navigateToTopTab(KestrelRoute.Novels.route)
-                        4 -> openSettingsAt(SettingsDestination.HUB)
-                        5 -> navigateToTopTab(KestrelRoute.Library.route)
+                        4 -> navigateToTopTab(KestrelRoute.Library.route)
+                        5 -> openSettingsAt(SettingsDestination.HUB)
                     }
                 },
                 modifier = Modifier
@@ -865,8 +873,20 @@ fun KestrelAppShell(
                 )
             }
         } else if (!isTvLayout && customize.uiLayoutMode == UiLayoutMode.CLASSIC_KESTREL && classicSelectedIndex >= 0) {
-            val navItems = remember {
-                ClassicTopLevelRoutes.map { GlassNavItem(it.label, it.icon, it.selectedIcon) }
+            val profileAvatarUrl = activeProfile.avatarUrl?.takeIf { it.isNotBlank() }
+            val navItems = remember(profileAvatarUrl, activeProfile.name) {
+                ClassicTopLevelRoutes.map { route ->
+                    if (route == KestrelRoute.Settings) {
+                        GlassNavItem(
+                            label = if (profileAvatarUrl != null) "Profile" else "Settings",
+                            icon = Icons.Outlined.Settings,
+                            selectedIcon = Icons.Filled.Settings,
+                            profileAvatarUrl = profileAvatarUrl
+                        )
+                    } else {
+                        GlassNavItem(route.label, route.icon, route.selectedIcon)
+                    }
+                }
             }
             GlassNavBar(
                 items = navItems,
@@ -1285,3 +1305,4 @@ private fun AmbientDockSlot(
         )
     }
 }
+
