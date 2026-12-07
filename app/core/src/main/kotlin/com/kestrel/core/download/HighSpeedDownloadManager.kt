@@ -8,6 +8,7 @@ import com.kestrel.domain.model.DownloadStatus
 import com.kestrel.domain.model.DownloadTask
 import com.kestrel.domain.model.Episode
 import com.kestrel.domain.model.MediaDetails
+import com.kestrel.domain.model.MediaType
 import com.kestrel.domain.model.ResolvedLinks
 import com.kestrel.domain.model.StreamFormat
 import com.kestrel.domain.model.StreamMetadataParser
@@ -114,7 +115,7 @@ class HighSpeedDownloadManager @Inject constructor(
     val downloads: StateFlow<List<DownloadTask>> = _downloads.asStateFlow()
 
     init {
-        loadPersistedIndex()
+        scope.launch { loadPersistedIndex() }
     }
 
     fun enqueueDownload(
@@ -186,9 +187,91 @@ class HighSpeedDownloadManager @Inject constructor(
         )
 
         _downloads.update { listOf(task) + it }
-        persistIndex()
+        persistIndexAsync()
         startTaskJob(task.id)
         return task
+    }
+
+
+    fun enqueueMusicDownload(
+        videoId: String,
+        title: String,
+        artistName: String,
+        artworkUrl: String?,
+        streamUrl: String,
+        qualityLabel: String = "High Audio",
+        headers: Map<String, String> = emptyMap(),
+        mimeType: String? = null
+    ): DownloadTask {
+        val existing = _downloads.value.firstOrNull {
+            it.providerId == MUSIC_PROVIDER_ID &&
+                it.mediaId == videoId &&
+                it.status in setOf(DownloadStatus.DOWNLOADING, DownloadStatus.QUEUED, DownloadStatus.COMPLETED)
+        }
+        if (existing != null) {
+            if (existing.status == DownloadStatus.QUEUED) startTaskJob(existing.id)
+            return existing
+        }
+
+        val musicDir = File(downloadsDir, "Music").apply { mkdirs() }
+        val ext = when {
+            mimeType?.contains("webm", ignoreCase = true) == true ||
+                streamUrl.contains("mime=audio%2Fwebm", ignoreCase = true) ||
+                streamUrl.contains("mime=audio/webm", ignoreCase = true) -> "webm"
+            mimeType?.contains("opus", ignoreCase = true) == true -> "opus"
+            mimeType?.contains("mpeg", ignoreCase = true) == true -> "mp3"
+            streamUrl.contains(".mp3", ignoreCase = true) -> "mp3"
+            streamUrl.contains(".m3u8", ignoreCase = true) -> "ts"
+            else -> "m4a"
+        }
+        val id = "mus_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}"
+        val safeBase = "${title}_${artistName}_${id.takeLast(5)}"
+            .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            .replace(Regex("_+"), "_")
+            .take(88)
+        val targetPath = File(musicDir, "$safeBase.$ext").absolutePath
+        val format = if (streamUrl.contains(".m3u8", ignoreCase = true)) StreamFormat.HLS else StreamFormat.MP4
+
+        val task = DownloadTask(
+            id = id,
+            mediaId = videoId,
+            providerId = MUSIC_PROVIDER_ID,
+            providerName = "Kestrel Music",
+            title = title,
+            mediaType = MediaType.OTHER,
+            episodeId = videoId,
+            episodeLabel = artistName.ifBlank { "Music Track" },
+            posterUrl = artworkUrl,
+            streamUrl = streamUrl,
+            serverName = "YouTube Music",
+            qualityLabel = qualityLabel,
+            languageLabel = "Audio",
+            format = format,
+            headers = headers,
+            referer = "https://music.youtube.com/",
+            localFilePath = targetPath,
+            status = DownloadStatus.QUEUED,
+            createdAtEpochMs = System.currentTimeMillis()
+        )
+
+        _downloads.update { listOf(task) + it }
+        persistIndexAsync()
+        startTaskJob(task.id)
+        return task
+    }
+
+    fun findCompletedMusicDownload(videoId: String): DownloadTask? =
+        _downloads.value.firstOrNull {
+            it.providerId == MUSIC_PROVIDER_ID &&
+                it.mediaId == videoId &&
+                it.status == DownloadStatus.COMPLETED &&
+                it.localFilePath.isNotBlank() &&
+                File(it.localFilePath).exists()
+        }
+
+    fun deleteMusicDownloadByVideoId(videoId: String) {
+        val matches = _downloads.value.filter { it.providerId == MUSIC_PROVIDER_ID && it.mediaId == videoId }
+        matches.forEach { cancelDownload(it.id) }
     }
 
     fun pauseDownload(taskId: String) {
@@ -202,7 +285,7 @@ class HighSpeedDownloadManager @Inject constructor(
                 )
             } else it
         }
-        persistIndex()
+        persistIndexAsync()
     }
 
     fun resumeDownload(taskId: String) {
@@ -215,7 +298,7 @@ class HighSpeedDownloadManager @Inject constructor(
                 speedBytesPerSec = 0L
             )
         }
-        persistIndex()
+        persistIndexAsync()
         startTaskJob(taskId)
     }
 
@@ -227,11 +310,13 @@ class HighSpeedDownloadManager @Inject constructor(
         activeJobs.remove(taskId)?.cancel()
         val task = _downloads.value.firstOrNull { it.id == taskId }
         if (task != null) {
-            cleanupTempFiles(task)
-            File(task.localFilePath).takeIf { it.exists() }?.delete()
+            scope.launch {
+                cleanupTempFiles(task)
+                File(task.localFilePath).takeIf { it.exists() }?.delete()
+            }
         }
         _downloads.update { list -> list.filterNot { it.id == taskId } }
-        persistIndex()
+        persistIndexAsync()
     }
 
     fun deleteDownload(taskId: String) {
@@ -1056,6 +1141,10 @@ class HighSpeedDownloadManager @Inject constructor(
         }
     }
 
+    private fun persistIndexAsync() {
+        scope.launch { persistIndex() }
+    }
+
     private fun persistIndex() {
         synchronized(indexLock) {
             runCatching {
@@ -1084,10 +1173,15 @@ class HighSpeedDownloadManager @Inject constructor(
 
     private fun inferFileExtension(source: StreamSource): String {
         val urlLower = source.url.substringBefore('?').lowercase(Locale.US)
+        val fullLower = source.url.lowercase(Locale.US)
         return when {
             source.format == StreamFormat.HLS || urlLower.endsWith(".m3u8") -> "ts"
             urlLower.endsWith(".mkv") -> "mkv"
-            urlLower.endsWith(".webm") -> "webm"
+            urlLower.endsWith(".webm") || fullLower.contains("mime=audio/webm") || fullLower.contains("mime=audio%2fwebm") -> "webm"
+            urlLower.endsWith(".m4a") || fullLower.contains("mime=audio/mp4") || fullLower.contains("mime=audio%2fmp4") -> "m4a"
+            urlLower.endsWith(".opus") -> "opus"
+            urlLower.endsWith(".mp3") -> "mp3"
+            urlLower.endsWith(".flac") -> "flac"
             urlLower.endsWith(".ts") -> "ts"
             else -> "mp4"
         }
@@ -1124,7 +1218,8 @@ class HighSpeedDownloadManager @Inject constructor(
         )
     }
 
-    private companion object {
+    companion object {
+        const val MUSIC_PROVIDER_ID = "kestrel_music"
         const val DIRECT_MAX_CONNECTIONS = 12
         const val HLS_MAX_CONCURRENCY = 16
         const val IO_BUFFER_BYTES = 256 * 1024 // 256 KB buffer per worker for 30–50+ MB/s throughput

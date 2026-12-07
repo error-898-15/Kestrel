@@ -46,8 +46,10 @@ import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.List
 import androidx.compose.material.icons.outlined.LiveTv
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Subscriptions
@@ -126,6 +128,11 @@ import com.kestrel.feature.manga.MangaScreen
 import com.kestrel.feature.manga.NovelCatalogScreen
 import com.kestrel.feature.manga.NovelDetailsScreen
 import com.kestrel.feature.manga.NovelReaderScreen
+import com.kestrel.feature.music.player.MusicPlaybackController
+import com.kestrel.feature.music.ui.MusicMiniPlayerBar
+import com.kestrel.feature.music.ui.MusicPlayerSheet
+import com.kestrel.feature.music.ui.MusicScreen
+import com.kestrel.feature.music.ui.TvMusicPlayerScreen
 import com.kestrel.feature.player.PlayerScreen
 import com.kestrel.feature.player.iptv.IptvManageScreen
 import com.kestrel.feature.player.iptv.IptvPlayerScreen
@@ -149,7 +156,8 @@ import javax.inject.Inject
 class AppShellPreferencesViewModel @Inject constructor(
     private val settingsRepository: SettingsRepository,
     private val appUpdateRepository: AppUpdateRepository,
-    private val okHttpClientLazy: dagger.Lazy<OkHttpClient>
+    private val okHttpClientLazy: dagger.Lazy<OkHttpClient>,
+    val musicPlaybackController: MusicPlaybackController
 ) : ViewModel() {
     val okHttpClient: OkHttpClient get() = okHttpClientLazy.get()
     val customize = settingsRepository.appCustomizeSettings
@@ -254,6 +262,7 @@ sealed class KestrelRoute(
 ) {
     data object Home : KestrelRoute("home", "Discover", Icons.Outlined.Explore, Icons.Filled.Explore)
     data object LiveTv : KestrelRoute("livetv", "Live TV", Icons.Outlined.LiveTv, Icons.Filled.LiveTv)
+    data object Music : KestrelRoute("music", "Music", Icons.Outlined.MusicNote, Icons.Filled.MusicNote)
     data object Search : KestrelRoute(
         "search?providerId={providerId}&singleProvider={singleProvider}",
         "Search",
@@ -269,6 +278,7 @@ sealed class KestrelRoute(
 private val ClassicTopLevelRoutes = listOf(
     KestrelRoute.Home,
     KestrelRoute.LiveTv,
+    KestrelRoute.Music,
     KestrelRoute.Search,
     KestrelRoute.Manga,
     KestrelRoute.Novels,
@@ -305,9 +315,12 @@ fun KestrelAppShell(
     onConsumeNavTarget: () -> Unit = {},
     shellViewModel: AppShellPreferencesViewModel = hiltViewModel(),
     homeViewModel: HomeViewModel = hiltViewModel(),
-    libraryViewModel: LibraryViewModel = hiltViewModel(),
-    iptvViewModel: IptvViewModel = hiltViewModel()
+    libraryViewModel: LibraryViewModel = hiltViewModel()
 ) {
+    val musicController = shellViewModel.musicPlaybackController
+    val musicPlayerState by musicController.state.collectAsStateWithLifecycle()
+    val musicLyricsState by musicController.lyrics.collectAsStateWithLifecycle()
+    val isMusicExpanded by musicController.isPlayerSheetExpanded.collectAsStateWithLifecycle()
     val colors = KestrelTheme.colors
     val liquid = KestrelTheme.liquidGlass
     val navController = rememberNavController()
@@ -350,6 +363,7 @@ fun KestrelAppShell(
     val isTopLevelModern = isSearchRoute || currentRoute in setOf(
         KestrelRoute.Home.route,
         KestrelRoute.LiveTv.route,
+        KestrelRoute.Music.route,
         KestrelRoute.Library.route,
         KestrelRoute.Manga.route,
         KestrelRoute.Novels.route
@@ -411,6 +425,7 @@ fun KestrelAppShell(
             HubNavTab("movies", "Movies", Icons.Outlined.Movie),
             HubNavTab("series", "Series", Icons.Outlined.Tv),
             HubNavTab("livetv", "Live TV", Icons.Outlined.LiveTv),
+            HubNavTab("music", "Music", Icons.Outlined.MusicNote),
             HubNavTab("manga", "Manga", Icons.Outlined.AutoStories),
             HubNavTab("novels", "Novels", Icons.Outlined.MenuBook),
             HubNavTab("library", "Library", Icons.Outlined.VideoLibrary)
@@ -501,6 +516,7 @@ fun KestrelAppShell(
                 }
 
                 composable(KestrelRoute.LiveTv.route) {
+                    val iptvViewModel: IptvViewModel = hiltViewModel()
                     if (isTvLayout) {
                         TvIptvScreen(
                             viewModel = iptvViewModel,
@@ -516,11 +532,16 @@ fun KestrelAppShell(
                     }
                 }
 
+                composable(KestrelRoute.Music.route) {
+                    MusicScreen(appDeviceMode = customize.appDeviceMode)
+                }
+
                 composable(KestrelRoute.Library.route) {
                     LibraryScreen(
                         onOpenEntry = { entry -> navController.navigate(detailsRoute(entry.providerId, entry.url)) },
                         onOpenExtensions = { openSettingsAt(SettingsDestination.REPO_INSTALLS) },
                         onPlayOffline = { navController.navigate("player") },
+                        onPlayOfflineMusic = { task -> musicController.playOfflineDownload(task) },
                         appDeviceMode = customize.appDeviceMode,
                         tvPosterScale = customize.tvPosterScale
                     )
@@ -622,6 +643,7 @@ fun KestrelAppShell(
                 }
 
                 composable("iptv_manage") {
+                    val iptvViewModel: IptvViewModel = hiltViewModel()
                     IptvManageScreen(
                         viewModel = iptvViewModel,
                         onBack = { navController.popBackStack() }
@@ -640,6 +662,7 @@ fun KestrelAppShell(
                         if (isTvLayout) ExitTransition.None else fadeOut(animationSpec = tween(150))
                     }
                 ) { entry ->
+                    val iptvViewModel: IptvViewModel = hiltViewModel()
                     val channelId = entry.arguments?.getString("channelId").orEmpty()
                     IptvPlayerScreen(
                         initialChannelId = channelId,
@@ -680,7 +703,7 @@ fun KestrelAppShell(
                     navigateToTopTab(target)
                 },
                 onOpenProfilePicker = { showTvProfilePicker = true },
-                modifier = Modifier.tvBlockFocus(showTvProfilePicker || showProfileDialog),
+                modifier = Modifier.tvBlockFocus(showTvProfilePicker || showProfileDialog || isMusicExpanded),
                 content = navHostContent
             )
         } else {
@@ -723,6 +746,7 @@ fun KestrelAppShell(
                 onSelectHome = { navigateToTopTab(KestrelRoute.Home.route) },
                 onSelectSearch = { navigateToTopTab(searchRoute(providerId = null, singleProvider = false)) },
                 onSelectLibrary = { navigateToTopTab(KestrelRoute.Library.route) },
+                onSelectMusic = { navigateToTopTab(KestrelRoute.Music.route) },
                 onSelectLiveTv = { navigateToTopTab(KestrelRoute.LiveTv.route) },
                 onSelectProfile = { showAmbientProfileMenu = true },
                 modifier = Modifier
@@ -731,12 +755,13 @@ fun KestrelAppShell(
                     .padding(bottom = 14.dp)
             )
         } else if (isSpotlightSimple && isTopLevelModern) {
-            // Liquid-glass floating dock with Live TV, Manga, Novels, Settings, Library and sliding glass lens.
+            // Liquid-glass floating dock with Live TV, Music, Manga, Novels, Settings, Library and sliding glass lens.
             val profileAvatarUrl = activeProfile.avatarUrl?.takeIf { it.isNotBlank() }
             val dockItems = remember(profileAvatarUrl, activeProfile.name) {
                 listOf(
                     GlassDockItem("home", "Home", Icons.Outlined.Home, Icons.Filled.Home),
                     GlassDockItem("livetv", "Live TV", Icons.Outlined.LiveTv, Icons.Filled.LiveTv),
+                    GlassDockItem("music", "Music", Icons.Outlined.MusicNote, Icons.Filled.MusicNote),
                     GlassDockItem("manga", "Manga", Icons.Outlined.AutoStories, Icons.Filled.AutoStories),
                     GlassDockItem("novels", "Novels", Icons.Outlined.MenuBook, Icons.Filled.MenuBook),
                     GlassDockItem("library", "Library", Icons.Outlined.Subscriptions, Icons.Filled.Subscriptions),
@@ -754,10 +779,11 @@ fun KestrelAppShell(
                 isSearchRoute -> -1
                 currentRoute == KestrelRoute.Home.route -> 0
                 currentRoute == KestrelRoute.LiveTv.route -> 1
-                currentRoute == KestrelRoute.Manga.route -> 2
-                currentRoute == KestrelRoute.Novels.route -> 3
-                currentRoute == KestrelRoute.Library.route -> 4
-                currentRoute == KestrelRoute.Settings.route -> 5
+                currentRoute == KestrelRoute.Music.route -> 2
+                currentRoute == KestrelRoute.Manga.route -> 3
+                currentRoute == KestrelRoute.Novels.route -> 4
+                currentRoute == KestrelRoute.Library.route -> 5
+                currentRoute == KestrelRoute.Settings.route -> 6
                 else -> -1
             }
             KestrelGlassDock(
@@ -767,10 +793,11 @@ fun KestrelAppShell(
                     when (index) {
                         0 -> navigateToTopTab(KestrelRoute.Home.route)
                         1 -> navigateToTopTab(KestrelRoute.LiveTv.route)
-                        2 -> navigateToTopTab(KestrelRoute.Manga.route)
-                        3 -> navigateToTopTab(KestrelRoute.Novels.route)
-                        4 -> navigateToTopTab(KestrelRoute.Library.route)
-                        5 -> openSettingsAt(SettingsDestination.HUB)
+                        2 -> navigateToTopTab(KestrelRoute.Music.route)
+                        3 -> navigateToTopTab(KestrelRoute.Manga.route)
+                        4 -> navigateToTopTab(KestrelRoute.Novels.route)
+                        5 -> navigateToTopTab(KestrelRoute.Library.route)
+                        6 -> openSettingsAt(SettingsDestination.HUB)
                     }
                 },
                 dockHeightDp = if (customize.studio.enabled) customize.studio.dockHeightDp else 64,
@@ -837,6 +864,7 @@ fun KestrelAppShell(
 
                 val selectedDockId = when (currentRoute) {
                     KestrelRoute.LiveTv.route -> "livetv"
+                    KestrelRoute.Music.route -> "music"
                     KestrelRoute.Library.route -> "library"
                     KestrelRoute.Manga.route -> "manga"
                     KestrelRoute.Novels.route -> "novels"
@@ -855,6 +883,7 @@ fun KestrelAppShell(
                     onSelectTab = { id ->
                         when (id) {
                             "livetv" -> navigateToTopTab(KestrelRoute.LiveTv.route)
+                            "music" -> navigateToTopTab(KestrelRoute.Music.route)
                             "library" -> navigateToTopTab(KestrelRoute.Library.route)
                             "manga" -> navigateToTopTab(KestrelRoute.Manga.route)
                             "novels" -> navigateToTopTab(KestrelRoute.Novels.route)
@@ -1077,6 +1106,52 @@ fun KestrelAppShell(
                 }
             )
         }
+
+        val inFullscreenVideoRoute = currentRoute == "player" || currentRoute?.startsWith("iptv_player") == true
+        if (!isTvLayout && musicPlayerState.currentTrack != null && !isMusicExpanded && !inFullscreenVideoRoute) {
+            val hasBottomDock = (useAmbientCinemaUi && isTopLevelModern) ||
+                (isSpotlightSimple && isTopLevelModern) ||
+                (customize.uiLayoutMode == UiLayoutMode.MODERN_HUB && isTopLevelModern) ||
+                (customize.uiLayoutMode == UiLayoutMode.CLASSIC_KESTREL && classicSelectedIndex >= 0)
+            val hasProviderChipAboveDock = !useAmbientCinemaUi && !isSpotlightSimple &&
+                customize.uiLayoutMode == UiLayoutMode.MODERN_HUB &&
+                customize.showProviderButton &&
+                currentRoute == KestrelRoute.Home.route &&
+                shellProviders.isNotEmpty()
+            val miniPlayerBottomPad = when {
+                hasProviderChipAboveDock -> 132.dp
+                hasBottomDock -> 90.dp
+                else -> 16.dp
+            }
+            MusicMiniPlayerBar(
+                state = musicPlayerState,
+                onExpand = { musicController.openPlayerOverlay() },
+                onTogglePlayPause = { musicController.togglePlayPause() },
+                onSkipNext = { musicController.skipNext() },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(start = 16.dp, end = 16.dp, bottom = miniPlayerBottomPad)
+            )
+        }
+
+        if (isMusicExpanded && musicPlayerState.currentTrack != null) {
+            if (isTvLayout) {
+                TvMusicPlayerScreen(
+                    controller = musicController,
+                    playerState = musicPlayerState,
+                    lyricsState = musicLyricsState,
+                    onDismiss = { musicController.closePlayerOverlay() }
+                )
+            } else {
+                MusicPlayerSheet(
+                    controller = musicController,
+                    playerState = musicPlayerState,
+                    lyricsState = musicLyricsState,
+                    onDismiss = { musicController.closePlayerOverlay() }
+                )
+            }
+        }
     }
 }
 
@@ -1088,6 +1163,7 @@ private fun AmbientCinemaBottomCapsuleDock(
     onSelectHome: () -> Unit,
     onSelectSearch: () -> Unit,
     onSelectLibrary: () -> Unit,
+    onSelectMusic: () -> Unit,
     onSelectLiveTv: () -> Unit,
     onSelectProfile: () -> Unit,
     modifier: Modifier = Modifier
@@ -1099,15 +1175,16 @@ private fun AmbientCinemaBottomCapsuleDock(
     val selectedIndex = when {
         isSearchRoute -> 1
         currentRoute == KestrelRoute.Library.route -> 2
-        currentRoute == KestrelRoute.LiveTv.route -> 3
+        currentRoute == KestrelRoute.Music.route -> 3
+        currentRoute == KestrelRoute.LiveTv.route -> 4
         currentRoute == KestrelRoute.Home.route -> 0
         else -> -1
     }
 
     BoxWithConstraints(
         modifier = modifier
-            .padding(horizontal = 18.dp)
-            .widthIn(max = 396.dp)
+            .padding(horizontal = 14.dp)
+            .widthIn(max = 420.dp)
             .fillMaxWidth()
             .height(66.dp)
             .clip(CircleShape)
@@ -1124,7 +1201,7 @@ private fun AmbientCinemaBottomCapsuleDock(
         val barWidthPx = with(density) { maxWidth.toPx() }
         val padPx = with(density) { 4.dp.toPx() }
         val insetPx = with(density) { 2.dp.toPx() }
-        val slotCount = 5
+        val slotCount = 6
         val slotPx = ((barWidthPx - padPx * 2f) / slotCount).coerceAtLeast(1f)
 
         val lensLeft = remember { Animatable(0f) }
@@ -1234,9 +1311,16 @@ private fun AmbientCinemaBottomCapsuleDock(
                 onClick = onSelectLibrary
             )
             AmbientDockSlot(
-                label = "Live TV",
-                icon = if (selectedIndex == 3) Icons.Filled.LiveTv else Icons.Outlined.LiveTv,
+                label = "Music",
+                icon = if (selectedIndex == 3) Icons.Filled.MusicNote else Icons.Outlined.MusicNote,
                 selected = selectedIndex == 3,
+                modifier = Modifier.weight(1f),
+                onClick = onSelectMusic
+            )
+            AmbientDockSlot(
+                label = "Live TV",
+                icon = if (selectedIndex == 4) Icons.Filled.LiveTv else Icons.Outlined.LiveTv,
+                selected = selectedIndex == 4,
                 modifier = Modifier.weight(1f),
                 onClick = onSelectLiveTv
             )

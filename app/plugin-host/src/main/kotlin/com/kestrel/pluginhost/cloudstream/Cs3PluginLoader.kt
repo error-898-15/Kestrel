@@ -17,7 +17,10 @@ import com.kestrel.pluginhost.AdapterRegistry
 import com.kestrel.pluginhost.PluginSandbox
 import com.lagradost.cloudstream3.APIHolder
 import com.lagradost.cloudstream3.CloudStreamApp
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
 import com.lagradost.cloudstream3.CommonActivity
+import com.lagradost.cloudstream3.findFragmentActivity
 import com.lagradost.cloudstream3.LoadResponse
 import com.lagradost.cloudstream3.MainAPI
 import com.lagradost.cloudstream3.plugins.BasePlugin
@@ -29,6 +32,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dalvik.system.DexClassLoader
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -228,6 +232,7 @@ class Cs3PluginLoader @Inject constructor(
         if (plugin.repoType != RepoType.CLOUDSTREAM) {
             return Result.failure(IllegalArgumentException("Not a CloudStream plugin"))
         }
+        CloudStreamApp.bindContextOnly(context)
         val existing = loadedByPluginId[plugin.id]
         if (existing == null) {
             loadPlugin(plugin).onFailure { return Result.failure(it) }
@@ -237,8 +242,9 @@ class Cs3PluginLoader @Inject constructor(
         val csPlugin = record.instance as? Plugin
         val openSettingsFn = csPlugin?.openSettings
             ?: return Result.failure(IllegalStateException("${plugin.displayName} has no settings menu"))
-        val activity = liveActivity()
+        val rawActivity = liveActivity()
             ?: return Result.failure(IllegalStateException("No active screen available for settings"))
+        val hostActivity = rawActivity.findFragmentActivity() ?: rawActivity
 
         // Defensive: attach bundled plugin resources if the plugin didn't declare requiresResources
         if (csPlugin.resources == null) {
@@ -248,11 +254,35 @@ class Cs3PluginLoader @Inject constructor(
             }
         }
 
-        return withContext(Dispatchers.Main) {
+        return withContext(Dispatchers.Main.immediate) {
             runCatching {
-                CommonActivity.setActivityInstance(activity)
-                (activity as? com.hikari.app.MainActivity)?.let { HikariApp.mainActivity = it }
-                openSettingsFn.invoke(activity)
+                if (hostActivity.isFinishing || hostActivity.isDestroyed) {
+                    error("Host screen is closing")
+                }
+                CommonActivity.setActivityInstance(hostActivity)
+                (hostActivity as? com.hikari.app.MainActivity)?.let { HikariApp.mainActivity = it }
+                injectActivityIntoApis(
+                    APIHolder.allProviders.filter { it.sourcePlugin == record.filePath },
+                    hostActivity
+                )
+                if (hostActivity is FragmentActivity && hostActivity.supportFragmentManager.isStateSaved) {
+                    if (hostActivity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                        // Wait (max ~3s) until the screen has resumed and the fragment manager accepts transactions.
+                        var waitedMs = 0L
+                        while (hostActivity.supportFragmentManager.isStateSaved && waitedMs < 3_000L) {
+                            delay(100L)
+                            waitedMs += 100L
+                        }
+                        if (hostActivity.supportFragmentManager.isStateSaved) {
+                            error("Wait for screen to resume before opening provider settings")
+                        }
+                        openSettingsFn.invoke(hostActivity)
+                    } else {
+                        error("Wait for screen to resume before opening provider settings")
+                    }
+                } else {
+                    openSettingsFn.invoke(hostActivity)
+                }
                 ProviderSettingsUiTarget.NativeCloudStreamOpened(plugin.id)
             }.onFailure { err ->
                 Log.e(TAG, "Failed to open settings for ${plugin.displayName}", err)

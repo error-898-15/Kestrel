@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.core.designsystem
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -48,74 +47,64 @@ fun CrystalGlassAmbientBackdrop(
 ) {
     val colors = KestrelTheme.colors
     val isLight = colors.isLightTheme
+    val backdropColor = if (isLight) Color(0xFFF2F4F8) else colors.canvas
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(if (isLight) Color(0xFFF2F4F8) else Color(0xFF07080B))
+            .background(backdropColor)
+            .then(
+                if (!isLight) {
+                    Modifier.drawWithCache {
+                        val w = size.width
+                        val h = size.height
+                        if (w <= 0f || h <= 0f) {
+                            return@drawWithCache onDrawBehind {}
+                        }
+                        val c1 = Offset(w * 0.22f, h * 0.16f)
+                        val r1 = (w * 0.72f).coerceAtLeast(1f)
+                        val b1 = Brush.radialGradient(
+                            colors = listOf(Color(0x42D98B2B), Color(0x16A66316), Color.Transparent),
+                            center = c1,
+                            radius = r1
+                        )
+                        val c2 = Offset(w * 0.85f, h * 0.28f)
+                        val r2 = (w * 0.65f).coerceAtLeast(1f)
+                        val b2 = Brush.radialGradient(
+                            colors = listOf(Color(0x341D7A8A), Color(0x140F4452), Color.Transparent),
+                            center = c2,
+                            radius = r2
+                        )
+                        val c3 = Offset(w * 0.15f, h * 0.56f)
+                        val r3 = (w * 0.68f).coerceAtLeast(1f)
+                        val b3 = Brush.radialGradient(
+                            colors = listOf(
+                                accentGlow.copy(alpha = 0.20f),
+                                accentGlow.copy(alpha = 0.05f),
+                                Color.Transparent
+                            ),
+                            center = c3,
+                            radius = r3
+                        )
+                        val c4 = Offset(w * 0.68f, h * 0.84f)
+                        val r4 = (w * 0.78f).coerceAtLeast(1f)
+                        val b4 = Brush.radialGradient(
+                            colors = listOf(Color(0x321E5AA8), Color(0x1E1B7A4E), Color.Transparent),
+                            center = c4,
+                            radius = r4
+                        )
+                        onDrawBehind {
+                            drawCircle(brush = b1, radius = r1, center = c1)
+                            drawCircle(brush = b2, radius = r2, center = c2)
+                            drawCircle(brush = b3, radius = r3, center = c3)
+                            drawCircle(brush = b4, radius = r4, center = c4)
+                        }
+                    }
+                } else {
+                    Modifier
+                }
+            )
     ) {
-        if (!isLight) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val w = size.width
-                val h = size.height
-                // Warm amber-gold top-left ambient light orb
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            Color(0x52D98B2B),
-                            Color(0x229C5818),
-                            Color.Transparent
-                        ),
-                        center = Offset(w * 0.22f, h * 0.16f),
-                        radius = w * 0.72f
-                    ),
-                    radius = w * 0.72f,
-                    center = Offset(w * 0.22f, h * 0.16f)
-                )
-                // Deep teal-cyan upper-right crystal refraction orb
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            Color(0x401D7A8A),
-                            Color(0x180F4452),
-                            Color.Transparent
-                        ),
-                        center = Offset(w * 0.85f, h * 0.28f),
-                        radius = w * 0.65f
-                    ),
-                    radius = w * 0.65f,
-                    center = Offset(w * 0.85f, h * 0.28f)
-                )
-                // Active Kestrel theme accent soft mid-left glow
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            accentGlow.copy(alpha = 0.22f),
-                            accentGlow.copy(alpha = 0.06f),
-                            Color.Transparent
-                        ),
-                        center = Offset(w * 0.15f, h * 0.56f),
-                        radius = w * 0.68f
-                    ),
-                    radius = w * 0.68f,
-                    center = Offset(w * 0.15f, h * 0.56f)
-                )
-                // Deep cobalt-emerald lower ambient pool
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            Color(0x3D1E5AA8),
-                            Color(0x241B7A4E),
-                            Color.Transparent
-                        ),
-                        center = Offset(w * 0.68f, h * 0.84f),
-                        radius = w * 0.78f
-                    ),
-                    radius = w * 0.78f,
-                    center = Offset(w * 0.68f, h * 0.84f)
-                )
-            }
-        }
         content()
     }
 }

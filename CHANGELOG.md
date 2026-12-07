@@ -2,6 +2,14 @@
 
 All notable changes to **Kestrel** are listed here. Newest version on top.
 
+## [0.6.0] - 2026-12-07
+
+- Added Music: a new Music tab for phone and Android TV with search, a full player (queue, shuffle, repeat, sleep timer, lyrics) and a mini player sheet.
+- Added offline music: download songs and play them from the Library tab.
+- Improved video decoding on devices with weak decoders: the player now retries automatically with a software HEVC fallback and relaxed decoder capabilities.
+- Fixed opening CloudStream provider settings while the screen is resuming, and added a text fallback when the web configurator (WebView) is unavailable.
+- Improved Android TV: the high refresh rate is re-applied whenever the window regains focus, and Music has its own entry in the TV menu.
+
 ## [0.5.0] - 2026-12-06
 
 - Added App UI Editor Studio (Settings → Appearance & Layout): live-edit the Home header, poster cards, top bar and dock with ready-made presets.

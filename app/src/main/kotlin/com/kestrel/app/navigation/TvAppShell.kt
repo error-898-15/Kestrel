@@ -105,6 +105,7 @@ import java.util.Locale
 private val TvSidebarRoutes = listOf(
     KestrelRoute.Home,
     KestrelRoute.LiveTv,
+    KestrelRoute.Music,
     KestrelRoute.Search,
     KestrelRoute.Manga,
     KestrelRoute.Library,
@@ -141,6 +142,7 @@ fun TvNavigationChrome(
 
     val isTopLevel = currentRoute == KestrelRoute.Home.route ||
         currentRoute == KestrelRoute.LiveTv.route ||
+        currentRoute == KestrelRoute.Music.route ||
         currentRoute?.startsWith("search") == true ||
         currentRoute == KestrelRoute.Manga.route ||
         currentRoute == KestrelRoute.Library.route ||
@@ -823,6 +825,7 @@ private fun TvClassicTopNavBar(
                 KestrelRoute.Search,
                 KestrelRoute.Home,
                 KestrelRoute.LiveTv,
+                KestrelRoute.Music,
                 KestrelRoute.Manga,
                 KestrelRoute.Library
             )
@@ -834,7 +837,7 @@ private fun TvClassicTopNavBar(
         val density = LocalDensity.current
         BoxWithConstraints(
             modifier = Modifier
-                .width(548.dp)
+                .width(648.dp)
                 .height(48.dp)
                 .clip(CircleShape)
                 .then(

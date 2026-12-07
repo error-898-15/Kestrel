@@ -6,4 +6,16 @@
     <files-path
         name="kestrel_update_files"
         path="updates/" />
+    <files-path
+        name="kestrel_internal_downloads"
+        path="KestrelDownloads/" />
+    <external-files-path
+        name="kestrel_movies"
+        path="Movies/" />
+    <external-files-path
+        name="kestrel_music"
+        path="Music/" />
+    <external-files-path
+        name="kestrel_ext_root"
+        path="." />
 </paths>

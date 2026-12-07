@@ -56,6 +56,14 @@ open class CloudStreamApp : Application() {
             else -> CommonActivity.activity
         }
 
+        fun bindContextOnly(context: Context) {
+            val ctx = context.applicationContext ?: context
+            if (appContext == null) {
+                appContext = ctx
+                _context = WeakReference(ctx)
+            }
+        }
+
         fun init(context: Context) {
             val ctx = context.applicationContext
             appContext = ctx

@@ -241,8 +241,7 @@ fun SettingsScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val isTvLayout = rememberIsTvLayout(state.appCustomize.appDeviceMode)
-    val mangaViewModel: MangaSourceViewModel = hiltViewModel()
-    val mangaSummaryCounts by mangaViewModel.summaryCounts.collectAsStateWithLifecycle()
+    val mangaSummaryCounts by viewModel.mangaSummaryCounts.collectAsStateWithLifecycle()
     val mangaRepoCount = mangaSummaryCounts.first
     val mangaInstalledCount = mangaSummaryCounts.second
     val backStack = remember { mutableStateListOf(SettingsDestination.HUB) }
@@ -385,6 +384,7 @@ fun SettingsScreen(
                 }
 
                 SettingsDestination.MANGA_SOURCE -> {
+                    val mangaViewModel: MangaSourceViewModel = hiltViewModel()
                     val mangaState by mangaViewModel.uiState.collectAsStateWithLifecycle()
                     if (isTvLayout) {
                         TvMangaSourcesScreen(
@@ -428,6 +428,7 @@ fun SettingsScreen(
                 }
 
                 SettingsDestination.MANGA_REPO_DETAIL -> {
+                    val mangaViewModel: MangaSourceViewModel = hiltViewModel()
                     val mangaState by mangaViewModel.uiState.collectAsStateWithLifecycle()
                     if (isTvLayout) {
                         TvMangaSourcesScreen(
@@ -4364,7 +4365,7 @@ private fun SettingsFieldsSection(
                         style = MaterialTheme.typography.labelLarge,
                         color = InkPrimary
                     )
-                    Box {
+                    Box(modifier = Modifier.fillMaxWidth()) {
                         OutlinedTextField(
                             value = currentLabel,
                             onValueChange = {},
@@ -4376,9 +4377,7 @@ private fun SettingsFieldsSection(
                                     tint = InkSecondary
                                 )
                             },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { expanded = true },
+                            modifier = Modifier.fillMaxWidth(),
                             enabled = false,
                             shape = RoundedCornerShape(14.dp),
                             colors = OutlinedTextFieldDefaults.colors(
@@ -4386,6 +4385,12 @@ private fun SettingsFieldsSection(
                                 disabledBorderColor = Color.White.copy(alpha = 0.14f),
                                 disabledContainerColor = InputSurface
                             )
+                        )
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { expanded = true }
                         )
                         DropdownMenu(
                             expanded = expanded,
@@ -4572,7 +4577,8 @@ private fun StremioWebConfigureDialog(
                         .fillMaxWidth()
                         .weight(1f),
                     factory = { ctx ->
-                        WebView(ctx).apply {
+                        runCatching {
+                            WebView(ctx).apply {
                             fun tryCaptureManifestUrl(rawUrl: String): Boolean {
                                 val normalized = extractConfiguredStremioManifestUrl(rawUrl) ?: return false
                                 post { onManifestCaptured(normalized) }
@@ -4666,6 +4672,14 @@ private fun StremioWebConfigureDialog(
                                 }
                             }
                             loadUrl(configureUrl)
+                            }
+                        }.getOrElse {
+                            android.widget.TextView(ctx).apply {
+                                text = "Web configurator is unavailable on this device. Paste the configured manifest URL in the field above."
+                                setTextColor(android.graphics.Color.WHITE)
+                                val pad = (24 * ctx.resources.displayMetrics.density).toInt()
+                                setPadding(pad, pad, pad, pad)
+                            }
                         }
                     }
                 )

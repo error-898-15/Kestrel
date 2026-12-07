@@ -1476,7 +1476,7 @@ private fun SettingsFieldsSection(
                         style = MaterialTheme.typography.labelLarge,
                         color = colors.textPrimary
                     )
-                    Box {
+                    Box(modifier = Modifier.fillMaxWidth()) {
                         OutlinedTextField(
                             value = currentLabel,
                             onValueChange = {},
@@ -1488,9 +1488,7 @@ private fun SettingsFieldsSection(
                                     tint = colors.textSecondary
                                 )
                             },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { expanded = true },
+                            modifier = Modifier.fillMaxWidth(),
                             enabled = false,
                             shape = RoundedCornerShape(16.dp),
                             colors = OutlinedTextFieldDefaults.colors(
@@ -1498,6 +1496,12 @@ private fun SettingsFieldsSection(
                                 disabledBorderColor = Color.White.copy(alpha = 0.25f),
                                 disabledContainerColor = Color.White.copy(alpha = 0.06f)
                             )
+                        )
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable { expanded = true }
                         )
                         DropdownMenu(
                             expanded = expanded,
@@ -1686,7 +1690,8 @@ private fun StremioWebConfigureDialog(
                         .fillMaxWidth()
                         .weight(1f),
                     factory = { ctx ->
-                        WebView(ctx).apply {
+                        runCatching {
+                            WebView(ctx).apply {
                             fun tryCaptureManifestUrl(rawUrl: String): Boolean {
                                 val normalized = extractConfiguredStremioManifestUrl(rawUrl) ?: return false
                                 post { onManifestCaptured(normalized) }
@@ -1780,6 +1785,14 @@ private fun StremioWebConfigureDialog(
                                 }
                             }
                             loadUrl(configureUrl)
+                            }
+                        }.getOrElse {
+                            android.widget.TextView(ctx).apply {
+                                text = "Web configurator is unavailable on this device. Paste the configured manifest URL in the field above."
+                                setTextColor(android.graphics.Color.WHITE)
+                                val pad = (24 * ctx.resources.displayMetrics.density).toInt()
+                                setPadding(pad, pad, pad, pad)
+                            }
                         }
                     }
                 )

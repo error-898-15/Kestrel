@@ -93,6 +93,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -424,9 +425,12 @@ fun PlayerScreen(
         }
     }
 
+    var decoderCompatMode by remember(session.selectedSource.id) { mutableStateOf(DecoderCompatMode.STANDARD) }
+    var forceSurfaceView by remember(session.selectedSource.id) { mutableStateOf(false) }
+
     // TV-only: single reusable TvPlaybackManager (NEVER recreates ExoPlayer/MediaCodec on
-    // server switch). Phone keeps its exact original per-source ExoPlayer unchanged.
-    val tvPlaybackManager = remember(isTvLayout) {
+    // server switch unless escalating HEVC/capability fallback for offline/single-source files).
+    val tvPlaybackManager = remember(isTvLayout, decoderCompatMode) {
         if (isTvLayout) {
             TvPlaybackManager(
                 context = context,
@@ -439,7 +443,8 @@ fun PlayerScreen(
                         isBuffering = true
                     }
                 },
-                initialCustomize = appCustomize
+                initialCustomize = appCustomize,
+                compatMode = decoderCompatMode
             )
         } else {
             null
@@ -450,7 +455,13 @@ fun PlayerScreen(
         tvPlaybackManager?.applyRuntimeTvSettings(appCustomize)
     }
 
-    val phoneExoPlayer = remember(isTvLayout, if (isTvLayout) "tv_managed" else session.selectedSource.id) {
+    val phoneExoPlayer = remember(
+        isTvLayout,
+        if (isTvLayout) "tv_managed" else session.selectedSource.id,
+        decoderCompatMode,
+        forceSurfaceView,
+        retryCounter
+    ) {
         if (isTvLayout) {
             null
         } else {
@@ -485,14 +496,20 @@ fun PlayerScreen(
                 .setUserAgent(userAgent)
                 .setDefaultRequestProperties(requestHeaders)
 
-            val renderersFactory = DefaultRenderersFactory(context)
-                .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
-                .setEnableDecoderFallback(true)
+            val renderersFactory = KestrelDecoderCompat.buildRenderersFactory(
+                context = context,
+                mode = decoderCompatMode,
+                forceAsyncQueueing = false
+            )
             val phoneTrackSelector = DefaultTrackSelector(context).apply {
                 parameters = buildUponParameters()
                     .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                    .setExceedVideoConstraintsIfNecessary(true)
                     .setExceedAudioConstraintsIfNecessary(true)
                     .setExceedRendererCapabilitiesIfNecessary(true)
+                    .setAllowVideoNonSeamlessAdaptiveness(true)
+                    .setAllowVideoMixedMimeTypeAdaptiveness(true)
+                    .setAllowVideoMixedDecoderSupportAdaptiveness(true)
                     .setAllowAudioMixedMimeTypeAdaptiveness(true)
                     .setAllowAudioMixedSampleRateAdaptiveness(true)
                     .setAllowAudioMixedChannelCountAdaptiveness(true)
@@ -526,6 +543,8 @@ fun PlayerScreen(
         session.selectedSource.id,
         session.selectedEpisode?.id,
         disableExternalSubtitles,
+        decoderCompatMode,
+        forceSurfaceView,
         retryCounter
     ) {
         val src = session.selectedSource
@@ -558,7 +577,7 @@ fun PlayerScreen(
             viewModel.prewarmTvBackupServers()
         } else {
             val mediaItemBuilder = MediaItem.Builder()
-                .setUri(src.url)
+                .setUri(KestrelDecoderCompat.normalizePlaybackUri(src.url))
                 .setSubtitleConfigurations(subtitleConfigs)
             if (mimeType != null) mediaItemBuilder.setMimeType(mimeType)
             val builtItem = mediaItemBuilder.build()
@@ -824,12 +843,34 @@ fun PlayerScreen(
                 val curSession = latestSession
                 val hasExternalSubs = !latestDisableExternalSubtitles &&
                     (curSession.links.subtitles.isNotEmpty() || curSession.selectedSource.subtitles.isNotEmpty())
+                val isCapsOrDecoder = KestrelDecoderCompat.isCapabilitiesOrDecoderError(error)
+                val isLocalOrSingle = KestrelDecoderCompat.isLocalSource(curSession.selectedSource.url) ||
+                    curSession.links.streams.size <= 1
                 if (hasExternalSubs) {
                     disableExternalSubtitles = true
+                } else if (isCapsOrDecoder && !isTvLayout && !forceSurfaceView) {
+                    // SurfaceTexture (TextureView) rejects 10-bit HEVC Main10 on many SoCs;
+                    // switch automatically to SurfaceView + software fallback before failing.
+                    forceSurfaceView = true
+                    decoderCompatMode = DecoderCompatMode.SOFTWARE_HEVC_FALLBACK
+                    playerError = null
+                    isBuffering = true
+                } else if (isCapsOrDecoder && isLocalOrSingle && decoderCompatMode == DecoderCompatMode.STANDARD) {
+                    decoderCompatMode = DecoderCompatMode.SOFTWARE_HEVC_FALLBACK
+                    playerError = null
+                    isBuffering = true
+                } else if (isCapsOrDecoder && isLocalOrSingle && decoderCompatMode == DecoderCompatMode.SOFTWARE_HEVC_FALLBACK) {
+                    decoderCompatMode = DecoderCompatMode.RELAXED_CAPABILITIES
+                    playerError = null
+                    isBuffering = true
                 } else if (isTvLayout) {
                     viewModel.tvServerManager.recordFatalError(curSession.selectedSource)
                     val resumeAt = if (latestHasReachedReady) exoPlayer.currentPosition.coerceAtLeast(0L) else 0L
                     if (viewModel.tryNextHealthyStreamSourceForTv(resumeAt) != null) {
+                        playerError = null
+                        isBuffering = true
+                    } else if (isCapsOrDecoder && decoderCompatMode != DecoderCompatMode.RELAXED_CAPABILITIES) {
+                        decoderCompatMode = DecoderCompatMode.RELAXED_CAPABILITIES
                         playerError = null
                         isBuffering = true
                     } else {
@@ -839,6 +880,11 @@ fun PlayerScreen(
                 } else {
                     val resumeAt = if (latestHasReachedReady) exoPlayer.currentPosition.coerceAtLeast(0L) else 0L
                     if (viewModel.tryNextStreamSource(resumeAt) != null) {
+                        playerError = null
+                        isBuffering = true
+                    } else if (isCapsOrDecoder && decoderCompatMode != DecoderCompatMode.RELAXED_CAPABILITIES) {
+                        forceSurfaceView = true
+                        decoderCompatMode = DecoderCompatMode.RELAXED_CAPABILITIES
                         playerError = null
                         isBuffering = true
                     } else {
@@ -1180,15 +1226,16 @@ fun PlayerScreen(
                 }
             }
     ) {
-        // Native ExoPlayer (SurfaceView on TV, TextureView on Phone) for all streams.
-        AndroidView(
-            factory = { ctx ->
-                val layoutRes = if (isTvLayout) {
-                    R.layout.kestrel_tv_player_view
-                } else {
-                    R.layout.kestrel_player_view
-                }
-                (LayoutInflater.from(ctx).inflate(layoutRes, null, false) as PlayerView)
+        // Native ExoPlayer (SurfaceView on TV or HEVC fallback, TextureView on Phone).
+        key(isTvLayout, forceSurfaceView) {
+            AndroidView(
+                factory = { ctx ->
+                    val layoutRes = if (isTvLayout || forceSurfaceView) {
+                        R.layout.kestrel_tv_player_view
+                    } else {
+                        R.layout.kestrel_player_view
+                    }
+                    (LayoutInflater.from(ctx).inflate(layoutRes, null, false) as PlayerView)
                     .apply {
                         player = exoPlayer
                         useController = false
@@ -1210,9 +1257,10 @@ fun PlayerScreen(
                 if (isTvLayout) {
                     applyTvSubtitleStyle(view, appCustomize)
                 }
-            },
-            modifier = Modifier.fillMaxSize()
-        )
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
 
         // Apply incoming Watch Party playback sync commands (drift-corrected, loop-safe)
         LaunchedEffect(watchParty.latestPlaybackCommand?.nonce) {
@@ -1470,10 +1518,25 @@ fun PlayerScreen(
                             )
                         } else {
                             KestrelPrimaryButton(
-                                text = "Retry",
-                                onClick = { retryCounter++ }
+                                text = "Retry SW Decoder",
+                                onClick = {
+                                    forceSurfaceView = true
+                                    decoderCompatMode = DecoderCompatMode.RELAXED_CAPABILITIES
+                                    playerError = null
+                                    retryCounter++
+                                }
                             )
                         }
+                        KestrelOutlinedButton(
+                            text = "External Player",
+                            onClick = {
+                                KestrelDecoderCompat.openExternalPlayer(
+                                    context = context,
+                                    source = session.selectedSource,
+                                    title = session.title
+                                )
+                            }
+                        )
                     }
                 }
             }

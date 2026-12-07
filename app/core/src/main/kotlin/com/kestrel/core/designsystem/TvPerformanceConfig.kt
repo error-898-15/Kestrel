@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.PowerManager
 import android.util.DisplayMetrics
 import android.view.Display
+import android.view.Surface
 import android.view.WindowManager
 
 /**
@@ -33,7 +34,7 @@ object TvDisplayPerformanceController {
 
     /**
      * Unlocks the highest native display refresh rate (90Hz / 120Hz / 144Hz / 160Hz+) on BOTH
-     * Phones and Android TV devices so Home scrolling and Spotlight carousel stay locked at
+     * Phones and Android TV devices so Home, Music, and Settings scrolling stay locked at
      * maximum display smoothness.
      */
     fun applyHighRefreshRate(activity: Activity) {
@@ -49,12 +50,14 @@ object TvDisplayPerformanceController {
             if (display != null) {
                 val activeMode = display.mode
                 val supported = display.supportedModes
-                val bestMode = supported
+                val sameResolutionBest = supported
                     .filter {
                         it.physicalWidth == activeMode.physicalWidth &&
                             it.physicalHeight == activeMode.physicalHeight
                     }
                     .maxByOrNull { it.refreshRate }
+                val bestMode = sameResolutionBest
+                    ?: supported.maxByOrNull { it.refreshRate }
                     ?: activeMode
 
                 val lp = window.attributes
@@ -70,13 +73,30 @@ object TvDisplayPerformanceController {
                 if (changed) {
                     window.attributes = lp
                 }
+                // Request surface frame rate directly on Android 11+ / 14+ LTPO displays (120/144/160Hz+)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && bestMode.refreshRate >= 90f) {
+                    val decor = window.peekDecorView()
+                    decor?.post {
+                        runCatching {
+                            val holder = decor.javaClass.getMethod("getViewRootImpl").invoke(decor)
+                            val surfaceField = holder?.javaClass?.getField("mSurface")
+                            val surface = surfaceField?.get(holder) as? Surface
+                            if (surface != null && surface.isValid) {
+                                surface.setFrameRate(
+                                    bestMode.refreshRate,
+                                    Surface.FRAME_RATE_COMPATIBILITY_DEFAULT
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
 
     /**
      * Preserved entry point for backwards compatibility — delegates to [applyHighRefreshRate]
-     * so BOTH phones (120Hz/144Hz/160Hz) and Android TVs get maximum refresh rate.
+     * so BOTH phones (120Hz/144Hz/160Hz+) and Android TVs get maximum refresh rate.
      */
     fun applyTvHighRefreshRate(activity: Activity, @Suppress("UNUSED_PARAMETER") isTv: Boolean) {
         applyHighRefreshRate(activity)

@@ -66,6 +66,7 @@ import com.kestrel.core.designsystem.CrystalGlassCard
 import com.kestrel.core.designsystem.CrystalGlassCircleButton
 import com.kestrel.core.designsystem.CrystalGlassTabRow
 import com.kestrel.core.designsystem.KestrelTheme
+import com.kestrel.core.download.HighSpeedDownloadManager
 import com.kestrel.core.designsystem.SourceBadge
 import com.kestrel.core.designsystem.kestrelCrystalGlass
 import com.kestrel.core.designsystem.kestrelNavClearance
@@ -83,6 +84,7 @@ fun LibraryScreen(
     onOpenEntry: (LibraryEntry) -> Unit = {},
     onOpenExtensions: () -> Unit = {},
     onPlayOffline: () -> Unit = {},
+    onPlayOfflineMusic: (DownloadTask) -> Unit = {},
     appDeviceMode: AppDeviceMode = AppDeviceMode.AUTO,
     tvPosterScale: Float = 1.0f,
     modifier: Modifier = Modifier,
@@ -96,7 +98,11 @@ fun LibraryScreen(
             onClearHistory = viewModel::clearHistory,
             onOpenEntry = onOpenEntry,
             onPlayOfflineDownload = { task ->
-                if (viewModel.playOfflineDownload(task)) onPlayOffline()
+                if (task.providerId == HighSpeedDownloadManager.MUSIC_PROVIDER_ID) {
+                    onPlayOfflineMusic(task)
+                } else if (viewModel.playOfflineDownload(task)) {
+                    onPlayOffline()
+                }
             },
             posterScale = tvPosterScale,
             modifier = modifier
@@ -311,7 +317,9 @@ fun LibraryScreen(
                         CrystalDownloadTaskCard(
                             task = task,
                             onPlayOffline = {
-                                if (viewModel.playOfflineDownload(task)) {
+                                if (task.providerId == HighSpeedDownloadManager.MUSIC_PROVIDER_ID) {
+                                    onPlayOfflineMusic(task)
+                                } else if (viewModel.playOfflineDownload(task)) {
                                     onPlayOffline()
                                 }
                             },

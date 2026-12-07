@@ -13,6 +13,7 @@ import com.kestrel.domain.model.AppUpdateDownloadState
 import com.kestrel.domain.model.KestrelPlugCatalog
 import com.kestrel.domain.model.KestrelPlugCategory
 import com.kestrel.domain.model.KestrelPlugState
+import com.kestrel.domain.model.MangaExtensionInstallState
 import com.kestrel.domain.model.NavBarStyleMode
 import com.kestrel.domain.model.NotificationHistoryItem
 import com.kestrel.domain.model.NotificationPreferences
@@ -50,6 +51,7 @@ import com.kestrel.domain.repository.AppUpdateRepository
 import com.kestrel.domain.repository.CatalogRepository
 import com.kestrel.domain.repository.ExtensionRepository
 import com.kestrel.domain.repository.LibraryRepository
+import com.kestrel.domain.repository.MangaRepository
 import com.kestrel.core.watchparty.WatchPartySyncManager
 import com.kestrel.domain.model.CustomPlayerIcon
 import com.kestrel.domain.model.AppUiStudioSettings
@@ -217,16 +219,27 @@ class SettingsViewModel @Inject constructor(
     private val tvSpeedTestRunner: TvSpeedTestRunner,
     private val appUpdateRepository: AppUpdateRepository,
     private val smartNotificationRepository: SmartNotificationRepository,
-    private val watchPartySyncManager: WatchPartySyncManager
+    private val watchPartySyncManager: WatchPartySyncManager,
+    private val mangaRepository: MangaRepository
 ) : ViewModel() {
 
     val playerCustomization: StateFlow<PlayerCustomizationSettings> =
         settingsRepository.playerCustomizationSettings
-            .stateIn(viewModelScope, SharingStarted.Eagerly, PlayerCustomizationSettings())
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), PlayerCustomizationSettings())
 
     val watchPartyRelayUrl: StateFlow<String> =
         settingsRepository.watchPartyRelayUrl
-            .stateIn(viewModelScope, SharingStarted.Eagerly, "")
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), "")
+
+    val mangaSummaryCounts: StateFlow<Pair<Int, Int>> = combine(
+        mangaRepository.repositories,
+        mangaRepository.extensions
+    ) { repos, exts ->
+        repos.size to exts.count { it.installState == MangaExtensionInstallState.INSTALLED }
+    }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.IO)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), 0 to 0)
 
     val watchPartyState: StateFlow<WatchPartyUiState> = watchPartySyncManager.state
 

@@ -52,3 +52,10 @@
 -dontwarn uy.kohesive.injekt.**
 -dontwarn com.google.android.material.**
 -dontwarn androidx.**
+
+# Compose & Material3 / Material runtime classes used dynamically by .cs3 plugin ComposeView settings sheets
+-keep class androidx.compose.** { *; }
+-keep interface androidx.compose.** { *; }
+-keep enum androidx.compose.** { *; }
+-keep class androidx.lifecycle.viewmodel.compose.** { *; }
+-dontwarn androidx.compose.**

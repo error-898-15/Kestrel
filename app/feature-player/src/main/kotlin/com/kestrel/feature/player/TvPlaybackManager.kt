@@ -74,7 +74,8 @@ class TvPlaybackManager(
     private val serverManager: TvServerManager,
     private val defaultUserAgent: String,
     private val onRequestAutoFailover: (resumePositionMs: Long) -> Unit,
-    initialCustomize: AppCustomizeSettings = AppCustomizeSettings()
+    initialCustomize: AppCustomizeSettings = AppCustomizeSettings(),
+    private val compatMode: DecoderCompatMode = DecoderCompatMode.STANDARD
 ) {
     private val appContext = context.applicationContext
     private val displayResolution = TvDisplayPerformanceController.tvDisplayResolution(appContext)
@@ -177,20 +178,12 @@ class TvPlaybackManager(
     }
 
     init {
-        val codecSelector = buildCodecSelector(initialCustomize.tvDecoderPriority)
-
-        val renderersFactory = DefaultRenderersFactory(appContext)
-            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
-            .setEnableDecoderFallback(true)
-            .setMediaCodecSelector(codecSelector)
-            .setAllowedVideoJoiningTimeMs(5_000L)
-            .apply {
-                // Async MediaCodec queueing is only safe to force on Android 12+ (API 31+);
-                // older Android TV firmware (Android 7-11) can crash natively when forced.
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    forceEnableMediaCodecAsynchronousQueueing()
-                }
-            }
+        val renderersFactory = KestrelDecoderCompat.buildRenderersFactory(
+            context = appContext,
+            mode = compatMode,
+            tvPriority = initialCustomize.tvDecoderPriority,
+            forceAsyncQueueing = true
+        )
 
         val loadControl = buildLoadControl(initialCustomize)
 
@@ -470,7 +463,7 @@ class TvPlaybackManager(
         serverManager.recordPlaybackStart(source)
 
         val mediaItemBuilder = MediaItem.Builder()
-            .setUri(Uri.parse(source.url))
+            .setUri(KestrelDecoderCompat.normalizePlaybackUri(source.url))
             .setSubtitleConfigurations(subtitleConfigs)
         if (mimeType != null) {
             mediaItemBuilder.setMimeType(mimeType)
@@ -601,6 +594,7 @@ class TvPlaybackManager(
             .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
             .setAllowVideoMixedMimeTypeAdaptiveness(true)
             .setAllowVideoNonSeamlessAdaptiveness(true)
+            .setAllowVideoMixedDecoderSupportAdaptiveness(true)
             .setAllowAudioMixedMimeTypeAdaptiveness(true)
             .setAllowAudioMixedSampleRateAdaptiveness(true)
             .setAllowAudioMixedChannelCountAdaptiveness(true)

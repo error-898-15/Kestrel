@@ -3,6 +3,7 @@ package com.kestrel.app
 
 import android.os.Process
 import com.hikari.app.HikariApp
+import com.lagradost.cloudstream3.CloudStreamApp
 import com.hikari.app.net.Http
 import com.kestrel.core.designsystem.KestrelImageLoading
 import com.kestrel.core.perf.BackgroundThreadPriority
@@ -42,6 +43,7 @@ class KestrelApplication : HikariApp() {
     override fun onCreate() {
         super.onCreate()
         HikariApp.instance = this
+        CloudStreamApp.bindContextOnly(this)
 
         KestrelImageLoading.install(this) { okHttpClient.get() }
         BackgroundThreadPriority.install(this)
@@ -49,6 +51,7 @@ class KestrelApplication : HikariApp() {
         appScope.launch {
             runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
             val client = okHttpClient.get()
+            CloudStreamApp.init(this@KestrelApplication)
             Http.init(this@KestrelApplication, client)
             InjektRegistry.ensureInitialized(this@KestrelApplication, client)
 

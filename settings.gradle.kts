@@ -55,7 +55,8 @@ listOf(
     "feature-extensions",
     "feature-library",
     "feature-settings",
-    "feature-manga"
+    "feature-manga",
+    "feature-music"
 ).forEach { moduleName ->
     include(":$moduleName")
     project(":$moduleName").projectDir = file("app/$moduleName")

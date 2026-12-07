@@ -195,6 +195,13 @@ class MainActivity : com.hikari.app.MainActivity() {
         }
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            TvDisplayPerformanceController.applyHighRefreshRate(this)
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         CommonActivity.setActivityInstance(this)
