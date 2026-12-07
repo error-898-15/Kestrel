@@ -14,6 +14,7 @@ import com.kestrel.domain.model.ProfilesState
 import com.kestrel.domain.model.ResolvedLinks
 import com.kestrel.domain.model.ServerSearchTarget
 import com.kestrel.domain.model.StreamAutoSelector
+import com.kestrel.domain.model.StreamFormat
 import com.kestrel.domain.model.StreamSource
 import com.kestrel.domain.model.UserProfile
 import com.kestrel.domain.model.WatchPartySharedStream
@@ -263,6 +264,66 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Live-upgrades an active [StreamFormat.WEB_EMBED] source into a native Hardware ExoPlayer
+     * [StreamSource] the instant [HybridBrowserPlayerView]'s all-frame Chromium network sniffer
+     * captures the authenticated `.m3u8` / `.mpd` / `.mp4` stream (with cookies + Referer + UA).
+     * Keeps the original WEB_EMBED in `links.streams` as a fallback if ExoPlayer ever errors.
+     */
+    fun upgradeWebEmbedToNativeStream(
+        originWebEmbedId: String,
+        capturedUrl: String,
+        format: StreamFormat,
+        headers: Map<String, String>,
+        referer: String?,
+        currentPositionMs: Long
+    ) {
+        if (capturedUrl.isBlank()) return
+        val session = _uiState.value.session ?: return
+        if (session.selectedSource.id != originWebEmbedId) return
+        val upgradedId = "native_sniff_${capturedUrl.hashCode()}"
+        if (upgradedId in failedSourceIds) return
+
+        val base = session.selectedSource
+        val cleanName = base.extractorName
+            .replace("· Browser Engine", "", ignoreCase = true)
+            .replace("(Browser Engine)", "", ignoreCase = true)
+            .trim()
+            .ifBlank { base.providerName }
+        val nativeSource = base.copy(
+            id = upgradedId,
+            extractorName = "$cleanName · Native HD",
+            url = capturedUrl,
+            qualityLabel = when (format) {
+                StreamFormat.HLS -> "HLS Auto"
+                StreamFormat.DASH -> "DASH Auto"
+                StreamFormat.MP4 -> "Direct HD"
+                else -> "HD"
+            },
+            qualityScore = 340,
+            format = format,
+            headers = headers,
+            referer = referer ?: base.referer
+        )
+        tvServerManager.clearSourceQuarantine(nativeSource)
+        playbackSessionManager.updateSession { current ->
+            if (current.selectedSource.id != originWebEmbedId) return@updateSession current
+            val updatedStreams = buildList {
+                add(nativeSource)
+                current.links.streams.forEach { existing ->
+                    if (existing.id != nativeSource.id && existing.url != nativeSource.url) {
+                        add(existing)
+                    }
+                }
+            }
+            current.copy(
+                selectedSource = nativeSource,
+                links = current.links.copy(streams = updatedStreams),
+                resumePositionMs = currentPositionMs.coerceAtLeast(0L)
+            )
+        }
+    }
+
     private fun loadSkipSegments(session: PlaybackSession) {
         skipSegmentsJob?.cancel()
         val ep = session.selectedEpisode ?: return
@@ -466,3 +527,4 @@ class PlayerViewModel @Inject constructor(
         super.onCleared()
     }
 }
+

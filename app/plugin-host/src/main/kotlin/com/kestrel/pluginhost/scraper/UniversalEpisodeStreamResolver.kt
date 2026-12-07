@@ -89,7 +89,7 @@ class UniversalEpisodeStreamResolver @Inject constructor(
         "smoothpre", "callistanise", "minochinos", "premilkyway", "short.icu",
         "vidsrc", "embed.su", "2embed", "autoembed", "multiembed", "superembed",
         "vidlink", "vidbinge", "embedder", "bembed", "player.", "embed.",
-        "vidstream", "blakiteapi", "rumble.com"
+        "vidstream", "blakiteapi", "rumble.com", "turbovidhls", "turbovid", "abyssplayer", "short.ink"
     )
 
     private data class FetchedPage(
@@ -1164,13 +1164,35 @@ class UniversalEpisodeStreamResolver @Inject constructor(
         val existingUrls = finalCombined.mapTo(HashSet()) { it.url }
         val existingServerKeys = finalCombined.mapTo(HashSet()) { it.extractorName.lowercase() }
 
+        val nonPlayerFallbackRegex = Regex(
+            """(how-to-download|tgdirect|t\.me/|telegram\.|cuty\.io|cutty\.app|gplinks|ouo\.io|ouo\.press|shrinkme|droplink|adrinolinks|earn4link|shareus|modijiurl|xmlrpc\.php|/account|/login|/register|/dmca|/contact|download\s*apk|join\s*telegram)""",
+            RegexOption.IGNORE_CASE
+        )
         val embedFallbacks = externalEmbeds
-            .filter { (embedUrl, _, _) ->
+            .filter { (embedUrl, _, rawLabel) ->
+                val lowerUrl = embedUrl.lowercase()
+                val lowerLbl = rawLabel.lowercase().trim()
+                val isDownloadOnlyLabel = lowerLbl.startsWith("↓") ||
+                    lowerLbl == "download" ||
+                    lowerLbl.startsWith("download ") && !lowerLbl.contains("stream") && !lowerLbl.contains("play")
                 embedUrl.startsWith("http", true) &&
                     !UniversalAdBlocker.isAdOrTrackerUrl(embedUrl) &&
-                    !embedUrl.contains("how-to-download", true)
+                    !nonPlayerFallbackRegex.containsMatchIn(lowerUrl) &&
+                    !nonPlayerFallbackRegex.containsMatchIn(lowerLbl) &&
+                    !isDownloadOnlyLabel
             }
             .distinctBy { it.first }
+            .sortedByDescending { (embedUrl, _, _) ->
+                val lower = embedUrl.lowercase()
+                when {
+                    lower.contains("turbovid") || lower.contains("megaplay") || lower.contains("vidwish") ||
+                        lower.contains("abyss") || lower.contains("hydrax") || lower.contains("short.ink") ||
+                        lower.contains("vidstream") || lower.contains("filemoon") || lower.contains("vidhide") ||
+                        lower.contains("streamwish") || lower.contains("vidsrc") || lower.contains("rumble") -> 100
+                    looksLikeEmbedOrMirrorHost(embedUrl) -> 80
+                    else -> 40
+                }
+            }
             .take(8)
 
         embedFallbacks.forEachIndexed { idx, (embedUrl, embedRef, rawLabel) ->
