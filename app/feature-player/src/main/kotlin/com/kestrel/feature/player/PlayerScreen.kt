@@ -78,7 +78,6 @@ import androidx.compose.material.icons.outlined.Replay10
 import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Subtitles
-import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material3.CircularProgressIndicator
@@ -94,7 +93,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -523,12 +521,6 @@ fun PlayerScreen(
     }
 
     val exoPlayer = tvPlaybackManager?.exoPlayer ?: phoneExoPlayer!!
-    val hybridBrowserController = remember { HybridBrowserController() }
-    val isHybridBrowserSource = session.selectedSource.format == StreamFormat.WEB_EMBED
-    val latestIsHybrid by rememberUpdatedState(isHybridBrowserSource)
-    var interactiveGateActive by remember(session.selectedSource.id, retryCounter) { mutableStateOf(false) }
-    var manualWebTouchMode by remember(session.selectedSource.id, retryCounter) { mutableStateOf(false) }
-    val webTouchPassThrough = isHybridBrowserSource && !isTvLayout && (interactiveGateActive || manualWebTouchMode)
 
     LaunchedEffect(
         session.selectedSource.id,
@@ -538,14 +530,6 @@ fun PlayerScreen(
     ) {
         val src = session.selectedSource
         playerError = null
-        if (src.format == StreamFormat.WEB_EMBED) {
-            isBuffering = true
-            runCatching {
-                exoPlayer.playWhenReady = false
-                exoPlayer.stop()
-            }
-            return@LaunchedEffect
-        }
         isBuffering = true
         val mimeType = inferStreamMime(src)
         val subtitleConfigs = if (disableExternalSubtitles) {
@@ -884,8 +868,8 @@ fun PlayerScreen(
 
     // TV-only: sync seekbar clock instantaneously whenever the TV HUD opens so controls are
     // immediately accurate even though background recompositions are suppressed while hidden.
-    LaunchedEffect(isTvLayout, controlsVisible, tvPopup, exoPlayer, isHybridBrowserSource) {
-        if (isTvLayout && !isHybridBrowserSource && (controlsVisible || tvPopup != TvPlayerPopup.NONE)) {
+    LaunchedEffect(isTvLayout, controlsVisible, tvPopup, exoPlayer) {
+        if (isTvLayout && (controlsVisible || tvPopup != TvPlayerPopup.NONE)) {
             positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
             durationMs = exoPlayer.duration.coerceAtLeast(0L)
         }
@@ -894,15 +878,6 @@ fun PlayerScreen(
     LaunchedEffect(exoPlayer, isTvLayout) {
         if (isTvLayout) {
             while (true) {
-                if (latestIsHybrid) {
-                    // Hybrid Browser Engine owns playback state & progress — never overwrite with stopped ExoPlayer
-                    // and never trigger ExoPlayer's TV stall watchdog during WebView playback.
-                    if (isPlaying && positionMs > 2_000L && durationMs > 0L) {
-                        viewModel.saveProgressThrottledForTv(positionMs, durationMs)
-                    }
-                    delay(1_200L)
-                    continue
-                }
                 val curPos = exoPlayer.currentPosition.coerceAtLeast(0L)
                 val curDur = exoPlayer.duration.coerceAtLeast(0L)
                 val cust = latestAppCustomize
@@ -977,13 +952,6 @@ fun PlayerScreen(
             }
         } else {
             while (true) {
-                if (latestIsHybrid) {
-                    if (isPlaying && positionMs > 2_000L && durationMs > 0L) {
-                        viewModel.saveProgress(positionMs, durationMs)
-                    }
-                    delay(1_200L)
-                    continue
-                }
                 positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
                 durationMs = exoPlayer.duration.coerceAtLeast(0L)
                 if (exoPlayer.isPlaying && positionMs > 2_000L) {
@@ -1094,11 +1062,7 @@ fun PlayerScreen(
                 } else if (ev.type == KeyEventType.KeyUp) {
                     when (ev.key) {
                         Key.MediaPlayPause, Key.MediaPlay, Key.MediaPause -> {
-                            if (isHybridBrowserSource) {
-                                hybridBrowserController.togglePlayPause()
-                            } else {
-                                if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
-                            }
+                            if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
                             controlsVisible = true
                             interactionNonce++
                             true
@@ -1125,12 +1089,8 @@ fun PlayerScreen(
                         }
                         Key.DirectionLeft -> {
                             if (!controlsVisible && tvPopup == TvPlayerPopup.NONE && sheetMode == PlayerSheetMode.NONE) {
-                                if (isHybridBrowserSource) {
-                                    hybridBrowserController.seekBySeconds(-10)
-                                } else {
-                                    val basePos = tvPendingSeekTargetMs ?: exoPlayer.currentPosition.coerceAtLeast(0L)
-                                    performTvDebouncedSeek((basePos - 10_000L).coerceAtLeast(0L))
-                                }
+                                val basePos = tvPendingSeekTargetMs ?: exoPlayer.currentPosition.coerceAtLeast(0L)
+                                performTvDebouncedSeek((basePos - 10_000L).coerceAtLeast(0L))
                                 controlsVisible = true
                                 interactionNonce++
                                 true
@@ -1141,12 +1101,8 @@ fun PlayerScreen(
                         }
                         Key.DirectionRight -> {
                             if (!controlsVisible && tvPopup == TvPlayerPopup.NONE && sheetMode == PlayerSheetMode.NONE) {
-                                if (isHybridBrowserSource) {
-                                    hybridBrowserController.seekBySeconds(10)
-                                } else {
-                                    val basePos = tvPendingSeekTargetMs ?: exoPlayer.currentPosition.coerceAtLeast(0L)
-                                    performTvDebouncedSeek(basePos + 10_000L)
-                                }
+                                val basePos = tvPendingSeekTargetMs ?: exoPlayer.currentPosition.coerceAtLeast(0L)
+                                performTvDebouncedSeek(basePos + 10_000L)
                                 controlsVisible = true
                                 interactionNonce++
                                 true
@@ -1157,9 +1113,6 @@ fun PlayerScreen(
                         }
                         Key.DirectionCenter, Key.Enter -> {
                             if (!controlsVisible && tvPopup == TvPlayerPopup.NONE && sheetMode == PlayerSheetMode.NONE) {
-                                if (isHybridBrowserSource) {
-                                    hybridBrowserController.togglePlayPause()
-                                }
                                 controlsVisible = true
                                 interactionNonce++
                                 true
@@ -1175,8 +1128,8 @@ fun PlayerScreen(
                 }
             }
             .onSizeChanged { containerSize = it }
-            .pointerInput(isTvLayout, isControlsLocked, sheetMode, webTouchPassThrough) {
-                if (isTvLayout || isControlsLocked || sheetMode != PlayerSheetMode.NONE || webTouchPassThrough) return@pointerInput
+            .pointerInput(isTvLayout, isControlsLocked, sheetMode) {
+                if (isTvLayout || isControlsLocked || sheetMode != PlayerSheetMode.NONE) return@pointerInput
                 var dragMode = EdgeDragHud.NONE
                 detectVerticalDragGestures(
                     onDragStart = { startOffset ->
@@ -1218,159 +1171,58 @@ fun PlayerScreen(
                     }
                 )
             }
-            .then(
-                if (webTouchPassThrough) {
-                    Modifier
+            .clickable(interactionSource = clickInteraction, indication = null) {
+                if (sheetMode != PlayerSheetMode.NONE) {
+                    sheetMode = PlayerSheetMode.NONE
                 } else {
-                    Modifier.clickable(interactionSource = clickInteraction, indication = null) {
-                        if (sheetMode != PlayerSheetMode.NONE) {
-                            sheetMode = PlayerSheetMode.NONE
-                        } else {
-                            controlsVisible = !controlsVisible
-                            interactionNonce++
-                        }
-                    }
+                    controlsVisible = !controlsVisible
+                    interactionNonce++
                 }
-            )
-    ) {
-        // Hybrid Browser-Backed Player for JS/WASM/Cloudflare-locked universal servers (Phone + Android TV)
-        // Native ExoPlayer (SurfaceView on TV, TextureView on Phone) for all direct HLS/DASH/MP4/MKV streams.
-        if (isHybridBrowserSource) {
-            key(session.selectedSource.id, retryCounter) {
-                HybridBrowserPlayerView(
-                    source = session.selectedSource,
-                    controller = hybridBrowserController,
-                    isTvLayout = isTvLayout,
-                    playbackSpeed = state.playbackSpeed,
-                    onProgressUpdate = { pos, dur, playing ->
-                        if (dur > 0L) durationMs = dur
-                        if (pos > 0L) positionMs = pos
-                        isPlaying = playing
-                        isBuffering = false
-                        hasReachedReadyForSource = true
-                    },
-                    onReady = {
-                        isBuffering = false
-                        hasReachedReadyForSource = true
-                    },
-                    onError = { errMsg ->
-                        isBuffering = false
-                        val nextFallback = if (isTvLayout) {
-                            viewModel.tryNextHealthyStreamSourceForTv(positionMs)
-                        } else {
-                            viewModel.tryNextStreamSource(positionMs)
-                        }
-                        if (nextFallback == null) {
-                            playerError = errMsg
-                        }
-                    },
-                    onDirectStreamCaptured = { streamUrl, fmt, hdrs, ref ->
-                        viewModel.upgradeWebEmbedToNativeStream(
-                            originWebEmbedId = session.selectedSource.id,
-                            capturedUrl = streamUrl,
-                            format = fmt,
-                            headers = hdrs,
-                            referer = ref,
-                            currentPositionMs = positionMs
-                        )
-                    },
-                    onInteractiveGateChanged = { isGate ->
-                        interactiveGateActive = isGate
-                        if (isGate) {
-                            controlsVisible = false
-                            isBuffering = false
-                            hasReachedReadyForSource = true
-                        }
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
             }
-        } else {
-            AndroidView(
-                factory = { ctx ->
-                    val layoutRes = if (isTvLayout) {
-                        R.layout.kestrel_tv_player_view
-                    } else {
-                        R.layout.kestrel_player_view
-                    }
-                    (LayoutInflater.from(ctx).inflate(layoutRes, null, false) as PlayerView)
-                        .apply {
-                            player = exoPlayer
-                            useController = false
-                            keepScreenOn = true
-                            resizeMode = resizeModes[resizeModeIndex]
-                            if (isTvLayout) {
-                                applyTvSubtitleStyle(this, appCustomize)
-                            }
+    ) {
+        // Native ExoPlayer (SurfaceView on TV, TextureView on Phone) for all streams.
+        AndroidView(
+            factory = { ctx ->
+                val layoutRes = if (isTvLayout) {
+                    R.layout.kestrel_tv_player_view
+                } else {
+                    R.layout.kestrel_player_view
+                }
+                (LayoutInflater.from(ctx).inflate(layoutRes, null, false) as PlayerView)
+                    .apply {
+                        player = exoPlayer
+                        useController = false
+                        keepScreenOn = true
+                        resizeMode = resizeModes[resizeModeIndex]
+                        if (isTvLayout) {
+                            applyTvSubtitleStyle(this, appCustomize)
                         }
-                },
-                update = { view ->
-                    if (view.player !== exoPlayer) {
-                        view.player = exoPlayer
                     }
-                    val targetResize = resizeModes[resizeModeIndex]
-                    if (view.resizeMode != targetResize) {
-                        view.resizeMode = targetResize
-                    }
-                    if (isTvLayout) {
-                        applyTvSubtitleStyle(view, appCustomize)
-                    }
-                },
-                modifier = Modifier.fillMaxSize()
-            )
-        }
+            },
+            update = { view ->
+                if (view.player !== exoPlayer) {
+                    view.player = exoPlayer
+                }
+                val targetResize = resizeModes[resizeModeIndex]
+                if (view.resizeMode != targetResize) {
+                    view.resizeMode = targetResize
+                }
+                if (isTvLayout) {
+                    applyTvSubtitleStyle(view, appCustomize)
+                }
+            },
+            modifier = Modifier.fillMaxSize()
+        )
 
         // Apply incoming Watch Party playback sync commands (drift-corrected, loop-safe)
         LaunchedEffect(watchParty.latestPlaybackCommand?.nonce) {
             val cmd = watchParty.latestPlaybackCommand ?: return@LaunchedEffect
-            if (isHybridBrowserSource) {
-                val drift = kotlin.math.abs(positionMs - cmd.positionMs)
-                if (drift > 1_800L) {
-                    hybridBrowserController.seekToMs(cmd.positionMs)
-                }
-                hybridBrowserController.setPlaying(cmd.isPlaying)
-            } else {
-                val drift = kotlin.math.abs(exoPlayer.currentPosition - cmd.positionMs)
-                if (drift > 1_800L) {
-                    exoPlayer.seekTo(cmd.positionMs)
-                }
-                if (exoPlayer.playWhenReady != cmd.isPlaying) {
-                    exoPlayer.playWhenReady = cmd.isPlaying
-                }
+            val drift = kotlin.math.abs(exoPlayer.currentPosition - cmd.positionMs)
+            if (drift > 1_800L) {
+                exoPlayer.seekTo(cmd.positionMs)
             }
-        }
-
-        // Compact floating Controls pill when Interactive Web Tap Mode or an Ad-Gate is active on Phone
-        if (webTouchPassThrough) {
-            Row(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .statusBarsPadding()
-                    .padding(top = 10.dp, end = 14.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(Color.Black.copy(alpha = 0.78f))
-                    .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(50))
-                    .clickable {
-                        manualWebTouchMode = false
-                        interactiveGateActive = false
-                        controlsVisible = true
-                        interactionNonce++
-                    }
-                    .padding(horizontal = 14.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.TouchApp,
-                    contentDescription = "Show Controls",
-                    tint = Color.White,
-                    modifier = Modifier.size(16.dp)
-                )
-                Text(
-                    text = if (interactiveGateActive) "Tap page to continue • Controls" else "Web Touch ON • Controls",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White
-                )
+            if (exoPlayer.playWhenReady != cmd.isPlaying) {
+                exoPlayer.playWhenReady = cmd.isPlaying
             }
         }
 
@@ -1487,11 +1339,7 @@ fun PlayerScreen(
                 year = session.details.year,
                 rating = session.details.rating,
                 onResume = {
-                    if (isHybridBrowserSource) {
-                        hybridBrowserController.setPlaying(true)
-                    } else {
-                        exoPlayer.play()
-                    }
+                    exoPlayer.play()
                     interactionNonce++
                 }
             )
@@ -1685,20 +1533,12 @@ fun PlayerScreen(
             val anySubSelected = subOpts.any { it.isSelected }
 
             val handleTvSeek: (Long) -> Unit = { targetMs ->
-                if (isHybridBrowserSource) {
-                    hybridBrowserController.seekToMs(targetMs)
-                } else {
-                    tvPlaybackManager?.notifyUserSeek(targetMs) ?: exoPlayer.seekTo(targetMs)
-                }
+                tvPlaybackManager?.notifyUserSeek(targetMs) ?: exoPlayer.seekTo(targetMs)
                 positionMs = targetMs
                 interactionNonce++
             }
             val handleTvSelectSource: (StreamSource) -> Unit = { src ->
-                val resumeAt = if (hasReachedReadyForSource) {
-                    if (isHybridBrowserSource) positionMs else exoPlayer.currentPosition.coerceAtLeast(0L)
-                } else {
-                    0L
-                }
+                val resumeAt = if (hasReachedReadyForSource) exoPlayer.currentPosition.coerceAtLeast(0L) else 0L
                 viewModel.selectStreamSource(src, resumeAt)
                 tvPopup = TvPlayerPopup.NONE
             }
@@ -1771,11 +1611,7 @@ fun PlayerScreen(
                         interactionNonce++
                     },
                     onTogglePlayPause = {
-                        if (isHybridBrowserSource) {
-                            hybridBrowserController.togglePlayPause()
-                        } else {
-                            if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
-                        }
+                        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
                         interactionNonce++
                     },
                     onSeekTo = handleTvSeek,
@@ -1833,11 +1669,7 @@ fun PlayerScreen(
                         interactionNonce++
                     },
                     onTogglePlayPause = {
-                        if (isHybridBrowserSource) {
-                            hybridBrowserController.togglePlayPause()
-                        } else {
-                            if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
-                        }
+                        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
                         interactionNonce++
                     },
                     onSeekTo = handleTvSeek,
@@ -1943,51 +1775,33 @@ fun PlayerScreen(
                     isLandscapeLayout = isLandscapeLayout,
                     onBack = onBack,
                     onTogglePlayPause = {
-                        if (isHybridBrowserSource) {
-                            hybridBrowserController.togglePlayPause()
-                        } else {
-                            if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
-                        }
+                        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
                     },
                     onSeekBy = { deltaMs ->
-                        if (isHybridBrowserSource) {
-                            hybridBrowserController.seekBySeconds((deltaMs / 1_000L).toInt())
-                            positionMs = (positionMs + deltaMs).coerceAtLeast(0L)
-                        } else {
-                            val cur = exoPlayer.currentPosition.coerceAtLeast(0L)
-                            val maxPos = durationMs.takeIf { it > 0L } ?: (cur + 60_000L)
-                            val target = (cur + deltaMs).coerceIn(0L, maxPos)
-                            exoPlayer.seekTo(target)
-                            positionMs = target
-                        }
+                        val cur = exoPlayer.currentPosition.coerceAtLeast(0L)
+                        val maxPos = durationMs.takeIf { it > 0L } ?: (cur + 60_000L)
+                        val target = (cur + deltaMs).coerceIn(0L, maxPos)
+                        exoPlayer.seekTo(target)
+                        positionMs = target
                     },
                     onSeekToFraction = { frac ->
                         if (durationMs > 0L) {
                             val target = (frac * durationMs).toLong().coerceIn(0L, durationMs)
-                            if (isHybridBrowserSource) {
-                                hybridBrowserController.seekToMs(target)
-                            } else {
-                                exoPlayer.seekTo(target)
-                            }
+                            exoPlayer.seekTo(target)
                             positionMs = target
                         }
                     },
                     onSkipIntro = {
-                        if (isHybridBrowserSource) {
-                            hybridBrowserController.seekBySeconds(85)
-                            positionMs = (positionMs + 85_000L).coerceAtLeast(0L)
+                        val cur = exoPlayer.currentPosition.coerceAtLeast(0L)
+                        val maxPos = durationMs.takeIf { it > 0L } ?: (cur + 90_000L)
+                        val seg = activeSkipSegment
+                        val target = if (seg != null && !seg.isHeuristic) {
+                            seg.endMs.coerceAtMost(maxPos)
                         } else {
-                            val cur = exoPlayer.currentPosition.coerceAtLeast(0L)
-                            val maxPos = durationMs.takeIf { it > 0L } ?: (cur + 90_000L)
-                            val seg = activeSkipSegment
-                            val target = if (seg != null && !seg.isHeuristic) {
-                                seg.endMs.coerceAtMost(maxPos)
-                            } else {
-                                (cur + 85_000L).coerceAtMost(maxPos)
-                            }
-                            exoPlayer.seekTo(target)
-                            positionMs = target
+                            (cur + 85_000L).coerceAtMost(maxPos)
                         }
+                        exoPlayer.seekTo(target)
+                        positionMs = target
                     },
                     onPreviousEpisode = { prevEp?.let { viewModel.playEpisode(it) } },
                     onNextEpisode = { nextEp?.let { viewModel.playEpisode(it) } },
@@ -2126,19 +1940,6 @@ fun PlayerScreen(
                                 }
                             }
                         }
-                        if (isHybridBrowserSource) {
-                            IconButton(onClick = {
-                                manualWebTouchMode = true
-                                controlsVisible = false
-                            }) {
-                                Icon(
-                                    imageVector = Icons.Outlined.TouchApp,
-                                    contentDescription = "Tap Inside Web Player",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
-                        }
                         if (!customPositions.containsKey(PlayerIconSlot.FULLSCREEN)) {
                             IconButton(onClick = {
                                 resizeModeIndex = (resizeModeIndex + 1) % resizeModes.size
@@ -2188,19 +1989,14 @@ fun PlayerScreen(
                         if (playerCust.showSkipButtons && !customPositions.containsKey(PlayerIconSlot.REWIND_10)) {
                             IconButton(
                                 onClick = {
-                                    if (isHybridBrowserSource) {
-                                        hybridBrowserController.seekBySeconds(-10)
-                                        positionMs = (positionMs - 10_000L).coerceAtLeast(0L)
-                                    } else {
-                                        val targetMs = (exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)
-                                        exoPlayer.seekTo(targetMs)
-                                        viewModel.broadcastWatchPartyPlayback(
-                                            isPlaying = exoPlayer.playWhenReady,
-                                            positionMs = targetMs,
-                                            speed = state.playbackSpeed,
-                                            force = true
-                                        )
-                                    }
+                                    val targetMs = (exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)
+                                    exoPlayer.seekTo(targetMs)
+                                    viewModel.broadcastWatchPartyPlayback(
+                                        isPlaying = exoPlayer.playWhenReady,
+                                        positionMs = targetMs,
+                                        speed = state.playbackSpeed,
+                                        force = true
+                                    )
                                     interactionNonce++
                                 },
                                 modifier = Modifier
@@ -2237,18 +2033,14 @@ fun PlayerScreen(
                                         }
                                     )
                                     .clickable {
-                                        if (isHybridBrowserSource) {
-                                            hybridBrowserController.togglePlayPause()
-                                        } else {
-                                            val nextPlaying = !exoPlayer.isPlaying
-                                            if (nextPlaying) exoPlayer.play() else exoPlayer.pause()
-                                            viewModel.broadcastWatchPartyPlayback(
-                                                isPlaying = nextPlaying,
-                                                positionMs = exoPlayer.currentPosition,
-                                                speed = state.playbackSpeed,
-                                                force = true
-                                            )
-                                        }
+                                        val nextPlaying = !exoPlayer.isPlaying
+                                        if (nextPlaying) exoPlayer.play() else exoPlayer.pause()
+                                        viewModel.broadcastWatchPartyPlayback(
+                                            isPlaying = nextPlaying,
+                                            positionMs = exoPlayer.currentPosition,
+                                            speed = state.playbackSpeed,
+                                            force = true
+                                        )
                                         interactionNonce++
                                     },
                                 contentAlignment = Alignment.Center
@@ -2282,19 +2074,14 @@ fun PlayerScreen(
                         if (playerCust.showSkipButtons && !customPositions.containsKey(PlayerIconSlot.FORWARD_10)) {
                             IconButton(
                                 onClick = {
-                                    if (isHybridBrowserSource) {
-                                        hybridBrowserController.seekBySeconds(10)
-                                        positionMs = (positionMs + 10_000L).coerceAtLeast(0L)
-                                    } else {
-                                        val targetMs = exoPlayer.currentPosition + 10_000L
-                                        exoPlayer.seekTo(targetMs)
-                                        viewModel.broadcastWatchPartyPlayback(
-                                            isPlaying = exoPlayer.playWhenReady,
-                                            positionMs = targetMs,
-                                            speed = state.playbackSpeed,
-                                            force = true
-                                        )
-                                    }
+                                    val targetMs = exoPlayer.currentPosition + 10_000L
+                                    exoPlayer.seekTo(targetMs)
+                                    viewModel.broadcastWatchPartyPlayback(
+                                        isPlaying = exoPlayer.playWhenReady,
+                                        positionMs = targetMs,
+                                        speed = state.playbackSpeed,
+                                        force = true
+                                    )
                                     interactionNonce++
                                 },
                                 modifier = Modifier
@@ -2354,18 +2141,13 @@ fun PlayerScreen(
                             onSeekFraction = { frac ->
                                 if (durationMs > 0L) {
                                     val targetMs = (frac * durationMs).toLong()
-                                    if (isHybridBrowserSource) {
-                                        hybridBrowserController.seekToMs(targetMs)
-                                        positionMs = targetMs
-                                    } else {
-                                        exoPlayer.seekTo(targetMs)
-                                        viewModel.broadcastWatchPartyPlayback(
-                                            isPlaying = exoPlayer.playWhenReady,
-                                            positionMs = targetMs,
-                                            speed = state.playbackSpeed,
-                                            force = true
-                                        )
-                                    }
+                                    exoPlayer.seekTo(targetMs)
+                                    viewModel.broadcastWatchPartyPlayback(
+                                        isPlaying = exoPlayer.playWhenReady,
+                                        positionMs = targetMs,
+                                        speed = state.playbackSpeed,
+                                        force = true
+                                    )
                                     interactionNonce++
                                 }
                             },
@@ -3878,4 +3660,3 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     is ContextWrapper -> baseContext.findActivity()
     else -> null
 }
-

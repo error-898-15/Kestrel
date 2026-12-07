@@ -46,16 +46,20 @@ import javax.inject.Singleton
  *   Fast-exits immediately to Phase 2 on Cloudflare/403/empty-SPA challenges.
  * - Phase 1B: CloudStream 100+ built-in extractors run in parallel across all discovered embeds.
  * - Phase 2: Active Multi-Server Headless Chromium WebView Sniffer (clicks up to 12 server buttons)
- *   + direct inner-iframe sniffing for up to 6 unresolved episode servers.
+ *   + direct inner-iframe sniffing for unresolved episode servers.
+ * - Phase 2B: Dedicated Invisible `UniversalSitePlaybackExtractor` (direct JS/API unpackers +
+ *   tamper-safe iframe-wrapped headless Chromium extraction with real `MotionEvent` trusted taps).
  * - Phase 3: Zero-loss Parallel Stream Verifier & 5-Profile Header Auto-Negotiator (never sends
- *   `Range` on HLS manifests, handles UTF-8 BOM & disguised playlists, never drops partial results).
+ *   `Range` on HLS manifests, handles UTF-8 BOM & disguised playlists, returns pure native ExoPlayer
+ *   streams for both Phone and Android TV).
  */
 @Singleton
 class UniversalEpisodeStreamResolver @Inject constructor(
     private val okHttpClient: OkHttpClient,
     private val json: Json,
     private val webViewSniffer: UniversalWebViewSniffer,
-    private val heuristicEngine: UniversalHtmlHeuristicEngine
+    private val heuristicEngine: UniversalHtmlHeuristicEngine,
+    private val sitePlaybackExtractor: UniversalSitePlaybackExtractor
 ) {
     companion object {
         private const val MOBILE_UA =
@@ -618,9 +622,9 @@ class UniversalEpisodeStreamResolver @Inject constructor(
                                 }
                             }
 
-                            // 12. GogoAnime / AniKoto / multi-server buttons ([data-video], [data-embed], [data-player-url])
+                            // 12. GogoAnime / AniKoto / AnimixStream / multi-server buttons
                             val multiServerEls = doc.select(
-                                ".anime_muti_link ul li a[data-video], .anime_muti_link li a[data-video], [data-video], [data-embed], [data-player-url]"
+                                ".anime_muti_link ul li a[data-video], .anime_muti_link li a[data-video], .serverbar [data-url], .serverbar [data-link], [data-video], [data-embed], [data-player-url]"
                             )
                             if (multiServerEls.isNotEmpty() || doc.selectFirst("#dgt-player, #dgt-sources, [data-vs]") != null) {
                                 sawUnresolvedServerUi = true
@@ -629,6 +633,8 @@ class UniversalEpisodeStreamResolver @Inject constructor(
                                 val raw = el.attr("data-video")
                                     .ifBlank { el.attr("data-embed") }
                                     .ifBlank { el.attr("data-player-url") }
+                                    .ifBlank { el.attr("data-url") }
+                                    .ifBlank { el.attr("data-link") }
                                     .trim()
                                 val lbl = cleanText(el.text())
                                     .replace(Regex("""choose\s+this\s+server""", RegexOption.IGNORE_CASE), "")
@@ -1142,6 +1148,61 @@ class UniversalEpisodeStreamResolver @Inject constructor(
             }
         }
 
+        // ---- PHASE 2B: DEDICATED INVISIBLE SITE-PLAYBACK EXTRACTION ENGINE ----
+        // For any discovered embed server (MegaPlay/VidWish, AbyssPlayer/AbyssCDN, TurboVidHLS,
+        // AnimeDekho dgt-player, Blakite Rumble, VidSrc, etc.) that has not yet yielded a direct
+        // native stream, invoke UniversalSitePlaybackExtractor invisibly in the background so both
+        // Phone and Android TV play 100% natively in ExoPlayer with ZERO visible browser UI.
+        val extractorReserveMs = (hardDeadlineMs - System.currentTimeMillis() - 2_200L).coerceAtMost(9_500L)
+        if (extractorReserveMs >= 2_500L) {
+            val nonPlayerRegex = Regex(
+                """(how-to-download|tgdirect|t\.me/|telegram\.|cuty\.io|cutty\.app|gplinks|ouo\.io|ouo\.press|shrinkme|droplink|adrinolinks|earn4link|shareus|modijiurl|xmlrpc\.php|/account|/login|/register|/dmca|/contact|download\s*apk|join\s*telegram)""",
+                RegexOption.IGNORE_CASE
+            )
+            val unresolvedTargets = buildList {
+                externalEmbeds
+                    .filter { (embedUrl, _, rawLabel) ->
+                        val lowerUrl = embedUrl.lowercase()
+                        val lowerLbl = rawLabel.lowercase().trim()
+                        val isDownloadOnly = lowerLbl.startsWith("↓") ||
+                            lowerLbl == "download" ||
+                            (lowerLbl.startsWith("download ") && !lowerLbl.contains("stream") && !lowerLbl.contains("play"))
+                        val alreadyResolved = lowerLbl.isNotBlank() && lowerLbl in resolvedServerLabels
+                        embedUrl.startsWith("http", true) &&
+                            !UniversalAdBlocker.isAdOrTrackerUrl(embedUrl) &&
+                            !nonPlayerRegex.containsMatchIn(lowerUrl) &&
+                            !nonPlayerRegex.containsMatchIn(lowerLbl) &&
+                            !isDownloadOnly &&
+                            !alreadyResolved
+                    }
+                    .distinctBy { it.first }
+                    .forEach { (embedUrl, embedRef, rawLabel) ->
+                        add(SiteEmbedTarget(url = embedUrl, referer = embedRef, serverLabel = rawLabel))
+                    }
+
+                if (streams.isEmpty() || (sawUnresolvedServerUi && streams.size < 2)) {
+                    if (none { it.url.equals(normalizedTarget, true) }) {
+                        add(SiteEmbedTarget(url = normalizedTarget, referer = site.baseUrl, serverLabel = site.name))
+                    }
+                }
+            }
+
+            if (unresolvedTargets.isNotEmpty()) {
+                val extractedStreams = sitePlaybackExtractor.extractPlayableStreamsForEmbeds(
+                    site = site,
+                    episodePageUrl = normalizedTarget,
+                    discoveredEmbeds = unresolvedTargets,
+                    subtitlesOut = subtitles,
+                    timeoutMs = extractorReserveMs
+                )
+                extractedStreams.forEach { st ->
+                    if (!UniversalAdBlocker.isAdOrTrackerUrl(st.url) && seenStreamUrls.add(st.url)) {
+                        streams.add(st)
+                    }
+                }
+            }
+        }
+
         // ---- PHASE 3: ZERO-LOSS LIVE STREAM VERIFIER & 5-PROFILE HEADER AUTO-NEGOTIATOR ----
         val uniqueCandidates = streams
             .distinctBy { it.url }
@@ -1155,106 +1216,7 @@ class UniversalEpisodeStreamResolver @Inject constructor(
             uniqueCandidates
         }
 
-        // ---- PHASE 3B: HYBRID BROWSER-BACKED FALLBACK (ALL-SITE MOBILE + ANDROID TV GUARANTEE) ----
-        // For every discovered server embed that uses encrypted JS/WASM or Cloudflare-locked players
-        // (e.g. GogoAnime HD-1/HD-2 megaplay/vidwish, AnimeDekho dgt-player, Blakite Rumble player,
-        // or any custom site), attach a clean Ad-Blocked Browser Engine StreamSource (StreamFormat.WEB_EMBED)
-        // ranked below native ExoPlayer streams so EVERY server is visible AND playable!
-        val finalCombined = verifiedStreams.toMutableList()
-        val existingUrls = finalCombined.mapTo(HashSet()) { it.url }
-        val existingServerKeys = finalCombined.mapTo(HashSet()) { it.extractorName.lowercase() }
-
-        val nonPlayerFallbackRegex = Regex(
-            """(how-to-download|tgdirect|t\.me/|telegram\.|cuty\.io|cutty\.app|gplinks|ouo\.io|ouo\.press|shrinkme|droplink|adrinolinks|earn4link|shareus|modijiurl|xmlrpc\.php|/account|/login|/register|/dmca|/contact|download\s*apk|join\s*telegram)""",
-            RegexOption.IGNORE_CASE
-        )
-        val embedFallbacks = externalEmbeds
-            .filter { (embedUrl, _, rawLabel) ->
-                val lowerUrl = embedUrl.lowercase()
-                val lowerLbl = rawLabel.lowercase().trim()
-                val isDownloadOnlyLabel = lowerLbl.startsWith("↓") ||
-                    lowerLbl == "download" ||
-                    lowerLbl.startsWith("download ") && !lowerLbl.contains("stream") && !lowerLbl.contains("play")
-                embedUrl.startsWith("http", true) &&
-                    !UniversalAdBlocker.isAdOrTrackerUrl(embedUrl) &&
-                    !nonPlayerFallbackRegex.containsMatchIn(lowerUrl) &&
-                    !nonPlayerFallbackRegex.containsMatchIn(lowerLbl) &&
-                    !isDownloadOnlyLabel
-            }
-            .distinctBy { it.first }
-            .sortedByDescending { (embedUrl, _, _) ->
-                val lower = embedUrl.lowercase()
-                when {
-                    lower.contains("turbovid") || lower.contains("megaplay") || lower.contains("vidwish") ||
-                        lower.contains("abyss") || lower.contains("hydrax") || lower.contains("short.ink") ||
-                        lower.contains("vidstream") || lower.contains("filemoon") || lower.contains("vidhide") ||
-                        lower.contains("streamwish") || lower.contains("vidsrc") || lower.contains("rumble") -> 100
-                    looksLikeEmbedOrMirrorHost(embedUrl) -> 80
-                    else -> 40
-                }
-            }
-            .take(8)
-
-        embedFallbacks.forEachIndexed { idx, (embedUrl, embedRef, rawLabel) ->
-            if (embedUrl in existingUrls) return@forEachIndexed
-            val cleanLbl = rawLabel
-                .replace(Regex("""choose\s+this\s+server""", RegexOption.IGNORE_CASE), "")
-                .replace(Regex("""\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\s+\d{1,2},?\s+\d{4}\b""", RegexOption.IGNORE_CASE), "")
-                .replace(Regex("""\s+"""), " ")
-                .trim()
-                .ifBlank { "Server ${idx + 1}" }
-            val hostLabel = hostOf(embedUrl)
-            val alreadyHasNative = existingServerKeys.any {
-                it.contains(cleanLbl.lowercase()) || it.contains(hostLabel.lowercase())
-            }
-            // Always expose Browser Engine fallback when native stream is missing for this server,
-            // or when fewer than 2 native streams exist so users always have a working browser backup.
-            if (!alreadyHasNative || finalCombined.size < 2) {
-                val headers = LinkedHashMap<String, String>()
-                headers["User-Agent"] = site.customHeaders["User-Agent"]?.takeIf { it.isNotBlank() } ?: MOBILE_UA
-                if (embedRef.isNotBlank()) headers["Referer"] = embedRef
-                existingUrls.add(embedUrl)
-                finalCombined.add(
-                    StreamSource(
-                        id = sha1Short("webembed|$embedUrl|$cleanLbl"),
-                        providerId = site.id,
-                        providerName = site.name,
-                        extractorName = "$cleanLbl · Browser Engine ($hostLabel)".take(48),
-                        url = embedUrl,
-                        qualityLabel = "Browser HD",
-                        qualityScore = 115 - idx,
-                        format = StreamFormat.WEB_EMBED,
-                        headers = headers,
-                        referer = embedRef.ifBlank { normalizedTarget }
-                    )
-                )
-            }
-        }
-
-        // Ultimate safety net: if ZERO streams & ZERO embeds were resolved (e.g. Cloudflare / SPA /
-        // Blakite p1.php / AnimeDekho dgt-player), launch the episode page itself inside Kestrel's
-        // Ad-Blocked Hybrid Browser Player so playback ALWAYS works on both Phone and Android TV!
-        if (finalCombined.isEmpty() || (finalCombined.none { it.format != StreamFormat.WEB_EMBED } && normalizedTarget !in existingUrls)) {
-            val headers = LinkedHashMap<String, String>()
-            headers["User-Agent"] = site.customHeaders["User-Agent"]?.takeIf { it.isNotBlank() } ?: MOBILE_UA
-            headers["Referer"] = site.baseUrl
-            finalCombined.add(
-                StreamSource(
-                    id = sha1Short("webembed|page|$normalizedTarget"),
-                    providerId = site.id,
-                    providerName = site.name,
-                    extractorName = "${site.name} · Browser Engine".take(48),
-                    url = normalizedTarget,
-                    qualityLabel = "Browser Auto",
-                    qualityScore = 100,
-                    format = StreamFormat.WEB_EMBED,
-                    headers = headers,
-                    referer = site.baseUrl
-                )
-            )
-        }
-
-        val sorted = finalCombined
+        val sorted = verifiedStreams
             .distinctBy { it.url }
             .sortedByDescending { it.qualityScore }
             .take(36)
@@ -2317,7 +2279,6 @@ class UniversalEpisodeStreamResolver @Inject constructor(
             StreamFormat.MP4 -> 300
             StreamFormat.DASH -> 270
             StreamFormat.OTHER -> 140
-            StreamFormat.WEB_EMBED -> 110
         }
         val combined = "$url $label".lowercase()
         score += when {
@@ -2729,6 +2690,25 @@ class UniversalEpisodeStreamResolver @Inject constructor(
                             )
                         )
                     }
+                    lowerUrl.contains("hbplay.pages.dev") -> {
+                        val b64Param = Regex("""[?&]u=([A-Za-z0-9+/=_%-]+)""").find(resolved)?.groupValues?.getOrNull(1)
+                        val decodedDirect = b64Param?.let { p ->
+                            UniversalAdBlocker.tryDecodeBase64Text(runCatching { URLDecoder.decode(p, "UTF-8") }.getOrDefault(p))
+                                ?.trim()
+                                ?.replace("\\/", "/")
+                        }
+                        if (!decodedDirect.isNullOrBlank() && decodedDirect.startsWith("http", true)) {
+                            directs.add(
+                                HubDirectStream(
+                                    url = decodedDirect,
+                                    label = buildServerDisplayName("HubCloud HBPlay", effectiveMeta),
+                                    referer = "https://hbplay.pages.dev/",
+                                    quality = effectiveQuality,
+                                    format = classifyFormat(decodedDirect).takeIf { it != StreamFormat.OTHER } ?: StreamFormat.MP4
+                                )
+                            )
+                        }
+                    }
                     lowerUrl.contains("buzzheavier.com") || lowerUrl.contains("bzzhr.co") || lowerTxt.contains("buzz") -> {
                         val buzzDirect = resolveBuzzHeavierDirect(resolved, customHeaders)
                         if (!buzzDirect.isNullOrBlank()) {
@@ -3089,5 +3069,4 @@ class UniversalEpisodeStreamResolver @Inject constructor(
         return overlap >= 1 && (overlap.toFloat() / originTokens.size.toFloat()) >= 0.45f
     }
 }
-
 

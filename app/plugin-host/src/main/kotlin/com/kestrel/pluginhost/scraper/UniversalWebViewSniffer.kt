@@ -5,6 +5,8 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.View
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
@@ -70,17 +72,16 @@ data class RenderedDomResult(
 )
 
 /**
- * Production headless Chromium (Android WebView) Multi-Server Stream Sniffer & SPA Renderer (v5).
+ * Production headless Chromium (Android WebView) Multi-Server Stream Sniffer & SPA Renderer (v6).
  *
- * Key guarantees:
- * - Zero-loss timeout handling: captured streams, subtitles, and server iframes are ALWAYS returned
- *   even when the outer sniffing budget expires.
- * - NonCancellable WebView teardown: Chromium instances are always cleanly destroyed on the Main
- *   thread even after coroutine cancellation.
- * - Subframe-safe loading: non-ad cross-origin player iframes are ALWAYS allowed to load and
- *   recorded regardless of rotating CDN/embed hostnames.
- * - Delayed AJAX Server Discovery & All-Server Cycling: polls for dynamically hydrated server lists
- *   and clicks through up to 12 servers per episode (SUB + DUB + mirrors).
+ * Completely invisible background extractor (zero UI attached):
+ * - Tamper-safe interception: preserves `[nativecode]` integrity on JS globals and supports
+ *   pure native-layer `shouldInterceptRequest` + iframe-host wrapping for anti-tamper embeds
+ *   (AbyssPlayer, AbyssCDN, HydraX, TurboVidHLS, MegaPlay, VidWish).
+ * - Real Android `MotionEvent` trusted gesture taps (`dispatchTrustedCenterTap`) so
+ *   click-to-play overlays requiring `isTrusted === true` unlock direct CDN manifests in background.
+ * - Zero-loss timeout handling & NonCancellable WebView teardown on the Main thread.
+ * - Delayed AJAX Server Discovery & All-Server Cycling across up to 12 servers per episode.
  */
 @Singleton
 class UniversalWebViewSniffer @Inject constructor(
@@ -90,7 +91,9 @@ class UniversalWebViewSniffer @Inject constructor(
 
     companion object {
         private const val CHROME_MOBILE_UA =
-            "Mozilla/5.0 (Linux; Android 14; Pixel 8 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36"
+        private const val CHROME_DESKTOP_UA =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
 
         private val DIRECT_MEDIA_REGEX = Regex(
             """(\.m3u8(\?|$|#)|\.mpd(\?|$|#)|\.mp4(\?|$|#)|\.m4v(\?|$|#)|\.mkv(\?|$|#)|\.webm(\?|$|#)|/master\.(m3u8|txt|json|png|jpg|webp|ico|css)|/playlist\.(m3u8|txt|json)|/index[^/]*\.(m3u8|txt|png|jpg)|/hls/[^/]+\.(m3u8|txt|png|jpg)|/m3u8-?proxy|/hls-?proxy|mime=video|videoplayback\?|r2\.cloudflarestorage\.com/|cloudflarestorage\.com/|video-downloads\.googleusercontent\.com/|response-content-disposition=[^&]*(?:\.mkv|\.mp4|\.webm|%2Emkv|%2Emp4|%2Ewebm))""",
@@ -98,7 +101,7 @@ class UniversalWebViewSniffer @Inject constructor(
         )
 
         private val DISGUISED_STREAM_HOST_HINT = Regex(
-            """(megavid\.|megacloud\.|megaplay\.|vidwish\.|vidcloud\.|vidplay\.|vidstream\.|rabbitstream\.|owocdn\.|sunburst|stormshade|rainveil|frostbyte|lightningbolt|breezy|rapid-cloud|gogocdn\.|gogoanime\.me\.uk|kwik\.|vidcdn\.|hubcdn\.|hubcloud\.|gamerxyt\.|pixeldrain\.(?:com|dev|net)/api/file/|buzzheavier\.|r2\.dev/|r2\.cloudflarestorage\.com/|cloudflarestorage\.com/|video-downloads\.googleusercontent\.com/|workers\.dev/|akamaized\.net/|b-cdn\.net/|fsl-|fsl\.|as-cdn|zephyrflick|cdnstream|playcdn|streamcdn|vidmoly|upns|rpmhub|p2pplay|streamp2p|abyss|short\.icu|filemoon|streamwish|vidhide|filelions|dood|ds2play|streamtape|voe\.|rumble\.com/|blakiteapi\.xyz)""",
+            """(megavid\.|megacloud\.|megaplay\.|vidwish\.|vidcloud\.|vidplay\.|vidstream\.|rabbitstream\.|owocdn\.|sunburst|stormshade|rainveil|frostbyte|lightningbolt|breezy|rapid-cloud|gogocdn\.|gogoanime\.me\.uk|kwik\.|vidcdn\.|hubcdn\.|hubcloud\.|gamerxyt\.|pixeldrain\.(?:com|dev|net)/api/file/|buzzheavier\.|r2\.dev/|r2\.cloudflarestorage\.com/|cloudflarestorage\.com/|video-downloads\.googleusercontent\.com/|workers\.dev/|akamaized\.net/|b-cdn\.net/|fsl-|fsl\.|as-cdn|zephyrflick|cdnstream|playcdn|streamcdn|vidmoly|upns|rpmhub|p2pplay|streamp2p|abyss|abysscdn|iamcdn|turbovid|short\.icu|filemoon|streamwish|vidhide|filelions|dood|ds2play|streamtape|voe\.|rumble\.com/|blakiteapi\.xyz)""",
             RegexOption.IGNORE_CASE
         )
 
@@ -108,7 +111,22 @@ class UniversalWebViewSniffer @Inject constructor(
         )
 
         private val EMBED_HINT_REGEX = Regex(
-            """(embed|player|newplayer\.php|stream|video/|/e/|trembed=|kwik\.|megacloud|megaplay|vidwish|megavid|vidcloud|vidplay|vidstream|filemoon|streamwish|vidhide|filelions|dood|d000|ds2play|streamtape|voe\.|mixdrop|mp4upload|luluvdo|lulustream|rapid-cloud|rabbitstream|ok\.ru|dailymotion|vimeo|as-cdn|zephyrflick|short\.icu|abysscdn|abyss\.|embtaku|gotaku|s3taku|playtaku|aniwave|hianime|anix|mycloud|mcloud|vizcloud|moon|wish|hide|tape|cloud|taku|hoshi|gogo|rpmhub|upns|vidmoly|p2pplay|watchx|earnvids|vidguard|smoothpre|callistanise|minochinos|premilkyway|bembed|hubcloud|vcloud|gamerxyt|gadgetsweb|greenmotors|hblinks|hubdrive|hubcdn|gdflix|fastdl|filepress|pixeldrain|buzzheavier|cryptoinsights|taazabull|carnewz|techyboy4u|r2\.dev|r2\.cloudflarestorage\.com|workers\.dev|fsl|blakiteapi|rumble\.com)""",
+            """(embed|player|newplayer\.php|stream|video/|/e/|trembed=|kwik\.|megacloud|megaplay|vidwish|megavid|vidcloud|vidplay|vidstream|filemoon|streamwish|vidhide|filelions|dood|d000|ds2play|streamtape|voe\.|mixdrop|mp4upload|luluvdo|lulustream|rapid-cloud|rabbitstream|ok\.ru|dailymotion|vimeo|as-cdn|zephyrflick|short\.icu|short\.ink|abysscdn|abyssplayer|abyss\.|turbovid|embtaku|gotaku|s3taku|playtaku|aniwave|hianime|anix|mycloud|mcloud|vizcloud|moon|wish|hide|tape|cloud|taku|hoshi|gogo|rpmhub|upns|vidmoly|p2pplay|watchx|earnvids|vidguard|smoothpre|callistanise|minochinos|premilkyway|bembed|vidsrc|hubcloud|vcloud|gamerxyt|gadgetsweb|greenmotors|hblinks|hubdrive|hubcdn|gdflix|fastdl|filepress|pixeldrain|buzzheavier|cryptoinsights|taazabull|carnewz|techyboy4u|r2\.dev|r2\.cloudflarestorage\.com|workers\.dev|fsl|blakiteapi|rumble\.com)""",
+            RegexOption.IGNORE_CASE
+        )
+
+        private val IFRAME_LOCKED_HOST_REGEX = Regex(
+            """(abyssplayer|abysscdn|abyss\.to|hydrax|turbovid|vidsrc)""",
+            RegexOption.IGNORE_CASE
+        )
+
+        private val TAMPER_SENSITIVE_HOST_REGEX = Regex(
+            """(abyssplayer|abysscdn|abyss\.to|iamcdn|hydrax)""",
+            RegexOption.IGNORE_CASE
+        )
+
+        private val DECOY_OR_TRACKING_MEDIA_REGEX = Regex(
+            """(big_buck_bunny|gtv-videos-bucket|how-to-download|save-player-old|guide[-_ ]video|promo\.mp4|sample\.mp4|blocked\.mp4|jwpltx\.com|ping\.gif|storyboard|thumbnails?\.vtt|preview\.m3u8|tgdirect|telegram\.|t\.me/)""",
             RegexOption.IGNORE_CASE
         )
 
@@ -130,6 +148,7 @@ class UniversalWebViewSniffer @Inject constructor(
             RegexOption.IGNORE_CASE
         )
 
+        // Safe tamper-resilient JS sniffer hook (spoofer keeps [nativecode] toString signature)
         private val SNIFFER_HOOK_JS = """
             (function() {
                 if (window.__kestrelHooked) return;
@@ -147,106 +166,117 @@ class UniversalWebViewSniffer @Inject constructor(
                     } catch(e) {}
                 };
 
-                try {
-                    var origFetch = window.fetch;
-                    if (origFetch) {
-                        window.fetch = function(input, init) {
-                            var urlStr = '';
+                var host = (location && location.hostname ? location.hostname : '').toLowerCase();
+                var isTamperSensitive = /abyss|hydrax|iamcdn/.test(host);
+
+                if (!isTamperSensitive) {
+                    try {
+                        var origFetch = window.fetch;
+                        if (origFetch) {
+                            var wrappedFetch = function(input, init) {
+                                var urlStr = '';
+                                try {
+                                    urlStr = (typeof input === 'string') ? input : (input && input.url ? input.url : '');
+                                    if (urlStr) emit(urlStr, 'fetch');
+                                } catch(e) {}
+                                var p = origFetch.apply(this, arguments);
+                                try {
+                                    p.then(function(resp) {
+                                        try {
+                                            var finalU = (resp && resp.url) ? resp.url : urlStr;
+                                            var ct = (resp && resp.headers && resp.headers.get) ? (resp.headers.get('content-type') || '').toLowerCase() : '';
+                                            if (ct.indexOf('mpegurl') !== -1 || ct.indexOf('x-mpegurl') !== -1) {
+                                                emit(finalU, 'hls');
+                                                return;
+                                            }
+                                            if (ct.indexOf('dash+xml') !== -1) {
+                                                emit(finalU, 'dash');
+                                                return;
+                                            }
+                                            if (ct.indexOf('video/') === 0) {
+                                                emit(finalU, 'mp4');
+                                                return;
+                                            }
+                                            if (resp && resp.clone && finalU && finalU.indexOf('.js') === -1 && finalU.indexOf('.css') === -1) {
+                                                resp.clone().text().then(function(txt) {
+                                                    if (!txt) return;
+                                                    var head = txt.slice(0, 96).replace(/^\uFEFF/, '').trim();
+                                                    if (head.indexOf('#EXTM3U') === 0) {
+                                                        emit(finalU, 'hls');
+                                                    } else if (head.indexOf('<MPD') !== -1) {
+                                                        emit(finalU, 'dash');
+                                                    } else if (txt.length < 60000) {
+                                                        var cleaned = txt.replace(/\\\//g, '/');
+                                                        if (cleaned.indexOf('.m3u8') !== -1 || cleaned.indexOf('"file"') !== -1 || cleaned.indexOf('"sources"') !== -1 || cleaned.indexOf('"videoSource"') !== -1 || cleaned.indexOf('"securedLink"') !== -1) {
+                                                            var m = cleaned.match(/https?:\/\/[^"'\s<>\\]+\.(?:m3u8|mp4|mpd)(?:\?[^"'\s<>\\]*)?/gi);
+                                                            if (m) { for (var k = 0; k < Math.min(m.length, 8); k++) emit(m[k], 'video'); }
+                                                        }
+                                                        if (cleaned.indexOf('<iframe') !== -1 || cleaned.indexOf('"link"') !== -1 || cleaned.indexOf('"embed_url"') !== -1) {
+                                                            var ifr = cleaned.match(/https?:\/\/[^"'\s<>\\]+(?:embed|player|video\/|\/e\/|kwik|megacloud|megaplay|vidwish|vidcloud|vidplay|as-cdn|zephyrflick|streamwish|vidhide|filemoon|dood|streamtape|voe|abyss|turbovid)[^"'\s<>\\]*/gi);
+                                                            if (ifr) { for (var j = 0; j < Math.min(ifr.length, 8); j++) emit(ifr[j], 'iframe'); }
+                                                        }
+                                                    }
+                                                }).catch(function(){});
+                                            }
+                                        } catch(e) {}
+                                    }).catch(function(){});
+                                } catch(e) {}
+                                return p;
+                            };
                             try {
-                                urlStr = (typeof input === 'string') ? input : (input && input.url ? input.url : '');
-                                if (urlStr) emit(urlStr, 'fetch');
+                                Object.defineProperty(wrappedFetch, 'toString', {
+                                    value: function() { return 'function fetch() { [native code] }'; }
+                                });
                             } catch(e) {}
-                            var p = origFetch.apply(this, arguments);
+                            window.fetch = wrappedFetch;
+                        }
+                    } catch(e) {}
+
+                    try {
+                        var origOpen = XMLHttpRequest.prototype.open;
+                        var origSend = XMLHttpRequest.prototype.send;
+                        XMLHttpRequest.prototype.open = function(method, url) {
                             try {
-                                p.then(function(resp) {
+                                this.__kestrelUrl = (typeof url === 'string') ? url : '';
+                                if (this.__kestrelUrl) emit(this.__kestrelUrl, 'xhr');
+                            } catch(e) {}
+                            return origOpen.apply(this, arguments);
+                        };
+                        XMLHttpRequest.prototype.send = function() {
+                            try {
+                                var xhr = this;
+                                xhr.addEventListener('load', function() {
                                     try {
-                                        var finalU = (resp && resp.url) ? resp.url : urlStr;
-                                        var ct = (resp && resp.headers && resp.headers.get) ? (resp.headers.get('content-type') || '').toLowerCase() : '';
-                                        if (ct.indexOf('mpegurl') !== -1 || ct.indexOf('x-mpegurl') !== -1) {
-                                            emit(finalU, 'hls');
-                                            return;
-                                        }
-                                        if (ct.indexOf('dash+xml') !== -1) {
-                                            emit(finalU, 'dash');
-                                            return;
-                                        }
-                                        if (ct.indexOf('video/') === 0) {
-                                            emit(finalU, 'mp4');
-                                            return;
-                                        }
-                                        if (resp && resp.clone && finalU && finalU.indexOf('.js') === -1 && finalU.indexOf('.css') === -1) {
-                                            resp.clone().text().then(function(txt) {
-                                                if (!txt) return;
-                                                var head = txt.slice(0, 96).replace(/^\uFEFF/, '').trim();
-                                                if (head.indexOf('#EXTM3U') === 0) {
-                                                    emit(finalU, 'hls');
-                                                } else if (head.indexOf('<MPD') !== -1) {
-                                                    emit(finalU, 'dash');
-                                                } else if (txt.length < 60000) {
-                                                    var cleaned = txt.replace(/\\\//g, '/');
-                                                    if (cleaned.indexOf('.m3u8') !== -1 || cleaned.indexOf('"file"') !== -1 || cleaned.indexOf('"sources"') !== -1 || cleaned.indexOf('"videoSource"') !== -1 || cleaned.indexOf('"securedLink"') !== -1) {
-                                                        var m = cleaned.match(/https?:\/\/[^"'\s<>\\]+\.(?:m3u8|mp4|mpd)(?:\?[^"'\s<>\\]*)?/gi);
-                                                        if (m) { for (var k = 0; k < Math.min(m.length, 8); k++) emit(m[k], 'video'); }
-                                                    }
-                                                    if (cleaned.indexOf('<iframe') !== -1 || cleaned.indexOf('"link"') !== -1 || cleaned.indexOf('"embed_url"') !== -1) {
-                                                        var ifr = cleaned.match(/https?:\/\/[^"'\s<>\\]+(?:embed|player|video\/|\/e\/|kwik|megacloud|vidcloud|vidplay|as-cdn|zephyrflick|streamwish|vidhide|filemoon|dood|streamtape|voe)[^"'\s<>\\]*/gi);
-                                                        if (ifr) { for (var j = 0; j < Math.min(ifr.length, 8); j++) emit(ifr[j], 'iframe'); }
-                                                    }
+                                        var finalU = xhr.responseURL || xhr.__kestrelUrl || '';
+                                        var ct = (xhr.getResponseHeader && xhr.getResponseHeader('content-type') || '').toLowerCase();
+                                        if (ct.indexOf('mpegurl') !== -1) { emit(finalU, 'hls'); return; }
+                                        if (ct.indexOf('dash+xml') !== -1) { emit(finalU, 'dash'); return; }
+                                        if (!xhr.responseType || xhr.responseType === 'text') {
+                                            var txt = xhr.responseText || '';
+                                            var head = txt.slice(0, 96).replace(/^\uFEFF/, '').trim();
+                                            if (head.indexOf('#EXTM3U') === 0) {
+                                                emit(finalU, 'hls');
+                                            } else if (head.indexOf('<MPD') !== -1) {
+                                                emit(finalU, 'dash');
+                                            } else if (txt.length < 60000) {
+                                                var cleaned = txt.replace(/\\\//g, '/');
+                                                if (cleaned.indexOf('.m3u8') !== -1 || cleaned.indexOf('"sources"') !== -1 || cleaned.indexOf('"file"') !== -1 || cleaned.indexOf('"videoSource"') !== -1 || cleaned.indexOf('"securedLink"') !== -1) {
+                                                    var m = cleaned.match(/https?:\/\/[^"'\s<>\\]+\.(?:m3u8|mp4|mpd)(?:\?[^"'\s<>\\]*)?/gi);
+                                                    if (m) { for (var k = 0; k < Math.min(m.length, 8); k++) emit(m[k], 'video'); }
                                                 }
-                                            }).catch(function(){});
+                                                if (cleaned.indexOf('<iframe') !== -1 || cleaned.indexOf('"link"') !== -1 || cleaned.indexOf('"embed_url"') !== -1) {
+                                                    var ifr = cleaned.match(/https?:\/\/[^"'\s<>\\]+(?:embed|player|video\/|\/e\/|kwik|megacloud|megaplay|vidwish|vidcloud|vidplay|as-cdn|zephyrflick|streamwish|vidhide|filemoon|dood|streamtape|voe|abyss|turbovid)[^"'\s<>\\]*/gi);
+                                                    if (ifr) { for (var j = 0; j < Math.min(ifr.length, 8); j++) emit(ifr[j], 'iframe'); }
+                                                }
+                                            }
                                         }
                                     } catch(e) {}
-                                }).catch(function(){});
+                                });
                             } catch(e) {}
-                            return p;
+                            return origSend.apply(this, arguments);
                         };
-                    }
-                } catch(e) {}
-
-                try {
-                    var origOpen = XMLHttpRequest.prototype.open;
-                    var origSend = XMLHttpRequest.prototype.send;
-                    XMLHttpRequest.prototype.open = function(method, url) {
-                        try {
-                            this.__kestrelUrl = (typeof url === 'string') ? url : '';
-                            if (this.__kestrelUrl) emit(this.__kestrelUrl, 'xhr');
-                        } catch(e) {}
-                        return origOpen.apply(this, arguments);
-                    };
-                    XMLHttpRequest.prototype.send = function() {
-                        try {
-                            var xhr = this;
-                            xhr.addEventListener('load', function() {
-                                try {
-                                    var finalU = xhr.responseURL || xhr.__kestrelUrl || '';
-                                    var ct = (xhr.getResponseHeader && xhr.getResponseHeader('content-type') || '').toLowerCase();
-                                    if (ct.indexOf('mpegurl') !== -1) { emit(finalU, 'hls'); return; }
-                                    if (ct.indexOf('dash+xml') !== -1) { emit(finalU, 'dash'); return; }
-                                    if (!xhr.responseType || xhr.responseType === 'text') {
-                                        var txt = xhr.responseText || '';
-                                        var head = txt.slice(0, 96).replace(/^\uFEFF/, '').trim();
-                                        if (head.indexOf('#EXTM3U') === 0) {
-                                            emit(finalU, 'hls');
-                                        } else if (head.indexOf('<MPD') !== -1) {
-                                            emit(finalU, 'dash');
-                                        } else if (txt.length < 60000) {
-                                            var cleaned = txt.replace(/\\\//g, '/');
-                                            if (cleaned.indexOf('.m3u8') !== -1 || cleaned.indexOf('"sources"') !== -1 || cleaned.indexOf('"file"') !== -1 || cleaned.indexOf('"videoSource"') !== -1 || cleaned.indexOf('"securedLink"') !== -1) {
-                                                var m = cleaned.match(/https?:\/\/[^"'\s<>\\]+\.(?:m3u8|mp4|mpd)(?:\?[^"'\s<>\\]*)?/gi);
-                                                if (m) { for (var k = 0; k < Math.min(m.length, 8); k++) emit(m[k], 'video'); }
-                                            }
-                                            if (cleaned.indexOf('<iframe') !== -1 || cleaned.indexOf('"link"') !== -1 || cleaned.indexOf('"embed_url"') !== -1) {
-                                                var ifr = cleaned.match(/https?:\/\/[^"'\s<>\\]+(?:embed|player|video\/|\/e\/|kwik|megacloud|vidcloud|vidplay|as-cdn|zephyrflick|streamwish|vidhide|filemoon|dood|streamtape|voe)[^"'\s<>\\]*/gi);
-                                                if (ifr) { for (var j = 0; j < Math.min(ifr.length, 8); j++) emit(ifr[j], 'iframe'); }
-                                            }
-                                        }
-                                    }
-                                } catch(e) {}
-                            });
-                        } catch(e) {}
-                        return origSend.apply(this, arguments);
-                    };
-                } catch(e) {}
+                    } catch(e) {}
+                }
 
                 try {
                     var desc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src');
@@ -327,13 +357,13 @@ class UniversalWebViewSniffer @Inject constructor(
                         } catch(e) {}
                     }
                     var playSelectors = [
-                        '.jw-icon-display', '.jw-display-icon-container',
+                        '#overlay', '.jw-icon-display', '.jw-display-icon-container',
                         '.vjs-big-play-button', '.plyr__control--overlaid',
                         '.art-state', '.player-cover', '#player-cover',
                         '.play-overlay', '.play-button', '.btn-play', '.watch-btn',
                         'button[aria-label*="play" i]', '[class*="play-btn" i]',
                         '#player > .play', '#player-embed .play', '.video-play-button',
-                        '.play-video', '.start-video', '#play-btn'
+                        '.play-video', '.start-video', '#play-btn', '#dgt-player .dgt-play'
                     ];
                     for (var i = 0; i < playSelectors.length; i++) {
                         var btn = document.querySelector(playSelectors[i]);
@@ -341,7 +371,7 @@ class UniversalWebViewSniffer @Inject constructor(
                             try { btn.click(); } catch(e) {}
                         }
                     }
-                    var pBox = document.querySelector('#player, #player-embed, .player-wrapper, .video-player, #iframe-embed, .TPlayer');
+                    var pBox = document.querySelector('#player, #player-embed, .player-wrapper, .video-player, #iframe-embed, .TPlayer, #dgt-player');
                     if (pBox && !pBox.querySelector('iframe[src*="http"], video[src*="http"]')) {
                         try { pBox.click(); } catch(e) {}
                     }
@@ -351,14 +381,14 @@ class UniversalWebViewSniffer @Inject constructor(
                             var perfEntries = window.performance.getEntriesByType('resource') || [];
                             for (var p = 0; p < perfEntries.length; p++) {
                                 var pname = perfEntries[p] && perfEntries[p].name;
-                                if (pname && /(\.m3u8|\.mpd|\.mp4|\.mkv|\.webm|r2\.dev|r2\.cloudflarestorage\.com|video-downloads\.googleusercontent\.com|workers\.dev|fsl\.|fslv2|pixeldrain|hubcdn|hubcloud|vidhide|streamwish|filemoon|megacloud|vidcloud|embed)/i.test(pname)) {
+                                if (pname && /(\.m3u8|\.mpd|\.mp4|\.mkv|\.webm|r2\.dev|r2\.cloudflarestorage\.com|video-downloads\.googleusercontent\.com|workers\.dev|fsl\.|fslv2|pixeldrain|hubcdn|hubcloud|vidhide|streamwish|filemoon|megacloud|megaplay|vidwish|vidcloud|abysscdn|turbovid|embed)/i.test(pname)) {
                                     emit(pname, 'perf');
                                 }
                             }
                         } catch(e) {}
                     }
                     // Harvest live mirror/hub download & stream buttons (4KHDHub, HubCloud, GamerXYT, VCloud, HubDrive, GDFlix, PixelDrain, FSL, R2)
-                    var mirrorLinks = document.querySelectorAll('a#download[href], a.btn[href], .card-body a[href], a[href*="hubcloud"], a[href*="gamerxyt"], a[href*="vcloud"], a[href*="hubdrive"], a[href*="hubcdn"], a[href*="gdflix"], a[href*="pixeldrain"], a[href*="buzzheavier"], a[href*="r2.dev"], a[href*="r2.cloudflarestorage.com"], a[href*="googleusercontent.com"], a[href*="workers.dev"], a[href*="fsl"], a[href*="gadgetsweb"], a[href*="hblinks"]');
+                    var mirrorLinks = document.querySelectorAll('a#download[href], a.btn[href], .card-body a[href], a[href*="hubcloud"], a[href*="gamerxyt"], a[href*="vcloud"], a[href*="hubdrive"], a[href*="hubcdn"], a[href*="gdflix"], a[href*="pixeldrain"], a[href*="buzzheavier"], a[href*="r2.dev"], a[href*="r2.cloudflarestorage.com"], a[href*="googleusercontent.com"], a[href*="workers.dev"], a[href*="fsl"], a[href*="gadgetsweb"], a[href*="greenmotors"], a[href*="hblinks"]');
                     for (var m = 0; m < mirrorLinks.length && m < 40; m++) {
                         var mhref = mirrorLinks[m].href || mirrorLinks[m].getAttribute('href');
                         if (mhref && /^https?:\/\//i.test(mhref)) {
@@ -379,6 +409,10 @@ class UniversalWebViewSniffer @Inject constructor(
                         '#dgt-sources button.dgt-src',
                         '.dgt-src__list button',
                         'button.dgt-src',
+                        '.serverbar [data-url]',
+                        '.serverbar [data-link]',
+                        '.serverbar button',
+                        '.serverbar a',
                         '.servers-list [data-id]',
                         '.servers-list [data-sv-id]',
                         '.servers-list [data-server-id]',
@@ -447,6 +481,7 @@ class UniversalWebViewSniffer @Inject constructor(
                         if (blacklist.test(txt)) return false;
                         if (/^(ep\.?\s*\d+|\d+\s*-\s*\d+)$/i.test(txt)) return false;
                         var hasServerAttr = el.hasAttribute('data-video') || el.hasAttribute('data-embed') ||
+                            el.hasAttribute('data-url') || el.hasAttribute('data-link') ||
                             el.hasAttribute('data-id') || el.hasAttribute('data-sv-id') ||
                             el.hasAttribute('data-server-id') || el.hasAttribute('data-link-id') ||
                             el.hasAttribute('data-tplayernv') || el.hasAttribute('data-post') ||
@@ -479,6 +514,7 @@ class UniversalWebViewSniffer @Inject constructor(
                             var uniqueId = el.getAttribute('data-id') || el.getAttribute('data-sv-id') ||
                                 el.getAttribute('data-server-id') || el.getAttribute('data-link-id') ||
                                 el.getAttribute('data-video') || el.getAttribute('data-embed') ||
+                                el.getAttribute('data-url') || el.getAttribute('data-link') ||
                                 el.getAttribute('data-tplayernv') || el.getAttribute('data-nume') ||
                                 el.getAttribute('data-src') || el.getAttribute('data-i') || el.getAttribute('value') || '';
                             var fullKey = (groupHint + '|' + label.toLowerCase() + '|' + uniqueId);
@@ -525,9 +561,10 @@ class UniversalWebViewSniffer @Inject constructor(
     }.getOrDefault(true)
 
     /**
-     * Loads [targetUrl] in an ad-blocked, laid-out headless Chromium WebView, clicks Play overlays,
-     * polls for AJAX-loaded server buttons, actively cycles through ALL discovered servers (when
-     * [cycleServers] is true), and ALWAYS returns everything captured even on timeout.
+     * Loads [targetUrl] in an invisible, ad-blocked, laid-out headless Chromium WebView,
+     * wraps iframe-locked embeds in a compliant parent frame when required, sends real trusted
+     * `MotionEvent` taps + JS player clicks, cycles ALL server buttons, and returns everything
+     * captured at the native Chromium network layer + DOM hooks.
      */
     @SuppressLint("SetJavaScriptEnabled")
     suspend fun sniffMediaStreams(
@@ -537,14 +574,19 @@ class UniversalWebViewSniffer @Inject constructor(
         timeoutMs: Long = 12_000L,
         maxStreams: Int = 16,
         cycleServers: Boolean = true,
-        maxServersToTry: Int = 12
+        maxServersToTry: Int = 12,
+        preferDesktopUa: Boolean = false,
+        wrapInIframeIfLocked: Boolean = true
     ): WebViewSniffResult {
         if (!isWebViewAvailable()) return WebViewSniffResult(finalUrl = targetUrl)
 
         return webViewMutex.withLock {
             val effectiveTimeoutMs = timeoutMs.coerceAtLeast(3_000L)
             val hardDeadlineMs = System.currentTimeMillis() + (effectiveTimeoutMs - 400L).coerceAtLeast(2_200L)
-            val ua = customHeaders["User-Agent"]?.takeIf { it.isNotBlank() } ?: CHROME_MOBILE_UA
+            val ua = customHeaders["User-Agent"]?.takeIf { it.isNotBlank() }
+                ?: if (preferDesktopUa) CHROME_DESKTOP_UA else CHROME_MOBILE_UA
+            val shouldWrapIframe = wrapInIframeIfLocked && IFRAME_LOCKED_HOST_REGEX.containsMatchIn(targetUrl)
+            val isTamperSensitive = TAMPER_SENSITIVE_HOST_REGEX.containsMatchIn(targetUrl)
             val mediaMap = ConcurrentHashMap<String, SniffedMediaCandidate>()
             val subsMap = ConcurrentHashMap<String, SniffedMediaCandidate>()
             val iframeMap = ConcurrentHashMap<String, SniffedIframeCandidate>()
@@ -586,6 +628,7 @@ class UniversalWebViewSniffer @Inject constructor(
                 val clean = rawUrl.trim().replace("\\/", "/").replace("&amp;", "&")
                 if (!clean.startsWith("http://", true) && !clean.startsWith("https://", true)) return
                 if (UniversalAdBlocker.isAdOrTrackerUrl(clean)) return
+                if (DECOY_OR_TRACKING_MEDIA_REGEX.containsMatchIn(clean)) return
 
                 val netReferer = reqHeaders.entries.firstOrNull { it.key.equals("Referer", true) }?.value
                 val netOrigin = reqHeaders.entries.firstOrNull { it.key.equals("Origin", true) }?.value
@@ -650,7 +693,7 @@ class UniversalWebViewSniffer @Inject constructor(
                     (lower.contains("master") || lower.contains("playlist") || lower.contains("index") ||
                         lower.contains("/hls") || lower.contains("m3u8") || lower.contains("/stream") ||
                         lower.contains("/manifest") || lower.contains(".txt") || lower.contains(".mp4") ||
-                        lower.contains("proxy"))
+                        lower.contains("proxy") || lower.contains(".mpd"))
 
                 val looksLikeVideo = !isNonPlaylistTail && (
                     isExplicitMediaKind ||
@@ -755,11 +798,11 @@ class UniversalWebViewSniffer @Inject constructor(
                                 if (!next.startsWith("http://", true) && !next.startsWith("https://", true)) return true
                                 if (UniversalAdBlocker.isAdOrTrackerUrl(next)) return true
 
-                                // CRITICAL FIX: NEVER block non-ad subframe (iframe) player navigations!
-                                // Rotating embed domains (as-cdn, vidhide, streamwish, megacloud, etc.)
-                                // must be allowed to load AND recorded as server iframes.
+                                // Allow all non-ad iframe navigations (also captures inner rotating server embeds)
                                 if (!request.isForMainFrame) {
-                                    recordCandidate(next, "iframe", request.requestHeaders ?: emptyMap(), latestUrl, fromNetwork = true)
+                                    if (!next.equals(targetUrl, ignoreCase = true)) {
+                                        recordCandidate(next, "iframe", request.requestHeaders ?: emptyMap(), latestUrl, fromNetwork = true)
+                                    }
                                     return false
                                 }
 
@@ -773,8 +816,10 @@ class UniversalWebViewSniffer @Inject constructor(
                             }
 
                             override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
-                                if (!url.isNullOrBlank()) latestUrl = url
-                                runCatching { view?.evaluateJavascript(SNIFFER_HOOK_JS, null) }
+                                if (!url.isNullOrBlank() && url != "about:blank") latestUrl = url
+                                if (!isTamperSensitive) {
+                                    runCatching { view?.evaluateJavascript(SNIFFER_HOOK_JS, null) }
+                                }
                             }
 
                             override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
@@ -786,7 +831,6 @@ class UniversalWebViewSniffer @Inject constructor(
                                 val accept = headers.entries.firstOrNull { it.key.equals("Accept", true) }?.value.orEmpty().lowercase()
                                 val secFetchDest = headers.entries.firstOrNull { it.key.equals("Sec-Fetch-Dest", true) }?.value.orEmpty().lowercase()
 
-                                // Detect cross-origin player iframe document loads even on brand-new/unknown domains!
                                 val isIframeDoc = secFetchDest == "iframe" ||
                                     (!request.isForMainFrame && accept.contains("text/html") && !STATIC_ASSET_EXT_REGEX.containsMatchIn(reqUrl))
 
@@ -804,10 +848,12 @@ class UniversalWebViewSniffer @Inject constructor(
                             }
 
                             override fun onPageFinished(view: WebView?, url: String?) {
-                                if (!url.isNullOrBlank()) latestUrl = url
+                                if (!url.isNullOrBlank() && url != "about:blank") latestUrl = url
                                 if (!pageFinished.isCompleted) pageFinished.complete(Unit)
                                 runCatching {
-                                    view?.evaluateJavascript(SNIFFER_HOOK_JS, null)
+                                    if (!isTamperSensitive) {
+                                        view?.evaluateJavascript(SNIFFER_HOOK_JS, null)
+                                    }
                                     view?.evaluateJavascript(DOM_PROBE_AND_PLAY_JS, null)
                                 }
                             }
@@ -818,14 +864,33 @@ class UniversalWebViewSniffer @Inject constructor(
                             }
                         }
 
-                        val loadHeaders = LinkedHashMap<String, String>()
-                        if (!referer.isNullOrBlank()) loadHeaders["Referer"] = referer
-                        customHeaders.forEach { (k, v) ->
-                            if (k.isNotBlank() && v.isNotBlank() && !k.equals("User-Agent", ignoreCase = true)) {
-                                loadHeaders[k] = v
+                        if (shouldWrapIframe) {
+                            val baseRef = referer?.takeIf { it.startsWith("http", true) }
+                                ?: runCatching { URI(targetUrl).let { "${it.scheme}://${it.authority}/" } }.getOrDefault("https://localhost/")
+                            val escapedSrc = targetUrl
+                                .replace("&", "&amp;")
+                                .replace("\"", "&quot;")
+                                .replace("'", "&#39;")
+                                .replace("<", "&lt;")
+                                .replace(">", "&gt;")
+                            val wrapperHtml = """
+                                <!DOCTYPE html>
+                                <html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+                                <body style="margin:0;padding:0;background:#000;overflow:hidden;">
+                                <iframe id="kestrel-embed" src="$escapedSrc" allow="autoplay; encrypted-media; fullscreen" allowfullscreen style="width:1280px;height:720px;border:0;"></iframe>
+                                </body></html>
+                            """.trimIndent()
+                            wv.loadDataWithBaseURL(baseRef, wrapperHtml, "text/html", "utf-8", baseRef)
+                        } else {
+                            val loadHeaders = LinkedHashMap<String, String>()
+                            if (!referer.isNullOrBlank()) loadHeaders["Referer"] = referer
+                            customHeaders.forEach { (k, v) ->
+                                if (k.isNotBlank() && v.isNotBlank() && !k.equals("User-Agent", ignoreCase = true)) {
+                                    loadHeaders[k] = v
+                                }
                             }
+                            wv.loadUrl(targetUrl, loadHeaders)
                         }
-                        wv.loadUrl(targetUrl, loadHeaders)
                     }
 
                     // Wait for initial document load up to 3.5s
@@ -834,11 +899,12 @@ class UniversalWebViewSniffer @Inject constructor(
                     }
 
                     if (!destroyed.get()) {
-                        evaluateJsQuiet(webView, SNIFFER_HOOK_JS)
+                        if (!isTamperSensitive) evaluateJsQuiet(webView, SNIFFER_HOOK_JS)
                         evaluateJsQuiet(webView, DOM_PROBE_AND_PLAY_JS)
+                        dispatchTrustedCenterTap(webView)
                     }
 
-                    // Poll up to 3 times for AJAX-injected server switcher buttons (HiAnime/AniWaves/AnimeSalt/DooPlay/Themesia)
+                    // Poll up to 3 times for AJAX-injected server switcher buttons
                     var servers = emptyList<ServerButtonSpec>()
                     if (cycleServers && !destroyed.get()) {
                         repeat(3) { attempt ->
@@ -856,7 +922,7 @@ class UniversalWebViewSniffer @Inject constructor(
                         activeServerLabel.set(initialActive.label)
                     }
 
-                    // Wait for Server #1 stream (or iframe load)
+                    // Wait for Server #1 stream (sending a real trusted tap mid-wait for click-to-play embeds!)
                     val firstWaitBudget = if (servers.size > 1) {
                         minOf(2_200L, (hardDeadlineMs - System.currentTimeMillis()).coerceAtLeast(700L))
                     } else {
@@ -869,12 +935,13 @@ class UniversalWebViewSniffer @Inject constructor(
                                 delay(350L)
                                 break
                             }
-                            if (waited == 750L || waited == 1_500L) {
-                                evaluateJsQuiet(webView, SNIFFER_HOOK_JS)
+                            if (waited == 600L || waited == 1_400L) {
+                                dispatchTrustedCenterTap(webView)
+                                if (!isTamperSensitive) evaluateJsQuiet(webView, SNIFFER_HOOK_JS)
                                 evaluateJsQuiet(webView, DOM_PROBE_AND_PLAY_JS)
                             }
-                            delay(250L)
-                            waited += 250L
+                            delay(200L)
+                            waited += 200L
                         }
                     }
 
@@ -894,8 +961,9 @@ class UniversalWebViewSniffer @Inject constructor(
                             val prevIframes = iframeMap.size
 
                             clickServerButton(webView, srv.idx)
-                            delay(320L)
-                            evaluateJsQuiet(webView, SNIFFER_HOOK_JS)
+                            delay(300L)
+                            dispatchTrustedCenterTap(webView)
+                            if (!isTamperSensitive) evaluateJsQuiet(webView, SNIFFER_HOOK_JS)
                             evaluateJsQuiet(webView, DOM_PROBE_AND_PLAY_JS)
 
                             val perServerBudget = minOf(1_850L, (hardDeadlineMs - System.currentTimeMillis()).coerceAtLeast(500L))
@@ -907,11 +975,11 @@ class UniversalWebViewSniffer @Inject constructor(
                                         break
                                     }
                                     if ((fSig.isCompleted || iframeMap.size > prevIframes) && waited >= 700L) {
-                                        // New server iframe captured; give it a brief extra moment to emit its stream
                                         delay(450L)
                                         break
                                     }
                                     if (waited == 600L) {
+                                        dispatchTrustedCenterTap(webView)
                                         evaluateJsQuiet(webView, DOM_PROBE_AND_PLAY_JS)
                                     }
                                     delay(200L)
@@ -922,6 +990,7 @@ class UniversalWebViewSniffer @Inject constructor(
                     } else if (mediaMap.isEmpty() && !destroyed.get()) {
                         val extraLeft = (hardDeadlineMs - System.currentTimeMillis()).coerceAtMost(2_800L)
                         if (extraLeft > 600L) {
+                            dispatchTrustedCenterTap(webView)
                             evaluateJsQuiet(webView, DOM_PROBE_AND_PLAY_JS)
                             withTimeoutOrNull(extraLeft) {
                                 streamSignal.get().await()
@@ -1058,6 +1127,25 @@ class UniversalWebViewSniffer @Inject constructor(
     private data class ServerButtonSpec(val idx: Int, val label: String, val active: Boolean)
     private data class DomSnapshot(val cards: Int, val title: String, val bodyTextLen: Int, val html: String)
 
+    /**
+     * Dispatches a genuine hardware-style `MotionEvent` tap in the invisible 1280x720 laid-out
+     * WebView so player overlays requiring `isTrusted === true` trigger playback naturally.
+     */
+    private suspend fun dispatchTrustedCenterTap(webView: WebView?, x: Float = 640f, y: Float = 360f) {
+        if (webView == null) return
+        withContext(Dispatchers.Main) {
+            runCatching {
+                val downTime = SystemClock.uptimeMillis()
+                val down = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, x, y, 0)
+                val up = MotionEvent.obtain(downTime, downTime + 45L, MotionEvent.ACTION_UP, x, y, 0)
+                webView.dispatchTouchEvent(down)
+                webView.dispatchTouchEvent(up)
+                down.recycle()
+                up.recycle()
+            }
+        }
+    }
+
     private suspend fun evaluateJsQuiet(webView: WebView?, script: String) {
         if (webView == null) return
         runCatching {
@@ -1191,4 +1279,3 @@ class UniversalWebViewSniffer @Inject constructor(
         }
     }
 }
-

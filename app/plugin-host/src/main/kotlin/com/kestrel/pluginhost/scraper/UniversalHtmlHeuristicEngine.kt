@@ -4787,7 +4787,6 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             StreamFormat.MP4 -> 300
             StreamFormat.DASH -> 270
             StreamFormat.OTHER -> 140
-            StreamFormat.WEB_EMBED -> 110
         }
         val combined = "$url $label".lowercase()
         score += when {
@@ -5335,5 +5334,4 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         )
     }
 }
-
 

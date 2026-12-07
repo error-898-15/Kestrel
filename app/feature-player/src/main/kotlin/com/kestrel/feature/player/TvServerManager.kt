@@ -240,7 +240,6 @@ class TvServerManager @Inject constructor(
             StreamFormat.DASH -> 22
             StreamFormat.MP4 -> 14
             StreamFormat.OTHER -> 6
-            StreamFormat.WEB_EMBED -> 2
         }
 
         val ttff = srcRec?.lastTtffMs ?: hostRec?.lastTtffMs ?: -1L
@@ -293,4 +292,3 @@ class TvServerManager @Inject constructor(
         private const val FATAL_QUARANTINE_MS = 90_000L
     }
 }
-
