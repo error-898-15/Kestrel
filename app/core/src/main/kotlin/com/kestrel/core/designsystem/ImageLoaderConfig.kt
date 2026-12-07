@@ -198,9 +198,9 @@ object KestrelImageLoading {
 @Composable
 fun rememberKestrelImageRequest(
     url: String?,
-    headers: Map<String, String>,
-    width: Int,
-    height: Int,
+    headers: Map<String, String> = emptyMap(),
+    width: Int = 512,
+    height: Int = 512,
     crossfade: Boolean = false
 ): ImageRequest? {
     val context = LocalContext.current

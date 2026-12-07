@@ -1533,7 +1533,7 @@ fun PlayerScreen(
                                 KestrelDecoderCompat.openExternalPlayer(
                                     context = context,
                                     source = session.selectedSource,
-                                    title = session.title
+                                    title = session.details.title
                                 )
                             }
                         )
