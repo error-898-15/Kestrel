@@ -68,7 +68,7 @@ object UniversalAdBlocker {
     )
 
     private val playerOrProxyUrlRegex = Regex(
-        """(/embed|/player|/video/|/e/|/v/|trembed=|m3u8|hls|mp4|mpd|/proxy|/stream|watch\?|player\.php|index\.php\?data=|kwik\.|as-cdn|zephyrflick|megacloud|vidcloud|vidplay|rabbitstream|streamwish|vidhide|filemoon|filelions|dood|streamtape|voe\.|mixdrop|mp4upload|luluvdo|lulustream|abyss|rpmhub|upns)""",
+        """(/embed|/player|/video/|/e/|/v/|trembed=|m3u8|hls|mp4|mpd|/proxy|/stream|watch\?|player\.php|index\.php\?data=|kwik\.|as-cdn|zephyrflick|megacloud|vidcloud|vidplay|rabbitstream|streamwish|vidhide|filemoon|filelions|dood|streamtape|voe\.|mixdrop|mp4upload|luluvdo|lulustream|abyss|rpmhub|upns|r2\.cloudflarestorage\.com|cloudflarestorage\.com|video-downloads\.googleusercontent\.com|hubcloud|hubdrive|gamerxyt|X-Amz-Signature)""",
         RegexOption.IGNORE_CASE
     )
 
@@ -373,10 +373,18 @@ object UniversalAdBlocker {
     }
 
     fun tryDecodeBase64Text(input: String): String? {
-        val cleaned = input.trim().replace("-", "+").replace("_", "/")
-        if (cleaned.length < 12) return null
+        val raw = input.trim()
+        if (raw.length < 8) return null
+        val urlDecoded = if (raw.contains('%')) {
+            runCatching { URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw)
+        } else {
+            raw
+        }
+        val cleaned = urlDecoded.trim().replace("-", "+").replace("_", "/")
+        if (cleaned.length < 8) return null
         if (!cleaned.matches(Regex("^[A-Za-z0-9+/=\\s]+$"))) return null
-        val compact = cleaned.replace(Regex("\\s+"), "")
+        val compact = cleaned.replace(Regex("\\s+"), "").trimEnd('=')
+        if (compact.length < 8 || compact.length % 4 == 1) return null
         val padded = when (compact.length % 4) {
             2 -> "$compact=="
             3 -> "$compact="

@@ -93,12 +93,12 @@ class UniversalWebViewSniffer @Inject constructor(
             "Mozilla/5.0 (Linux; Android 14; Pixel 8 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
         private val DIRECT_MEDIA_REGEX = Regex(
-            """(\.m3u8(\?|$|#)|\.mpd(\?|$|#)|\.mp4(\?|$|#)|\.m4v(\?|$|#)|\.mkv(\?|$|#)|\.webm(\?|$|#)|/master\.(m3u8|txt|json|png|jpg|webp|ico|css)|/playlist\.(m3u8|txt|json)|/index[^/]*\.(m3u8|txt|png|jpg)|/hls/[^/]+\.(m3u8|txt|png|jpg)|/m3u8-?proxy|/hls-?proxy|mime=video|videoplayback\?)""",
+            """(\.m3u8(\?|$|#)|\.mpd(\?|$|#)|\.mp4(\?|$|#)|\.m4v(\?|$|#)|\.mkv(\?|$|#)|\.webm(\?|$|#)|/master\.(m3u8|txt|json|png|jpg|webp|ico|css)|/playlist\.(m3u8|txt|json)|/index[^/]*\.(m3u8|txt|png|jpg)|/hls/[^/]+\.(m3u8|txt|png|jpg)|/m3u8-?proxy|/hls-?proxy|mime=video|videoplayback\?|r2\.cloudflarestorage\.com/|cloudflarestorage\.com/|video-downloads\.googleusercontent\.com/|response-content-disposition=[^&]*(?:\.mkv|\.mp4|\.webm|%2Emkv|%2Emp4|%2Ewebm))""",
             RegexOption.IGNORE_CASE
         )
 
         private val DISGUISED_STREAM_HOST_HINT = Regex(
-            """(megavid\.|megacloud\.|vidcloud\.|vidplay\.|rabbitstream\.|owocdn\.|sunburst|stormshade|rainveil|frostbyte|lightningbolt|breezy|rapid-cloud|gogocdn\.|kwik\.|vidcdn\.|hubcdn\.|hubcloud\.|gamerxyt\.|pixeldrain\.(?:com|dev|net)/api/file/|buzzheavier\.|r2\.dev/|workers\.dev/|akamaized\.net/|b-cdn\.net/|fsl-|fsl\.|as-cdn|zephyrflick|cdnstream|playcdn|streamcdn|vidmoly|upns|rpmhub|p2pplay|streamp2p|abyss|short\.icu|filemoon|streamwish|vidhide|filelions|dood|ds2play|streamtape|voe\.)""",
+            """(megavid\.|megacloud\.|vidcloud\.|vidplay\.|rabbitstream\.|owocdn\.|sunburst|stormshade|rainveil|frostbyte|lightningbolt|breezy|rapid-cloud|gogocdn\.|kwik\.|vidcdn\.|hubcdn\.|hubcloud\.|gamerxyt\.|pixeldrain\.(?:com|dev|net)/api/file/|buzzheavier\.|r2\.dev/|r2\.cloudflarestorage\.com/|cloudflarestorage\.com/|video-downloads\.googleusercontent\.com/|workers\.dev/|akamaized\.net/|b-cdn\.net/|fsl-|fsl\.|as-cdn|zephyrflick|cdnstream|playcdn|streamcdn|vidmoly|upns|rpmhub|p2pplay|streamp2p|abyss|short\.icu|filemoon|streamwish|vidhide|filelions|dood|ds2play|streamtape|voe\.)""",
             RegexOption.IGNORE_CASE
         )
 
@@ -108,7 +108,7 @@ class UniversalWebViewSniffer @Inject constructor(
         )
 
         private val EMBED_HINT_REGEX = Regex(
-            """(embed|player|stream|video/|/e/|trembed=|kwik\.|megacloud|megavid|vidcloud|vidplay|vidstream|filemoon|streamwish|vidhide|filelions|dood|d000|ds2play|streamtape|voe\.|mixdrop|mp4upload|luluvdo|lulustream|rapid-cloud|rabbitstream|ok\.ru|dailymotion|vimeo|as-cdn|zephyrflick|short\.icu|abysscdn|abyss\.|embtaku|gotaku|s3taku|playtaku|aniwave|hianime|anix|mycloud|mcloud|vizcloud|moon|wish|hide|tape|cloud|taku|hoshi|gogo|rpmhub|upns|vidmoly|p2pplay|watchx|earnvids|vidguard|smoothpre|callistanise|minochinos|premilkyway|bembed|hubcloud|vcloud|gamerxyt|gadgetsweb|hblinks|hubdrive|hubcdn|gdflix|fastdl|filepress|pixeldrain|buzzheavier|cryptoinsights|taazabull|carnewz|techyboy4u|r2\.dev|workers\.dev|fsl)""",
+            """(embed|player|stream|video/|/e/|trembed=|kwik\.|megacloud|megavid|vidcloud|vidplay|vidstream|filemoon|streamwish|vidhide|filelions|dood|d000|ds2play|streamtape|voe\.|mixdrop|mp4upload|luluvdo|lulustream|rapid-cloud|rabbitstream|ok\.ru|dailymotion|vimeo|as-cdn|zephyrflick|short\.icu|abysscdn|abyss\.|embtaku|gotaku|s3taku|playtaku|aniwave|hianime|anix|mycloud|mcloud|vizcloud|moon|wish|hide|tape|cloud|taku|hoshi|gogo|rpmhub|upns|vidmoly|p2pplay|watchx|earnvids|vidguard|smoothpre|callistanise|minochinos|premilkyway|bembed|hubcloud|vcloud|gamerxyt|gadgetsweb|greenmotors|hblinks|hubdrive|hubcdn|gdflix|fastdl|filepress|pixeldrain|buzzheavier|cryptoinsights|taazabull|carnewz|techyboy4u|r2\.dev|r2\.cloudflarestorage\.com|workers\.dev|fsl)""",
             RegexOption.IGNORE_CASE
         )
 
@@ -351,14 +351,14 @@ class UniversalWebViewSniffer @Inject constructor(
                             var perfEntries = window.performance.getEntriesByType('resource') || [];
                             for (var p = 0; p < perfEntries.length; p++) {
                                 var pname = perfEntries[p] && perfEntries[p].name;
-                                if (pname && /(\.m3u8|\.mpd|\.mp4|\.mkv|\.webm|r2\.dev|workers\.dev|fsl\.|fslv2|pixeldrain|hubcdn|hubcloud|vidhide|streamwish|filemoon|megacloud|vidcloud|embed)/i.test(pname)) {
+                                if (pname && /(\.m3u8|\.mpd|\.mp4|\.mkv|\.webm|r2\.dev|r2\.cloudflarestorage\.com|video-downloads\.googleusercontent\.com|workers\.dev|fsl\.|fslv2|pixeldrain|hubcdn|hubcloud|vidhide|streamwish|filemoon|megacloud|vidcloud|embed)/i.test(pname)) {
                                     emit(pname, 'perf');
                                 }
                             }
                         } catch(e) {}
                     }
                     // Harvest live mirror/hub download & stream buttons (4KHDHub, HubCloud, GamerXYT, VCloud, HubDrive, GDFlix, PixelDrain, FSL, R2)
-                    var mirrorLinks = document.querySelectorAll('a#download[href], a.btn[href], .card-body a[href], a[href*="hubcloud"], a[href*="gamerxyt"], a[href*="vcloud"], a[href*="hubdrive"], a[href*="hubcdn"], a[href*="gdflix"], a[href*="pixeldrain"], a[href*="buzzheavier"], a[href*="r2.dev"], a[href*="workers.dev"], a[href*="fsl"], a[href*="gadgetsweb"], a[href*="hblinks"]');
+                    var mirrorLinks = document.querySelectorAll('a#download[href], a.btn[href], .card-body a[href], a[href*="hubcloud"], a[href*="gamerxyt"], a[href*="vcloud"], a[href*="hubdrive"], a[href*="hubcdn"], a[href*="gdflix"], a[href*="pixeldrain"], a[href*="buzzheavier"], a[href*="r2.dev"], a[href*="r2.cloudflarestorage.com"], a[href*="googleusercontent.com"], a[href*="workers.dev"], a[href*="fsl"], a[href*="gadgetsweb"], a[href*="hblinks"]');
                     for (var m = 0; m < mirrorLinks.length && m < 40; m++) {
                         var mhref = mirrorLinks[m].href || mirrorLinks[m].getAttribute('href');
                         if (mhref && /^https?:\/\//i.test(mhref)) {
@@ -645,6 +645,9 @@ class UniversalWebViewSniffer @Inject constructor(
                         DIRECT_MEDIA_REGEX.containsMatchIn(clean) ||
                         looksLikeDisguisedPlaylist ||
                         lower.contains("pixeldrain.com/api/file/") ||
+                        lower.contains("pixeldrain.dev/api/file/") ||
+                        lower.contains("r2.cloudflarestorage.com/") ||
+                        lower.contains("video-downloads.googleusercontent.com/") ||
                         (lower.contains("/hls/") && !lower.endsWith(".ts") && !lower.endsWith(".key"))
                     )
 
@@ -653,7 +656,8 @@ class UniversalWebViewSniffer @Inject constructor(
                         kind == "hls" || lower.contains(".m3u8") || lower.contains("/hls/") ||
                             lower.contains("master.") || lower.contains("m3u8-proxy") || lower.contains("m3u8proxy") -> "HLS"
                         kind == "dash" || lower.contains(".mpd") -> "DASH"
-                        kind == "mp4" || lower.contains(".mp4") || lower.contains(".mkv") || lower.contains(".webm") -> "MP4"
+                        kind == "mp4" || lower.contains(".mp4") || lower.contains(".mkv") || lower.contains(".webm") ||
+                            lower.contains("r2.cloudflarestorage.com/") || lower.contains("video-downloads.googleusercontent.com/") -> "MP4"
                         else -> ""
                     }
                     val existing = mediaMap[clean]

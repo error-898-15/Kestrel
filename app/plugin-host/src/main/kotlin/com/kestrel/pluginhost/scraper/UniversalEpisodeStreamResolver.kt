@@ -66,10 +66,11 @@ class UniversalEpisodeStreamResolver @Inject constructor(
 
     private val directStreamHostHints = listOf(
         "hubcloud", "vcloud", "gamerxyt", "hubdrive", "hubcdn", "hblinks",
-        "gadgetsweb", "cryptoinsights", "taazabull", "carnewz", "techyboy4u",
+        "gadgetsweb", "greenmotors", "cryptonewz", "cryptoinsights", "taazabull", "carnewz", "techyboy4u",
         "gdflix", "filepress", "filebee", "zfile", "fastdl", "gdtot",
         "fxlinks", "nexdrive", "ozolinks", "gdirect", "pixeldrain", "buzzheavier",
-        "fsl.", "fsl-", "r2.dev", "workers.dev", "pub-2", "10gbps",
+        "fsl.", "fsl-", "r2.dev", "r2.cloudflarestorage.com", "cloudflarestorage.com",
+        "video-downloads.googleusercontent.com", "pixel.hubcloud", "workers.dev", "pub-2", "10gbps",
         "gofile", "streamwish", "vidhide", "filemoon", "filelions",
         "lulustream", "luluvdo", "earnvids", "vidguard", "streamtape", "dood",
         "ds2play", "d000d", "d0o0d", "voe.sx", "voe.", "mixdrop", "mp4upload",
@@ -130,25 +131,32 @@ class UniversalEpisodeStreamResolver @Inject constructor(
         targetUrl: String,
         timeoutMs: Long = 28_000L
     ): ResolvedLinks {
-        val normalizedTarget = normalizeInputUrl(targetUrl)
+        val epFilterMatch = Regex("""#kestrel-ep=S(\d+)E(\d+)""", RegexOption.IGNORE_CASE).find(targetUrl)
+        val targetEpisodeFilter: Pair<Int, Int>? = epFilterMatch?.let { m ->
+            val s = m.groupValues[1].toIntOrNull()
+            val e = m.groupValues[2].toIntOrNull()
+            if (s != null && e != null) s to e else null
+        }
+        val cleanTargetInput = targetUrl.substringBefore("#kestrel-ep=")
+        val normalizedTarget = normalizeInputUrl(cleanTargetInput)
         if (isYouTubeHost(normalizedTarget)) {
             return heuristicEngine.resolveCleanLinks(site, normalizedTarget, timeoutMs)
         }
 
         val now = System.currentTimeMillis()
-        val safeBudgetMs = (timeoutMs - 1_000L).coerceIn(12_000L, 65_000L)
+        val safeBudgetMs = (timeoutMs - 1_000L).coerceIn(14_000L, 65_000L)
         val hardDeadlineMs = now + safeBudgetMs
 
-        // Proportional reserves so multi-hop mirror resolution, WebView & Live Verification
-        // ALL get guaranteed time without prematurely cutting off 4-6 hop chains!
-        val verifyReserveMs = (safeBudgetMs * 18 / 100).coerceIn(2_400L, 4_800L)
+        // Proportional reserves so multi-hop mirror resolution (4KHDHub/HubCloud/GDFlix),
+        // WebView & Live Verification ALL get guaranteed time!
+        val verifyReserveMs = (safeBudgetMs * 18 / 100).coerceIn(2_600L, 5_200L)
         val webViewReserveMs = if (webViewSniffer.isWebViewAvailable()) {
-            (safeBudgetMs * 42 / 100).coerceIn(5_000L, 14_000L)
+            (safeBudgetMs * 34 / 100).coerceIn(4_500L, 12_000L)
         } else {
             0L
         }
         val staticDeadlineMs = (hardDeadlineMs - webViewReserveMs - verifyReserveMs)
-            .coerceAtLeast(now + 4_500L)
+            .coerceAtLeast(now + 6_500L)
 
         val streams = Collections.synchronizedList(mutableListOf<StreamSource>())
         val subtitles = Collections.synchronizedList(mutableListOf<SubtitleTrack>())
@@ -477,15 +485,18 @@ class UniversalEpisodeStreamResolver @Inject constructor(
                                 }
                             }
 
-                            // 9B. UNIVERSAL LIVE MIRROR HUB RESOLVERS (4KHDHub / GadgetsWeb / HBLinks / HubCloud / VCloud / GamerXYT / HubDrive / HubCDN / GDFlix / FastDL)
+                            // 9B. UNIVERSAL LIVE MIRROR HUB RESOLVERS (4KHDHub / GadgetsWeb / GreenMotors / HBLinks / HubCloud / VCloud / GamerXYT / HubDrive / HubCDN / GDFlix / FastDL)
                             val lowerPageUrl = pageUrl.lowercase()
+                            val hasEncodedRedirectToken = Regex("""\b(?:s|ck)\(\s*['"][^'"]{1,24}['"]\s*,\s*['"][A-Za-z0-9+/=_-]{20,}['"]""").containsMatchIn(rawBody) ||
+                                Regex("""[?&](?:id|r|o)=[A-Za-z0-9+/=_%-]{20,}""", RegexOption.IGNORE_CASE).containsMatchIn(pageUrl) ||
+                                rawBody.contains("reurl", true)
                             if (lowerPageUrl.contains("gadgetsweb") ||
+                                lowerPageUrl.contains("greenmotors") ||
                                 lowerPageUrl.contains("cryptoinsights") ||
                                 lowerPageUrl.contains("taazabull") ||
                                 lowerPageUrl.contains("carnewz") ||
                                 lowerPageUrl.contains("techyboy4u") ||
-                                rawBody.contains("s('o',", true) ||
-                                rawBody.contains("ck('_wp_http", true)
+                                hasEncodedRedirectToken
                             ) {
                                 decodeGadgetsWebRedirects(rawBody, pageUrl).forEach { targetHub ->
                                     nextWaveRaw.add(QueueNode(targetHub, depth + 1, pageUrl, node.label))
@@ -798,7 +809,7 @@ class UniversalEpisodeStreamResolver @Inject constructor(
                                 }
                             }
 
-                            // 18. HubCloud / VCloud / GamerXYT / GadgetsWeb / HBLinks / GDFlix / FastDL / 4KHDHub mirror hops (up to depth 4)
+                            // 18. HubCloud / VCloud / GamerXYT / GadgetsWeb / GreenMotors / HBLinks / GDFlix / FastDL / 4KHDHub mirror hops (up to depth 4)
                             if (depth <= 4) {
                                 val hubScopeDoc = if (depth == 0) {
                                     doc.clone().apply {
@@ -810,10 +821,40 @@ class UniversalEpisodeStreamResolver @Inject constructor(
                                 val pageHeadingHint = cleanText(
                                     doc.selectFirst("h1, .card-header, .file-title, title")?.text()
                                 ).take(60)
-                                val hubButtons = hubScopeDoc.select(
-                                    "a#download[href], a.btn[href], a.button[href], a.maxbutton[href], a.download-btn[href], .download-item a[href], .episode-download-item a[href], .download-links a[href], .entry-content a[href], main a[href], .card a[href], .card-body a[href], form[action]"
-                                )
-                                for (a in hubButtons.take(70)) {
+
+                                // Episode-scoped harvesting on Depth 0 when target came from a mirror-hub series (#kestrel-ep=S1E1)
+                                val scopedEpisodeAnchors = if (depth == 0 && targetEpisodeFilter != null) {
+                                    val (wantS, wantE) = targetEpisodeFilter
+                                    val epRegexExact = Regex(
+                                        """(?:\bS0?${wantS}\s*E0?${wantE}\b|\bSeason\s*0?${wantS}\b.{0,40}\bEpisode[-\s]*0?${wantE}\b)""",
+                                        RegexOption.IGNORE_CASE
+                                    )
+                                    val epRegexNum = Regex("""\bEpisode[-\s]*0?${wantE}\b|\bEp\.?\s*0?${wantE}\b""", RegexOption.IGNORE_CASE)
+                                    val blocks = hubScopeDoc.select(".episode-download-item, .download-item, .episode-item, .accordion-item")
+                                    val exactBlocks = blocks.filter { epRegexExact.containsMatchIn(cleanText(it.text())) }
+                                    val matchedBlocks = if (exactBlocks.isNotEmpty()) {
+                                        exactBlocks
+                                    } else {
+                                        blocks.filter { epRegexNum.containsMatchIn(cleanText(it.text())) }
+                                    }
+                                    if (matchedBlocks.isNotEmpty()) {
+                                        matchedBlocks.flatMap { it.select("a[href]") }
+                                    } else {
+                                        emptyList()
+                                    }
+                                } else {
+                                    emptyList()
+                                }
+
+                                val hubButtons = if (scopedEpisodeAnchors.isNotEmpty()) {
+                                    scopedEpisodeAnchors
+                                } else {
+                                    hubScopeDoc.select(
+                                        "a#download[href], a.btn[href], a.button[href], a.maxbutton[href], a.download-btn[href], .download-item a[href], .episode-download-item a[href], .episode-links a[href], .download-links a[href], .entry-content a[href], main a[href], .card a[href], .card-body a[href], form[action]"
+                                    )
+                                }
+                                val seenHubHref = HashSet<String>()
+                                for (a in hubButtons.take(90)) {
                                     if (a.tagName().equals("form", true)) {
                                         val action = a.attr("action").trim()
                                         if (action.startsWith("http", true) && looksLikeEmbedOrMirrorHost(action)) {
@@ -824,25 +865,34 @@ class UniversalEpisodeStreamResolver @Inject constructor(
                                     val rawHref = a.attr("href").trim()
                                     if (rawHref.isBlank() || rawHref.startsWith("#") || rawHref.startsWith("javascript:", true)) continue
                                     val resolved = UniversalAdBlocker.resolveAbsoluteUrl(rawHref, pageUrl) ?: continue
-                                    if (UniversalAdBlocker.isAdOrTrackerUrl(resolved)) continue
+                                    if (UniversalAdBlocker.isAdOrTrackerUrl(resolved) || !seenHubHref.add(resolved)) continue
                                     val btnText = cleanText(a.text())
                                     val txt = btnText.lowercase()
-                                    val contextText = cleanText(a.closest(".download-item, .episode-download-item, .card, li, p, div")?.text()).take(120)
+                                    val cardContainer = a.closest(".episode-download-item, .download-item, .grid.gap-4, .card, li")
+                                        ?: a.parent()?.parent()
+                                        ?: a.parent()
+                                    val contextText = cleanText(cardContainer?.text()).take(180)
                                     val qualityAndLang = buildQualityAndLangLabel("$btnText $contextText $pageHeadingHint $resolved")
 
                                     val isDirectButton = Regex(
                                         """(generate\s*direct|download\s*here|download\s*file|instant\s*download|direct\s*download|watch\s*online|fast\s*cloud|resume\s*cloud|fsl\s*server|fslv2|pixelserver|pixeldrain|buzzserver|10gbps|s3\s*server|hubcloud|hubdrive|vcloud|gdflix|fastdl|watch\s*now|server\s*\d+|4k|2160p|1080p|720p|480p)"""
                                     ).containsMatchIn(txt)
+                                    val isGenericEncodedRedirector = !sameHost(resolved, pageUrl) &&
+                                        Regex("""[?&](?:id|r|o|go|url|link)=[A-Za-z0-9+/=_%-]{24,}""", RegexOption.IGNORE_CASE).containsMatchIn(resolved)
                                     val isKnownHost = looksLikeEmbedOrMirrorHost(resolved) ||
-                                        Regex("""(hubcloud|hubdrive|hubcdn|vcloud|gamerxyt|gadgetsweb|cryptoinsights|taazabull|carnewz|techyboy4u|gdflix|fastdl|gdtot|filepress|filebee|zfile|pixeldrain|buzzheavier|gofile|workers\.dev|r2\.dev|fsl\.|fsl-|fxlinks|hblinks|ozolinks|nexdrive|mkvking)""", RegexOption.IGNORE_CASE)
+                                        isGenericEncodedRedirector ||
+                                        Regex("""(hubcloud|hubdrive|hubcdn|vcloud|gamerxyt|gadgetsweb|greenmotors|cryptonewz|cryptoinsights|taazabull|carnewz|techyboy4u|gdflix|fastdl|gdtot|filepress|filebee|zfile|pixeldrain|buzzheavier|gofile|workers\.dev|r2\.dev|r2\.cloudflarestorage\.com|cloudflarestorage\.com|googleusercontent\.com|fsl\.|fsl-|fxlinks|hblinks|ozolinks|nexdrive|mkvking)""", RegexOption.IGNORE_CASE)
                                             .containsMatchIn(resolved)
 
-                                    if (resolved.contains("workers.dev", true) ||
+                                    if (isDirectMediaUrl(resolved) ||
+                                        resolved.contains("r2.cloudflarestorage.com", true) ||
+                                        resolved.contains("cloudflarestorage.com", true) ||
+                                        resolved.contains("video-downloads.googleusercontent.com", true) ||
+                                        resolved.contains("workers.dev", true) ||
                                         resolved.contains("r2.dev", true) ||
                                         resolved.contains("fsl-buckets", true) ||
                                         resolved.contains("pixeldrain.com/api/file/", true) ||
-                                        resolved.contains("pixeldrain.dev/api/file/", true) ||
-                                        isDirectMediaUrl(resolved)
+                                        resolved.contains("pixeldrain.dev/api/file/", true)
                                     ) {
                                         val serverTitle = buildServerDisplayName(btnText.ifBlank { hostOf(resolved) }, qualityAndLang)
                                         addStream(
@@ -870,16 +920,24 @@ class UniversalEpisodeStreamResolver @Inject constructor(
                 .distinctBy { it.url }
                 .filter { it.url !in visitedPages }
                 .sortedByDescending { node ->
+                    val u = node.url.lowercase()
                     when {
-                        node.url.contains("kwik.", true) -> 120L
-                        node.url.contains("as-cdn", true) || node.url.contains("zephyrflick", true) -> 115L
-                        node.url.contains("trembed=", true) -> 110L
+                        u.contains("hubcloud.php") || u.contains("gamerxyt") -> 145L
+                        u.contains("hubcloud") || u.contains("vcloud") -> 140L
+                        u.contains("hubdrive") || u.contains("gdflix") || u.contains("hubcdn") -> 135L
+                        Regex("""[?&](?:id|r|o)=[a-z0-9+/=_%-]{24,}""").containsMatchIn(u) -> {
+                            // Prioritize HubCloud buttons slightly above HubDrive duplicates on Wave 0
+                            if (node.label.contains("hubcloud", true)) 132L else 128L
+                        }
+                        u.contains("kwik.") -> 120L
+                        u.contains("as-cdn") || u.contains("zephyrflick") -> 115L
+                        u.contains("trembed=") -> 110L
                         looksLikeEmbedOrMirrorHost(node.url) -> 95L
-                        node.url.contains("embed", true) || node.url.contains("player", true) -> 85L
+                        u.contains("embed") || u.contains("player") -> 85L
                         else -> 40L
                     }
                 }
-                .take(16)
+                .take(20)
         }
 
         // ---- PHASE 1B: CLOUDSTREAM 100+ BUILT-IN EXTRACTORS IN PARALLEL ----
@@ -1044,9 +1102,9 @@ class UniversalEpisodeStreamResolver @Inject constructor(
         val uniqueCandidates = streams
             .distinctBy { it.url }
             .sortedByDescending { it.qualityScore }
-            .take(24)
+            .take(32)
 
-        val verifyBudgetMs = (hardDeadlineMs - System.currentTimeMillis()).coerceIn(1_800L, 4_800L)
+        val verifyBudgetMs = (hardDeadlineMs - System.currentTimeMillis()).coerceIn(2_000L, 5_500L)
         val verifiedStreams = if (uniqueCandidates.isNotEmpty() && verifyBudgetMs >= 1_500L) {
             verifyAndNegotiateStreams(uniqueCandidates, verifyBudgetMs)
         } else {
@@ -1116,11 +1174,24 @@ class UniversalEpisodeStreamResolver @Inject constructor(
             ?.takeIf { it.isNotBlank() } ?: src.referer?.takeIf { it.isNotBlank() }
         val refOrigin = ref?.let { runCatching { originOf(it) }.getOrNull() }
         val streamOrigin = runCatching { originOf(src.url) + "/" }.getOrNull()
+        val lowerUrl = src.url.lowercase()
+        val isCleanCdnFirst = lowerUrl.contains("r2.cloudflarestorage.com") ||
+            lowerUrl.contains("cloudflarestorage.com") ||
+            lowerUrl.contains("r2.dev") ||
+            lowerUrl.contains("googleusercontent.com") ||
+            lowerUrl.contains("pixeldrain.") ||
+            lowerUrl.contains("buzzheavier.") ||
+            lowerUrl.contains("workers.dev") ||
+            lowerUrl.contains("amazonaws.com")
 
         val profiles = mutableListOf<Map<String, String>>()
+        // For signed cloud storage CDNs (R2 / GoogleVideo / PixelDrain), clean UA-only succeeds on hop 1!
+        if (isCleanCdnFirst) {
+            profiles.add(linkedMapOf("User-Agent" to ua))
+        }
         // Profile 1: Exact captured headers
         if (src.headers.isNotEmpty()) {
-            profiles.add(src.headers)
+            if (profiles.none { it == src.headers }) profiles.add(src.headers)
         }
         // Profile 2: Referer + Origin + UA (required by CORS-strict HLS CDNs)
         if (!ref.isNullOrBlank() && !refOrigin.isNullOrBlank()) {
@@ -2044,8 +2115,26 @@ class UniversalEpisodeStreamResolver @Inject constructor(
         return host == "youtu.be" || host == "youtube.com" || host.endsWith(".youtube.com")
     }
 
-    private fun isDirectMediaUrl(url: String): Boolean =
-        Regex("""\.(?:m3u8|mp4|mkv|webm|mpd)(?:\?|$)""", RegexOption.IGNORE_CASE).containsMatchIn(url)
+    private fun isDirectMediaUrl(url: String): Boolean {
+        val lower = url.lowercase()
+        if (Regex("""\.(?:m3u8|mp4|mkv|webm|mpd)(?:\?|$)""", RegexOption.IGNORE_CASE).containsMatchIn(lower)) {
+            return true
+        }
+        if (lower.contains("r2.cloudflarestorage.com/") ||
+            lower.contains("cloudflarestorage.com/") ||
+            lower.contains("video-downloads.googleusercontent.com/") ||
+            lower.contains("fsl-buckets") ||
+            Regex("""pixeldrain\.(?:com|dev|net)/api/file/""", RegexOption.IGNORE_CASE).containsMatchIn(lower)
+        ) {
+            return true
+        }
+        if (lower.contains("response-content-disposition=") &&
+            Regex("""(?:\.mkv|\.mp4|\.webm|%2emkv|%2emp4|%2ewebm)""", RegexOption.IGNORE_CASE).containsMatchIn(lower)
+        ) {
+            return true
+        }
+        return false
+    }
 
     private fun looksLikeEmbedOrMirrorHost(url: String): Boolean {
         val lower = url.lowercase()
@@ -2053,7 +2142,8 @@ class UniversalEpisodeStreamResolver @Inject constructor(
             lower.contains("/embed") ||
             lower.contains("/player") ||
             lower.contains("/video/") ||
-            lower.contains("trembed=")
+            lower.contains("trembed=") ||
+            Regex("""[?&](?:id|r|o)=[a-z0-9+/=_%-]{24,}""").containsMatchIn(lower)
     }
 
     private fun cleanText(raw: String?): String =
@@ -2069,6 +2159,11 @@ class UniversalEpisodeStreamResolver @Inject constructor(
             lower.contains(".m3u8") || lower.contains("m3u8") || lower.contains("/hls/") -> StreamFormat.HLS
             lower.contains(".mpd") -> StreamFormat.DASH
             Regex("""\.(mp4|mkv|webm)(\?|$)""", RegexOption.IGNORE_CASE).containsMatchIn(lower) -> StreamFormat.MP4
+            lower.contains("r2.cloudflarestorage.com/") ||
+                lower.contains("cloudflarestorage.com/") ||
+                lower.contains("video-downloads.googleusercontent.com/") ||
+                lower.contains("fsl-buckets") ||
+                lower.contains("response-content-disposition=") -> StreamFormat.MP4
             else -> StreamFormat.OTHER
         }
     }
@@ -2089,8 +2184,14 @@ class UniversalEpisodeStreamResolver @Inject constructor(
             combined.contains("360") -> 15
             else -> 20
         }
-        if (combined.contains("pixeldrain") || combined.contains("r2.dev") || combined.contains("workers.dev") || combined.contains("owocdn")) {
-            score += 25
+        if (combined.contains("r2.cloudflarestorage.com") ||
+            combined.contains("googleusercontent.com") ||
+            combined.contains("pixeldrain") ||
+            combined.contains("r2.dev") ||
+            combined.contains("workers.dev") ||
+            combined.contains("owocdn")
+        ) {
+            score += 30
         }
         return score
     }
@@ -2313,89 +2414,127 @@ class UniversalEpisodeStreamResolver @Inject constructor(
     }
 
     /**
-     * Decodes 4KHDHub / GadgetsWeb / CryptoInsights / TaazaBull / CarNewz multi-layer JS redirectors:
-     * s('o', 'base64'), ck('...'), ROT13 + double-base64 JSON `{ "o": "<base64 url>" }`, and reurl redirects.
+     * Domain-agnostic multi-layer JS redirector decoder (4KHDHub / GreenMotors / GadgetsWeb /
+     * CryptoInsights / TaazaBull / CarNewz / any rotated `?id=` redirector).
+     *
+     * Handles the live chain: `raw -> base64 -> base64 -> rot13 -> base64 -> JSON["o"] -> base64`
+     * as well as single/double base64, ROT13-first, URL-encoded tokens, and `ck(...)`/`atob(...)`.
+     * Crucially suppresses decoy `window.location.href` redirects (like `/homelander/`) whenever
+     * an encoded payload already decoded to real hub URL(s).
      */
     private fun decodeGadgetsWebRedirects(rawBody: String, pageUrl: String): List<String> {
-        val out = LinkedHashSet<String>()
+        val decodedUrls = LinkedHashSet<String>()
+        val fallbackRedirects = LinkedHashSet<String>()
 
-        fun tryDecodeLayeredToken(token: String) {
-            val layer1 = UniversalAdBlocker.tryDecodeBase64Text(token) ?: return
-            if (layer1.startsWith("http://", true) || layer1.startsWith("https://", true)) {
-                out.add(layer1.trim())
-                return
-            }
-            val candidates = listOf(
-                layer1,
-                UniversalAdBlocker.tryDecodeBase64Text(layer1),
-                rot13Decode(layer1),
-                UniversalAdBlocker.tryDecodeBase64Text(rot13Decode(layer1))
-            ).filterNotNull()
+        fun peelToken(startToken: String) {
+            val seenStates = HashSet<String>()
+            val queue = ArrayDeque<Pair<String, Int>>()
+            queue.add(startToken.trim() to 0)
 
-            for (cand in candidates) {
-                val trimmed = cand.trim()
+            while (queue.isNotEmpty() && seenStates.size < 48) {
+                val (state, step) = queue.removeFirst()
+                val trimmed = state.trim()
+                if (trimmed.length < 8 || !seenStates.add(trimmed)) continue
+
                 if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) {
-                    out.add(trimmed)
+                    val clean = trimmed.replace("\\/", "/")
+                    if (!UniversalAdBlocker.isAdOrTrackerUrl(clean) && !sameHost(clean, pageUrl)) {
+                        decodedUrls.add(clean)
+                    } else if (!UniversalAdBlocker.isAdOrTrackerUrl(clean)) {
+                        fallbackRedirects.add(clean)
+                    }
+                    continue
                 }
-                // JSON object like {"o":"aHR0cHM6Ly9odWJjbG91ZC..."}
+
+                // JSON object like {"w":10,"l":"https://decoy","o":"aHR0cHM6Ly9odWJjbG91ZC5tb3Yv..."}
                 if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
                     runCatching {
-                        val obj = json.parseToJsonElement(trimmed) as? JsonObject
-                        listOf("o", "url", "link", "redirect", "target", "data").forEach { key ->
-                            val rawVal = (obj?.get(key) as? JsonPrimitive)?.contentOrNull?.trim()
+                        val obj = json.parseToJsonElement(trimmed) as? JsonObject ?: return@runCatching
+                        // Priority keys ("o" is the real target; "l" is usually the decoy landing page!)
+                        listOf("o", "url", "link", "redirect", "target", "data", "file", "href").forEach { key ->
+                            val rawVal = (obj[key] as? JsonPrimitive)?.contentOrNull?.trim()
                             if (!rawVal.isNullOrBlank()) {
                                 if (rawVal.startsWith("http://", true) || rawVal.startsWith("https://", true)) {
-                                    out.add(rawVal)
+                                    decodedUrls.add(rawVal.replace("\\/", "/"))
                                 } else {
-                                    UniversalAdBlocker.tryDecodeBase64Url(rawVal)?.let { out.add(it) }
-                                    UniversalAdBlocker.tryDecodeBase64Text(rawVal)?.let { inner ->
-                                        UniversalAdBlocker.tryDecodeBase64Url(inner)?.let { out.add(it) }
-                                    }
+                                    queue.add(rawVal to (step + 1))
                                 }
                             }
                         }
                     }
+                    continue
                 }
-                Regex("""https?://[^\s"'<>\\]+""").findAll(trimmed).forEach { m ->
+
+                // Inline URLs inside decoded JS/JSON snippets
+                Regex("""https?://[^\s"'<>\\]+""").findAll(trimmed.replace("\\/", "/")).forEach { m ->
                     val u = m.value.trim()
-                    if (!UniversalAdBlocker.isAdOrTrackerUrl(u) && looksLikeEmbedOrMirrorHost(u)) {
-                        out.add(u)
+                    if (!UniversalAdBlocker.isAdOrTrackerUrl(u) && looksLikeEmbedOrMirrorHost(u) && !sameHost(u, pageUrl)) {
+                        decodedUrls.add(u)
+                    }
+                }
+
+                if (step >= 5) continue
+
+                // Layer peel A: Base64 decode
+                UniversalAdBlocker.tryDecodeBase64Text(trimmed)?.let { b64 ->
+                    if (b64 != trimmed) queue.add(b64 to (step + 1))
+                    // Layer peel B: ROT13(Base64) -> Base64 (exact live 4KHDHub / greenmotors chain!)
+                    val r13 = rot13Decode(b64)
+                    if (r13 != b64) {
+                        UniversalAdBlocker.tryDecodeBase64Text(r13)?.let { b64AfterRot ->
+                            queue.add(b64AfterRot to (step + 2))
+                        }
+                    }
+                }
+
+                // Layer peel C: ROT13 directly -> Base64
+                val directRot = rot13Decode(trimmed)
+                if (directRot != trimmed) {
+                    UniversalAdBlocker.tryDecodeBase64Text(directRot)?.let { b64Rot ->
+                        queue.add(b64Rot to (step + 1))
                     }
                 }
             }
         }
 
         // Pattern 1: s('o', 'TOKEN') or ck('_wp_http2', 'TOKEN')
-        Regex("""\b(?:s|ck)\(\s*['"][^'"]{1,24}['"]\s*,\s*['"]([A-Za-z0-9+/=_-]{20,})['"]""")
+        Regex("""\b(?:s|ck)\(\s*['"][^'"]{1,24}['"]\s*,\s*['"]([A-Za-z0-9+/=_%-]{20,})['"]""")
             .findAll(rawBody)
-            .forEach { m -> tryDecodeLayeredToken(m.groupValues[1]) }
+            .forEach { m -> peelToken(m.groupValues[1]) }
 
-        // Pattern 2: var reurl = "..." / window.location = "..." / ?r=BASE64
+        // Pattern 2: atob('...') chains
+        Regex("""atob\(\s*['"]([A-Za-z0-9+/=_%-]{20,})['"]\s*\)""")
+            .findAll(rawBody)
+            .forEach { m -> peelToken(m.groupValues[1]) }
+
+        // Pattern 3: var reurl = "..." / window.location.href = "..." / ?r=BASE64
+        // ONLY enqueue raw redirect targets if Pattern 1/2 did NOT already decode the real hub URL!
         Regex("""(?:reurl|redirectUrl|targetUrl|location\.href|location\.replace)\s*[=(]\s*['"]([^'"]{10,})['"]""", RegexOption.IGNORE_CASE)
             .findAll(rawBody)
             .forEach { m ->
                 val raw = m.groupValues[1].trim()
+                Regex("""[?&](?:r|o|url|link)=([A-Za-z0-9+/=_%-]{16,})""").find(raw)?.groupValues?.getOrNull(1)?.let { p ->
+                    val dec = runCatching { URLDecoder.decode(p, "UTF-8") }.getOrDefault(p)
+                    peelToken(dec)
+                }
                 val abs = UniversalAdBlocker.resolveAbsoluteUrl(raw, pageUrl)
                 if (!abs.isNullOrBlank() && !UniversalAdBlocker.isAdOrTrackerUrl(abs) && !abs.equals(pageUrl, true)) {
-                    out.add(abs)
-                }
-                Regex("""[?&](?:r|o|url)=([A-Za-z0-9+/=_%-]{16,})""").find(raw)?.groupValues?.getOrNull(1)?.let { p ->
-                    val dec = runCatching { URLDecoder.decode(p, "UTF-8") }.getOrDefault(p)
-                    tryDecodeLayeredToken(dec)
+                    if (!sameHost(abs, pageUrl) && looksLikeEmbedOrMirrorHost(abs)) {
+                        decodedUrls.add(abs)
+                    } else {
+                        fallbackRedirects.add(abs)
+                    }
                 }
             }
 
-        // Pattern 3: atob('...') chains
-        Regex("""atob\(\s*['"]([A-Za-z0-9+/=_-]{20,})['"]\s*\)""")
-            .findAll(rawBody)
-            .forEach { m -> tryDecodeLayeredToken(m.groupValues[1]) }
-
-        return out.filter { !it.equals(pageUrl, true) && !UniversalAdBlocker.isAdOrTrackerUrl(it) }
+        val primary = decodedUrls.filter { !it.equals(pageUrl, true) && !UniversalAdBlocker.isAdOrTrackerUrl(it) }
+        if (primary.isNotEmpty()) return primary
+        return fallbackRedirects.filter { !it.equals(pageUrl, true) && !UniversalAdBlocker.isAdOrTrackerUrl(it) }
     }
 
     /**
-     * Live server resolver for HubCloud / VCloud / GamerXYT (`hubcloud.dad/drive/...` -> `hubcloud.php`
-     * -> FSL Server, FSLv2, 10Gbps, PixelServer, BuzzServer, S3 Server, Download File).
+     * Live server resolver for HubCloud / VCloud / GamerXYT (`hubcloud.mov/drive/...` -> inline fetch
+     * of `gamerxyt.com/hubcloud.php?...` -> FSLv2 R2 MKV, FSL R2 MKV, 10Gbps Google CDN, PixelServer, BuzzServer).
      */
     private fun resolveHubCloudPage(
         pageUrl: String,
@@ -2410,31 +2549,28 @@ class UniversalEpisodeStreamResolver @Inject constructor(
         val metaTag = buildQualityAndLangLabel("$labelPrefix $fileHeading")
         val quality = inferQuality("$labelPrefix $fileHeading") ?: "HD"
 
-        // Step A: On initial /drive/ or /video/ page, extract var url = '...' or a#download[href] -> hubcloud.php
-        val jsNextUrl = Regex("""var\s+url\s*=\s*['"](https?://[^'"]+)['"]""", RegexOption.IGNORE_CASE)
-            .find(rawBody)?.groupValues?.getOrNull(1)
-            ?: doc.selectFirst("a#download[href], a.btn-primary[href*='hubcloud.php'], a[href*='gamerxyt.com'], a[href*='hubcloud.php']")
-                ?.attr("href")
-                ?.let { UniversalAdBlocker.resolveAbsoluteUrl(it, pageUrl) }
+        fun parseServerButtonsFromDoc(targetDoc: org.jsoup.nodes.Document, sourceUrl: String, activeMeta: String, activeQuality: String) {
+            val headingHere = cleanText(targetDoc.selectFirst("div.card-header, h4, h5, title")?.text())
+            val effectiveMeta = buildQualityAndLangLabel("$activeMeta $headingHere").ifBlank { activeMeta }
+            val effectiveQuality = inferQuality("$activeMeta $headingHere") ?: activeQuality
 
-        if (!jsNextUrl.isNullOrBlank() && !jsNextUrl.equals(pageUrl, true) && !UniversalAdBlocker.isAdOrTrackerUrl(jsNextUrl)) {
-            hops.add(jsNextUrl to buildServerDisplayName(labelPrefix.ifBlank { "HubCloud" }, metaTag))
-        }
-
-        // Step B: Parse all live server buttons on hubcloud.php / gamerxyt / vcloud results card
-        doc.select("a.btn[href], div.card-body a[href], a[href*='fsl'], a[href*='pixeldrain'], a[href*='r2.dev'], a[href*='workers.dev'], a[href*='buzzheavier'], a[href*='googleapis']")
-            .forEach { a ->
+            targetDoc.select(
+                "a.btn[href], div.card-body a[href], a[href*='fsl'], a[href*='pixeldrain'], a[href*='pixel.hubcloud'], a[href*='r2.cloudflarestorage.com'], a[href*='cloudflarestorage.com'], a[href*='r2.dev'], a[href*='workers.dev'], a[href*='buzzheavier'], a[href*='googleapis'], a[href*='googleusercontent']"
+            ).forEach { a ->
                 val rawHref = a.attr("href").trim()
                 if (rawHref.isBlank() || rawHref.startsWith("#") || rawHref.startsWith("javascript:", true)) return@forEach
-                val resolved = UniversalAdBlocker.resolveAbsoluteUrl(rawHref, pageUrl) ?: return@forEach
-                if (UniversalAdBlocker.isAdOrTrackerUrl(resolved) || resolved.equals(pageUrl, true)) return@forEach
+                val resolved = UniversalAdBlocker.resolveAbsoluteUrl(rawHref, sourceUrl) ?: return@forEach
+                if (UniversalAdBlocker.isAdOrTrackerUrl(resolved) || resolved.equals(sourceUrl, true)) return@forEach
 
                 val btnTxt = cleanText(a.text())
                 val lowerTxt = btnTxt.lowercase()
                 val lowerUrl = resolved.lowercase()
 
-                // Skip Telegram/Login/Tutorial links
-                if (lowerTxt.contains("telegram") || lowerTxt.contains("how to") || lowerTxt.contains("login")) return@forEach
+                if (lowerTxt.contains("telegram") || lowerTxt.contains("how to") || lowerTxt.contains("login") ||
+                    lowerTxt.contains("join") || lowerTxt.contains("report")
+                ) {
+                    return@forEach
+                }
 
                 when {
                     extractPixelDrainDirect(resolved) != null -> {
@@ -2442,9 +2578,9 @@ class UniversalEpisodeStreamResolver @Inject constructor(
                         directs.add(
                             HubDirectStream(
                                 url = pdUrl,
-                                label = buildServerDisplayName("HubCloud PixelServer", metaTag),
+                                label = buildServerDisplayName("HubCloud PixelServer", effectiveMeta),
                                 referer = "https://$pdHost/",
-                                quality = quality,
+                                quality = effectiveQuality,
                                 format = StreamFormat.MP4
                             )
                         )
@@ -2455,51 +2591,88 @@ class UniversalEpisodeStreamResolver @Inject constructor(
                             directs.add(
                                 HubDirectStream(
                                     url = buzzDirect,
-                                    label = buildServerDisplayName("HubCloud BuzzServer", metaTag),
+                                    label = buildServerDisplayName("HubCloud BuzzServer", effectiveMeta),
                                     referer = resolved,
-                                    quality = quality,
+                                    quality = effectiveQuality,
                                     format = StreamFormat.MP4
                                 )
                             )
                         } else {
-                            hops.add(resolved to buildServerDisplayName("HubCloud BuzzServer", metaTag))
+                            hops.add(resolved to buildServerDisplayName("HubCloud BuzzServer", effectiveMeta))
                         }
                     }
                     lowerTxt.contains("10gbps") || lowerTxt.contains("fsl") || lowerTxt.contains("s3 server") ||
                         lowerTxt.contains("download file") || lowerTxt.contains("server") ||
+                        lowerUrl.contains("r2.cloudflarestorage.com") || lowerUrl.contains("cloudflarestorage.com") ||
                         lowerUrl.contains("r2.dev") || lowerUrl.contains("workers.dev") ||
-                        lowerUrl.contains("fsl") || lowerUrl.contains("googleusercontent") ||
-                        isDirectMediaUrl(resolved) -> {
+                        lowerUrl.contains("pixel.hubcloud") || lowerUrl.contains("fsl") ||
+                        lowerUrl.contains("googleusercontent") || isDirectMediaUrl(resolved) -> {
                         val serverTag = when {
                             lowerTxt.contains("fslv2") -> "HubCloud FSLv2"
                             lowerTxt.contains("fsl") -> "HubCloud FSL"
-                            lowerTxt.contains("10gbps") -> "HubCloud 10Gbps"
+                            lowerTxt.contains("10gbps") || lowerUrl.contains("pixel.hubcloud") -> "HubCloud 10Gbps"
                             lowerTxt.contains("s3") -> "HubCloud S3"
                             lowerTxt.contains("pixel") -> "HubCloud Pixel"
                             btnTxt.isNotBlank() -> "HubCloud · ${btnTxt.take(20)}"
                             else -> "HubCloud Direct"
                         }
-                        // 10Gbps links sometimes do one 302 redirect to the final file; resolve Location cleanly if needed
-                        val finalDirect = if (lowerTxt.contains("10gbps") && !isDirectMediaUrl(resolved)) {
-                            resolveSingleRedirectTarget(resolved, pageUrl, customHeaders) ?: resolved
+                        // 10Gbps / pixel.hubcloud links chain 2-3 302 redirects -> ?link=https://video-downloads.googleusercontent.com/...
+                        val finalDirect = if (!isDirectMediaUrl(resolved) && (lowerTxt.contains("10gbps") || lowerUrl.contains("pixel.hubcloud") || lowerUrl.contains("workers.dev"))) {
+                            resolveRedirectChainTarget(resolved, sourceUrl, customHeaders, maxHops = 5) ?: resolved
                         } else {
                             resolved
                         }
-                        directs.add(
-                            HubDirectStream(
-                                url = finalDirect,
-                                label = buildServerDisplayName(serverTag, metaTag),
-                                referer = pageUrl,
-                                quality = quality,
-                                format = classifyFormat(finalDirect).takeIf { it != StreamFormat.OTHER } ?: StreamFormat.MP4
+                        if (isDirectMediaUrl(finalDirect) ||
+                            finalDirect.contains("r2.cloudflarestorage.com", true) ||
+                            finalDirect.contains("cloudflarestorage.com", true) ||
+                            finalDirect.contains("googleusercontent.com", true) ||
+                            finalDirect.contains("r2.dev", true) ||
+                            finalDirect.contains("workers.dev", true)
+                        ) {
+                            directs.add(
+                                HubDirectStream(
+                                    url = finalDirect,
+                                    label = buildServerDisplayName(serverTag, effectiveMeta),
+                                    referer = sourceUrl,
+                                    quality = inferQuality("$effectiveQuality $finalDirect") ?: effectiveQuality,
+                                    format = classifyFormat(finalDirect).takeIf { it != StreamFormat.OTHER } ?: StreamFormat.MP4
+                                )
                             )
-                        )
+                        } else if (!finalDirect.equals(sourceUrl, true)) {
+                            hops.add(finalDirect to buildServerDisplayName(serverTag, effectiveMeta))
+                        }
                     }
                     looksLikeEmbedOrMirrorHost(resolved) -> {
-                        hops.add(resolved to buildServerDisplayName(btnTxt.ifBlank { hostOf(resolved) }, metaTag))
+                        hops.add(resolved to buildServerDisplayName(btnTxt.ifBlank { hostOf(resolved) }, effectiveMeta))
                     }
                 }
             }
+        }
+
+        // Step A: Parse any buttons already on this page (e.g. if we landed directly on hubcloud.php)
+        parseServerButtonsFromDoc(doc, pageUrl, metaTag, quality)
+
+        // Step B: On initial /drive/ or /video/ page, extract var url = '...' or a#download -> hubcloud.php
+        // AND fetch hubcloud.php INLINE immediately so FSLv2 + FSL + 10Gbps resolve in a SINGLE wave!
+        val jsNextUrl = Regex("""var\s+url\s*=\s*['"](https?://[^'"]+)['"]""", RegexOption.IGNORE_CASE)
+            .find(rawBody)?.groupValues?.getOrNull(1)
+            ?: doc.selectFirst("a#download[href], a.btn-primary[href*='hubcloud.php'], a[href*='gamerxyt.com'], a[href*='hubcloud.php']")
+                ?.attr("href")
+                ?.let { UniversalAdBlocker.resolveAbsoluteUrl(it, pageUrl) }
+
+        if (!jsNextUrl.isNullOrBlank() && !jsNextUrl.equals(pageUrl, true) && !UniversalAdBlocker.isAdOrTrackerUrl(jsNextUrl)) {
+            val beforeCount = directs.size
+            val inlinePhp = runCatching {
+                fetchUrl(jsNextUrl, customHeaders, referer = pageUrl, timeoutMs = 4_800L)
+            }.getOrNull()
+            if (inlinePhp != null && inlinePhp.statusCode in 200..399 && inlinePhp.body.length > 80) {
+                val phpDoc = Jsoup.parse(inlinePhp.body, inlinePhp.finalUrl)
+                parseServerButtonsFromDoc(phpDoc, inlinePhp.finalUrl, metaTag, quality)
+            }
+            if (directs.size == beforeCount) {
+                hops.add(jsNextUrl to buildServerDisplayName(labelPrefix.ifBlank { "HubCloud" }, metaTag))
+            }
+        }
 
         return HubPageResolution(directStreams = directs, nextHops = hops)
     }
@@ -2528,7 +2701,7 @@ class UniversalEpisodeStreamResolver @Inject constructor(
                     fields = mapOf("id" to mediaId),
                     customHeaders = customHeaders + ("X-Requested-With" to "XMLHttpRequest"),
                     referer = pageUrl,
-                    timeoutMs = 4_500L
+                    timeoutMs = 3_800L
                 )
                 if (resp.statusCode in 200..399 && resp.body.contains("http", true)) {
                     val obj = runCatching { json.parseToJsonElement(resp.body) as? JsonObject }.getOrNull()
@@ -2536,17 +2709,32 @@ class UniversalEpisodeStreamResolver @Inject constructor(
                         ?: ((obj?.get("data") as? JsonObject)?.get("gd") as? JsonPrimitive)?.contentOrNull
                         ?: Regex("""https?://[^\s"'<>\\]+""").find(resp.body)?.value
                     if (!directUrl.isNullOrBlank() && !UniversalAdBlocker.isAdOrTrackerUrl(directUrl)) {
-                        if (isDirectMediaUrl(directUrl) || directUrl.contains("r2.dev", true) || directUrl.contains("workers.dev", true) || directUrl.contains("googleusercontent", true)) {
-                            directs.add(HubDirectStream(directUrl, buildServerDisplayName("HubDrive Direct", metaTag), pageUrl, quality))
+                        val cleanDirect = directUrl.replace("\\/", "/")
+                        if (isDirectMediaUrl(cleanDirect) ||
+                            cleanDirect.contains("r2.cloudflarestorage.com", true) ||
+                            cleanDirect.contains("googleusercontent.com", true) ||
+                            cleanDirect.contains("workers.dev", true) ||
+                            cleanDirect.contains("r2.dev", true)
+                        ) {
+                            directs.add(
+                                HubDirectStream(
+                                    url = cleanDirect,
+                                    label = buildServerDisplayName("HubDrive Direct", metaTag),
+                                    referer = pageUrl,
+                                    quality = quality,
+                                    format = StreamFormat.MP4
+                                )
+                            )
                         } else {
-                            hops.add(directUrl to buildServerDisplayName("HubDrive", metaTag))
+                            hops.add(cleanDirect to buildServerDisplayName("HubDrive", metaTag))
                         }
                     }
                 }
             }
         }
 
-        doc.select("a#down[href], a.btn[href], a[href*='hubcloud'], a[href*='pixeldrain'], a[href*='workers.dev'], a[href*='r2.dev']")
+        // HubDrive embeds a [HubCloud Server] button -> enqueue it for instant FSLv2/FSL/10Gbps resolution!
+        doc.select("a#down[href], a.btn[href], a[href*='hubcloud'], a[href*='vcloud'], a[href*='gamerxyt'], a[href*='hubcdn'], a[href*='gdflix'], a[href*='pixeldrain'], a[href*='r2.cloudflarestorage.com'], a[href*='workers.dev'], a[href*='r2.dev']")
             .forEach { a ->
                 val resolved = UniversalAdBlocker.resolveAbsoluteUrl(a.attr("href"), pageUrl) ?: return@forEach
                 if (UniversalAdBlocker.isAdOrTrackerUrl(resolved) || resolved.equals(pageUrl, true)) return@forEach
@@ -2604,7 +2792,7 @@ class UniversalEpisodeStreamResolver @Inject constructor(
         val metaTag = buildQualityAndLangLabel("$labelPrefix $fileHeading")
         val quality = inferQuality("$labelPrefix $fileHeading") ?: "HD"
 
-        doc.select("a.btn[href], a[href*='zfile'], a[href*='pixeldrain'], a[href*='workers.dev'], a[href*='r2.dev'], a[href*='fastdl'], a[href*='hubcloud']")
+        doc.select("a.btn[href], a[href*='zfile'], a[href*='pixeldrain'], a[href*='workers.dev'], a[href*='r2.dev'], a[href*='r2.cloudflarestorage.com'], a[href*='fastdl'], a[href*='hubcloud']")
             .forEach { a ->
                 val resolved = UniversalAdBlocker.resolveAbsoluteUrl(a.attr("href"), pageUrl) ?: return@forEach
                 if (UniversalAdBlocker.isAdOrTrackerUrl(resolved) || resolved.equals(pageUrl, true)) return@forEach
@@ -2617,9 +2805,10 @@ class UniversalEpisodeStreamResolver @Inject constructor(
                     }
                     lower.contains("instant") || lower.contains("fast cloud") || lower.contains("resume") ||
                         lower.contains("direct") || resolved.contains("workers.dev", true) ||
-                        resolved.contains("r2.dev", true) || isDirectMediaUrl(resolved) -> {
+                        resolved.contains("r2.dev", true) || resolved.contains("r2.cloudflarestorage.com", true) ||
+                        isDirectMediaUrl(resolved) -> {
                         val finalUrl = if (!isDirectMediaUrl(resolved) && (lower.contains("instant") || lower.contains("fast"))) {
-                            resolveSingleRedirectTarget(resolved, pageUrl, customHeaders) ?: resolved
+                            resolveRedirectChainTarget(resolved, pageUrl, customHeaders, maxHops = 5) ?: resolved
                         } else resolved
                         if (isDirectMediaUrl(finalUrl) || finalUrl.contains("workers.dev", true) || finalUrl.contains("r2.dev", true) || finalUrl.contains("googleusercontent", true)) {
                             directs.add(HubDirectStream(finalUrl, buildServerDisplayName("GDFlix · ${txt.take(18)}", metaTag), pageUrl, quality))
@@ -2635,10 +2824,16 @@ class UniversalEpisodeStreamResolver @Inject constructor(
         return HubPageResolution(directStreams = directs, nextHops = hops)
     }
 
-    private fun resolveSingleRedirectTarget(
-        url: String,
+    /**
+     * Follows up to [maxHops] HTTP 30x redirects without downloading binary payloads AND unwraps
+     * `?link=https://...` / `?url=https://...` query parameters (e.g. `pixel.hubcloud.mov` ->
+     * `workers.dev` -> `cryptonewz.online/dl.php?link=https://video-downloads.googleusercontent.com/...`).
+     */
+    private fun resolveRedirectChainTarget(
+        startUrl: String,
         referer: String,
-        customHeaders: Map<String, String>
+        customHeaders: Map<String, String>,
+        maxHops: Int = 5
     ): String? = runCatching {
         val noRedirectClient = okHttpClient.newBuilder()
             .followRedirects(false)
@@ -2646,15 +2841,56 @@ class UniversalEpisodeStreamResolver @Inject constructor(
             .connectTimeout(3_500L, TimeUnit.MILLISECONDS)
             .readTimeout(4_000L, TimeUnit.MILLISECONDS)
             .build()
-        val req = Request.Builder()
-            .url(url)
-            .header("User-Agent", customHeaders["User-Agent"]?.takeIf { it.isNotBlank() } ?: DESKTOP_UA)
-            .header("Referer", referer)
-            .build()
-        noRedirectClient.newCall(req).execute().use { resp ->
-            val loc = resp.header("Location")
-            if (!loc.isNullOrBlank()) UniversalAdBlocker.resolveAbsoluteUrl(loc, url) else null
+        val ua = customHeaders["User-Agent"]?.takeIf { it.isNotBlank() } ?: DESKTOP_UA
+
+        fun unwrapEmbeddedDirectLink(u: String): String? {
+            val m = Regex("""[?&](?:link|url|file|src)=(https?%3A%2F%2F[^&]+|https?://[^&]+)""", RegexOption.IGNORE_CASE).find(u)
+                ?: return null
+            val raw = m.groupValues[1]
+            val dec = runCatching { URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw).trim()
+            return dec.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
         }
+
+        var current = startUrl
+        var currentRef = referer
+        repeat(maxHops) {
+            unwrapEmbeddedDirectLink(current)?.let { unwrapped ->
+                if (isDirectMediaUrl(unwrapped) || unwrapped.contains("googleusercontent.com", true)) {
+                    return@runCatching unwrapped
+                }
+                current = unwrapped
+            }
+            if (isDirectMediaUrl(current)) return@runCatching current
+
+            val req = Request.Builder()
+                .url(current)
+                .header("User-Agent", ua)
+                .header("Referer", currentRef)
+                .build()
+            noRedirectClient.newCall(req).execute().use { resp ->
+                val loc = resp.header("Location")
+                if (!loc.isNullOrBlank()) {
+                    val next = UniversalAdBlocker.resolveAbsoluteUrl(loc, current) ?: return@runCatching current
+                    unwrapEmbeddedDirectLink(next)?.let { unwrapped ->
+                        if (isDirectMediaUrl(unwrapped) || unwrapped.contains("googleusercontent.com", true)) {
+                            return@runCatching unwrapped
+                        }
+                    }
+                    currentRef = current
+                    current = next
+                } else {
+                    val ct = resp.header("Content-Type").orEmpty().lowercase()
+                    if (ct.startsWith("video/") || ct.contains("octet-stream")) {
+                        return@runCatching current
+                    }
+                    val bodySnippet = runCatching { resp.body?.string().orEmpty().take(12_000) }.getOrDefault("")
+                    val embedded = Regex("""https?://[^\s"'<>\\]+(?:googleusercontent\.com|r2\.cloudflarestorage\.com|r2\.dev)[^\s"'<>\\]*""", RegexOption.IGNORE_CASE)
+                        .find(bodySnippet)?.value?.replace("&amp;", "&")
+                    return@runCatching embedded ?: current
+                }
+            }
+        }
+        current
     }.getOrNull()
 
     private fun buildQualityAndLangLabel(text: String): String {

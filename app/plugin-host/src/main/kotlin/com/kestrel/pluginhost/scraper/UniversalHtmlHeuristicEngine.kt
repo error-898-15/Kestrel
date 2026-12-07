@@ -203,7 +203,10 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
     )
 
     private val directStreamHostHints = listOf(
-        "hubcloud", "vcloud", "hubdrive", "gdflix", "filepress", "fastdl",
+        "hubcloud", "vcloud", "gamerxyt", "hubdrive", "hubcdn", "hblinks",
+        "gadgetsweb", "greenmotors", "cryptonewz", "r2.cloudflarestorage.com",
+        "cloudflarestorage.com", "video-downloads.googleusercontent.com",
+        "gdflix", "filepress", "fastdl",
         "fxlinks", "nexdrive", "gdirect", "pixeldrain", "buzzheavier",
         "gofile", "streamwish", "vidhide", "filemoon", "filelions",
         "lulustream", "earnvids", "vidguard", "streamtape", "dood",
@@ -1855,6 +1858,49 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         val contentRoot = rawRoot?.clone()?.apply {
             select("aside, #sidebar, .sidebar, .related, .related-posts, .haz-related, .more-like-this, .yarpp-related, .sharedaddy, .post-navigation, .comments-area, nav, footer").remove()
         }
+
+        // 0. Structured 4KHDHub / Mirror-Hub Series Episode Blocks (.episode-download-item)
+        // Groups multiple qualities (2160p/1080p/720p) & servers (HubCloud/HubDrive) per S{s}E{e}
+        // into ONE clean episode entry with `#kestrel-ep=S{s}E{e}` so tapping Episode 1 resolves
+        // ONLY Episode 1 across ALL qualities and servers!
+        val structuredBlocks = contentRoot?.select(".episode-download-item") ?: emptyList()
+        if (structuredBlocks.isNotEmpty()) {
+            val grouped = LinkedHashMap<Pair<Int, Int>, Episode>()
+            for (block in structuredBlocks) {
+                val fileTitle = cleanText(block.selectFirst(".episode-file-title")?.text())
+                val badgeText = cleanText(block.selectFirst(".episode-file-info, .badge-psa")?.text())
+                val seasonCtx = cleanText(
+                    block.closest(".season-content, .accordion-item, .episode-item, section")
+                        ?.selectFirst(".season-title, .episode-title, h2, h3, h4, button")
+                        ?.text()
+                )
+                val combinedText = "$fileTitle $badgeText $seasonCtx"
+                val seMatch = Regex("""\bS0?(\d{1,2})\s*E0?(\d{1,3})\b""", RegexOption.IGNORE_CASE).find(combinedText)
+                val sNum = seMatch?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    ?: Regex("""\bSeason\s*0?(\d{1,2})\b""", RegexOption.IGNORE_CASE).find(combinedText)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    ?: 1
+                val eNum = seMatch?.groupValues?.getOrNull(2)?.toIntOrNull()
+                    ?: Regex("""\bEpisode[-\s]*0?(\d{1,3})\b""", RegexOption.IGNORE_CASE).find(combinedText)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    ?: continue
+                if (block.selectFirst("a[href]") == null) continue
+
+                val key = sNum to eNum
+                if (!grouped.containsKey(key)) {
+                    val scopedUrl = "${pageUrl.substringBefore('#')}#kestrel-ep=S${sNum}E${eNum}"
+                    grouped[key] = Episode(
+                        id = sha1Short(scopedUrl),
+                        name = "Episode $eNum",
+                        season = sNum,
+                        episodeNumber = eNum,
+                        dataUrl = scopedUrl
+                    )
+                }
+            }
+            if (grouped.size >= 2) {
+                return grouped.values.sortedWith(compareBy({ it.season ?: 1 }, { it.episodeNumber ?: 0 }))
+            }
+        }
+
         val pageTitle = cleanText(doc.selectFirst("h1.entry-title, h1.title, h1")?.text()).ifBlank { doc.title() }
         var currentSeason: Int? = null
 
