@@ -521,6 +521,8 @@ fun PlayerScreen(
     }
 
     val exoPlayer = tvPlaybackManager?.exoPlayer ?: phoneExoPlayer!!
+    val hybridBrowserController = remember { HybridBrowserController() }
+    val isHybridBrowserSource = session.selectedSource.format == StreamFormat.WEB_EMBED
 
     LaunchedEffect(
         session.selectedSource.id,
@@ -530,6 +532,14 @@ fun PlayerScreen(
     ) {
         val src = session.selectedSource
         playerError = null
+        if (src.format == StreamFormat.WEB_EMBED) {
+            isBuffering = true
+            runCatching {
+                exoPlayer.playWhenReady = false
+                exoPlayer.stop()
+            }
+            return@LaunchedEffect
+        }
         isBuffering = true
         val mimeType = inferStreamMime(src)
         val subtitleConfigs = if (disableExternalSubtitles) {
@@ -1062,7 +1072,11 @@ fun PlayerScreen(
                 } else if (ev.type == KeyEventType.KeyUp) {
                     when (ev.key) {
                         Key.MediaPlayPause, Key.MediaPlay, Key.MediaPause -> {
-                            if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                            if (isHybridBrowserSource) {
+                                hybridBrowserController.togglePlayPause()
+                            } else {
+                                if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                            }
                             controlsVisible = true
                             interactionNonce++
                             true
@@ -1089,8 +1103,12 @@ fun PlayerScreen(
                         }
                         Key.DirectionLeft -> {
                             if (!controlsVisible && tvPopup == TvPlayerPopup.NONE && sheetMode == PlayerSheetMode.NONE) {
-                                val basePos = tvPendingSeekTargetMs ?: exoPlayer.currentPosition.coerceAtLeast(0L)
-                                performTvDebouncedSeek((basePos - 10_000L).coerceAtLeast(0L))
+                                if (isHybridBrowserSource) {
+                                    hybridBrowserController.seekBySeconds(-10)
+                                } else {
+                                    val basePos = tvPendingSeekTargetMs ?: exoPlayer.currentPosition.coerceAtLeast(0L)
+                                    performTvDebouncedSeek((basePos - 10_000L).coerceAtLeast(0L))
+                                }
                                 controlsVisible = true
                                 interactionNonce++
                                 true
@@ -1101,8 +1119,12 @@ fun PlayerScreen(
                         }
                         Key.DirectionRight -> {
                             if (!controlsVisible && tvPopup == TvPlayerPopup.NONE && sheetMode == PlayerSheetMode.NONE) {
-                                val basePos = tvPendingSeekTargetMs ?: exoPlayer.currentPosition.coerceAtLeast(0L)
-                                performTvDebouncedSeek(basePos + 10_000L)
+                                if (isHybridBrowserSource) {
+                                    hybridBrowserController.seekBySeconds(10)
+                                } else {
+                                    val basePos = tvPendingSeekTargetMs ?: exoPlayer.currentPosition.coerceAtLeast(0L)
+                                    performTvDebouncedSeek(basePos + 10_000L)
+                                }
                                 controlsVisible = true
                                 interactionNonce++
                                 true
@@ -1113,6 +1135,9 @@ fun PlayerScreen(
                         }
                         Key.DirectionCenter, Key.Enter -> {
                             if (!controlsVisible && tvPopup == TvPlayerPopup.NONE && sheetMode == PlayerSheetMode.NONE) {
+                                if (isHybridBrowserSource) {
+                                    hybridBrowserController.togglePlayPause()
+                                }
                                 controlsVisible = true
                                 interactionNonce++
                                 true
@@ -1180,40 +1205,71 @@ fun PlayerScreen(
                 }
             }
     ) {
-        // TV uses hardware SurfaceView overlay (kestrel_tv_player_view.xml) for zero-copy HWC
-        // 60 FPS video rendering (just like YouTube TV). Phone keeps TextureView unchanged.
-        AndroidView(
-            factory = { ctx ->
-                val layoutRes = if (isTvLayout) {
-                    R.layout.kestrel_tv_player_view
-                } else {
-                    R.layout.kestrel_player_view
-                }
-                (LayoutInflater.from(ctx).inflate(layoutRes, null, false) as PlayerView)
-                    .apply {
-                        player = exoPlayer
-                        useController = false
-                        keepScreenOn = true
-                        resizeMode = resizeModes[resizeModeIndex]
-                        if (isTvLayout) {
-                            applyTvSubtitleStyle(this, appCustomize)
-                        }
+        // Hybrid Browser-Backed Player for JS/WASM/Cloudflare-locked universal servers (Phone + Android TV)
+        // Native ExoPlayer (SurfaceView on TV, TextureView on Phone) for all direct HLS/DASH/MP4/MKV streams.
+        if (isHybridBrowserSource) {
+            HybridBrowserPlayerView(
+                source = session.selectedSource,
+                controller = hybridBrowserController,
+                isTvLayout = isTvLayout,
+                playbackSpeed = state.playbackSpeed,
+                onProgressUpdate = { pos, dur, playing ->
+                    if (dur > 0L) durationMs = dur
+                    if (pos > 0L) positionMs = pos
+                    isPlaying = playing
+                    isBuffering = false
+                },
+                onReady = {
+                    isBuffering = false
+                    hasReachedReadyForSource = true
+                },
+                onError = { errMsg ->
+                    isBuffering = false
+                    val nextFallback = if (isTvLayout) {
+                        viewModel.tryNextHealthyStreamSourceForTv(positionMs)
+                    } else {
+                        viewModel.tryNextStreamSource(positionMs)
                     }
-            },
-            update = { view ->
-                if (view.player !== exoPlayer) {
-                    view.player = exoPlayer
-                }
-                val targetResize = resizeModes[resizeModeIndex]
-                if (view.resizeMode != targetResize) {
-                    view.resizeMode = targetResize
-                }
-                if (isTvLayout) {
-                    applyTvSubtitleStyle(view, appCustomize)
-                }
-            },
-            modifier = Modifier.fillMaxSize()
-        )
+                    if (nextFallback == null) {
+                        playerError = errMsg
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            AndroidView(
+                factory = { ctx ->
+                    val layoutRes = if (isTvLayout) {
+                        R.layout.kestrel_tv_player_view
+                    } else {
+                        R.layout.kestrel_player_view
+                    }
+                    (LayoutInflater.from(ctx).inflate(layoutRes, null, false) as PlayerView)
+                        .apply {
+                            player = exoPlayer
+                            useController = false
+                            keepScreenOn = true
+                            resizeMode = resizeModes[resizeModeIndex]
+                            if (isTvLayout) {
+                                applyTvSubtitleStyle(this, appCustomize)
+                            }
+                        }
+                },
+                update = { view ->
+                    if (view.player !== exoPlayer) {
+                        view.player = exoPlayer
+                    }
+                    val targetResize = resizeModes[resizeModeIndex]
+                    if (view.resizeMode != targetResize) {
+                        view.resizeMode = targetResize
+                    }
+                    if (isTvLayout) {
+                        applyTvSubtitleStyle(view, appCustomize)
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
 
         // Apply incoming Watch Party playback sync commands (drift-corrected, loop-safe)
         LaunchedEffect(watchParty.latestPlaybackCommand?.nonce) {
@@ -3661,3 +3717,4 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     is ContextWrapper -> baseContext.findActivity()
     else -> null
 }
+

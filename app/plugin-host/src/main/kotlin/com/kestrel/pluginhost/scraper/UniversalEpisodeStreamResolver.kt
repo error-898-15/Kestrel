@@ -79,16 +79,17 @@ class UniversalEpisodeStreamResolver @Inject constructor(
         "dailymotion", "vimeo", "sibnet", "sendvid", "uqload", "vidoza",
         "streamsb", "upstream", "wolfstream", "supervideo", "dropload",
         "goodstream", "embedrise", "embedwish", "wishembed", "alions",
-        "vidplay", "megacloud", "megavid", "rapid-cloud", "rabbitstream", "mcloud", "mycloud",
+        "vidplay", "megacloud", "megaplay", "vidwish", "megavid", "rapid-cloud", "rabbitstream", "mcloud", "mycloud",
         "hydrax", "fembed", "gcloud", "drive.google", "mega.nz", "mediafire",
         "krakenfiles", "1fichier", "send.cm", "usersdrive", "racaty",
-        "kwik", "pahe", "gogo", "embtaku", "gotaku", "s3taku", "playtaku", "awish", "dwish",
+        "kwik", "pahe", "gogo", "gogoanime.me.uk", "newplayer.php", "embtaku", "gotaku", "s3taku", "playtaku", "awish", "dwish",
         "swish", "strwish", "flaswish", "mwish", "hlswish", "playerwish",
         "cybervynx", "dhtpre", "peytonepre", "vidhideplus", "vidhidepro",
         "vidhidevip", "movearnpre", "dingtezuni", "mivalyo", "ryderjet",
         "smoothpre", "callistanise", "minochinos", "premilkyway", "short.icu",
         "vidsrc", "embed.su", "2embed", "autoembed", "multiembed", "superembed",
-        "vidlink", "vidbinge", "embedder", "bembed", "player.", "embed."
+        "vidlink", "vidbinge", "embedder", "bembed", "player.", "embed.",
+        "vidstream", "blakiteapi", "rumble.com"
     )
 
     private data class FetchedPage(
@@ -621,13 +622,20 @@ class UniversalEpisodeStreamResolver @Inject constructor(
                             val multiServerEls = doc.select(
                                 ".anime_muti_link ul li a[data-video], .anime_muti_link li a[data-video], [data-video], [data-embed], [data-player-url]"
                             )
-                            if (multiServerEls.isNotEmpty()) sawUnresolvedServerUi = true
+                            if (multiServerEls.isNotEmpty() || doc.selectFirst("#dgt-player, #dgt-sources, [data-vs]") != null) {
+                                sawUnresolvedServerUi = true
+                            }
                             multiServerEls.forEach { el ->
                                 val raw = el.attr("data-video")
                                     .ifBlank { el.attr("data-embed") }
                                     .ifBlank { el.attr("data-player-url") }
                                     .trim()
-                                val lbl = cleanText(el.text()).ifBlank { "Server" }
+                                val lbl = cleanText(el.text())
+                                    .replace(Regex("""choose\s+this\s+server""", RegexOption.IGNORE_CASE), "")
+                                    .replace(Regex("""\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\s+\d{1,2},?\s+\d{4}\b""", RegexOption.IGNORE_CASE), "")
+                                    .replace(Regex("""\s+"""), " ")
+                                    .trim()
+                                    .ifBlank { "Server" }
                                 when {
                                     raw.startsWith("http", true) || raw.startsWith("//") -> enqueue(raw, lbl)
                                     raw.length >= 12 -> {
@@ -644,6 +652,42 @@ class UniversalEpisodeStreamResolver @Inject constructor(
                                         }
                                     }
                                 }
+                            }
+
+                            // 12B. MegaPlay / VidWish embed pages -> harvest subtitle tracks + direct sources if unencrypted
+                            if ((pageUrl.contains("megaplay.buzz", true) || pageUrl.contains("vidwish.live", true)) &&
+                                rawBody.contains("data-id=", true)
+                            ) {
+                                val fileId = Regex("""data-id\s*=\s*['"](\d+)['"]""").find(rawBody)?.groupValues?.getOrNull(1)
+                                if (!fileId.isNullOrBlank()) {
+                                    val embedOrigin = originOf(pageUrl)
+                                    runCatching {
+                                        val srcResp = fetchUrl(
+                                            "$embedOrigin/stream/getSources?id=$fileId",
+                                            site.customHeaders + mapOf("X-Requested-With" to "XMLHttpRequest"),
+                                            referer = pageUrl,
+                                            timeoutMs = 3_500L
+                                        )
+                                        if (srcResp.statusCode in 200..399 && srcResp.body.trim().startsWith("{")) {
+                                            val root = json.parseToJsonElement(srcResp.body) as? JsonObject
+                                            (root?.get("tracks") as? JsonArray)?.forEach { trEl ->
+                                                val tr = trEl as? JsonObject ?: return@forEach
+                                                val file = (tr["file"] as? JsonPrimitive)?.contentOrNull ?: return@forEach
+                                                val label = (tr["label"] as? JsonPrimitive)?.contentOrNull ?: "Subtitle"
+                                                if (file.endsWith(".vtt", true) || file.endsWith(".srt", true)) {
+                                                    addSubtitle(file, "en", label)
+                                                }
+                                            }
+                                            val directFile = ((root?.get("sources") as? JsonObject)?.get("file") as? JsonPrimitive)?.contentOrNull
+                                                ?: ((root?.get("sources") as? JsonArray)?.firstOrNull() as? JsonObject)
+                                                    ?.get("file")?.let { (it as? JsonPrimitive)?.contentOrNull }
+                                            if (!directFile.isNullOrBlank() && directFile.startsWith("http", true)) {
+                                                addStream(directFile, "${node.label} · ${hostOf(pageUrl)}", pageUrl, explicitFormat = classifyFormat(directFile), serverKey = node.label)
+                                            }
+                                        }
+                                    }
+                                }
+                                externalEmbeds.add(Triple(pageUrl, node.referer, node.label))
                             }
 
                             // 13. HiAnime / AniWaves / 9Anime / AniRex / FlixHQ AJAX Episode Servers (SUB + DUB)
@@ -1111,7 +1155,84 @@ class UniversalEpisodeStreamResolver @Inject constructor(
             uniqueCandidates
         }
 
-        val sorted = verifiedStreams
+        // ---- PHASE 3B: HYBRID BROWSER-BACKED FALLBACK (ALL-SITE MOBILE + ANDROID TV GUARANTEE) ----
+        // For every discovered server embed that uses encrypted JS/WASM or Cloudflare-locked players
+        // (e.g. GogoAnime HD-1/HD-2 megaplay/vidwish, AnimeDekho dgt-player, Blakite Rumble player,
+        // or any custom site), attach a clean Ad-Blocked Browser Engine StreamSource (StreamFormat.WEB_EMBED)
+        // ranked below native ExoPlayer streams so EVERY server is visible AND playable!
+        val finalCombined = verifiedStreams.toMutableList()
+        val existingUrls = finalCombined.mapTo(HashSet()) { it.url }
+        val existingServerKeys = finalCombined.mapTo(HashSet()) { it.extractorName.lowercase() }
+
+        val embedFallbacks = externalEmbeds
+            .filter { (embedUrl, _, _) ->
+                embedUrl.startsWith("http", true) &&
+                    !UniversalAdBlocker.isAdOrTrackerUrl(embedUrl) &&
+                    !embedUrl.contains("how-to-download", true)
+            }
+            .distinctBy { it.first }
+            .take(8)
+
+        embedFallbacks.forEachIndexed { idx, (embedUrl, embedRef, rawLabel) ->
+            if (embedUrl in existingUrls) return@forEachIndexed
+            val cleanLbl = rawLabel
+                .replace(Regex("""choose\s+this\s+server""", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("""\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\s+\d{1,2},?\s+\d{4}\b""", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+                .ifBlank { "Server ${idx + 1}" }
+            val hostLabel = hostOf(embedUrl)
+            val alreadyHasNative = existingServerKeys.any {
+                it.contains(cleanLbl.lowercase()) || it.contains(hostLabel.lowercase())
+            }
+            // Always expose Browser Engine fallback when native stream is missing for this server,
+            // or when fewer than 2 native streams exist so users always have a working browser backup.
+            if (!alreadyHasNative || finalCombined.size < 2) {
+                val headers = LinkedHashMap<String, String>()
+                headers["User-Agent"] = site.customHeaders["User-Agent"]?.takeIf { it.isNotBlank() } ?: MOBILE_UA
+                if (embedRef.isNotBlank()) headers["Referer"] = embedRef
+                existingUrls.add(embedUrl)
+                finalCombined.add(
+                    StreamSource(
+                        id = sha1Short("webembed|$embedUrl|$cleanLbl"),
+                        providerId = site.id,
+                        providerName = site.name,
+                        extractorName = "$cleanLbl · Browser Engine ($hostLabel)".take(48),
+                        url = embedUrl,
+                        qualityLabel = "Browser HD",
+                        qualityScore = 115 - idx,
+                        format = StreamFormat.WEB_EMBED,
+                        headers = headers,
+                        referer = embedRef.ifBlank { normalizedTarget }
+                    )
+                )
+            }
+        }
+
+        // Ultimate safety net: if ZERO streams & ZERO embeds were resolved (e.g. Cloudflare / SPA /
+        // Blakite p1.php / AnimeDekho dgt-player), launch the episode page itself inside Kestrel's
+        // Ad-Blocked Hybrid Browser Player so playback ALWAYS works on both Phone and Android TV!
+        if (finalCombined.isEmpty() || (finalCombined.none { it.format != StreamFormat.WEB_EMBED } && normalizedTarget !in existingUrls)) {
+            val headers = LinkedHashMap<String, String>()
+            headers["User-Agent"] = site.customHeaders["User-Agent"]?.takeIf { it.isNotBlank() } ?: MOBILE_UA
+            headers["Referer"] = site.baseUrl
+            finalCombined.add(
+                StreamSource(
+                    id = sha1Short("webembed|page|$normalizedTarget"),
+                    providerId = site.id,
+                    providerName = site.name,
+                    extractorName = "${site.name} · Browser Engine".take(48),
+                    url = normalizedTarget,
+                    qualityLabel = "Browser Auto",
+                    qualityScore = 100,
+                    format = StreamFormat.WEB_EMBED,
+                    headers = headers,
+                    referer = site.baseUrl
+                )
+            )
+        }
+
+        val sorted = finalCombined
             .distinctBy { it.url }
             .sortedByDescending { it.qualityScore }
             .take(36)
@@ -2174,6 +2295,7 @@ class UniversalEpisodeStreamResolver @Inject constructor(
             StreamFormat.MP4 -> 300
             StreamFormat.DASH -> 270
             StreamFormat.OTHER -> 140
+            StreamFormat.WEB_EMBED -> 110
         }
         val combined = "$url $label".lowercase()
         score += when {
@@ -2945,4 +3067,5 @@ class UniversalEpisodeStreamResolver @Inject constructor(
         return overlap >= 1 && (overlap.toFloat() / originTokens.size.toFloat()) >= 0.45f
     }
 }
+
 

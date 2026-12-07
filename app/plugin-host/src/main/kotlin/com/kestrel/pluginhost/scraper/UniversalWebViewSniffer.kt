@@ -98,7 +98,7 @@ class UniversalWebViewSniffer @Inject constructor(
         )
 
         private val DISGUISED_STREAM_HOST_HINT = Regex(
-            """(megavid\.|megacloud\.|vidcloud\.|vidplay\.|rabbitstream\.|owocdn\.|sunburst|stormshade|rainveil|frostbyte|lightningbolt|breezy|rapid-cloud|gogocdn\.|kwik\.|vidcdn\.|hubcdn\.|hubcloud\.|gamerxyt\.|pixeldrain\.(?:com|dev|net)/api/file/|buzzheavier\.|r2\.dev/|r2\.cloudflarestorage\.com/|cloudflarestorage\.com/|video-downloads\.googleusercontent\.com/|workers\.dev/|akamaized\.net/|b-cdn\.net/|fsl-|fsl\.|as-cdn|zephyrflick|cdnstream|playcdn|streamcdn|vidmoly|upns|rpmhub|p2pplay|streamp2p|abyss|short\.icu|filemoon|streamwish|vidhide|filelions|dood|ds2play|streamtape|voe\.)""",
+            """(megavid\.|megacloud\.|megaplay\.|vidwish\.|vidcloud\.|vidplay\.|vidstream\.|rabbitstream\.|owocdn\.|sunburst|stormshade|rainveil|frostbyte|lightningbolt|breezy|rapid-cloud|gogocdn\.|gogoanime\.me\.uk|kwik\.|vidcdn\.|hubcdn\.|hubcloud\.|gamerxyt\.|pixeldrain\.(?:com|dev|net)/api/file/|buzzheavier\.|r2\.dev/|r2\.cloudflarestorage\.com/|cloudflarestorage\.com/|video-downloads\.googleusercontent\.com/|workers\.dev/|akamaized\.net/|b-cdn\.net/|fsl-|fsl\.|as-cdn|zephyrflick|cdnstream|playcdn|streamcdn|vidmoly|upns|rpmhub|p2pplay|streamp2p|abyss|short\.icu|filemoon|streamwish|vidhide|filelions|dood|ds2play|streamtape|voe\.|rumble\.com/|blakiteapi\.xyz)""",
             RegexOption.IGNORE_CASE
         )
 
@@ -108,7 +108,7 @@ class UniversalWebViewSniffer @Inject constructor(
         )
 
         private val EMBED_HINT_REGEX = Regex(
-            """(embed|player|stream|video/|/e/|trembed=|kwik\.|megacloud|megavid|vidcloud|vidplay|vidstream|filemoon|streamwish|vidhide|filelions|dood|d000|ds2play|streamtape|voe\.|mixdrop|mp4upload|luluvdo|lulustream|rapid-cloud|rabbitstream|ok\.ru|dailymotion|vimeo|as-cdn|zephyrflick|short\.icu|abysscdn|abyss\.|embtaku|gotaku|s3taku|playtaku|aniwave|hianime|anix|mycloud|mcloud|vizcloud|moon|wish|hide|tape|cloud|taku|hoshi|gogo|rpmhub|upns|vidmoly|p2pplay|watchx|earnvids|vidguard|smoothpre|callistanise|minochinos|premilkyway|bembed|hubcloud|vcloud|gamerxyt|gadgetsweb|greenmotors|hblinks|hubdrive|hubcdn|gdflix|fastdl|filepress|pixeldrain|buzzheavier|cryptoinsights|taazabull|carnewz|techyboy4u|r2\.dev|r2\.cloudflarestorage\.com|workers\.dev|fsl)""",
+            """(embed|player|newplayer\.php|stream|video/|/e/|trembed=|kwik\.|megacloud|megaplay|vidwish|megavid|vidcloud|vidplay|vidstream|filemoon|streamwish|vidhide|filelions|dood|d000|ds2play|streamtape|voe\.|mixdrop|mp4upload|luluvdo|lulustream|rapid-cloud|rabbitstream|ok\.ru|dailymotion|vimeo|as-cdn|zephyrflick|short\.icu|abysscdn|abyss\.|embtaku|gotaku|s3taku|playtaku|aniwave|hianime|anix|mycloud|mcloud|vizcloud|moon|wish|hide|tape|cloud|taku|hoshi|gogo|rpmhub|upns|vidmoly|p2pplay|watchx|earnvids|vidguard|smoothpre|callistanise|minochinos|premilkyway|bembed|hubcloud|vcloud|gamerxyt|gadgetsweb|greenmotors|hblinks|hubdrive|hubcdn|gdflix|fastdl|filepress|pixeldrain|buzzheavier|cryptoinsights|taazabull|carnewz|techyboy4u|r2\.dev|r2\.cloudflarestorage\.com|workers\.dev|fsl|blakiteapi|rumble\.com)""",
             RegexOption.IGNORE_CASE
         )
 
@@ -376,6 +376,9 @@ class UniversalWebViewSniffer @Inject constructor(
                     var selectors = [
                         '.anime_muti_link ul li a',
                         '.anime_muti_link li a',
+                        '#dgt-sources button.dgt-src',
+                        '.dgt-src__list button',
+                        'button.dgt-src',
                         '.servers-list [data-id]',
                         '.servers-list [data-sv-id]',
                         '.servers-list [data-server-id]',
@@ -424,14 +427,22 @@ class UniversalWebViewSniffer @Inject constructor(
                     var seenLabels = {};
                     var out = [];
 
+                    var cleanServerLabel = function(raw) {
+                        return (raw || '')
+                            .replace(/choose\s+this\s+server/gi, '')
+                            .replace(/\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\s+\d{1,2},?\s+\d{4}\b/gi, '')
+                            .replace(/\s+/g, ' ')
+                            .trim();
+                    };
+
                     var isServerElement = function(el) {
                         if (!el) return false;
                         if (el.tagName === 'OPTION') {
                             var v = (el.value || '').trim();
                             return v.length > 0 && v !== '0';
                         }
-                        var txt = (el.innerText || el.textContent || el.getAttribute('title') || '').replace(/\s+/g, ' ').trim();
-                        if (!txt || txt.length < 2 || txt.length > 42) return false;
+                        var txt = cleanServerLabel(el.innerText || el.textContent || el.getAttribute('title') || '');
+                        if (!txt || txt.length < 2 || txt.length > 90) return false;
                         if (/^\d{1,4}$/.test(txt)) return false;
                         if (blacklist.test(txt)) return false;
                         if (/^(ep\.?\s*\d+|\d+\s*-\s*\d+)$/i.test(txt)) return false;
@@ -439,7 +450,8 @@ class UniversalWebViewSniffer @Inject constructor(
                             el.hasAttribute('data-id') || el.hasAttribute('data-sv-id') ||
                             el.hasAttribute('data-server-id') || el.hasAttribute('data-link-id') ||
                             el.hasAttribute('data-tplayernv') || el.hasAttribute('data-post') ||
-                            el.hasAttribute('data-src') || el.hasAttribute('data-em');
+                            el.hasAttribute('data-src') || el.hasAttribute('data-em') ||
+                            el.hasAttribute('data-i') || (el.className && String(el.className).indexOf('dgt-src') !== -1);
                         if (el.offsetParent === null && !hasServerAttr) return false;
                         var href = (el.getAttribute('href') || '').trim();
                         if (href && href.indexOf('http') === 0 && !hasServerAttr && href.indexOf('trembed=') === -1) {
@@ -454,7 +466,7 @@ class UniversalWebViewSniffer @Inject constructor(
                             var el = nodes[n];
                             if (seenEls.indexOf(el) !== -1) continue;
                             if (!isServerElement(el)) continue;
-                            var rawTxt = (el.innerText || el.textContent || el.getAttribute('title') || '').replace(/\s+/g, ' ').trim();
+                            var rawTxt = cleanServerLabel(el.innerText || el.textContent || el.getAttribute('title') || '');
                             var groupHint = '';
                             var parent = el.closest('[class*="server" i], .ps_-block, .servers-sub, .servers-dub, .servers-raw, [data-type], div');
                             if (parent) {
@@ -468,7 +480,7 @@ class UniversalWebViewSniffer @Inject constructor(
                                 el.getAttribute('data-server-id') || el.getAttribute('data-link-id') ||
                                 el.getAttribute('data-video') || el.getAttribute('data-embed') ||
                                 el.getAttribute('data-tplayernv') || el.getAttribute('data-nume') ||
-                                el.getAttribute('data-src') || el.getAttribute('value') || '';
+                                el.getAttribute('data-src') || el.getAttribute('data-i') || el.getAttribute('value') || '';
                             var fullKey = (groupHint + '|' + label.toLowerCase() + '|' + uniqueId);
                             if (seenLabels[fullKey]) continue;
                             seenLabels[fullKey] = true;
@@ -1179,3 +1191,4 @@ class UniversalWebViewSniffer @Inject constructor(
         }
     }
 }
+

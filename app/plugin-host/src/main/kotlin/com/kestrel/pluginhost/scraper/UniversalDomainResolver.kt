@@ -46,7 +46,9 @@ class UniversalDomainResolver @Inject constructor(
             "there is no site here",
             "404 not found",
             "this site can’t be reached",
-            "site not found"
+            "site not found",
+            "coming soon",
+            "<title>redirecting...</title>"
         )
 
         private data class MirrorEntry(val aliases: List<String>, val urls: List<String>)
@@ -55,9 +57,11 @@ class UniversalDomainResolver @Inject constructor(
             MirrorEntry(
                 aliases = listOf("animedekho", "animedekhoapp"),
                 urls = listOf(
+                    "https://animedekho.tv/home/",
+                    "https://animedekho.tv/series/",
+                    "https://animedekho.tv/",
                     "https://animedekho.co/",
                     "https://animedekho.net/",
-                    "https://animedekho.tv/",
                     "https://animedekho.app/",
                     "https://animedekho.org/",
                     "https://animedekho.com/",
@@ -88,11 +92,12 @@ class UniversalDomainResolver @Inject constructor(
             MirrorEntry(
                 aliases = listOf("gogoanime", "gogo", "anitaku"),
                 urls = listOf(
+                    "https://www.gogoanime.is/",
+                    "https://gogoanime.by/",
+                    "https://gogoanimes.fi/",
                     "https://anitaku.bz/",
                     "https://anitaku.pe/",
-                    "https://gogoanime3.co/",
-                    "https://gogoanime.by/",
-                    "https://gogoanimes.fi/"
+                    "https://gogoanime3.co/"
                 )
             ),
             MirrorEntry(
@@ -333,3 +338,4 @@ class UniversalDomainResolver @Inject constructor(
         return dp[a.length][b.length]
     }
 }
+

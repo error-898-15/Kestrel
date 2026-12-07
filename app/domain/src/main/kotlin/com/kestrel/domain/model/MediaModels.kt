@@ -98,6 +98,7 @@ enum class StreamFormat {
     HLS,
     DASH,
     MP4,
+    WEB_EMBED,
     OTHER
 }
 
@@ -147,3 +148,4 @@ data class LibraryEntry(
     val lastEpisodeLabel: String? = null,
     val updatedAtEpochMs: Long = 0L
 )
+

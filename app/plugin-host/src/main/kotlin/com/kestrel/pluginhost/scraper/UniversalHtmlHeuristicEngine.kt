@@ -673,6 +673,7 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
     // =========================================================================
 
     suspend fun scrapeCatalog(site: UniversalScraperSite, page: Int = 1): List<CatalogRow> {
+        val catalogDeadlineMs = System.currentTimeMillis() + 11_500L
         if (isYouTubeHost(site.baseUrl)) {
             return scrapeYouTubeCatalog(site, page)
         }
@@ -691,13 +692,57 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
                 )
             }
         }
+        if (site.baseUrl.contains("blakiteanime", ignoreCase = true) ||
+            site.baseUrl.contains("blakiteapi", ignoreCase = true)
+        ) {
+            val blakiteItems = fetchBlakiteApiCatalog(
+                originUrl = originOf(site.baseUrl),
+                siteId = site.id,
+                siteName = site.name,
+                customHeaders = site.customHeaders,
+                query = null
+            )
+            if (blakiteItems.isNotEmpty()) {
+                val animeSeries = blakiteItems.filter { it.type != MediaType.MOVIE }
+                val movies = blakiteItems.filter { it.type == MediaType.MOVIE }
+                val blakiteRows = mutableListOf<CatalogRow>()
+                if (animeSeries.isNotEmpty()) {
+                    blakiteRows.add(
+                        CatalogRow(
+                            id = "${site.id}_blakite_series_p$page",
+                            providerId = site.id,
+                            providerName = site.name,
+                            title = "${site.name} · Anime Series",
+                            items = animeSeries.take(48),
+                            hasNextPage = false
+                        )
+                    )
+                }
+                if (movies.isNotEmpty()) {
+                    blakiteRows.add(
+                        CatalogRow(
+                            id = "${site.id}_blakite_movies_p$page",
+                            providerId = site.id,
+                            providerName = site.name,
+                            title = "${site.name} · Movies",
+                            items = movies.take(36),
+                            hasNextPage = false
+                        )
+                    )
+                }
+                if (blakiteRows.isNotEmpty()) return blakiteRows
+            }
+        }
 
         val targetUrl = resolvePageUrl(site, page, null)
-        var fetched = fetchHtmlWithSpaFallback(targetUrl, site.customHeaders, timeoutMs = 11_000L)
-        if (page == 1 && (fetched.statusCode == 0 || fetched.statusCode == 404 || fetched.statusCode == 410 || fetched.statusCode >= 500 || fetched.body.length < 250)) {
+        var fetched = fetchHtmlWithSpaFallback(targetUrl, site.customHeaders, timeoutMs = 8_500L)
+        if (page == 1 && (fetched.statusCode == 0 || fetched.statusCode == 404 || fetched.statusCode == 410 || fetched.statusCode >= 500 || fetched.body.length < 250 ||
+                fetched.body.contains("<title>Redirecting...", ignoreCase = true) ||
+                fetched.body.contains("Coming Soon</title>", ignoreCase = true))
+        ) {
             val healed = runCatching { UniversalDomainResolver(okHttpClient).findLiveMirror(site.baseUrl) }.getOrNull()
             if (!healed.isNullOrBlank()) {
-                val retried = runCatching { fetchHtmlWithSpaFallback(healed, site.customHeaders, timeoutMs = 11_000L) }.getOrNull()
+                val retried = runCatching { fetchHtmlWithSpaFallback(healed, site.customHeaders, timeoutMs = 8_500L) }.getOrNull()
                 if (retried != null && retried.body.length > fetched.body.length) {
                     fetched = retried
                 }
@@ -732,6 +777,63 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             if (better.size > mainItems.size) mainItems = better
         }
 
+        // 1B. Splash / Landing Page Auto-Follow (e.g. animedekho.tv/ -> animedekho.tv/home/ or /series/)
+        if (mainItems.size < 4 && page == 1 && System.currentTimeMillis() < catalogDeadlineMs - 2_500L) {
+            val siteHost = runCatching { URI(fetched.finalUrl).host?.removePrefix("www.")?.lowercase() }.getOrNull().orEmpty()
+            val splashCandidateUrls = doc.select("a[href]")
+                .mapNotNull { a -> UniversalAdBlocker.resolveAbsoluteUrl(a.attr("href"), fetched.finalUrl) }
+                .filter { cand ->
+                    val h = runCatching { URI(cand).host?.removePrefix("www.")?.lowercase() }.getOrNull().orEmpty()
+                    val path = runCatching { URI(cand).path.orEmpty().lowercase() }.getOrDefault("")
+                    h == siteHost &&
+                        !cand.trimEnd('/').equals(fetched.finalUrl.trimEnd('/'), ignoreCase = true) &&
+                        (path == "/home" || path == "/home/" || path == "/series" || path == "/series/" ||
+                            path == "/browse" || path == "/browse/" || path == "/anime" || path == "/anime/" ||
+                            path == "/movies" || path == "/movies/")
+                }
+                .sortedBy { cand ->
+                    val p = runCatching { URI(cand).path.orEmpty().lowercase() }.getOrDefault("")
+                    when {
+                        p.startsWith("/home") -> 0
+                        p.startsWith("/series") -> 1
+                        p.startsWith("/browse") -> 2
+                        else -> 3
+                    }
+                }
+                .distinct()
+                .take(2)
+
+            for (splashNext in splashCandidateUrls) {
+                val left = (catalogDeadlineMs - System.currentTimeMillis()).coerceIn(2_000L, 6_000L)
+                val nextFetched = runCatching { fetchUrl(splashNext, site.customHeaders, timeoutMs = left) }.getOrNull()
+                if (nextFetched != null && nextFetched.statusCode in 200..399 && nextFetched.body.length > 2_000) {
+                    val nextDoc = if (site.adBlockEnabled) {
+                        UniversalAdBlocker.stripAds(nextFetched.body, nextFetched.finalUrl).document
+                    } else {
+                        Jsoup.parse(nextFetched.body, nextFetched.finalUrl)
+                    }
+                    val (sItems, _, _) = extractBestPatternAndItems(
+                        doc = nextDoc,
+                        rawHtml = nextFetched.body,
+                        baseUrl = nextFetched.finalUrl,
+                        originUrl = originOf(site.baseUrl),
+                        siteId = site.id,
+                        siteName = site.name,
+                        mediaHint = site.mediaTypeHint,
+                        isWordPress = site.useWpJsonFallback,
+                        customHeaders = site.customHeaders,
+                        page = page
+                    )
+                    if (sItems.size > mainItems.size) {
+                        fetched = nextFetched
+                        doc = nextDoc
+                        mainItems = sItems
+                        if (mainItems.size >= 6) break
+                    }
+                }
+            }
+        }
+
         if (mainItems.size < 4) {
             val (spItems, _) = trySpecializedSiteCatalog(
                 rawHtml = fetched.body,
@@ -749,8 +851,9 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         }
 
         // SPA / JS-rendered site fallback (e.g. FlixHUB, AniRex, Aniflix) when static HTML gave < 4 items
-        if (mainItems.size < 4 && page == 1) {
-            val rendered = webViewSniffer.renderDomHtml(fetched.finalUrl, customHeaders = site.customHeaders, timeoutMs = 8_500L)
+        if (mainItems.size < 4 && page == 1 && System.currentTimeMillis() < catalogDeadlineMs - 2_000L) {
+            val wvTimeout = (catalogDeadlineMs - System.currentTimeMillis()).coerceIn(3_500L, 7_500L)
+            val rendered = webViewSniffer.renderDomHtml(fetched.finalUrl, customHeaders = site.customHeaders, timeoutMs = wvTimeout)
             if (rendered != null && rendered.html.isNotBlank()) {
                 val rDoc = if (site.adBlockEnabled) {
                     UniversalAdBlocker.stripAds(rendered.html, rendered.finalUrl).document
@@ -781,25 +884,24 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         val detectedPagTemplate = site.paginationTemplate.takeIf { it.isNotBlank() }
             ?: detectPaginationTemplate(doc, fetched.finalUrl).orEmpty()
 
-        // 2. UNIVERSAL MULTI-PAGE DEEP HARVEST (Pages 1 -> 2 -> 3)
-        //    Because Kestrel Home loads page=1, automatically pulling pages 2 & 3 fills the shelf
-        //    with 45-65+ rich titles just like browsing `[1] [2] [3]` on the real website!
-        if (page == 1 && mainItems.isNotEmpty() && mainItems.size < 48) {
+        // 2. TIME-BOXED MULTI-PAGE HARVEST (only if plenty of budget remains so Home NEVER times out!)
+        if (page == 1 && mainItems.isNotEmpty() && mainItems.size < 36 &&
+            System.currentTimeMillis() < catalogDeadlineMs - 4_500L
+        ) {
             val extraPageUrls = buildList {
                 if (detectedNextUrl != null) add(detectedNextUrl)
                 if (detectedPagTemplate.isNotBlank()) {
                     val p2 = detectedPagTemplate.replace("{page}", "2")
-                    val p3 = detectedPagTemplate.replace("{page}", "3")
                     if (p2 !in this && p2 != fetched.finalUrl) add(p2)
-                    if (p3 !in this && p3 != fetched.finalUrl) add(p3)
                 }
-            }.distinct().take(2)
+            }.distinct().take(1)
 
             if (extraPageUrls.isNotEmpty()) {
+                val extraBudget = (catalogDeadlineMs - System.currentTimeMillis() - 3_500L).coerceIn(1_800L, 3_500L)
                 val extraItems = coroutineScope {
                     extraPageUrls.map { pUrl ->
                         async {
-                            withTimeoutOrNull(6_500L) {
+                            withTimeoutOrNull(extraBudget) {
                                 scrapeSinglePageItems(site, pUrl, fetched.finalUrl)
                             }.orEmpty()
                         }
@@ -845,31 +947,35 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             }
         }
 
-        // 4. Multi-Genre / Multi-Category Row Discovery & Concurrent Scraping (up to 10 rows!)
-        if (page == 1) {
+        // 4. TIME-BOXED Multi-Genre / Multi-Category Row Discovery (hard-capped so Home NEVER times out!)
+        val catRemainingMs = catalogDeadlineMs - System.currentTimeMillis()
+        if (page == 1 && rows.size < 5 && catRemainingMs > 3_200L) {
             val categories = (site.categories + discoverSiteCategories(doc, fetched.finalUrl))
                 .distinctBy { it.url.trimEnd('/').lowercase() }
                 .filterNot { it.url.trimEnd('/').equals(fetched.finalUrl.trimEnd('/'), ignoreCase = true) }
 
-            val targetExtraRows = (10 - rows.size).coerceIn(0, 9)
+            val targetExtraRows = (6 - rows.size).coerceIn(0, 5)
             if (targetExtraRows > 0 && categories.isNotEmpty()) {
-                val semaphore = Semaphore(5)
-                val catRows = coroutineScope {
-                    categories.take(targetExtraRows + 3).map { cat ->
-                        async {
-                            semaphore.withPermit {
-                                withTimeoutOrNull(8_000L) {
-                                    scrapeCategoryRow(site, cat)
+                val semaphore = Semaphore(4)
+                val catBudget = (catRemainingMs - 600L).coerceIn(2_200L, 4_500L)
+                val catRows = withTimeoutOrNull(catBudget) {
+                    coroutineScope {
+                        categories.take(targetExtraRows + 1).map { cat ->
+                            async {
+                                semaphore.withPermit {
+                                    withTimeoutOrNull((catBudget - 250L).coerceAtLeast(1_800L)) {
+                                        scrapeCategoryRow(site, cat)
+                                    }
                                 }
                             }
-                        }
-                    }.awaitAll().filterNotNull()
-                }
+                        }.awaitAll().filterNotNull()
+                    }
+                }.orEmpty()
                 for (catRow in catRows) {
                     val norm = catRow.title.lowercase(Locale.US)
                     if (catRow.items.size >= 3 && usedRowTitles.add(norm)) {
                         rows.add(catRow)
-                        if (rows.size >= 11) break
+                        if (rows.size >= 8) break
                     }
                 }
             }
@@ -4681,6 +4787,7 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             StreamFormat.MP4 -> 300
             StreamFormat.DASH -> 270
             StreamFormat.OTHER -> 140
+            StreamFormat.WEB_EMBED -> 110
         }
         val combined = "$url $label".lowercase()
         score += when {
@@ -5228,4 +5335,5 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         )
     }
 }
+
 

@@ -860,10 +860,11 @@ class CatalogRepositoryImpl @Inject constructor(
         private const val MAX_CONCURRENT_PROVIDERS = 10
         private const val MAX_CONCURRENT_SERVER_SEARCH = 6
         private const val MAX_CONCURRENT_PLUGIN_LOADS = 6
-        private const val PROVIDER_CATALOG_TIMEOUT_MS = 8_500L
+        private const val PROVIDER_CATALOG_TIMEOUT_MS = 18_000L
         private const val MAX_DETAILS_CACHE = 64
         private const val MAX_LINKS_CACHE = 48
         private const val DETAILS_CACHE_TTL_MS = 10L * 60L * 1000L
         private const val LINKS_CACHE_TTL_MS = 3L * 60L * 1000L
     }
 }
+
