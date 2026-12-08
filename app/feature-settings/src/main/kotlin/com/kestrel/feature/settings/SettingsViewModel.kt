@@ -1540,6 +1540,14 @@ class SettingsViewModel @Inject constructor(
         it.copy(navBarGlassGlow = enabled)
     }
 
+    fun setLiquidGlassUiEnabled(enabled: Boolean) = updateCustomize {
+        it.copy(liquidGlassUiEnabled = enabled)
+    }
+
+    fun setLiquidGlassBlurPercent(percent: Int) = updateCustomize {
+        it.copy(liquidGlassBlurPercent = percent.coerceIn(0, 100))
+    }
+
     // ==================== REPOSITORY & PROVIDER MANAGER ====================
 
     fun selectRepoDetail(repoId: String?) {

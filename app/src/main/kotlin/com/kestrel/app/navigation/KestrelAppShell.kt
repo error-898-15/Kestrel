@@ -68,6 +68,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -81,6 +84,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.abs
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -97,6 +101,10 @@ import com.kestrel.core.designsystem.GlassDockItem
 import com.kestrel.core.designsystem.GlassNavBar
 import com.kestrel.core.designsystem.GlassNavItem
 import com.kestrel.core.designsystem.HubBottomDock
+import com.kestrel.core.designsystem.LiquidGlassDock
+import com.kestrel.core.designsystem.LiquidGlassUiConfig
+import com.kestrel.core.designsystem.glassBackdropSource
+import com.kestrel.core.designsystem.rememberGlassBackdrop
 import com.kestrel.core.designsystem.HubNavTab
 import com.kestrel.core.designsystem.HubTopBar
 import com.kestrel.core.designsystem.KestrelGlassDock
@@ -374,6 +382,36 @@ fun KestrelAppShell(
         !customize.studio.enabled &&
         customize.uiLayoutMode == UiLayoutMode.MODERN_HUB &&
         currentRoute == KestrelRoute.Home.route
+
+    // ---- Liquid Glass UI (App Customize -> Liquid Glass UI): glass nav bar, shrinks on scroll ----
+    val liquidUiActive = !isTvLayout && !useAmbientCinemaUi && customize.liquidGlassUiEnabled
+    val liquidDockVisible = liquidUiActive &&
+        (isTopLevelModern || currentRoute == KestrelRoute.Settings.route)
+    val liquidGlassConfig = remember(customize.liquidGlassBlurPercent) {
+        LiquidGlassUiConfig(enabled = true, blurPercent = customize.liquidGlassBlurPercent)
+    }
+    val liquidBackdrop = rememberGlassBackdrop(preBlurred = false)
+    var liquidDockShrunk by remember { mutableStateOf(false) }
+    val liquidScrollConnection = remember {
+        object : NestedScrollConnection {
+            private var travelled = 0f
+
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                val dy = available.y
+                if (dy == 0f || abs(dy) < abs(available.x)) return Offset.Zero
+                // Finger moving up (list scrolls down) => dy < 0 => shrink. Moving down => grow.
+                if ((dy < 0f) != (travelled < 0f)) travelled = 0f
+                travelled += dy
+                if (travelled < -42f && !liquidDockShrunk) {
+                    liquidDockShrunk = true
+                } else if (travelled > 18f && liquidDockShrunk) {
+                    liquidDockShrunk = false
+                }
+                return Offset.Zero
+            }
+        }
+    }
+    LaunchedEffect(currentRoute, liquidDockVisible) { liquidDockShrunk = false }
 
     val classicSelectedIndex = ClassicTopLevelRoutes.indexOfFirst { route ->
         currentDestination?.hierarchy?.any {
@@ -707,7 +745,16 @@ fun KestrelAppShell(
                 content = navHostContent
             )
         } else {
-            navHostContent()
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (liquidUiActive) Modifier.nestedScroll(liquidScrollConnection) else Modifier
+                    )
+                    .glassBackdropSource(backdrop = liquidBackdrop, enabled = liquidDockVisible)
+            ) {
+                navHostContent()
+            }
         }
 
         val providerSelection by remember(homeViewModel) {
@@ -738,7 +785,59 @@ fun KestrelAppShell(
             )
         }
 
-        if (useAmbientCinemaUi && isTopLevelModern) {
+        if (liquidDockVisible) {
+            val liquidAvatarUrl = activeProfile.avatarUrl?.takeIf { it.isNotBlank() }
+            val liquidItems = remember(liquidAvatarUrl) {
+                listOf(
+                    GlassDockItem("home", "Home", Icons.Outlined.Home, Icons.Filled.Home),
+                    GlassDockItem("livetv", "Live TV", Icons.Outlined.LiveTv, Icons.Filled.LiveTv),
+                    GlassDockItem("music", "Music", Icons.Outlined.MusicNote, Icons.Filled.MusicNote),
+                    GlassDockItem("manga", "Manga", Icons.Outlined.AutoStories, Icons.Filled.AutoStories),
+                    GlassDockItem("novels", "Novels", Icons.Outlined.MenuBook, Icons.Filled.MenuBook),
+                    GlassDockItem("library", "Library", Icons.Outlined.Subscriptions, Icons.Filled.Subscriptions),
+                    GlassDockItem(
+                        id = "profile_settings",
+                        label = if (liquidAvatarUrl != null) "Profile" else "Settings",
+                        icon = Icons.Outlined.Settings,
+                        selectedIcon = Icons.Filled.Settings,
+                        profileAvatarUrl = liquidAvatarUrl
+                    )
+                )
+            }
+            val liquidSelectedIndex = when {
+                isSearchRoute -> -1
+                currentRoute == KestrelRoute.Home.route -> 0
+                currentRoute == KestrelRoute.LiveTv.route -> 1
+                currentRoute == KestrelRoute.Music.route -> 2
+                currentRoute == KestrelRoute.Manga.route -> 3
+                currentRoute == KestrelRoute.Novels.route -> 4
+                currentRoute == KestrelRoute.Library.route -> 5
+                currentRoute == KestrelRoute.Settings.route -> 6
+                else -> -1
+            }
+            LiquidGlassDock(
+                items = liquidItems,
+                selectedIndex = liquidSelectedIndex,
+                onSelect = { index ->
+                    when (index) {
+                        0 -> navigateToTopTab(KestrelRoute.Home.route)
+                        1 -> navigateToTopTab(KestrelRoute.LiveTv.route)
+                        2 -> navigateToTopTab(KestrelRoute.Music.route)
+                        3 -> navigateToTopTab(KestrelRoute.Manga.route)
+                        4 -> navigateToTopTab(KestrelRoute.Novels.route)
+                        5 -> navigateToTopTab(KestrelRoute.Library.route)
+                        6 -> openSettingsAt(SettingsDestination.HUB)
+                    }
+                },
+                shrunk = liquidDockShrunk,
+                backdrop = liquidBackdrop,
+                config = liquidGlassConfig,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 14.dp)
+            )
+        } else if (useAmbientCinemaUi && isTopLevelModern) {
             AmbientCinemaBottomCapsuleDock(
                 currentRoute = currentRoute,
                 isSearchRoute = isSearchRoute,

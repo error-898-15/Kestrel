@@ -3,6 +3,19 @@ package com.kestrel.feature.settings
 
 import com.kestrel.core.designsystem.KestrelPlugAmbientBackground
 import com.kestrel.core.designsystem.KestrelTheme
+import com.kestrel.core.designsystem.LiquidGlassUiConfig
+import com.kestrel.core.designsystem.LocalGlassBackdrop
+import com.kestrel.core.designsystem.LocalLiquidGlassUi
+import com.kestrel.core.designsystem.glassBackdropSource
+import com.kestrel.core.designsystem.liquidGlassSurface
+import com.kestrel.core.designsystem.rememberGlassBackdrop
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.material.icons.outlined.Palette
 import android.annotation.SuppressLint
 import android.os.Message
@@ -799,8 +812,36 @@ fun SettingsScreen(
     }
 
     if (!isTvLayout) {
-        CrystalGlassAmbientBackdrop(modifier = modifier) {
-            settingsRootContent()
+        val glassUiEnabled = state.appCustomize.liquidGlassUiEnabled
+        val glassUiBlur = state.appCustomize.liquidGlassBlurPercent
+        val glassConfig = remember(glassUiEnabled, glassUiBlur) {
+            LiquidGlassUiConfig(enabled = glassUiEnabled, blurPercent = glassUiBlur)
+        }
+        val glassBackdrop = rememberGlassBackdrop(preBlurred = true)
+        val glassDensity = LocalDensity.current
+        if (glassConfig.enabled) {
+            CompositionLocalProvider(
+                LocalLiquidGlassUi provides glassConfig,
+                LocalGlassBackdrop provides glassBackdrop
+            ) {
+                Box(modifier = modifier.fillMaxSize()) {
+                    // The wallpaper is a SIBLING of the content (never its parent) so the glass
+                    // cards can safely sample and blur it.
+                    LiquidGlassWallpaper(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .glassBackdropSource(
+                                backdrop = glassBackdrop,
+                                blurRadiusPx = with(glassDensity) { glassConfig.blurRadiusDp.dp.toPx() }
+                            )
+                    )
+                    settingsRootContent()
+                }
+            }
+        } else {
+            CrystalGlassAmbientBackdrop(modifier = modifier) {
+                settingsRootContent()
+            }
         }
     } else {
         Box(
@@ -941,7 +982,7 @@ private fun SettingsHubPage(
             SettingsSearchEntry(
                 title = "App Customize",
                 breadcrumb = "Layout • Spotlight Simple, Modern Hub, Classic Kestrel & Hero Size",
-                keywords = "app customize ui layout modern hub classic kestrel hero header streaming icons",
+                keywords = "app customize ui layout modern hub classic kestrel hero header streaming icons liquid glass blur frosted nav bar",
                 icon = Icons.Outlined.Tune,
                 destination = SettingsDestination.APP_CUSTOMIZE
             ),
@@ -1040,7 +1081,7 @@ private fun SettingsHubPage(
                     modifier = Modifier
                         .size(42.dp)
                         .clip(CircleShape)
-                        .kestrelCrystalGlass(cornerRadius = 21.dp, elevated = true)
+                        .settingsGlass(cornerRadius = 21.dp, elevated = true)
                         .clickable(onClick = onExitSettings),
                     contentAlignment = Alignment.Center
                 ) {
@@ -1075,7 +1116,7 @@ private fun SettingsHubPage(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(22.dp))
-                    .kestrelCrystalGlass(cornerRadius = 22.dp, elevated = true)
+                    .settingsGlass(cornerRadius = 22.dp, elevated = true)
                     .clickable(onClick = onSwitchProfile)
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -3228,6 +3269,85 @@ private fun SectionEyebrow(text: String) {
     )
 }
 
+/**
+ * Settings card surface: real blurred Liquid Glass when "Liquid Glass UI" is on
+ * (App Customize), otherwise the regular crystal glass.
+ */
+@Composable
+private fun Modifier.settingsGlass(cornerRadius: Dp, elevated: Boolean): Modifier {
+    val glassConfig = LocalLiquidGlassUi.current
+    val glassBackdrop = LocalGlassBackdrop.current
+    return if (glassConfig.enabled && glassBackdrop != null) {
+        this.liquidGlassSurface(
+            cornerRadius = cornerRadius,
+            elevated = elevated,
+            backdrop = glassBackdrop,
+            config = glassConfig
+        )
+    } else {
+        this.kestrelCrystalGlass(cornerRadius = cornerRadius, elevated = elevated)
+    }
+}
+
+/**
+ * Colorful wallpaper that sits behind the Liquid Glass settings cards. Hard-edged color shapes
+ * and light streaks, so the blur slider visibly changes how the glass looks.
+ */
+@Composable
+private fun LiquidGlassWallpaper(modifier: Modifier = Modifier) {
+    val light = KestrelTheme.colors.isLightTheme
+    Box(
+        modifier = modifier.drawWithCache {
+            val w = size.width
+            val h = size.height
+            onDrawBehind {
+                drawRect(color = if (light) Color(0xFFEAEDF5) else Color(0xFF05060A))
+                val blobAlpha = if (light) 0.55f else 0.78f
+                drawCircle(
+                    color = Color(0xFFE8892B).copy(alpha = blobAlpha),
+                    radius = w * 0.46f,
+                    center = Offset(w * 0.02f, h * 0.20f)
+                )
+                drawCircle(
+                    color = Color(0xFF1C9A78).copy(alpha = blobAlpha * 0.80f),
+                    radius = w * 0.34f,
+                    center = Offset(w * 0.64f, h * 0.34f)
+                )
+                drawCircle(
+                    color = Color(0xFF8A5CF0).copy(alpha = blobAlpha * 0.85f),
+                    radius = w * 0.42f,
+                    center = Offset(w * 1.00f, h * 0.62f)
+                )
+                drawCircle(
+                    color = Color(0xFF2E6FE0).copy(alpha = blobAlpha * 0.80f),
+                    radius = w * 0.38f,
+                    center = Offset(w * 0.08f, h * 0.80f)
+                )
+                drawCircle(
+                    color = Color(0xFFE04FA0).copy(alpha = blobAlpha * 0.60f),
+                    radius = w * 0.26f,
+                    center = Offset(w * 0.72f, h * 0.94f)
+                )
+                rotate(degrees = -24f, pivot = Offset(w * 0.5f, h * 0.5f)) {
+                    drawRect(
+                        color = Color.White.copy(alpha = 0.12f),
+                        topLeft = Offset(-w * 0.2f, h * 0.44f),
+                        size = Size(w * 1.4f, h * 0.045f)
+                    )
+                    drawRect(
+                        color = Color.White.copy(alpha = 0.07f),
+                        topLeft = Offset(-w * 0.2f, h * 0.56f),
+                        size = Size(w * 1.4f, h * 0.02f)
+                    )
+                }
+                if (!light) {
+                    drawRect(color = Color.Black.copy(alpha = 0.26f))
+                }
+            }
+        }
+    )
+}
+
 @Composable
 private fun OledGroupCard(
     modifier: Modifier = Modifier,
@@ -3239,7 +3359,7 @@ private fun OledGroupCard(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(corner))
-            .kestrelCrystalGlass(cornerRadius = corner, elevated = true),
+            .settingsGlass(cornerRadius = corner, elevated = true),
         content = content
     )
 }
@@ -3346,16 +3466,30 @@ private fun OledSearchField(
 ) {
     val liquid = KestrelTheme.liquidGlass
     val shape = CircleShape
+    val liquidGlassConfig = LocalLiquidGlassUi.current
+    val liquidGlassBackdrop = LocalGlassBackdrop.current
+    val liquidGlassActive = liquidGlassConfig.enabled
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .kestrelSettingsGlass(
-                tokens = liquid,
-                cornerRadius = 26.dp,
-                elevated = value.isNotEmpty(),
-                accentTint = if (value.isNotEmpty()) CrimsonAccent else null,
-                fast = true
+            .then(
+                if (liquidGlassActive && liquidGlassBackdrop != null) {
+                    Modifier.liquidGlassSurface(
+                        cornerRadius = 26.dp,
+                        elevated = false,
+                        backdrop = liquidGlassBackdrop,
+                        config = liquidGlassConfig
+                    )
+                } else {
+                    Modifier.kestrelSettingsGlass(
+                        tokens = liquid,
+                        cornerRadius = 26.dp,
+                        elevated = value.isNotEmpty(),
+                        accentTint = if (value.isNotEmpty()) CrimsonAccent else null,
+                        fast = true
+                    )
+                }
             )
     ) {
         TextField(

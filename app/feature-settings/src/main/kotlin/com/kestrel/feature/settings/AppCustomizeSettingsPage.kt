@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -31,14 +32,26 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.kestrel.core.designsystem.KestrelTheme
+import com.kestrel.core.designsystem.LiquidGlassUiConfig
+import com.kestrel.core.designsystem.glassBackdropSource
+import com.kestrel.core.designsystem.liquidGlassSurface
+import com.kestrel.core.designsystem.rememberGlassBackdrop
 import com.kestrel.core.designsystem.kestrelNavClearance
 import com.kestrel.domain.model.AppCustomizeSettings
 import com.kestrel.domain.model.UiLayoutMode
@@ -101,6 +114,103 @@ internal fun AppCustomizePage(
                     fontWeight = FontWeight.Bold,
                     color = inkPrimary
                 )
+            }
+        }
+
+        item(key = "customize_liquid_glass") {
+            val glassOn = settings.liquidGlassUiEnabled
+            var blurDraft by remember(settings.liquidGlassBlurPercent) {
+                mutableFloatStateOf(settings.liquidGlassBlurPercent.coerceIn(0, 100).toFloat())
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(cardSurface)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "Liquid Glass UI",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = inkPrimary
+                        )
+                        Text(
+                            text = "Turns the Settings page and the bottom navigation bar into real frosted glass with a sliding black glass lens. The bar shrinks when you scroll down and grows back when you scroll up.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = inkSecondary
+                        )
+                    }
+                    Switch(
+                        checked = glassOn,
+                        onCheckedChange = { viewModel.setLiquidGlassUiEnabled(it) },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = colors.onAccent,
+                            checkedTrackColor = colors.accent
+                        )
+                    )
+                }
+
+                if (glassOn) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Glass blur",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = inkPrimary
+                        )
+                        Text(
+                            text = "${blurDraft.roundToInt()}%",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = accentColor
+                        )
+                    }
+                    Slider(
+                        value = blurDraft,
+                        onValueChange = { blurDraft = it },
+                        onValueChangeFinished = {
+                            viewModel.setLiquidGlassBlurPercent(blurDraft.roundToInt())
+                        },
+                        valueRange = 0f..100f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = accentColor,
+                            activeTrackColor = accentColor,
+                            inactiveTrackColor = inputSurface
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Less blur (clear glass)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = inkSecondary
+                        )
+                        Text(
+                            text = "More blur (frosted)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = inkSecondary
+                        )
+                    }
+                    LiquidGlassBlurPreview(blurPercent = blurDraft.roundToInt())
+                }
             }
         }
 
@@ -531,5 +641,58 @@ private fun CustomizeToggleRow(
                 checkedTrackColor = colors.accent
             )
         )
+    }
+}
+
+/** Live preview of the glass blur strength (updates while the slider is being dragged). */
+@Composable
+private fun LiquidGlassBlurPreview(blurPercent: Int) {
+    val backdrop = rememberGlassBackdrop(preBlurred = false)
+    val glassConfig = remember(blurPercent) {
+        LiquidGlassUiConfig(enabled = true, blurPercent = blurPercent)
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(104.dp)
+            .clip(RoundedCornerShape(20.dp))
+    ) {
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .glassBackdropSource(backdrop)
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(Color(0xFFE8892B), Color(0xFF8A5CF0), Color(0xFF1C9A78))
+                    )
+                )
+                .drawBehind {
+                    val r = 13.dp.toPx()
+                    drawCircle(Color.White.copy(alpha = 0.95f), r, Offset(size.width * 0.16f, size.height * 0.30f))
+                    drawCircle(Color(0xFF111111), r, Offset(size.width * 0.38f, size.height * 0.72f))
+                    drawCircle(Color.White.copy(alpha = 0.95f), r, Offset(size.width * 0.62f, size.height * 0.28f))
+                    drawCircle(Color(0xFF111111), r, Offset(size.width * 0.84f, size.height * 0.70f))
+                }
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .fillMaxWidth(0.84f)
+                .height(54.dp)
+                .liquidGlassSurface(
+                    cornerRadius = 27.dp,
+                    elevated = true,
+                    backdrop = backdrop,
+                    config = glassConfig
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "Liquid Glass",
+                color = Color.White,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
     }
 }

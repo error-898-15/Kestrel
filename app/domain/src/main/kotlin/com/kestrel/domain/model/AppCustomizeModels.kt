@@ -387,6 +387,8 @@ data class AppCustomizeSettings(
     val tvPlaybackStatsOverlay: Boolean = false,
     val navBarStyle: NavBarStyleMode = NavBarStyleMode.ADAPTIVE,
     val navBarGlassGlow: Boolean = true,
+    val liquidGlassUiEnabled: Boolean = false,
+    val liquidGlassBlurPercent: Int = 55,
     val studio: AppUiStudioSettings = AppUiStudioSettings()
 )
 
