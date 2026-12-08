@@ -70,8 +70,8 @@ private val LiquidDockShrunkHeight = 46.dp
  * Floating "Liquid Glass" navigation bar (phone only).
  *
  * - real blurred glass body ([liquidGlassSurface], blur strength = Liquid Glass slider),
- * - a big black glass lens that is taller than the bar and slides (elastic, spring driven) to the
- *   selected tab; the lens can also be dragged with a finger,
+ * - a round dark glass ball (as tall as the bar) that slides (elastic, spring driven) to the
+ *   selected tab and stretches while it moves; the ball can also be dragged with a finger,
  * - not full width; when [shrunk] is true (list scrolled down) the bar becomes a smaller, labelless
  *   pill that sits lower, and grows back when [shrunk] is false (scrolled up).
  */
@@ -192,7 +192,7 @@ fun LiquidGlassDock(
                         )
                 )
 
-                // 2) Big black glass lens (taller than the bar, slides to the selected tab)
+                // 2) Round dark glass ball (slides to the selected tab, stretches while moving)
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -200,34 +200,34 @@ fun LiquidGlassDock(
                             val a = lensAlpha
                             if (a <= 0.01f) return@drawBehind
                             val slot = ((size.width - padPx * 2f) / count).coerceAtLeast(1f)
-                            val inset = 3.dp.toPx()
-                            val grow = 4.dp.toPx()
-                            val l = padPx + lensStart.value * slot + inset - grow
-                            val r = padPx + lensEnd.value * slot - inset + grow
-                            val width = (r - l).coerceAtLeast(1f)
-                            val overflow = lerp(7.dp, 2.dp, shrink).toPx()
-                            val baseH = size.height + overflow * 2f
-                            val rest = (slot - inset * 2f + grow * 2f).coerceAtLeast(1f)
-                            val stretch = ((width - rest) / rest).coerceIn(0f, 1.2f)
-                            val h = baseH * (1f - 0.08f * stretch)
+                            // ball diameter = bar height (a perfect circle at rest)
+                            val d = size.height * 0.94f
+                            val span = (lensEnd.value - lensStart.value) * slot
+                            val centre = padPx + (lensStart.value + lensEnd.value) * 0.5f * slot
+                            // elastic stretch while the ball travels between tabs
+                            val extra = (span - slot).coerceAtLeast(0f)
+                            val width = d + extra
+                            val stretch = (extra / slot).coerceIn(0f, 1.2f)
+                            val h = d * (1f - 0.07f * stretch)
+                            val l = centre - width / 2f
+                            val r = centre + width / 2f
                             val top = (size.height - h) / 2f
                             val corner = CornerRadius(h / 2f, h / 2f)
-                            val fillAlpha = if (light) 0.80f else 0.90f
 
                             // soft ground shadow
                             drawRoundRect(
                                 color = Color.Black.copy(alpha = 0.22f * a),
-                                topLeft = Offset(l - 1.dp.toPx(), top + 3.dp.toPx()),
-                                size = Size(width + 2.dp.toPx(), h),
+                                topLeft = Offset(l, top + 2.5.dp.toPx()),
+                                size = Size(width, h),
                                 cornerRadius = corner
                             )
-                            // black smoked glass body
+                            // dark smoked-glass body (translucent, so the bar still shows through)
                             drawRoundRect(
                                 brush = Brush.verticalGradient(
                                     colors = listOf(
-                                        Color(0xFF2B2E37).copy(alpha = fillAlpha * a),
-                                        Color(0xFF0B0C10).copy(alpha = fillAlpha * a),
-                                        Color(0xFF14161C).copy(alpha = fillAlpha * a)
+                                        Color(0xFF2E323C).copy(alpha = (if (light) 0.66f else 0.74f) * a),
+                                        Color(0xFF0B0D12).copy(alpha = (if (light) 0.62f else 0.70f) * a),
+                                        Color(0xFF181B22).copy(alpha = (if (light) 0.66f else 0.74f) * a)
                                     ),
                                     startY = top,
                                     endY = top + h
@@ -236,29 +236,44 @@ fun LiquidGlassDock(
                                 size = Size(width, h),
                                 cornerRadius = corner
                             )
-                            // top sheen
+                            // soft inner glow along the bottom (glass thickness)
                             drawRoundRect(
                                 brush = Brush.verticalGradient(
-                                    colors = listOf(
-                                        Color.White.copy(alpha = 0.26f * a),
-                                        Color.Transparent
+                                    colorStops = arrayOf(
+                                        0.0f to Color.Transparent,
+                                        0.60f to Color.Transparent,
+                                        1.0f to Color.White.copy(alpha = 0.16f * a)
                                     ),
                                     startY = top,
-                                    endY = top + h * 0.55f
+                                    endY = top + h
                                 ),
                                 topLeft = Offset(l, top),
                                 size = Size(width, h),
                                 cornerRadius = corner
                             )
-                            // bright refractive rim
-                            val rimPx = 1.4.dp.toPx()
+                            // glossy specular highlight on the upper-left of the ball
+                            drawRoundRect(
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = 0.28f * a),
+                                        Color.Transparent
+                                    ),
+                                    startY = top,
+                                    endY = top + h * 0.45f
+                                ),
+                                topLeft = Offset(l + width * 0.14f, top + h * 0.05f),
+                                size = Size(width * 0.72f, h * 0.42f),
+                                cornerRadius = CornerRadius(h * 0.21f, h * 0.21f)
+                            )
+                            // bright rim: strong top-left and bottom-right, faint in between
+                            val rimPx = 1.3.dp.toPx()
                             drawRoundRect(
                                 brush = Brush.linearGradient(
                                     colors = listOf(
-                                        Color.White.copy(alpha = 0.90f * a),
+                                        Color.White.copy(alpha = 0.85f * a),
                                         Color.White.copy(alpha = 0.10f * a),
                                         Color.White.copy(alpha = 0.08f * a),
-                                        Color.White.copy(alpha = 0.60f * a)
+                                        Color.White.copy(alpha = 0.58f * a)
                                     ),
                                     start = Offset(l, top),
                                     end = Offset(r, top + h)

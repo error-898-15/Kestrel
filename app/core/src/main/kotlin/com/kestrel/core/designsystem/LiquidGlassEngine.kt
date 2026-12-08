@@ -51,7 +51,7 @@ data class LiquidGlassUiConfig(
     val blurPercent: Int = 55
 ) {
     /** Blur radius in dp applied to the content behind glass. 0% = clear glass, 100% = very frosted. */
-    val blurRadiusDp: Float get() = blurPercent.coerceIn(0, 100) / 100f * 44f
+    val blurRadiusDp: Float get() = blurPercent.coerceIn(0, 100) / 100f * 76f
 
     /** 0f..1f frost amount (used to make the tint a little denser as blur increases). */
     val frost: Float get() = blurPercent.coerceIn(0, 100) / 100f
@@ -88,7 +88,7 @@ fun rememberGlassBackdrop(preBlurred: Boolean = false): GlassBackdrop {
 }
 
 private val GlassSaturationFilter: ColorFilter =
-    ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(1.45f) })
+    ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(1.12f) })
 
 private fun GraphicsLayer.applyBlur(radiusPx: Float, saturation: ColorFilter?) {
     renderEffect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && radiusPx > 0.5f) {
@@ -175,25 +175,27 @@ fun Modifier.liquidGlassSurface(
             val frost = cfg.frost
             val hasRealBackdrop = bd != null && (bd.blurred != null || canBlur)
             val extraFrost = if (hasRealBackdrop) 0f else 0.24f
-            val saturation = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(1.45f) })
+            val saturation = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(1.12f) })
 
             val baseTint = if (light) {
                 Color.White.copy(
                     alpha = ((if (bar) 0.40f else 0.30f) + 0.28f * frost + extraFrost).coerceAtMost(0.90f)
                 )
             } else {
-                Color(0xFF080A10).copy(
+                // Milky grey-white frost veil (not a dark tint): the blurred backdrop stays visible
+                // and the card reads as lighter smoked glass, like iOS Liquid Glass.
+                Color(0xFF8F99A4).copy(
                     alpha = (
-                        (if (bar) 0.26f else 0.20f) +
-                            0.30f * frost +
-                            (if (elevated) 0.05f else 0f) +
+                        (if (bar) 0.24f else 0.19f) +
+                            0.16f * frost +
+                            (if (elevated) 0.02f else 0f) +
                             extraFrost
-                        ).coerceAtMost(0.88f)
+                        ).coerceAtMost(0.80f)
                 )
             }
             val tintOverlay = tint?.copy(alpha = 0.16f)
 
-            val sheenTop = if (light) 0.40f else 0.22f
+            val sheenTop = if (light) 0.34f else 0.16f
             val sheen = Brush.verticalGradient(
                 colors = listOf(Color.White.copy(alpha = sheenTop), Color.Transparent),
                 startY = 0f,
@@ -211,40 +213,40 @@ fun Modifier.liquidGlassSurface(
             val specCenter = Offset(r * 1.15f, r * 0.55f)
             val specRadius = max(r * 2.4f, min(w, h) * 0.62f)
             val specular = Brush.radialGradient(
-                colors = listOf(Color.White.copy(alpha = if (light) 0.50f else 0.26f), Color.Transparent),
+                colors = listOf(Color.White.copy(alpha = if (light) 0.42f else 0.16f), Color.Transparent),
                 center = specCenter,
                 radius = specRadius
             )
             val glowCenter = Offset(w - r * 1.1f, h - r * 0.6f)
             val glow = Brush.radialGradient(
-                colors = listOf(Color.White.copy(alpha = if (light) 0.30f else 0.14f), Color.Transparent),
+                colors = listOf(Color.White.copy(alpha = if (light) 0.24f else 0.09f), Color.Transparent),
                 center = glowCenter,
                 radius = specRadius
             )
 
-            val rimW = 1.3.dp.toPx()
+            val rimW = 0.9.dp.toPx()
             val rimBrush = Brush.linearGradient(
                 colors = listOf(
-                    Color.White.copy(alpha = if (elevated) 0.95f else 0.80f),
-                    Color.White.copy(alpha = 0.16f),
+                    Color.White.copy(alpha = if (elevated) 0.62f else 0.50f),
                     Color.White.copy(alpha = 0.10f),
-                    Color.White.copy(alpha = if (elevated) 0.78f else 0.62f)
+                    Color.White.copy(alpha = 0.07f),
+                    Color.White.copy(alpha = if (elevated) 0.48f else 0.38f)
                 ),
                 start = Offset.Zero,
                 end = Offset(w, h)
             )
             val crossRim = Brush.linearGradient(
-                colors = listOf(Color.Transparent, Color.White.copy(alpha = 0.22f), Color.Transparent),
+                colors = listOf(Color.Transparent, Color.White.copy(alpha = 0.10f), Color.Transparent),
                 start = Offset(0f, h),
                 end = Offset(w, 0f)
             )
-            val edgeW = 3.dp.toPx()
+            val edgeW = 1.5.dp.toPx()
             val edgeReflect = Brush.horizontalGradient(
                 colorStops = arrayOf(
-                    0.00f to Color(0xFFFFB46A).copy(alpha = 0.34f),
+                    0.00f to Color.White.copy(alpha = 0.10f),
                     0.24f to Color.Transparent,
                     0.76f to Color.Transparent,
-                    1.00f to Color(0xFF7FD4FF).copy(alpha = 0.34f)
+                    1.00f to Color.White.copy(alpha = 0.10f)
                 ),
                 startX = 0f,
                 endX = w
@@ -271,7 +273,7 @@ fun Modifier.liquidGlassSurface(
                             translate(-ox, -oy) { drawLayer(pre) }
                         }
                     } else if (canBlur && blurPx > 0.5f) {
-                        val pad = min(blurPx * 2f, 120f)
+                        val pad = min(blurPx * 2f, 320f)
                         val lw = (w + pad * 2f).roundToInt().coerceAtLeast(1)
                         val lh = (h + pad * 2f).roundToInt().coerceAtLeast(1)
                         blurLayer.applyBlur(blurPx, saturation)
@@ -318,7 +320,7 @@ fun Modifier.liquidGlassSurface(
                     topLeft = innerTopLeft,
                     size = innerSize,
                     cornerRadius = innerCorner,
-                    style = Stroke(width = 1.dp.toPx())
+                    style = Stroke(width = 0.8.dp.toPx())
                 )
             }
         }

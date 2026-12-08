@@ -13,7 +13,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.material.icons.outlined.Palette
@@ -149,6 +148,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -3290,8 +3290,10 @@ private fun Modifier.settingsGlass(cornerRadius: Dp, elevated: Boolean): Modifie
 }
 
 /**
- * Colorful wallpaper that sits behind the Liquid Glass settings cards. Hard-edged color shapes
- * and light streaks, so the blur slider visibly changes how the glass looks.
+ * Dark, soft, fully blurred colour backdrop behind the Liquid Glass settings cards. No picture and
+ * no hard shape edges: every colour is a wide radial gradient that melts into the next one, so it
+ * looks like a heavily blurred photo on every Android version. The frosted glass cards then blur
+ * it once more (blur slider) and add their milky veil on top.
  */
 @Composable
 private fun LiquidGlassWallpaper(modifier: Modifier = Modifier) {
@@ -3300,49 +3302,50 @@ private fun LiquidGlassWallpaper(modifier: Modifier = Modifier) {
         modifier = modifier.drawWithCache {
             val w = size.width
             val h = size.height
+
+            fun blob(color: Color, cx: Float, cy: Float, radius: Float, a: Float): Brush =
+                Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.00f to color.copy(alpha = a),
+                        0.30f to color.copy(alpha = a * 0.78f),
+                        0.60f to color.copy(alpha = a * 0.34f),
+                        0.85f to color.copy(alpha = a * 0.08f),
+                        1.00f to Color.Transparent
+                    ),
+                    center = Offset(cx, cy),
+                    radius = radius
+                )
+
+            val base: Color
+            val blobs: List<Brush>
+            if (light) {
+                base = Color(0xFFEAEDF5)
+                blobs = listOf(
+                    blob(Color(0xFFE8A24A), w * 0.00f, h * 0.20f, w * 0.95f, 0.50f),
+                    blob(Color(0xFF4DB59A), w * 0.65f, h * 0.34f, w * 0.75f, 0.40f),
+                    blob(Color(0xFF9B7CF0), w * 1.00f, h * 0.62f, w * 0.85f, 0.42f),
+                    blob(Color(0xFF5C8EE6), w * 0.05f, h * 0.82f, w * 0.80f, 0.40f)
+                )
+            } else {
+                base = Color(0xFF040608)
+                blobs = listOf(
+                    // warm amber / brown glow, top-left
+                    blob(Color(0xFF7A4F10), w * 0.00f, h * 0.20f, w * 1.00f, 0.52f),
+                    // dark teal-green, upper middle / right
+                    blob(Color(0xFF123F36), w * 0.62f, h * 0.07f, w * 0.80f, 0.60f),
+                    // dark olive haze across the middle
+                    blob(Color(0xFF454620), w * 0.48f, h * 0.36f, w * 0.85f, 0.55f),
+                    // soft olive-gold highlight, left-middle
+                    blob(Color(0xFFA08C50), w * 0.00f, h * 0.55f, w * 0.60f, 0.42f),
+                    // pale sage highlight, right-lower (gives the frosted cards a lighter patch)
+                    blob(Color(0xFF7E8C80), w * 0.80f, h * 0.64f, w * 0.60f, 0.26f),
+                    // dark amber, bottom-left
+                    blob(Color(0xFF5C4010), w * 0.08f, h * 0.84f, w * 0.75f, 0.50f)
+                )
+            }
             onDrawBehind {
-                drawRect(color = if (light) Color(0xFFEAEDF5) else Color(0xFF05060A))
-                val blobAlpha = if (light) 0.55f else 0.78f
-                drawCircle(
-                    color = Color(0xFFE8892B).copy(alpha = blobAlpha),
-                    radius = w * 0.46f,
-                    center = Offset(w * 0.02f, h * 0.20f)
-                )
-                drawCircle(
-                    color = Color(0xFF1C9A78).copy(alpha = blobAlpha * 0.80f),
-                    radius = w * 0.34f,
-                    center = Offset(w * 0.64f, h * 0.34f)
-                )
-                drawCircle(
-                    color = Color(0xFF8A5CF0).copy(alpha = blobAlpha * 0.85f),
-                    radius = w * 0.42f,
-                    center = Offset(w * 1.00f, h * 0.62f)
-                )
-                drawCircle(
-                    color = Color(0xFF2E6FE0).copy(alpha = blobAlpha * 0.80f),
-                    radius = w * 0.38f,
-                    center = Offset(w * 0.08f, h * 0.80f)
-                )
-                drawCircle(
-                    color = Color(0xFFE04FA0).copy(alpha = blobAlpha * 0.60f),
-                    radius = w * 0.26f,
-                    center = Offset(w * 0.72f, h * 0.94f)
-                )
-                rotate(degrees = -24f, pivot = Offset(w * 0.5f, h * 0.5f)) {
-                    drawRect(
-                        color = Color.White.copy(alpha = 0.12f),
-                        topLeft = Offset(-w * 0.2f, h * 0.44f),
-                        size = Size(w * 1.4f, h * 0.045f)
-                    )
-                    drawRect(
-                        color = Color.White.copy(alpha = 0.07f),
-                        topLeft = Offset(-w * 0.2f, h * 0.56f),
-                        size = Size(w * 1.4f, h * 0.02f)
-                    )
-                }
-                if (!light) {
-                    drawRect(color = Color.Black.copy(alpha = 0.26f))
-                }
+                drawRect(color = base)
+                blobs.forEach { drawRect(brush = it) }
             }
         }
     )
