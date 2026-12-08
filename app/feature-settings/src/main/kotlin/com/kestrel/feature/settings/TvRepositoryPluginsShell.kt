@@ -207,6 +207,13 @@ internal fun TvRepositoryPluginsShell(
     val cardFocusedBg = colors.surfaceHigh
     val pillBg = colors.surfaceHigh.copy(alpha = 0.85f)
 
+    LaunchedEffect(bannerMessage, bannerIsError) {
+        if (!bannerMessage.isNullOrBlank() && !bannerIsError) {
+            kotlinx.coroutines.delay(3_200L)
+            onDismissBanner()
+        }
+    }
+
     BackHandler {
         when {
             repoActionMenuTarget != null -> repoActionMenuTarget = null
@@ -221,13 +228,13 @@ internal fun TvRepositoryPluginsShell(
         modifier = Modifier
             .fillMaxSize()
             .background(colors.canvas)
-            .padding(horizontal = 24.dp, vertical = 18.dp)
+            .padding(horizontal = 20.dp, vertical = 8.dp)
     ) {
         Column(
             modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // ── TOP BAR (Back + Icon + Title/Subtitle | Segmented Repositories/Plugins Switcher | Search & Filter) ──
+            // ── COMPACT TOP BAR (Maximizes vertical room so Repositories & Plugins lists start high) ──
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -235,11 +242,11 @@ internal fun TvRepositoryPluginsShell(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(34.dp)
                             .tvFocusable(
                                 shape = CircleShape,
                                 focusedScale = 1.06f,
@@ -255,14 +262,14 @@ internal fun TvRepositoryPluginsShell(
                             imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                             contentDescription = "Back",
                             tint = colors.textPrimary,
-                            modifier = Modifier.size(19.dp)
+                            modifier = Modifier.size(17.dp)
                         )
                     }
 
                     Box(
                         modifier = Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(13.dp))
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
                             .background(colors.accent),
                         contentAlignment = Alignment.Center
                     ) {
@@ -270,7 +277,7 @@ internal fun TvRepositoryPluginsShell(
                             imageVector = headerIcon,
                             contentDescription = null,
                             tint = colors.onAccent,
-                            modifier = Modifier.size(24.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
 
@@ -278,14 +285,14 @@ internal fun TvRepositoryPluginsShell(
                         Text(
                             text = title,
                             color = colors.textPrimary,
-                            fontSize = 22.sp,
+                            fontSize = 18.sp,
                             fontWeight = FontWeight.ExtraBold,
                             maxLines = 1
                         )
                         Text(
                             text = if (activeTab == TvRepoShellTab.REPOSITORIES) exploreSubtitle else installedSubtitle,
                             color = colors.textSecondary,
-                            fontSize = 12.sp,
+                            fontSize = 11.sp,
                             maxLines = 1
                         )
                     }
@@ -377,45 +384,7 @@ internal fun TvRepositoryPluginsShell(
                 }
             }
 
-            // Optional Status Banner
-            if (!bannerMessage.isNullOrBlank()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (bannerIsError) colors.statusError.copy(alpha = 0.2f) else colors.accentDim)
-                        .border(
-                            1.dp,
-                            if (bannerIsError) colors.statusError.copy(alpha = 0.55f) else colors.accent.copy(alpha = 0.45f),
-                            RoundedCornerShape(12.dp)
-                        )
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = bannerMessage,
-                        color = colors.textPrimary,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Box(
-                        modifier = Modifier
-                            .size(28.dp)
-                            .tvFocusable(
-                                shape = CircleShape,
-                                focusedBorderColor = colors.accent,
-                                onClick = onDismissBanner
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Outlined.Close, contentDescription = "Dismiss", tint = colors.textSecondary, modifier = Modifier.size(15.dp))
-                    }
-                }
-            }
+            // Status messages float cleanly at BottomCenter so they never push the lists down.
 
             // ── MAIN TWO-PANE BODY ──
             if (activeTab == TvRepoShellTab.REPOSITORIES) {
@@ -430,11 +399,11 @@ internal fun TvRepositoryPluginsShell(
                         modifier = Modifier
                             .weight(0.35f)
                             .fillMaxHeight()
-                            .clip(RoundedCornerShape(20.dp))
+                            .clip(RoundedCornerShape(18.dp))
                             .background(panelBg)
-                            .border(1.dp, colors.borderSubtle, RoundedCornerShape(20.dp))
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                            .border(1.dp, colors.borderSubtle, RoundedCornerShape(18.dp))
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         // Dual Stats Header
                         Row(
@@ -608,11 +577,11 @@ internal fun TvRepositoryPluginsShell(
                         modifier = Modifier
                             .weight(0.65f)
                             .fillMaxHeight()
-                            .clip(RoundedCornerShape(20.dp))
+                            .clip(RoundedCornerShape(18.dp))
                             .background(panelBg)
-                            .border(1.dp, colors.borderSubtle, RoundedCornerShape(20.dp))
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                            .border(1.dp, colors.borderSubtle, RoundedCornerShape(18.dp))
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         // Header: Icon + Plugins + Count Pill
                         Row(
@@ -1249,6 +1218,54 @@ internal fun TvRepositoryPluginsShell(
                             }
                         }
                     }
+                }
+            }
+        }
+
+        // Floating Status Toast (0dp vertical layout cost — never pushes repositories/plugins lists down!)
+        if (!bannerMessage.isNullOrBlank()) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 10.dp, start = 24.dp, end = 24.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (bannerIsError) colors.statusError.copy(alpha = 0.94f)
+                        else colors.surfaceHigh.copy(alpha = 0.96f)
+                    )
+                    .border(
+                        1.dp,
+                        if (bannerIsError) Color.White.copy(alpha = 0.45f) else colors.accent.copy(alpha = 0.6f),
+                        CircleShape
+                    )
+                    .padding(horizontal = 16.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = bannerMessage,
+                    color = if (bannerIsError) Color.White else colors.textPrimary,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Box(
+                    modifier = Modifier
+                        .size(22.dp)
+                        .tvFocusable(
+                            shape = CircleShape,
+                            focusedBorderColor = Color.White,
+                            onClick = onDismissBanner
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = "Dismiss",
+                        tint = if (bannerIsError) Color.White else colors.textSecondary,
+                        modifier = Modifier.size(13.dp)
+                    )
                 }
             }
         }

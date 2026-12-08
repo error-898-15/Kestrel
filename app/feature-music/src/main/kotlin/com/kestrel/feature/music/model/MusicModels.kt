@@ -164,6 +164,7 @@ data class ResolvedMusicStreams(
     val audioQualityOptions: List<AudioQualityOption> = emptyList(),
     val videoUrl: String? = null,
     val videoAdaptiveUrl: String? = null,
+    val hlsVideoUrl: String? = null,
     val videoQualityLabel: String? = null,
     val resolvedVideoId: String? = null,
     val requestHeaders: Map<String, String> = emptyMap(),
@@ -266,3 +267,33 @@ data class MusicPlayerUiState(
     val statusNotice: String? = null,
     val errorMessage: String? = null
 )
+
+/**
+ * Upgrades low-resolution YouTube / YouTube Music thumbnail URLs (e.g. `=w120-h120-l90-rj`,
+ * `hqdefault.jpg`, `mqdefault.jpg`) to crisp high-resolution artwork suitable for full-screen
+ * Android TV and high-DPI phone music players.
+ */
+fun upgradeMusicArtworkUrl(rawUrl: String, targetSizePx: Int = 1200): String {
+    val trimmed = rawUrl.trim()
+    if (trimmed.isEmpty()) return ""
+    // Google / YouTube Music square artwork CDN (lh3.googleusercontent.com / yt3.ggpht.com)
+    if (trimmed.contains("googleusercontent.com", ignoreCase = true) ||
+        trimmed.contains("ggpht.com", ignoreCase = true)
+    ) {
+        val base = trimmed.substringBefore("=")
+        if (base.startsWith("http")) {
+            return "$base=w$targetSizePx-h$targetSizePx-l90-rj"
+        }
+    }
+    // YouTube video thumbnail CDN (i.ytimg.com / img.youtube.com)
+    if (trimmed.contains("ytimg.com", ignoreCase = true) ||
+        trimmed.contains("img.youtube.com", ignoreCase = true)
+    ) {
+        return trimmed
+            .replace("/default.jpg", "/sddefault.jpg")
+            .replace("/mqdefault.jpg", "/sddefault.jpg")
+            .replace("/hqdefault.jpg", "/sddefault.jpg")
+            .replace("/hq720.jpg", "/maxresdefault.jpg")
+    }
+    return trimmed
+}

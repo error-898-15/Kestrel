@@ -28,19 +28,20 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.QueueMusic
-import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.HighQuality
 import androidx.compose.material.icons.outlined.Lyrics
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.OndemandVideo
@@ -63,10 +64,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -88,9 +93,9 @@ import com.kestrel.core.designsystem.rememberKestrelImageRequest
 import com.kestrel.core.designsystem.tvFocusable
 import com.kestrel.feature.music.model.EqPreset
 import com.kestrel.feature.music.model.LyricsState
-import com.kestrel.feature.music.model.MusicCardItem
 import com.kestrel.feature.music.model.MusicPlayerUiState
 import com.kestrel.feature.music.model.MusicRepeatMode
+import com.kestrel.feature.music.model.upgradeMusicArtworkUrl
 import com.kestrel.feature.music.player.MusicPlaybackController
 import java.util.Locale
 
@@ -112,568 +117,673 @@ fun TvMusicPlayerScreen(
     val track = playerState.currentTrack ?: return
     val colors = KestrelTheme.colors
     var activeModal by remember { mutableStateOf(TvPlayerModal.NONE) }
-    val scrollState = rememberScrollState()
 
-    BackHandler {
-        if (activeModal != TvPlayerModal.NONE) {
-            activeModal = TvPlayerModal.NONE
-        } else {
-            onDismiss()
-        }
+    val playPauseFocus = remember { FocusRequester() }
+    val seekBarFocus = remember { FocusRequester() }
+    val backFocus = remember { FocusRequester() }
+    val saveFocus = remember { FocusRequester() }
+    val prevFocus = remember { FocusRequester() }
+    val videoSwitchFocus = remember { FocusRequester() }
+
+    val highResArtworkUrl = remember(track.thumbnailUrl) {
+        upgradeMusicArtworkUrl(track.thumbnailUrl, 1200)
     }
 
     LaunchedEffect(playerState.statusNotice) {
         if (playerState.statusNotice != null) {
-            kotlinx.coroutines.delay(2_400L)
+            kotlinx.coroutines.delay(2_600L)
             controller.clearStatusNotice()
         }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(if (playerState.darkCinemaMode) Color.Black else colors.canvas)
-    ) {
-        // 1. Background Stage: Video SurfaceView, Artwork Backdrop, or Pure AMOLED Dark Cinema Mode
-        if (!playerState.darkCinemaMode) {
-            if (playerState.isVideoMode) {
-                AndroidView(
-                    factory = { ctx ->
-                        PlayerView(ctx).apply {
-                            useController = false
-                            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                            layoutParams = ViewGroup.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT
-                            )
-                            (videoSurfaceView as? SurfaceView)?.setZOrderMediaOverlay(false)
-                            player = controller.exoPlayer
-                        }
-                    },
-                    update = { view ->
-                        if (view.player !== controller.exoPlayer) {
-                            view.player = controller.exoPlayer
-                        }
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else if (track.thumbnailUrl.isNotBlank()) {
-                AsyncImage(
-                    model = rememberKestrelImageRequest(track.thumbnailUrl),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    alpha = 0.58f,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
+    // Return D-pad focus straight to the main Play/Pause button when a sub-modal closes
+    LaunchedEffect(activeModal) {
+        if (activeModal == TvPlayerModal.NONE) {
+            kotlinx.coroutines.delay(50L)
+            runCatching { playPauseFocus.requestFocus() }
+        }
+    }
 
-            // Theme-matched scrims ensuring legibility across any artwork and any Kestrel theme
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                colors.canvas.copy(alpha = 0.35f),
-                                colors.canvas.copy(alpha = 0.48f),
-                                colors.canvas.copy(alpha = 0.90f),
-                                colors.canvas
-                            )
-                        )
-                    )
-            )
+    // Wrap entire fullscreen TV player inside TvModalFocusScope so D-pad cursor is IMMEDIATELY
+    // captured by the player (never trapped behind on TvMusicScreen!) and stays inside until Back.
+    TvModalFocusScope(
+        modifier = Modifier.fillMaxSize(),
+        initialFocus = playPauseFocus,
+        onDismissRequest = {
+            if (activeModal != TvPlayerModal.NONE) {
+                activeModal = TvPlayerModal.NONE
+            } else {
+                onDismiss()
+            }
+        },
+        useDialogWindow = true
+    ) {
+        BackHandler {
+            if (activeModal != TvPlayerModal.NONE) {
+                activeModal = TvPlayerModal.NONE
+            } else {
+                onDismiss()
+            }
         }
 
-        // 2. Scrollable TV Player Content (Main HUD + Related Videos + About Artist — NO Spotify top navbar)
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(scrollState)
-                .padding(horizontal = 44.dp, vertical = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(24.dp)
-        ) {
-            // Minimal top strip: Back button + Playlist source context on left, Status toast on right
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .tvFocusable(
-                                shape = CircleShape,
-                                focusedScale = 1.05f,
-                                focusedBorderColor = colors.accent,
-                                unfocusedBorderColor = colors.borderSubtle,
-                                focusedBackground = colors.surfaceHigh,
-                                unfocusedBackground = colors.surface.copy(alpha = 0.72f),
-                                onClick = onDismiss
-                            )
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                            contentDescription = "Back",
-                            tint = colors.textPrimary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text("Back", color = colors.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    }
-
-                    if (playerState.playlistTitle.isNotBlank()) {
-                        Text(
-                            text = playerState.playlistTitle,
-                            color = colors.textSecondary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                playerState.statusNotice?.let { notice ->
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(colors.surfaceHigh.copy(alpha = 0.94f))
-                            .border(1.dp, colors.accent.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
-                            .padding(horizontal = 14.dp, vertical = 8.dp)
-                    ) {
-                        Text(
-                            text = notice,
-                            color = colors.textPrimary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(if (playerState.darkCinemaMode) 150.dp else 136.dp))
-
-            // Track identity row (Square art + Big Title + Artist + Quality/Offline badge + Save/Like button)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Bottom
-            ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(18.dp)
-                ) {
-                    AsyncImage(
-                        model = rememberKestrelImageRequest(track.thumbnailUrl),
-                        contentDescription = track.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(92.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(colors.surface)
-                            .border(1.dp, colors.borderSubtle, RoundedCornerShape(14.dp))
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = track.title,
-                            color = colors.textPrimary,
-                            fontSize = 30.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = track.artist,
-                            color = colors.textSecondary,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (track.isDownloaded) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(colors.statusSuccess.copy(alpha = 0.18f))
-                                        .border(1.dp, colors.statusSuccess.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
-                                        .padding(horizontal = 8.dp, vertical = 3.dp)
-                                ) {
-                                    Text(
-                                        text = "OFFLINE",
-                                        color = colors.statusSuccess,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
+                .background(Color.Black)
+                .onPreviewKeyEvent { ev ->
+                    if (ev.type == KeyEventType.KeyDown && activeModal == TvPlayerModal.NONE) {
+                        when (ev.key) {
+                            Key.MediaPlayPause, Key.MediaPlay, Key.MediaPause, Key.Spacebar -> {
+                                controller.togglePlayPause()
+                                true
                             }
-                            if (playerState.isVideoMode) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(colors.surfaceHigh)
-                                        .border(1.dp, colors.borderStrong, RoundedCornerShape(6.dp))
-                                        .padding(horizontal = 8.dp, vertical = 3.dp)
-                                ) {
-                                    Text(
-                                        text = "HD ${playerState.videoQualityLabel ?: "Video"}",
-                                        color = colors.textPrimary,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
+                            Key.MediaNext -> {
+                                controller.skipNext()
+                                true
                             }
+                            Key.MediaPrevious -> {
+                                controller.skipPrevious()
+                                true
+                            }
+                            Key.MediaFastForward -> {
+                                controller.seekBy(10_000L)
+                                true
+                            }
+                            Key.MediaRewind -> {
+                                controller.seekBy(-10_000L)
+                                true
+                            }
+                            else -> false
                         }
+                    } else {
+                        false
                     }
                 }
-
-                Row(
-                    modifier = Modifier
-                        .tvFocusable(
-                            shape = CircleShape,
-                            focusedScale = 1.06f,
-                            focusedBorderColor = colors.accent,
-                            unfocusedBorderColor = colors.borderSubtle,
-                            focusedBackground = colors.surfaceHigh,
-                            unfocusedBackground = colors.surface.copy(alpha = 0.8f),
-                            onClick = { controller.toggleCurrentTrackLike() }
-                        )
-                        .padding(horizontal = 16.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)
-                ) {
-                    Icon(
-                        imageVector = if (playerState.isCurrentLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                        contentDescription = "Save Track",
-                        tint = if (playerState.isCurrentLiked) colors.accent else colors.textPrimary,
-                        modifier = Modifier.size(18.dp)
+        ) {
+            // 1. Full-screen High-Resolution Stage (Sharp 1200px Artwork, Full-bleed 16:9 YouTube Video, or AMOLED Dark Mode)
+            if (!playerState.darkCinemaMode) {
+                if (playerState.isVideoMode) {
+                    AndroidView(
+                        factory = { ctx ->
+                            PlayerView(ctx).apply {
+                                useController = false
+                                isFocusable = false
+                                isFocusableInTouchMode = false
+                                descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+                                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                                layoutParams = ViewGroup.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                                (videoSurfaceView as? SurfaceView)?.setZOrderMediaOverlay(false)
+                                player = controller.exoPlayer
+                            }
+                        },
+                        update = { view ->
+                            view.isFocusable = false
+                            view.isFocusableInTouchMode = false
+                            if (view.player !== controller.exoPlayer) {
+                                view.player = controller.exoPlayer
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
                     )
-                    Text(
-                        text = if (playerState.isCurrentLiked) "Saved" else "Save",
-                        color = colors.textPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
+                } else if (highResArtworkUrl.isNotBlank()) {
+                    AsyncImage(
+                        model = rememberKestrelImageRequest(highResArtworkUrl),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        alpha = 0.92f,
+                        modifier = Modifier.fillMaxSize()
                     )
                 }
-            }
 
-            // Progress Row: Circular Play/Pause + D-Pad Seekable Progress Bar + Elapsed/Remaining Times
-            val dur = playerState.durationMs.coerceAtLeast(1L)
-            val fraction = (playerState.positionMs.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
-            val remainingMs = (playerState.durationMs - playerState.positionMs).coerceAtLeast(0L)
-            var seekBarFocused by remember { mutableStateOf(false) }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
+                // Cinematic gradient scrim: keeps top 50% crystal sharp and vibrant, darkens lower HUD for crisp white controls
                 Box(
                     modifier = Modifier
-                        .size(54.dp)
-                        .tvFocusable(
-                            shape = CircleShape,
-                            focusedScale = 1.08f,
-                            focusedBorderColor = Color.White,
-                            unfocusedBorderColor = colors.accent,
-                            focusedBackground = colors.accent,
-                            unfocusedBackground = colors.accent,
-                            onClick = { controller.togglePlayPause() }
-                        ),
-                    contentAlignment = Alignment.Center
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0.00f to Color.Black.copy(alpha = 0.42f),
+                                0.22f to Color.Transparent,
+                                0.52f to Color.Black.copy(alpha = 0.28f),
+                                0.76f to Color.Black.copy(alpha = 0.78f),
+                                1.00f to Color.Black.copy(alpha = 0.95f)
+                            )
+                        )
+                )
+            }
+
+            // 2. Full-Screen Non-Scrolling Spotify-TV Layout (NO top nav bar, NO bottom synopsis / About Artist!)
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 48.dp, vertical = 30.dp),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                // Minimal Top Strip: Back + Context chip on left, transient Status/Error pill on right (NO navbar tabs!)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (playerState.isResolvingStream || playerState.isBuffering) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(22.dp),
-                            strokeWidth = 2.5.dp,
-                            color = colors.onAccent
-                        )
-                    } else {
-                        Icon(
-                            imageVector = if (playerState.isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
-                            contentDescription = if (playerState.isPlaying) "Pause" else "Play",
-                            tint = colors.onAccent,
-                            modifier = Modifier.size(30.dp)
-                        )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .tvFocusable(
+                                    shape = CircleShape,
+                                    focusRequester = backFocus,
+                                    focusedScale = 1.06f,
+                                    focusedBorderColor = Color.White,
+                                    unfocusedBorderColor = Color.White.copy(alpha = 0.22f),
+                                    focusedBorderWidth = 2.5.dp,
+                                    focusedBackground = Color.White.copy(alpha = 0.22f),
+                                    unfocusedBackground = Color.Black.copy(alpha = 0.45f),
+                                    onClick = onDismiss
+                                )
+                                .focusProperties { down = playPauseFocus }
+                                .padding(horizontal = 16.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                                contentDescription = "Back",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = playerState.playlistTitle.ifBlank { "Back" },
+                                color = Color.White,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    val toastMsg = playerState.errorMessage ?: playerState.statusNotice
+                    if (!toastMsg.isNullOrBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    if (playerState.errorMessage != null) {
+                                        colors.statusError.copy(alpha = 0.92f)
+                                    } else {
+                                        Color(0xE6141418)
+                                    }
+                                )
+                                .border(
+                                    1.dp,
+                                    if (playerState.errorMessage != null) Color.White.copy(alpha = 0.4f) else Color.White.copy(alpha = 0.25f),
+                                    RoundedCornerShape(14.dp)
+                                )
+                                .padding(horizontal = 18.dp, vertical = 10.dp)
+                        ) {
+                            Text(
+                                text = toastMsg,
+                                color = Color.White,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
 
+                // Bottom HUD (matches Spotify TV reference: Big Album Art + Large Title + Save | Large Play/Pause + Seekbar | Big Action Controls)
                 Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .onFocusChanged { seekBarFocused = it.isFocused || it.hasFocus }
-                        .onPreviewKeyEvent { ev ->
-                            if (ev.type == KeyEventType.KeyDown) {
-                                when (ev.key) {
-                                    Key.DirectionLeft -> {
-                                        controller.seekTo(playerState.positionMs - 10_000L)
-                                        true
-                                    }
-                                    Key.DirectionRight -> {
-                                        controller.seekTo(playerState.positionMs + 10_000L)
-                                        true
-                                    }
-                                    Key.DirectionCenter, Key.Enter -> {
-                                        controller.togglePlayPause()
-                                        true
-                                    }
-                                    else -> false
-                                }
-                            } else false
-                        }
-                        .focusable(),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(18.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(if (seekBarFocused) 10.dp else 6.dp)
-                            .clip(CircleShape)
-                            .background(colors.surfaceHigh.copy(alpha = 0.85f))
-                            .then(
-                                if (seekBarFocused) {
-                                    Modifier.border(1.dp, colors.accent, CircleShape)
-                                } else Modifier
+                    // Row 1: Crisp 112dp Album Art + Large Bold Title/Artist/Quality Badge + Save Pill on Right
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Bottom
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 24.dp),
+                            verticalAlignment = Alignment.Bottom,
+                            horizontalArrangement = Arrangement.spacedBy(22.dp)
+                        ) {
+                            AsyncImage(
+                                model = rememberKestrelImageRequest(highResArtworkUrl),
+                                contentDescription = track.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(112.dp)
+                                    .shadow(16.dp, RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color(0xFF181A20))
+                                    .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(12.dp))
                             )
+                            Column(
+                                modifier = Modifier.padding(bottom = 4.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = track.title,
+                                    color = Color.White,
+                                    fontSize = 36.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = track.artist,
+                                    color = Color.White.copy(alpha = 0.85f),
+                                    fontSize = 19.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (playerState.isVideoMode) {
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(Color.White.copy(alpha = 0.16f))
+                                                .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(6.dp))
+                                                .padding(horizontal = 9.dp, vertical = 3.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Text(
+                                                text = "HD",
+                                                color = Color.White,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.ExtraBold
+                                            )
+                                            Text(
+                                                text = playerState.videoQualityLabel ?: "1080p",
+                                                color = Color.White.copy(alpha = 0.9f),
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                    } else {
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(Color.White.copy(alpha = 0.14f))
+                                                .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(6.dp))
+                                                .padding(horizontal = 9.dp, vertical = 3.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.HighQuality,
+                                                contentDescription = null,
+                                                tint = colors.accent,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = buildString {
+                                                    append(playerState.audioCodecLabel)
+                                                    if (playerState.audioBitrateKbps > 0) {
+                                                        append(" • ${playerState.audioBitrateKbps} kbps")
+                                                    }
+                                                },
+                                                color = Color.White.copy(alpha = 0.92f),
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                    }
+                                    if (track.isDownloaded) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(colors.statusSuccess.copy(alpha = 0.22f))
+                                                .border(1.dp, colors.statusSuccess.copy(alpha = 0.55f), RoundedCornerShape(6.dp))
+                                                .padding(horizontal = 9.dp, vertical = 3.dp)
+                                        ) {
+                                            Text(
+                                                text = "OFFLINE HI-RES",
+                                                color = colors.statusSuccess,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Save / Saved button on right (matching Spotify OLED TV reference)
+                        Row(
+                            modifier = Modifier
+                                .tvFocusable(
+                                    shape = CircleShape,
+                                    focusRequester = saveFocus,
+                                    focusedScale = 1.08f,
+                                    focusedBorderColor = Color.White,
+                                    unfocusedBorderColor = Color.White.copy(alpha = 0.28f),
+                                    focusedBorderWidth = 3.dp,
+                                    focusedBackground = Color.White.copy(alpha = 0.24f),
+                                    unfocusedBackground = Color.Black.copy(alpha = 0.45f),
+                                    onClick = { controller.toggleCurrentTrackLike() }
+                                )
+                                .focusProperties {
+                                    up = backFocus
+                                    down = seekBarFocus
+                                    left = playPauseFocus
+                                }
+                                .padding(horizontal = 20.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(9.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (playerState.isCurrentLiked) {
+                                    Icons.Filled.CheckCircle
+                                } else {
+                                    Icons.Outlined.AddCircleOutline
+                                },
+                                contentDescription = "Save Track",
+                                tint = if (playerState.isCurrentLiked) Color(0xFF1DB954) else Color.White,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Text(
+                                text = if (playerState.isCurrentLiked) "Saved" else "Save",
+                                color = Color.White,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    // Row 2: BIG White Circular Play/Pause Button + Thick D-Pad Seekable Progress Bar + Timestamps
+                    val dur = playerState.durationMs.coerceAtLeast(1L)
+                    val fraction = (playerState.positionMs.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+                    val remainingMs = (playerState.durationMs - playerState.positionMs).coerceAtLeast(0L)
+                    var seekBarFocused by remember { mutableStateOf(false) }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(20.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .fillMaxWidth(fraction)
-                                .fillMaxHeight()
-                                .clip(CircleShape)
-                                .background(colors.accent)
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = formatTvPlayerTime(playerState.positionMs),
-                            color = colors.textSecondary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Text(
-                            text = "-${formatTvPlayerTime(remainingMs)}",
-                            color = colors.textSecondary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-                }
-            }
+                                .size(70.dp)
+                                .tvFocusable(
+                                    shape = CircleShape,
+                                    focusRequester = playPauseFocus,
+                                    focusedScale = 1.10f,
+                                    focusedBorderColor = colors.accent,
+                                    unfocusedBorderColor = Color.White,
+                                    focusedBorderWidth = 4.dp,
+                                    focusedBackground = Color.White,
+                                    unfocusedBackground = Color.White,
+                                    onClick = { controller.togglePlayPause() }
+                                )
+                                .focusProperties {
+                                    up = backFocus
+                                    down = prevFocus
+                                    right = seekBarFocus
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (playerState.isResolvingStream || playerState.isBuffering || playerState.isResolvingVideo) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(28.dp),
+                                    strokeWidth = 3.dp,
+                                    color = Color.Black
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = if (playerState.isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                                    contentDescription = if (playerState.isPlaying) "Pause" else "Play",
+                                    tint = Color.Black,
+                                    modifier = Modifier.size(38.dp)
+                                )
+                            }
+                        }
 
-            // Bottom Control Strip: Left Transport Icons + Right Mode/Tool Pills
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    TvCircleControl(
-                        icon = Icons.Outlined.SkipPrevious,
-                        contentDescription = "Previous",
-                        onClick = { controller.skipPrevious() }
-                    )
-                    TvCircleControl(
-                        icon = Icons.Outlined.SkipNext,
-                        contentDescription = "Next",
-                        onClick = { controller.skipNext() }
-                    )
-                    TvCircleControl(
-                        icon = Icons.Outlined.Shuffle,
-                        contentDescription = "Shuffle",
-                        active = playerState.shuffleEnabled,
-                        onClick = { controller.toggleShuffle() }
-                    )
-                    TvCircleControl(
-                        icon = if (playerState.repeatMode == MusicRepeatMode.ONE) Icons.Outlined.RepeatOne else Icons.Outlined.Repeat,
-                        contentDescription = "Repeat",
-                        active = playerState.repeatMode != MusicRepeatMode.OFF,
-                        onClick = { controller.cycleRepeatMode() }
-                    )
-                    TvCircleControl(
-                        icon = if (track.isDownloaded) Icons.Outlined.CheckCircle else Icons.Outlined.Download,
-                        contentDescription = "Download Track",
-                        active = track.isDownloaded,
-                        onClick = { controller.downloadCurrentTrack() }
-                    )
-                    TvCircleControl(
-                        icon = Icons.Outlined.GraphicEq,
-                        contentDescription = "Equalizer",
-                        active = playerState.eqPreset != EqPreset.FLAT || playerState.bassBoostStrength > 0.02f,
-                        onClick = { activeModal = TvPlayerModal.EQUALIZER }
-                    )
-                }
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    TvPlayerActionPill(
-                        icon = if (playerState.isVideoMode) Icons.Outlined.MusicNote else Icons.Outlined.OndemandVideo,
-                        label = if (playerState.isVideoMode) "Switch to audio" else "Switch to video",
-                        highlighted = playerState.isVideoMode,
-                        onClick = { controller.toggleVideoMode() }
-                    )
-                    TvPlayerActionPill(
-                        icon = Icons.Outlined.Lyrics,
-                        label = "Lyrics",
-                        highlighted = activeModal == TvPlayerModal.LYRICS,
-                        onClick = { activeModal = TvPlayerModal.LYRICS }
-                    )
-                    TvPlayerActionPill(
-                        icon = Icons.AutoMirrored.Outlined.QueueMusic,
-                        label = "Queue",
-                        highlighted = activeModal == TvPlayerModal.QUEUE,
-                        onClick = { activeModal = TvPlayerModal.QUEUE }
-                    )
-                    TvPlayerActionPill(
-                        icon = Icons.Outlined.DarkMode,
-                        label = "Dark Mode",
-                        highlighted = playerState.darkCinemaMode,
-                        onClick = { controller.toggleDarkCinemaMode() }
-                    )
-                }
-            }
-
-            playerState.errorMessage?.let { err ->
-                Text(
-                    text = err,
-                    color = colors.statusError,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium
-                )
-            }
-
-            // Below-the-fold Related Music Videos / Up Next row (matches TV reference screenshot)
-            val relatedItems = playerState.relatedVideos
-            if (relatedItems.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        text = "Related music videos",
-                        color = colors.textPrimary,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        items(relatedItems, key = { "rel_${it.id}" }) { rel ->
-                            TvRelatedVideoCard(
-                                item = rel,
-                                onClick = {
-                                    rel.toTrackOrNull()?.let { relTrack ->
-                                        controller.playTrack(
-                                            track = relTrack,
-                                            queue = relatedItems.mapNotNull { it.toTrackOrNull() },
-                                            preferVideo = playerState.isVideoMode,
-                                            openPlayer = true
-                                        )
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .focusRequester(seekBarFocus)
+                                .focusProperties {
+                                    up = saveFocus
+                                    down = videoSwitchFocus
+                                    left = playPauseFocus
+                                }
+                                .onFocusChanged { seekBarFocused = it.isFocused || it.hasFocus }
+                                .onPreviewKeyEvent { ev ->
+                                    if (ev.type == KeyEventType.KeyDown) {
+                                        when (ev.key) {
+                                            Key.DirectionLeft -> {
+                                                if (playerState.positionMs > 1_000L) {
+                                                    controller.seekTo(playerState.positionMs - 10_000L)
+                                                    true
+                                                } else {
+                                                    false
+                                                }
+                                            }
+                                            Key.DirectionRight -> {
+                                                controller.seekTo(playerState.positionMs + 10_000L)
+                                                true
+                                            }
+                                            Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                                                controller.togglePlayPause()
+                                                true
+                                            }
+                                            else -> false
+                                        }
+                                    } else {
+                                        false
                                     }
                                 }
+                                .focusable()
+                                .padding(vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(9.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(if (seekBarFocused) 10.dp else 6.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.28f))
+                                    .then(
+                                        if (seekBarFocused) {
+                                            Modifier.border(1.5.dp, Color.White, CircleShape)
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(fraction)
+                                        .fillMaxHeight()
+                                        .clip(CircleShape)
+                                        .background(if (seekBarFocused) colors.accent else Color.White)
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = formatTvTime(playerState.positionMs),
+                                    color = if (seekBarFocused) Color.White else Color.White.copy(alpha = 0.82f),
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                if (seekBarFocused) {
+                                    Text(
+                                        text = "◀ / ▶ Seek 10s • OK Play/Pause",
+                                        color = Color.White.copy(alpha = 0.78f),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+                                Text(
+                                    text = "-${formatTvTime(remainingMs)}",
+                                    color = if (seekBarFocused) Color.White else Color.White.copy(alpha = 0.82f),
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+
+                    // Row 3: BIG Action Controls Row (Left: 52dp Circles | Right: Prominent Spotify-TV Pills)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TvCircleControl(
+                                icon = Icons.Outlined.SkipPrevious,
+                                contentDescription = "Previous",
+                                focusRequester = prevFocus,
+                                onClick = { controller.skipPrevious() }
+                            )
+                            TvCircleControl(
+                                icon = Icons.Outlined.SkipNext,
+                                contentDescription = "Next",
+                                onClick = { controller.skipNext() }
+                            )
+                            TvCircleControl(
+                                icon = Icons.Outlined.Shuffle,
+                                contentDescription = "Shuffle",
+                                active = playerState.shuffleEnabled,
+                                onClick = { controller.toggleShuffle() }
+                            )
+                            TvCircleControl(
+                                icon = if (playerState.repeatMode == MusicRepeatMode.ONE) {
+                                    Icons.Outlined.RepeatOne
+                                } else {
+                                    Icons.Outlined.Repeat
+                                },
+                                contentDescription = "Repeat",
+                                active = playerState.repeatMode != MusicRepeatMode.OFF,
+                                onClick = { controller.cycleRepeatMode() }
+                            )
+                            TvCircleControl(
+                                icon = if (track.isDownloaded) Icons.Outlined.CheckCircle else Icons.Outlined.Download,
+                                contentDescription = "Download Hi-Res",
+                                active = track.isDownloaded,
+                                onClick = {
+                                    controller.downloadCurrentTrack(playerState.audioQualityOptions.firstOrNull())
+                                }
+                            )
+                            TvCircleControl(
+                                icon = Icons.Outlined.GraphicEq,
+                                contentDescription = "Equalizer",
+                                active = playerState.eqPreset != EqPreset.FLAT || playerState.bassBoostStrength > 0.02f,
+                                onClick = { activeModal = TvPlayerModal.EQUALIZER }
+                            )
+                        }
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TvPlayerActionPill(
+                                icon = if (playerState.isVideoMode) Icons.Outlined.MusicNote else Icons.Outlined.OndemandVideo,
+                                label = if (playerState.isVideoMode) "Switch to audio" else "Switch to video",
+                                highlighted = playerState.isVideoMode,
+                                focusRequester = videoSwitchFocus,
+                                onClick = { controller.toggleVideoMode() }
+                            )
+                            TvPlayerActionPill(
+                                icon = Icons.Outlined.Lyrics,
+                                label = "Lyrics",
+                                highlighted = activeModal == TvPlayerModal.LYRICS,
+                                onClick = { activeModal = TvPlayerModal.LYRICS }
+                            )
+                            TvPlayerActionPill(
+                                icon = Icons.AutoMirrored.Outlined.QueueMusic,
+                                label = "Queue",
+                                highlighted = activeModal == TvPlayerModal.QUEUE,
+                                onClick = { activeModal = TvPlayerModal.QUEUE }
+                            )
+                            TvPlayerActionPill(
+                                icon = Icons.Outlined.DarkMode,
+                                label = "Dark Mode",
+                                highlighted = playerState.darkCinemaMode,
+                                onClick = { controller.toggleDarkCinemaMode() }
                             )
                         }
                     }
                 }
             }
 
-            // Below-the-fold About the Artist card
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(colors.surface.copy(alpha = 0.88f))
-                    .border(1.dp, colors.borderSubtle, RoundedCornerShape(18.dp))
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = "About the artist",
-                    color = colors.textPrimary,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold
+            // 3. Modals via TvModalFocusScope so D-Pad focus stays cleanly trapped inside active overlay
+            when (activeModal) {
+                TvPlayerModal.LYRICS -> TvLyricsModal(
+                    trackTitle = track.title,
+                    artist = track.artist,
+                    lyricsState = lyricsState,
+                    positionMs = playerState.positionMs,
+                    onSeekTo = { controller.seekTo(it) },
+                    onDismiss = { activeModal = TvPlayerModal.NONE }
                 )
-                Text(
-                    text = track.artist,
-                    color = colors.accent,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold
+                TvPlayerModal.QUEUE -> TvQueueModal(
+                    playerState = playerState,
+                    onPlayIndex = { controller.playFromQueueIndex(it) },
+                    onRemoveTrack = { controller.removeFromQueue(it) },
+                    onDismiss = { activeModal = TvPlayerModal.NONE }
                 )
-                Text(
-                    text = playerState.artistSummary.ifBlank {
-                        "Streaming live metadata and high-efficiency audio/video via Kestrel Music. Press Download to save this track offline."
+                TvPlayerModal.EQUALIZER -> TvEqualizerModal(
+                    playerState = playerState,
+                    onSelectPreset = { controller.selectEqPreset(it) },
+                    onAdjustBand = { idx, delta ->
+                        val current = playerState.eqBands.getOrNull(idx)?.levelDb ?: 0f
+                        controller.setEqBandLevel(idx, current + delta)
                     },
-                    color = colors.textSecondary,
-                    fontSize = 13.sp,
-                    lineHeight = 19.sp
+                    onAdjustBass = { delta -> controller.setBassBoost(playerState.bassBoostStrength + delta) },
+                    onAdjustLoudness = { delta -> controller.setLoudnessGain(playerState.loudnessGainDb + delta) },
+                    onAdjustVolume = { delta -> controller.setVolumeLevel(playerState.volumeLevel + delta) },
+                    onSleepTimer = { mins -> controller.setSleepTimerMinutes(mins) },
+                    onDismiss = { activeModal = TvPlayerModal.NONE }
                 )
+                TvPlayerModal.NONE -> Unit
             }
-        }
-
-        // 3. Modals via TvModalFocusScope so D-Pad focus stays trapped inside the active overlay
-        when (activeModal) {
-            TvPlayerModal.LYRICS -> TvLyricsModal(
-                trackTitle = track.title,
-                artist = track.artist,
-                lyricsState = lyricsState,
-                positionMs = playerState.positionMs,
-                onSeekTo = { controller.seekTo(it) },
-                onDismiss = { activeModal = TvPlayerModal.NONE }
-            )
-            TvPlayerModal.QUEUE -> TvQueueModal(
-                playerState = playerState,
-                onPlayIndex = { controller.playFromQueueIndex(it) },
-                onRemoveTrack = { controller.removeFromQueue(it) },
-                onDismiss = { activeModal = TvPlayerModal.NONE }
-            )
-            TvPlayerModal.EQUALIZER -> TvEqualizerModal(
-                playerState = playerState,
-                onSelectPreset = { controller.selectEqPreset(it) },
-                onAdjustBand = { idx, delta ->
-                    val current = playerState.eqBands.getOrNull(idx)?.levelDb ?: 0f
-                    controller.setEqBandLevel(idx, current + delta)
-                },
-                onAdjustBass = { delta -> controller.setBassBoost(playerState.bassBoostStrength + delta) },
-                onAdjustLoudness = { delta -> controller.setLoudnessGain(playerState.loudnessGainDb + delta) },
-                onAdjustVolume = { delta -> controller.setVolumeLevel(playerState.volumeLevel + delta) },
-                onSleepTimer = { mins -> controller.setSleepTimerMinutes(mins) },
-                onDismiss = { activeModal = TvPlayerModal.NONE }
-            )
-            TvPlayerModal.NONE -> Unit
         }
     }
 }
 
 @Composable
 private fun TvCircleControl(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     contentDescription: String,
     active: Boolean = false,
+    focusRequester: FocusRequester? = null,
     onClick: () -> Unit
 ) {
     val colors = KestrelTheme.colors
     Box(
         modifier = Modifier
-            .size(42.dp)
+            .size(52.dp)
             .tvFocusable(
                 shape = CircleShape,
-                focusedScale = 1.08f,
-                focusedBorderColor = colors.accent,
-                unfocusedBorderColor = if (active) colors.accent.copy(alpha = 0.55f) else Color.Transparent,
-                focusedBackground = colors.surfaceHigh,
-                unfocusedBackground = if (active) colors.accentDim else colors.surface.copy(alpha = 0.72f),
+                focusRequester = focusRequester,
+                focusedScale = 1.12f,
+                focusedBorderColor = Color.White,
+                unfocusedBorderColor = if (active) colors.accent.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.16f),
+                focusedBorderWidth = 3.dp,
+                focusedBackground = Color.White.copy(alpha = 0.24f),
+                unfocusedBackground = if (active) colors.accent.copy(alpha = 0.28f) else Color.Black.copy(alpha = 0.45f),
                 onClick = onClick
             ),
         contentAlignment = Alignment.Center
@@ -681,96 +791,51 @@ private fun TvCircleControl(
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = if (active) colors.accent else colors.textPrimary,
-            modifier = Modifier.size(20.dp)
+            tint = if (active) colors.accent else Color.White,
+            modifier = Modifier.size(26.dp)
         )
     }
 }
 
 @Composable
 private fun TvPlayerActionPill(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     label: String,
     highlighted: Boolean,
+    focusRequester: FocusRequester? = null,
     onClick: () -> Unit
 ) {
     val colors = KestrelTheme.colors
     Row(
         modifier = Modifier
+            .height(50.dp)
             .tvFocusable(
                 shape = CircleShape,
-                focusedScale = 1.05f,
+                focusRequester = focusRequester,
+                focusedScale = 1.07f,
                 focusedBorderColor = Color.White,
-                unfocusedBorderColor = if (highlighted) colors.accent else colors.borderSubtle,
-                focusedBackground = if (highlighted) colors.accent else colors.surfaceHigh,
-                unfocusedBackground = if (highlighted) colors.accentDim else colors.surface.copy(alpha = 0.78f),
+                unfocusedBorderColor = if (highlighted) Color.White.copy(alpha = 0.75f) else Color.White.copy(alpha = 0.20f),
+                focusedBorderWidth = 3.dp,
+                focusedBackground = if (highlighted) colors.accent else Color.White.copy(alpha = 0.24f),
+                unfocusedBackground = if (highlighted) Color.White.copy(alpha = 0.18f) else Color.Black.copy(alpha = 0.48f),
                 onClick = onClick
             )
-            .padding(horizontal = 14.dp, vertical = 9.dp),
+            .padding(horizontal = 20.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(7.dp)
+        horizontalArrangement = Arrangement.spacedBy(9.dp)
     ) {
         Icon(
             imageVector = icon,
             contentDescription = label,
-            tint = if (highlighted) colors.accent else colors.textPrimary,
-            modifier = Modifier.size(16.dp)
+            tint = Color.White,
+            modifier = Modifier.size(20.dp)
         )
         Text(
             text = label,
-            color = colors.textPrimary,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
+            color = Color.White,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Bold,
             maxLines = 1
-        )
-    }
-}
-
-@Composable
-private fun TvRelatedVideoCard(
-    item: MusicCardItem,
-    onClick: () -> Unit
-) {
-    val colors = KestrelTheme.colors
-    Column(
-        modifier = Modifier
-            .width(210.dp)
-            .tvFocusable(
-                shape = RoundedCornerShape(14.dp),
-                focusedScale = 1.04f,
-                focusedBorderColor = colors.accent,
-                unfocusedBorderColor = colors.borderSubtle,
-                focusedBackground = colors.surfaceHigh,
-                unfocusedBackground = colors.surface.copy(alpha = 0.76f),
-                onClick = onClick
-            )
-            .padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(7.dp)
-    ) {
-        AsyncImage(
-            model = rememberKestrelImageRequest(item.thumbnailUrl),
-            contentDescription = item.title,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(112.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(colors.surfaceLow)
-        )
-        Text(
-            text = item.title,
-            color = colors.textPrimary,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Text(
-            text = item.subtitle,
-            color = colors.textSecondary,
-            fontSize = 11.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
         )
     }
 }

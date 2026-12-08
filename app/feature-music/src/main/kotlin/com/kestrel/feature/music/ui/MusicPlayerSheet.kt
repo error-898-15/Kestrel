@@ -109,6 +109,7 @@ import com.kestrel.feature.music.model.LyricsState
 import com.kestrel.feature.music.model.MusicPlayerUiState
 import com.kestrel.feature.music.model.MusicRepeatMode
 import com.kestrel.feature.music.model.MusicTrack
+import com.kestrel.feature.music.model.upgradeMusicArtworkUrl
 import com.kestrel.feature.music.player.MusicPlaybackController
 import java.util.Locale
 
@@ -157,7 +158,7 @@ fun MusicMiniPlayerBar(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             AsyncImage(
-                model = rememberKestrelImageRequest(track.thumbnailUrl),
+                model = rememberKestrelImageRequest(upgradeMusicArtworkUrl(track.thumbnailUrl, 1200)),
                 contentDescription = track.title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
@@ -486,7 +487,7 @@ fun MusicPlayerSheet(
                                     .border(1.dp, colors.borderSubtle, RoundedCornerShape(24.dp))
                             ) {
                                 AsyncImage(
-                                    model = rememberKestrelImageRequest(track.thumbnailUrl),
+                                    model = rememberKestrelImageRequest(upgradeMusicArtworkUrl(track.thumbnailUrl, 1200)),
                                     contentDescription = track.title,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()
@@ -827,8 +828,8 @@ fun MusicPlayerSheet(
         if (!bannerText.isNullOrBlank()) {
             Box(
                 modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 64.dp)
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 148.dp, start = 20.dp, end = 20.dp)
                     .clip(CircleShape)
                     .background(if (playerState.errorMessage != null) colors.statusError else colors.surfaceHigh)
                     .border(1.dp, colors.borderStrong, CircleShape)
@@ -1043,7 +1044,7 @@ internal fun MusicTrackOptionsSheetContent(
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             AsyncImage(
-                model = rememberKestrelImageRequest(track.thumbnailUrl),
+                model = rememberKestrelImageRequest(upgradeMusicArtworkUrl(track.thumbnailUrl, 1200)),
                 contentDescription = track.title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
@@ -1801,7 +1802,7 @@ private fun PhoneQueuePanel(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 AsyncImage(
-                    model = rememberKestrelImageRequest(track.thumbnailUrl),
+                    model = rememberKestrelImageRequest(upgradeMusicArtworkUrl(track.thumbnailUrl, 1200)),
                     contentDescription = track.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier

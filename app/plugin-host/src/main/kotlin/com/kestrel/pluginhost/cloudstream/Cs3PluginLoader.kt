@@ -2,12 +2,31 @@
 package com.kestrel.pluginhost.cloudstream
 
 import android.app.Activity
+import android.app.UiModeManager
 import android.content.Context
+import android.content.pm.PackageManager
 import android.content.res.AssetManager
+import android.content.res.Configuration
 import android.content.res.Resources
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
 import android.util.Log
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.CompoundButton
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.Spinner
+import androidx.fragment.app.DialogFragment
+import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentActivity
+import androidx.fragment.app.FragmentManager
 import androidx.lifecycle.Lifecycle
+import com.google.android.material.bottomsheet.BottomSheetBehavior
+import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.hikari.app.HikariApp
 import com.kestrel.core.di.IoDispatcher
 import com.kestrel.domain.model.PluginMetadata
@@ -301,6 +320,7 @@ class Cs3PluginLoader @Inject constructor(
                     if (hostActivity.supportFragmentManager.isStateSaved) {
                         error("Wait for screen to resume before opening provider settings")
                     }
+                    attachTvSettingsDialogHostCallbacks(hostActivity)
                     openSettingsFn.invoke(hostActivity)
                     runCatching { hostActivity.supportFragmentManager.executePendingTransactions() }
                 } else {
@@ -319,6 +339,184 @@ class Cs3PluginLoader @Inject constructor(
         values: Map<String, String>,
         customHeaders: Map<String, String>
     ): Result<Unit> = Result.success(Unit)
+
+
+    /**
+     * Adapts dynamically loaded CloudStream `.cs3` plugin `BottomSheetDialogFragment` / `DialogFragment`
+     * settings sheets so they render cleanly on Android TV (centered, expanded, generously sized,
+     * dark-themed rounded modal with visible D-pad focus highlight and automatic initial focus)
+     * instead of collapsing into a tiny clipped strip at the bottom-left of a 16:9 TV screen.
+     */
+    private fun attachTvSettingsDialogHostCallbacks(activity: FragmentActivity) {
+        val fm = activity.supportFragmentManager
+        val isTv = isTelevisionOrWideLandscape(activity)
+        val callbacks = object : FragmentManager.FragmentLifecycleCallbacks() {
+            override fun onFragmentStarted(fm: FragmentManager, f: Fragment) {
+                if (f is DialogFragment) {
+                    applySettingsDialogPresentation(activity, f, isTv)
+                }
+            }
+
+            override fun onFragmentResumed(fm: FragmentManager, f: Fragment) {
+                if (f is DialogFragment) {
+                    applySettingsDialogPresentation(activity, f, isTv)
+                }
+            }
+
+            override fun onFragmentDestroyed(fm: FragmentManager, f: Fragment) {
+                if (f is DialogFragment) {
+                    runCatching { fm.unregisterFragmentLifecycleCallbacks(this) }
+                }
+            }
+        }
+        fm.registerFragmentLifecycleCallbacks(callbacks, false)
+    }
+
+    private fun applySettingsDialogPresentation(
+        activity: FragmentActivity,
+        fragment: DialogFragment,
+        isTv: Boolean
+    ) {
+        val dialog = fragment.dialog ?: return
+        val window = dialog.window ?: return
+        val dm = activity.resources.displayMetrics
+        val density = dm.density
+        fun dp(v: Int): Int = (v * density).toInt()
+
+        val rootView = dialog.findViewById<View>(android.R.id.content) ?: window.decorView
+        val bottomSheet = dialog.findViewById<FrameLayout>(
+            com.google.android.material.R.id.design_bottom_sheet
+        )
+
+        if (isTv) {
+            val targetWidth = (dm.widthPixels * 0.70f).toInt()
+                .coerceAtLeast(dp(540))
+                .coerceAtMost(dm.widthPixels - dp(80))
+            val targetMaxHeight = (dm.heightPixels * 0.84f).toInt()
+                .coerceAtLeast(dp(380))
+
+            window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            window.setDimAmount(0.78f)
+            window.setGravity(Gravity.CENTER)
+            window.setLayout(targetWidth, targetMaxHeight)
+
+            if (bottomSheet != null) {
+                runCatching {
+                    val behavior = BottomSheetBehavior.from(bottomSheet)
+                    behavior.state = BottomSheetBehavior.STATE_EXPANDED
+                    behavior.skipCollapsed = true
+                    behavior.peekHeight = targetMaxHeight
+                    behavior.maxWidth = targetWidth
+                    behavior.isDraggable = false
+                }
+                bottomSheet.layoutParams = bottomSheet.layoutParams?.apply {
+                    width = ViewGroup.LayoutParams.MATCH_PARENT
+                    height = ViewGroup.LayoutParams.MATCH_PARENT
+                } ?: FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+                bottomSheet.minimumHeight = (targetMaxHeight * 0.72f).toInt()
+                bottomSheet.background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#161923"))
+                    cornerRadius = dp(20).toFloat()
+                    setStroke(dp(1), Color.parseColor("#38FFFFFF"))
+                }
+                bottomSheet.setPadding(dp(24), dp(20), dp(24), dp(20))
+            } else if (dialog is BottomSheetDialog) {
+                runCatching {
+                    dialog.behavior.state = BottomSheetBehavior.STATE_EXPANDED
+                    dialog.behavior.skipCollapsed = true
+                    dialog.behavior.peekHeight = targetMaxHeight
+                    dialog.behavior.isDraggable = false
+                }
+            }
+
+            // Ensure every interactive control inside the plugin settings XML is D-pad focusable
+            // with a clear highlight border and immediately receives initial focus on TV.
+            rootView.post {
+                val focusTarget = enhanceTvDpadFocus(bottomSheet ?: rootView, density)
+                focusTarget?.requestFocus()
+            }
+        } else {
+            // Phone: keep native bottom-sheet UX, simply ensure it expands cleanly so options aren't clipped
+            if (bottomSheet != null) {
+                runCatching {
+                    val behavior = BottomSheetBehavior.from(bottomSheet)
+                    behavior.state = BottomSheetBehavior.STATE_EXPANDED
+                    behavior.skipCollapsed = true
+                }
+            }
+        }
+    }
+
+    private fun enhanceTvDpadFocus(root: View, density: Float): View? {
+        var firstFocusable: View? = null
+        val dp2 = (2f * density).toInt().coerceAtLeast(2)
+        val dp10 = 10f * density
+
+        fun walk(v: View) {
+            if (v.visibility != View.VISIBLE) return
+            val isInteractive = v is Button ||
+                v is CompoundButton ||
+                v is EditText ||
+                v is Spinner ||
+                (v.isClickable && v !is ViewGroup) ||
+                (v.isClickable && v is ViewGroup && v.childCount <= 4)
+
+            if (isInteractive) {
+                v.isFocusable = true
+                if (v is EditText) {
+                    v.isFocusableInTouchMode = true
+                }
+                if (firstFocusable == null) {
+                    firstFocusable = v
+                }
+                val originalBg = v.background
+                val existingListener = v.onFocusChangeListener
+                v.setOnFocusChangeListener { view, hasFocus ->
+                    existingListener?.onFocusChange(view, hasFocus)
+                    if (hasFocus) {
+                        view.background = GradientDrawable().apply {
+                            setColor(Color.parseColor("#2AFFFFFF"))
+                            cornerRadius = dp10
+                            setStroke(dp2, Color.WHITE)
+                        }
+                        view.animate().scaleX(1.02f).scaleY(1.02f).setDuration(80L).start()
+                    } else {
+                        view.background = originalBg
+                        view.animate().scaleX(1f).scaleY(1f).setDuration(80L).start()
+                    }
+                }
+            }
+            if (v is ViewGroup) {
+                for (i in 0 until v.childCount) {
+                    walk(v.getChildAt(i))
+                }
+            }
+        }
+        walk(root)
+        return firstFocusable
+    }
+
+    private fun isTelevisionOrWideLandscape(activity: Activity): Boolean {
+        val cfg = activity.resources.configuration
+        if ((cfg.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION) {
+            return true
+        }
+        val uiMode = activity.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+        if (uiMode?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION) {
+            return true
+        }
+        val pm = activity.packageManager
+        @Suppress("DEPRECATION")
+        if (pm.hasSystemFeature(PackageManager.FEATURE_TELEVISION) ||
+            pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+        ) {
+            return true
+        }
+        return cfg.orientation == Configuration.ORIENTATION_LANDSCAPE && cfg.screenWidthDp >= 720
+    }
 
     private fun liveActivity(): Activity? {
         fun usable(a: Activity?): Boolean = a != null && !a.isFinishing && !a.isDestroyed
