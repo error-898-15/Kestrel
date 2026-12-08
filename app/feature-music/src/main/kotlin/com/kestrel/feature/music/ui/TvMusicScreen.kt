@@ -546,6 +546,7 @@ fun TvMusicScreen(
                                             TvActionPillButton(
                                                 label = "Play all",
                                                 icon = Icons.Outlined.PlayArrow,
+                                                selected = false,
                                                 onClick = {
                                                     recentTracks.firstOrNull()?.let { first ->
                                                         onPlayTrack(first, recentTracks, "Recently Played")
