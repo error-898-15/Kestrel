@@ -1257,6 +1257,9 @@ private fun PluginMonogramIcon(
         MangaPluginKind.LNREADER -> Color(0xFF6D28D9)
         MangaPluginKind.KOTATSU -> Color(0xFF0284C7)
         MangaPluginKind.ANIYOMI -> Color(0xFFD97706)
+        MangaPluginKind.ANYMEX_MANGA -> Color(0xFFE11D48)
+        MangaPluginKind.ANYMEX_NOVEL -> Color(0xFFDB2777)
+        MangaPluginKind.LEGADO -> Color(0xFF059669)
     }
     Box(
         modifier = Modifier

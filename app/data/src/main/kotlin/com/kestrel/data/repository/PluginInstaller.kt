@@ -38,6 +38,9 @@ class PluginInstaller @Inject constructor(
             RepoType.ZANGETSU,
             RepoType.NUVIO -> "js"
             RepoType.STREMIO -> "json"
+            RepoType.ANYMEX -> "js"
+            RepoType.LEGADO,
+            RepoType.HOME_SERVER -> "json"
         }
         val safeName = plugin.internalName.replace(Regex("[^A-Za-z0-9._-]"), "_")
         return File(pluginDirectory(plugin.repoId), "$safeName.$ext")
@@ -80,6 +83,11 @@ class PluginInstaller @Inject constructor(
                             RepoType.NUVIO -> verifyJsScript(tmpFile, plugin.repoType.name)
                             RepoType.STREMIO -> require(tmpFile.length() > 0L) { "Empty Stremio manifest" }
                             RepoType.VEGA -> Unit
+                            RepoType.ANYMEX -> verifyJsScript(tmpFile, plugin.repoType.name)
+                            RepoType.LEGADO,
+                            RepoType.HOME_SERVER -> require(tmpFile.length() > 0L) {
+                                "Empty ${plugin.repoType.name} download"
+                            }
                         }
                         downloaded = true
                         break

@@ -314,6 +314,12 @@ class RepoJsonParser @Inject constructor(
                 nowEpochMs = nowEpochMs
             )
 
+            RepoType.ANYMEX,
+            RepoType.LEGADO,
+            RepoType.HOME_SERVER -> throw IllegalArgumentException(
+                "${type.name} repositories are not parsed by RepoJsonParser"
+            )
+
             RepoType.HIKARI -> parseHikariPayload(
                 repoId = repoId,
                 rawInputUrl = rawInputUrl,

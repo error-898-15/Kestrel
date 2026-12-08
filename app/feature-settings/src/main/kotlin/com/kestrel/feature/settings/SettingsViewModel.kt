@@ -523,6 +523,10 @@ class SettingsViewModel @Inject constructor(
                         RepoType.ZANGETSU -> zangetsu.add(ext)
                         RepoType.SKYSTREAM -> skyStream.add(ext)
                         RepoType.HIKARI -> hikari.add(ext)
+                        // No per-family server picker exists for these types yet.
+                        RepoType.ANYMEX,
+                        RepoType.LEGADO,
+                        RepoType.HOME_SERVER -> Unit
                     }
                 }
                 ActiveExtensionsBreakdown(
@@ -1136,6 +1140,9 @@ class SettingsViewModel @Inject constructor(
                 RepoType.ZANGETSU -> s.copy(searchEveryZangetsu = enabled)
                 RepoType.SKYSTREAM -> s.copy(searchEverySkyStream = enabled)
                 RepoType.HIKARI -> s.copy(searchEveryHikari = enabled)
+                RepoType.ANYMEX,
+                RepoType.LEGADO,
+                RepoType.HOME_SERVER -> s
             }
         }
     }
@@ -1151,6 +1158,9 @@ class SettingsViewModel @Inject constructor(
                 RepoType.ZANGETSU -> s.copy(selectedZangetsuIds = s.selectedZangetsuIds.toggle())
                 RepoType.SKYSTREAM -> s.copy(selectedSkyStreamIds = s.selectedSkyStreamIds.toggle())
                 RepoType.HIKARI -> s.copy(selectedHikariIds = s.selectedHikariIds.toggle())
+                RepoType.ANYMEX,
+                RepoType.LEGADO,
+                RepoType.HOME_SERVER -> s
             }
         }
     }
@@ -1165,6 +1175,9 @@ class SettingsViewModel @Inject constructor(
             RepoType.ZANGETSU -> state.zangetsuExtensions.map { it.id }.toSet()
             RepoType.SKYSTREAM -> state.skyStreamExtensions.map { it.id }.toSet()
             RepoType.HIKARI -> state.hikariExtensions.map { it.id }.toSet()
+            RepoType.ANYMEX,
+            RepoType.LEGADO,
+            RepoType.HOME_SERVER -> emptySet()
         }
         updateSettings { s ->
             when (repoType) {
@@ -1175,6 +1188,9 @@ class SettingsViewModel @Inject constructor(
                 RepoType.ZANGETSU -> s.copy(selectedZangetsuIds = allIds)
                 RepoType.SKYSTREAM -> s.copy(selectedSkyStreamIds = allIds)
                 RepoType.HIKARI -> s.copy(selectedHikariIds = allIds)
+                RepoType.ANYMEX,
+                RepoType.LEGADO,
+                RepoType.HOME_SERVER -> s
             }
         }
     }
@@ -1189,6 +1205,9 @@ class SettingsViewModel @Inject constructor(
                 RepoType.ZANGETSU -> s.copy(selectedZangetsuIds = emptySet())
                 RepoType.SKYSTREAM -> s.copy(selectedSkyStreamIds = emptySet())
                 RepoType.HIKARI -> s.copy(selectedHikariIds = emptySet())
+                RepoType.ANYMEX,
+                RepoType.LEGADO,
+                RepoType.HOME_SERVER -> s
             }
         }
     }

@@ -295,6 +295,9 @@ class MangaRepositoryImpl @Inject constructor(
                     MangaPluginKind.LNREADER -> installLnReaderPlugin(current)
                     MangaPluginKind.KOTATSU -> installKotatsuParser(current)
                     MangaPluginKind.ANIYOMI -> installAniyomiApk(current)
+                    MangaPluginKind.ANYMEX_MANGA,
+                    MangaPluginKind.ANYMEX_NOVEL,
+                    MangaPluginKind.LEGADO -> installScriptBasedExtension(current)
                 }
             }.onFailure { err ->
                 mangaExtensionDao.upsert(
@@ -330,6 +333,30 @@ class MangaRepositoryImpl @Inject constructor(
             lastError = null
         )
         lnKotatsuRuntime.registerNovelPlugin(installed, outFile)
+        mangaExtensionDao.upsert(installed.toEntity(json))
+        return installed
+    }
+
+    /**
+     * AnymeX Manga/Novel scripts and Legado book sources are resolved at load time by
+     * `AnymeXAndLegadoRuntimeBridge` (from the local file if present, otherwise the remote URL /
+     * embedded BookSource JSON), so installing only marks the extension as installed.
+     */
+    private suspend fun installScriptBasedExtension(current: MangaExtensionMetadata): MangaExtensionMetadata {
+        if (current.pluginKind == MangaPluginKind.LEGADO) {
+            require(!current.jarUrl.isNullOrBlank() || !current.localApkPath.isNullOrBlank()) {
+                "Missing Legado BookSource JSON for ${current.name}"
+            }
+        } else {
+            require(current.apkUrl.isNotBlank() || !current.localApkPath.isNullOrBlank()) {
+                "No script URL for ${current.name}"
+            }
+        }
+        val installed = current.copy(
+            isEnabled = true,
+            installState = MangaExtensionInstallState.INSTALLED,
+            lastError = null
+        )
         mangaExtensionDao.upsert(installed.toEntity(json))
         return installed
     }
@@ -938,6 +965,10 @@ class MangaRepositoryImpl @Inject constructor(
                                 .onFailure { lastError = it }
                         }
                     }
+                    // Loaded on demand through AnymeXAndLegadoRuntimeBridge; nothing to preload here.
+                    MangaPluginKind.ANYMEX_MANGA,
+                    MangaPluginKind.ANYMEX_NOVEL,
+                    MangaPluginKind.LEGADO -> Unit
                 }
             }
             lastError?.let { Result.failure(it) }

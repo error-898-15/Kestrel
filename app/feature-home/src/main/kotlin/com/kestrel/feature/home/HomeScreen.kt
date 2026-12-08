@@ -1114,6 +1114,9 @@ fun ProviderSelectorSheet(
                             RepoType.HIKARI -> Color(0xFFEC4899)
                             RepoType.VEGA -> Color(0xFFF59E0B)
                             RepoType.ZANGETSU -> Color(0xFF10B981)
+                            RepoType.ANYMEX -> Color(0xFFEF4444)
+                            RepoType.LEGADO -> Color(0xFFD97706)
+                            RepoType.HOME_SERVER -> Color(0xFF14B8A6)
                         }
                         Row(
                             modifier = Modifier

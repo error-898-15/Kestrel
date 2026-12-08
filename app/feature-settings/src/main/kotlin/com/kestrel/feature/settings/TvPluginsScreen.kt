@@ -281,4 +281,7 @@ private fun RepoType.displayLabel(): String = when (this) {
     RepoType.ZANGETSU -> "Zangetsu"
     RepoType.SKYSTREAM -> "SkyStream"
     RepoType.HIKARI -> "Hikari"
+    RepoType.ANYMEX -> "AnymeX"
+    RepoType.LEGADO -> "Legado"
+    RepoType.HOME_SERVER -> "Home Server"
 }

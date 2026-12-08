@@ -10,6 +10,7 @@ import com.kestrel.domain.model.ProviderSettingsUiTarget
 import com.kestrel.domain.model.RepoType
 import com.kestrel.domain.provider.SourceProvider
 import com.kestrel.domain.repository.PluginRuntimeLoader
+import com.kestrel.pluginhost.anymex.AnymeXAndLegadoRuntimeBridge
 import com.kestrel.pluginhost.cloudstream.Cs3PluginLoader
 import com.kestrel.pluginhost.hikari.HikiPluginLoader
 import com.kestrel.pluginhost.nuvio.CinemetaCatalogClient
@@ -44,7 +45,8 @@ import javax.inject.Singleton
 
 /**
  * Routes plugin load/unload/settings requests across CloudStream (.cs3),
- * Hikari (.hiki), SkyStream (.sky), Vega, Zangetsu, Nuvio (QuickJS), and Stremio HTTP add-on adapters.
+ * Hikari (.hiki), SkyStream (.sky), Vega, Zangetsu, Nuvio (QuickJS), AnymeX, and Stremio HTTP add-on adapters.
+ * Legado book sources and Home Server providers are not loaded through this video plugin pipeline.
  */
 @Singleton
 class CompositePluginRuntimeLoader @Inject constructor(
@@ -60,6 +62,7 @@ class CompositePluginRuntimeLoader @Inject constructor(
     private val adapterRegistry: AdapterRegistry,
     private val universalScraperRuntimeManager: UniversalScraperRuntimeManager,
     private val sandbox: PluginSandbox,
+    private val anymeXAndLegadoRuntimeBridge: AnymeXAndLegadoRuntimeBridge,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher
 ) : PluginRuntimeLoader {
 
@@ -197,6 +200,26 @@ class CompositePluginRuntimeLoader @Inject constructor(
                     sandbox.markError(plugin.id, err.message ?: "Stremio manifest load failed")
                 }
             }
+
+            RepoType.ANYMEX -> anymeXAndLegadoRuntimeBridge.loadAnymeXVideoPlugin(plugin)
+                .onSuccess {
+                    sandbox.markHealthy(plugin.id)
+                    if (pendingReloadPluginIds.remove(plugin.id)) {
+                        _localHomeReloadRequests.tryEmit(Unit)
+                    }
+                }
+                .onFailure { err ->
+                    pendingReloadPluginIds.remove(plugin.id)
+                    sandbox.markError(plugin.id, err.message ?: "AnymeX load failed")
+                }
+
+            RepoType.LEGADO -> Result.failure(
+                IllegalStateException("${plugin.displayName} is a Legado book source; open it from Manga & Novels")
+            )
+
+            RepoType.HOME_SERVER -> Result.failure(
+                IllegalStateException("${plugin.displayName} is a Home Server source and is managed in Settings")
+            )
         }
 
     override suspend fun unloadPlugin(pluginId: String) {
@@ -213,7 +236,10 @@ class CompositePluginRuntimeLoader @Inject constructor(
         when (plugin.repoType) {
             RepoType.CLOUDSTREAM -> cs3PluginLoader.openOrLoadSettings(plugin)
 
-            RepoType.HIKARI -> Result.failure(IllegalStateException("${plugin.displayName} has no settings menu"))
+            RepoType.HIKARI,
+            RepoType.ANYMEX,
+            RepoType.LEGADO,
+            RepoType.HOME_SERVER -> Result.failure(IllegalStateException("${plugin.displayName} has no settings menu"))
 
             RepoType.VEGA, RepoType.SKYSTREAM -> withContext(ioDispatcher) {
                 runCatching {
@@ -334,7 +360,11 @@ class CompositePluginRuntimeLoader @Inject constructor(
     ): Result<Unit> = withContext(ioDispatcher) {
         runCatching {
             when (plugin.repoType) {
-                RepoType.CLOUDSTREAM, RepoType.HIKARI -> Unit
+                RepoType.CLOUDSTREAM,
+                RepoType.HIKARI,
+                RepoType.ANYMEX,
+                RepoType.LEGADO,
+                RepoType.HOME_SERVER -> Unit
                 RepoType.NUVIO,
                 RepoType.STREMIO,
                 RepoType.VEGA,

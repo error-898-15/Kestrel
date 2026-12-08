@@ -865,6 +865,9 @@ fun SettingsScreen(
             RepoType.ZANGETSU -> state.zangetsuExtensions to state.settings.selectedZangetsuIds
             RepoType.SKYSTREAM -> state.skyStreamExtensions to state.settings.selectedSkyStreamIds
             RepoType.HIKARI -> state.hikariExtensions to state.settings.selectedHikariIds
+            RepoType.ANYMEX,
+            RepoType.LEGADO,
+            RepoType.HOME_SERVER -> emptyList<InstalledServerExtension>() to emptySet<String>()
         }
         if (isTvLayout) {
             TvServerExtensionPickerDialog(
@@ -3781,6 +3784,9 @@ private fun repoTypeLabel(type: RepoType): String = when (type) {
     RepoType.ZANGETSU -> "Zangetsu"
     RepoType.SKYSTREAM -> "SkyStream"
     RepoType.HIKARI -> "Hikari"
+    RepoType.ANYMEX -> "AnymeX"
+    RepoType.LEGADO -> "Legado"
+    RepoType.HOME_SERVER -> "Home Server"
 }
 
 @Composable

@@ -881,6 +881,9 @@ internal fun TvServerExtensionPickerDialog(
         RepoType.ZANGETSU -> "Zangetsu"
         RepoType.SKYSTREAM -> "SkyStream"
         RepoType.HIKARI -> "Hikari"
+        RepoType.ANYMEX -> "AnymeX"
+        RepoType.LEGADO -> "Legado"
+        RepoType.HOME_SERVER -> "Home Server"
     }
     val filtered = remember(extensions, query) {
         val q = query.trim().lowercase(Locale.US)

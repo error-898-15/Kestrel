@@ -1731,6 +1731,9 @@ private fun RepoLogoBadge(
         RepoType.NUVIO -> Color(0xFFA855F7)
         RepoType.CLOUDSTREAM -> Color(0xFF3B82F6)
         RepoType.STREMIO -> Color(0xFF8B5CF6)
+        RepoType.ANYMEX -> Color(0xFFF43F5E)
+        RepoType.LEGADO -> Color(0xFFD97706)
+        RepoType.HOME_SERVER -> Color(0xFF14B8A6)
     }
     Box(
         modifier = Modifier

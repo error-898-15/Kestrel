@@ -110,8 +110,13 @@ fun MediaRatingSyncBar(
                     tint = if (star <= selectedScore) Color(0xFFFACC15) else colors.textSecondary,
                     modifier = Modifier
                         .size(if (isTv) 30.dp else 26.dp)
-                        .then(if (isTv) Modifier.tvFocusable() else Modifier)
-                        .clickable { selectedScore = star }
+                        .then(
+                            if (isTv) {
+                                Modifier.tvFocusable(onClick = { selectedScore = star })
+                            } else {
+                                Modifier.clickable { selectedScore = star }
+                            }
+                        )
                 )
             }
         }
@@ -124,7 +129,15 @@ fun MediaRatingSyncBar(
                 onClick = { if (selectedScore > 0) onSubmitRating(selectedScore.toFloat()) },
                 enabled = selectedScore > 0 && !isSyncing,
                 colors = ButtonDefaults.buttonColors(containerColor = colors.accent),
-                modifier = if (isTv) Modifier.tvFocusable() else Modifier
+                modifier = if (isTv) {
+                    Modifier.tvFocusable(
+                        onClick = {
+                            if (selectedScore > 0 && !isSyncing) onSubmitRating(selectedScore.toFloat())
+                        }
+                    )
+                } else {
+                    Modifier
+                }
             ) {
                 Text(if (isSyncing) "Syncing..." else "Save & Sync Rating")
             }

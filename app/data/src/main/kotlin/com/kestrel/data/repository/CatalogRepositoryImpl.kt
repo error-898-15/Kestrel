@@ -488,6 +488,10 @@ class CatalogRepositoryImpl @Inject constructor(
                         RepoType.HIKARI -> settings.searchEveryHikari ||
                             provider.providerId in settings.selectedHikariIds ||
                             provider.pluginId in settings.selectedHikariIds
+                        // No per-family selection exists for these yet: installed AnymeX and
+                        // configured Home Server providers are always searched; Legado is novel-only.
+                        RepoType.ANYMEX, RepoType.HOME_SERVER -> true
+                        RepoType.LEGADO -> false
                     }
                 }
                 if (include) {
@@ -506,6 +510,9 @@ class CatalogRepositoryImpl @Inject constructor(
                             RepoType.SKYSTREAM -> 4
                             RepoType.VEGA -> 5
                             RepoType.ZANGETSU -> 6
+                            RepoType.ANYMEX -> 7
+                            RepoType.HOME_SERVER -> 8
+                            RepoType.LEGADO -> 9
                         }
                     },
                     { it.name.lowercase(Locale.US) }
@@ -703,7 +710,9 @@ class CatalogRepositoryImpl @Inject constructor(
             RepoType.VEGA,
             RepoType.ZANGETSU,
             RepoType.SKYSTREAM,
-            RepoType.HIKARI -> {
+            RepoType.HIKARI,
+            RepoType.ANYMEX,
+            RepoType.HOME_SERVER -> {
                 val query = target.title
                     .replace(Regex("\\(\\d{4}\\)"), " ")
                     .replace(Regex("\\s+"), " ")
@@ -741,6 +750,9 @@ class CatalogRepositoryImpl @Inject constructor(
                     res.getOrNull()?.let { putCachedLinks(provider.providerId, linkData, it) }
                 }
             }
+
+            // Legado book sources are text-only and never provide video links.
+            RepoType.LEGADO -> Result.success(ResolvedLinks())
         }
     }
 
