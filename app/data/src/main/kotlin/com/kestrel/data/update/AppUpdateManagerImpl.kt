@@ -355,7 +355,7 @@ class AppUpdateManagerImpl @Inject constructor(
             val match = installedSigs.any { it in archiveSigs }
             if (!match) {
                 apkFile.delete()
-                throw SecurityException("APK signing certificate does not match installed Kestrel build")
+                throw SecurityException("APK signing certificate does not match installed Kizaku build")
             }
         }
     }

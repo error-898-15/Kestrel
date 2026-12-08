@@ -27,7 +27,7 @@ import java.security.MessageDigest
 
 /**
  * Bridges Aniyomi [AnimeSource] extensions (e.g., AniLab, AniLight, AniKuro, Jellyfin, GDrive)
- * into Kestrel's unified video [SourceProvider] contract so they install cleanly and stream
+ * into Kizaku's unified video [SourceProvider] contract so they install cleanly and stream
  * inside Home, Search, Details, and Player.
  */
 class AniyomiAnimeSourceAdapter(

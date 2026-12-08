@@ -35,7 +35,7 @@ import java.security.MessageDigest
 import java.util.Collections
 
 /**
- * Adapts a DEX-loaded [HikariProvider] into Kestrel's [SourceProvider].
+ * Adapts a DEX-loaded [HikariProvider] into Kizaku's [SourceProvider].
  */
 class HikariAdapter(
     private val plugin: PluginMetadata,

@@ -16,7 +16,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Automatic Domain & Multi-Mirror Discovery + Auto-Healing Engine for Kestrel's Universal Scraper.
+ * Automatic Domain & Multi-Mirror Discovery + Auto-Healing Engine for Kizaku's Universal Scraper.
  *
  * 1. Resolves bare site names without any TLD (e.g. "animedekho", "animepahe", "hianime")
  *    across known streaming mirrors (with fuzzy typo matching) + 25+ streaming TLDs.

@@ -198,7 +198,7 @@ fun WatchPartySettingsPage(
                                 IconButton(
                                     onClick = {
                                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                        cm?.setPrimaryClip(ClipData.newPlainText("Kestrel Watch Party", roomCode))
+                                        cm?.setPrimaryClip(ClipData.newPlainText("Kizaku Watch Party", roomCode))
                                         copiedCode = true
                                     }
                                 ) {
@@ -206,7 +206,7 @@ fun WatchPartySettingsPage(
                                 }
                                 IconButton(
                                     onClick = {
-                                        val shareText = "Join my Kestrel Watch Party \"${partyState.roomName.ifBlank { "Watch Party" }}\" with code: $roomCode"
+                                        val shareText = "Join my Kizaku Watch Party \"${partyState.roomName.ifBlank { "Watch Party" }}\" with code: $roomCode"
                                         val intent = Intent(Intent.ACTION_SEND).apply {
                                             type = "text/plain"
                                             putExtra(Intent.EXTRA_TEXT, shareText)

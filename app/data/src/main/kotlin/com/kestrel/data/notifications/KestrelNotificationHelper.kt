@@ -54,7 +54,7 @@ class KestrelNotificationHelper @Inject constructor(
                 "App Updates",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Alerts when a new Kestrel release is available"
+                description = "Alerts when a new Kizaku release is available"
             },
             NotificationChannel(
                 CHANNEL_NEW_CONTENT,
@@ -90,7 +90,7 @@ class KestrelNotificationHelper @Inject constructor(
         }
 
         val appLabel = context.applicationInfo.loadLabel(context.packageManager).toString()
-            .ifBlank { "Kestrel" }
+            .ifBlank { "Kizaku" }
         val appIconRes = context.applicationInfo.icon
         val largeBitmap = item.imageUrl?.let { fetchPosterBitmap(it) }
 

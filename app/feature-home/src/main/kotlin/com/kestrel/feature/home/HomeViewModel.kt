@@ -254,7 +254,7 @@ class HomeViewModel @Inject constructor(
     }
 
     /**
-     * Toggles a provider chip (used by Classic Kestrel bar).
+     * Toggles a provider chip (used by Classic Kizaku bar).
      */
     fun selectProvider(providerId: String?) {
         val nextSelected = if (_uiState.value.selectedProviderId == providerId) null else providerId

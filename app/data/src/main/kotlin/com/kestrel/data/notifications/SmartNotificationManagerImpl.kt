@@ -181,8 +181,8 @@ class SmartNotificationManagerImpl @Inject constructor(
                                 NotificationHistoryItem(
                                     id = "app_upd_${latestRelease.versionName}",
                                     category = NotificationCategory.APP_UPDATES,
-                                    title = "Kestrel ${latestRelease.versionName} Available",
-                                    message = "A new Kestrel build is ready to download & install.",
+                                    title = "Kizaku ${latestRelease.versionName} Available",
+                                    message = "A new Kizaku build is ready to download & install.",
                                     timestampEpochMs = now,
                                     targetRoute = "app_update"
                                 )

@@ -1457,7 +1457,7 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    // ==================== KESTREL PLUG (PHONE LIQUID GLASS PACKS) ====================
+    // ==================== KIZAKU PLUG (PHONE LIQUID GLASS PACKS) ====================
 
     fun downloadPlugPack(packId: String) {
         val pack = KestrelPlugCatalog.findById(packId) ?: return
@@ -1503,7 +1503,7 @@ class SettingsViewModel @Inject constructor(
             }
             if (pack != null) {
                 val msg = if (pack.category == KestrelPlugCategory.UI_PACK) {
-                    "Deleted ${pack.title} — restored previous Kestrel UI"
+                    "Deleted ${pack.title} — restored previous Kizaku UI"
                 } else {
                     "Removed ${pack.title}"
                 }
@@ -1897,7 +1897,7 @@ class SettingsViewModel @Inject constructor(
             settingsRepository.updateAppCustomizeSettings { current ->
                 current.copy(studio = AppUiStudioSettings(enabled = false))
             }
-            notifyBanner("App UI Studio reset to default Kestrel layout")
+            notifyBanner("App UI Studio reset to default Kizaku layout")
         }
     }
 }

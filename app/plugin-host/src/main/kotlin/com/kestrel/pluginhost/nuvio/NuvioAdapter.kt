@@ -22,7 +22,7 @@ import java.io.File
 import java.security.MessageDigest
 
 /**
- * Adapts a user-enabled Nuvio JS scraper into Kestrel's [SourceProvider].
+ * Adapts a user-enabled Nuvio JS scraper into Kizaku's [SourceProvider].
  * Runs script-exported getCatalog/search/getItemDetails when provided, and otherwise
  * falls back to niche-matched per-provider catalogs & metadata via [CinemetaCatalogClient],
  * resolving numeric TMDB IDs for getStreams() playback.

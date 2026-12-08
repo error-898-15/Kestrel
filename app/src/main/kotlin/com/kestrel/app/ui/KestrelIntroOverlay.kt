@@ -49,14 +49,14 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private val KESTREL_LETTERS = listOf("K", "e", "s", "t", "r", "e", "l")
+private val KESTREL_LETTERS = listOf("K", "i", "z", "a", "k", "u")
 
 /**
  * Polished ~4-second cinematic intro overlay for both Android Phone and Android TV.
  *
  * - Draws immediately on frame 1 (before heavy app shell / ViewModel initialization) so there is
  *   no multi-second black screen on cold start.
- * - Drops each letter of "Kestrel" smoothly from the top into center alignment with staggered
+ * - Drops each letter of "Kizaku" smoothly from the top into center alignment with staggered
  *   spring physics, inspired by the Flix Vision intro experience.
  * - Dynamically styles the leading "K" with [KestrelTheme.colors.accent] so it always matches
  *   the user's selected theme accent color (Red, Blue, Teal, Custom, etc.).

@@ -136,7 +136,7 @@ internal fun languageLabelForCode(code: String, options: List<TvPickerOption<Str
 
 /**
  * Expandable Layout Settings section mirroring the video's collapsible accordion design,
- * while preserving 100% of Kestrel's existing App Layout controls.
+ * while preserving 100% of Kizaku's existing App Layout controls.
  */
 internal fun LazyListScope.tvLayoutSettingsItems(
     state: SettingsUiState,
@@ -218,7 +218,7 @@ internal fun LazyListScope.tvLayoutSettingsItems(
                 }
             }
 
-            // UI Mode (Auto / Phone / TV) — existing Kestrel control preserved
+            // UI Mode (Auto / Phone / TV) — existing Kizaku control preserved
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     text = "Device UI Mode",
@@ -809,7 +809,7 @@ internal fun LazyListScope.tvPlaybackSettingsItems(
                 )
             }
 
-            // Existing Kestrel Default Playback Speed
+            // Existing Kizaku Default Playback Speed
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -864,7 +864,7 @@ internal fun LazyListScope.tvPlaybackSettingsItems(
                 }
             }
 
-            // Existing Kestrel Player Orientation
+            // Existing Kizaku Player Orientation
             val nextOrient = if (state.playerOrientationMode == PlayerOrientationMode.LANDSCAPE) {
                 PlayerOrientationMode.AUTO
             } else {
@@ -1607,7 +1607,7 @@ internal fun TvSubtitleLivePreviewCard(
                 .padding(horizontal = 12.dp, vertical = 5.dp)
         ) {
             Text(
-                text = "Kestrel TV subtitle preview • 1080p",
+                text = "Kizaku TV subtitle preview • 1080p",
                 style = TextStyle(
                     fontSize = scaledSp,
                     fontWeight = if (bold) FontWeight.Bold else FontWeight.Medium,

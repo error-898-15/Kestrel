@@ -176,7 +176,7 @@ fun StudioCustomHomeHeader(
                 .padding(top = 8.dp, bottom = 12.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // 1. Clean Top Bar: Kestrel Brand + Search + Provider Select Dropdown ONLY (no All/Movies/Series chips)
+            // 1. Clean Top Bar: Kizaku Brand + Search + Provider Select Dropdown ONLY (no All/Movies/Series chips)
             if (studio.showTopBar && studio.topBarStyle != StudioTopBarStyle.HIDDEN) {
                 Row(
                     modifier = Modifier
@@ -208,7 +208,7 @@ fun StudioCustomHomeHeader(
                     ) {
                         if (studio.showBrandTitle) {
                             Text(
-                                text = studio.customBrandTitle.ifBlank { "Kestrel" },
+                                text = studio.customBrandTitle.ifBlank { "Kizaku" },
                                 fontSize = 19.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = Color.White,

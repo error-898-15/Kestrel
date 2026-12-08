@@ -98,7 +98,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Unified Kestrel Plug Phone Player HUD supporting:
+ * Unified Kizaku Plug Phone Player HUD supporting:
  * 1) "Glass Transparent Player" (ultra-transparent crystal glass orbs, pills & settings popover)
  * 2) "Aura Violet Controls" (glowing neon violet scrubber & animated swirling violet flame aura)
  * 3) Both combined seamlessly when both packs are installed.

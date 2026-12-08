@@ -17,7 +17,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Pure on-device computational geometry engine for Kestrel Icon Creator Studio.
+ * Pure on-device computational geometry engine for Kizaku Icon Creator Studio.
  * Runs completely offline on Dispatchers.Default in < 15ms with zero lag or API keys.
  *
  * Upgraded Auto-Correct Pipeline:

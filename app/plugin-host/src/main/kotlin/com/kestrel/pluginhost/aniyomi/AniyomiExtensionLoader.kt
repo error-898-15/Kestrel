@@ -51,7 +51,7 @@ data class LoadedAniyomiExtension(
 
 /**
  * Loads installed Aniyomi / Keiyoushi / Tachiyomi extension APKs via isolated PathClassLoader
- * backed by Kestrel's Tachiyomi/Aniyomi runtime shims + Injekt registry.
+ * backed by Kizaku's Tachiyomi/Aniyomi runtime shims + Injekt registry.
  * Supports both Manga extensions (`tachiyomi.extension.class`) and Anime/Video extensions
  * (`tachiyomi.animeextension.class`).
  */

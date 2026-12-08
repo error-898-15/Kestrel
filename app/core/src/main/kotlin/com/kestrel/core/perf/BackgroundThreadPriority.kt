@@ -18,7 +18,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * priority as the UI thread, so while a provider scrapes and parses its catalog the CPU is shared
  * 50/50 with scrolling and the list stutters / freezes.
  *
- * Kestrel's own pools already run at a lower priority. This guard lowers the rest: every few
+ * Kizaku's own pools already run at a lower priority. This guard lowers the rest: every few
  * hundred milliseconds (only while the app is on screen) it finds new worker threads by name and
  * moves them to nice 9 (still on the big cores when the CPU is free, but the UI / render thread
  * always wins when it is busy). Threads that must stay fast (poster downloads) register themselves
@@ -26,7 +26,7 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 object BackgroundThreadPriority {
 
-    /** Same value Kestrel's own IO pool uses (THREAD_PRIORITY_BACKGROUND + MORE_FAVORABLE). */
+    /** Same value Kizaku's own IO pool uses (THREAD_PRIORITY_BACKGROUND + MORE_FAVORABLE). */
     const val BACKGROUND_NICE = 9
 
     private const val SWEEP_INTERVAL_MS = 1_200L
@@ -47,7 +47,7 @@ object BackgroundThreadPriority {
         protectedTids.add(Process.myTid())
     }
 
-    /** Lowers the calling thread (Kestrel's own pools use this when a thread starts). */
+    /** Lowers the calling thread (Kizaku's own pools use this when a thread starts). */
     fun lowerCurrentThread() {
         runCatching { Process.setThreadPriority(BACKGROUND_NICE) }
     }

@@ -83,7 +83,7 @@ import java.util.Locale
  *   scrims that blend seamlessly into the content rows below.
  * - Dynamic D-pad synchronization: focusing any movie, TV series, anime, or continue-watching
  *   card smoothly updates backdrop, title/logo, metadata, synopsis, and action buttons.
- * - Complete metadata stack loaded in parallel from Kestrel's providers + TMDB + Kitsu + Stremio
+ * - Complete metadata stack loaded in parallel from Kizaku's providers + TMDB + Kitsu + Stremio
  *   metadata addons (~1-2s): eyebrow + source name, clearlogo (or bold display title fallback),
  *   source icon, content type, genres, release year, runtime/seasons, show status badge, content
  *   rating badge, IMDb & TMDB rating badges, authentic quality badge (only when available), and

@@ -414,7 +414,7 @@ data class EffectiveUpscaleParams(
 )
 
 /**
- * Complete persistent configuration for Picture Controls & Kestrel 4K Video Upscaling.
+ * Complete persistent configuration for Picture Controls & Kizaku 4K Video Upscaling.
  */
 data class VideoUpscaleSettings(
     // Picture preset & sliders
@@ -427,7 +427,7 @@ data class VideoUpscaleSettings(
     val hueDegrees: Int = 0,             // -180..180
     val colorFilter: ColorLookFilter = ColorLookFilter.OFF,
 
-    // Kestrel 4K Upscale Engine
+    // Kizaku 4K Upscale Engine
     val upscaleEnabled: Boolean = false,
     val maxResolution: MaxUpscaleResolution = MaxUpscaleResolution.UHD_4K,
     val stylizeLook: StylizeLookPreset = StylizeLookPreset.CLEAN,

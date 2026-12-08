@@ -152,7 +152,7 @@ internal fun TvPluginsScreen(
             title = displayName.ifBlank { internalName },
             subtitle = description.ifBlank { "${repoType.displayLabel()} provider ($internalName)" },
             description = description.ifBlank {
-                "$displayName brings movies, TV series, and streaming links from $repoName directly into Kestrel TV."
+                "$displayName brings movies, TV series, and streaming links from $repoName directly into Kizaku TV."
             },
             iconUrl = iconUrl,
             tags = compactTags,

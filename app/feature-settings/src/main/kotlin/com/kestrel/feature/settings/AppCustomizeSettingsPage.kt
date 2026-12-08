@@ -312,7 +312,7 @@ internal fun AppCustomizePage(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            text = "Classic Kestrel",
+                            text = "Classic Kizaku",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = inkPrimary

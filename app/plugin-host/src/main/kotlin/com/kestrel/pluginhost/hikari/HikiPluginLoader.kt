@@ -28,7 +28,7 @@ import javax.inject.Singleton
 
 /**
  * Dynamically loads `.hiki` DEX extension archives via [DexClassLoader] and registers
- * their [HikariProvider] implementation as a Kestrel [SourceProvider].
+ * their [HikariProvider] implementation as a Kizaku [SourceProvider].
  */
 @Singleton
 class HikiPluginLoader @Inject constructor(

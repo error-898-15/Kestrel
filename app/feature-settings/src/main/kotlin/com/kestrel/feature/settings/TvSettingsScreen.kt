@@ -82,13 +82,13 @@ enum class TvSettingsCategory(
     val subtitle: String,
     val icon: ImageVector
 ) {
-    PROFILE("Profiles", "Manage active Kestrel profile and startup picker", Icons.Outlined.PersonOutline),
+    PROFILE("Profiles", "Manage active Kizaku profile and startup picker", Icons.Outlined.PersonOutline),
     APPEARANCE("Appearance", "Choose your color theme, OLED mode, font and language", Icons.Outlined.Palette),
     LAYOUT("Layout", "Adjust home layout, content visibility, details and poster behavior", Icons.Outlined.DashboardCustomize),
     CONTENT("Repository & Plugins", "Add-ons, plugins, manga & novel, universal scraper and servers", Icons.Outlined.Extension),
     PLAYBACK("Playback", "Configure video playback, audio, subtitles and buffers", Icons.Outlined.PlayCircle),
     CUSTOMIZE("Customize", "Search bar style, player HUD and TV scaling", Icons.Outlined.Tune),
-    ABOUT("About", "Kestrel TV info & disclaimer", Icons.Outlined.Info),
+    ABOUT("About", "Kizaku TV info & disclaimer", Icons.Outlined.Info),
     ADVANCED("Advanced", "Performance, navigation, cache and diagnostics", Icons.Outlined.Settings)
 }
 
@@ -292,7 +292,7 @@ fun TvSettingsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "KESTREL TV",
+                                text = "KIZAKU TV",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 letterSpacing = 1.2.sp,
@@ -392,7 +392,7 @@ fun TvSettingsScreen(
                                 item(key = "tv_profile_card") {
                                     TvSettingActionRow(
                                         title = activeProfile?.name ?: "Guest",
-                                        subtitle = "Local Kestrel profile • Switch, create, or edit profiles",
+                                        subtitle = "Local Kizaku profile • Switch, create, or edit profiles",
                                         trailingText = "Switch >",
                                         rowBg = rowBg,
                                         onClick = onSwitchProfile
@@ -401,7 +401,7 @@ fun TvSettingsScreen(
                                 item(key = "tv_profile_startup") {
                                     TvSettingToggleRow(
                                         title = "Show \"Who's watching?\" on Startup",
-                                        subtitle = "Open the Kestrel profile picker when launching TV mode",
+                                        subtitle = "Open the Kizaku profile picker when launching TV mode",
                                         checked = state.appCustomize.tvProfilePickerOnLaunch,
                                         rowBg = rowBg,
                                         onToggle = { enabled ->
@@ -669,7 +669,7 @@ fun TvSettingsScreen(
                                 item(key = "tv_universal_scraper_summary") {
                                     TvSettingActionRow(
                                         title = "Universal Scraper",
-                                        subtitle = "Scrape any website via link inside Kestrel without ads or redirects",
+                                        subtitle = "Scrape any website via link inside Kizaku without ads or redirects",
                                         trailingText = "Open >",
                                         rowBg = rowBg,
                                         onClick = { onOpenPhoneSubPage(SettingsDestination.UNIVERSAL_SCRAPER) }
@@ -1079,7 +1079,7 @@ fun TvSettingsScreen(
                             TvSettingsCategory.ABOUT -> {
                                 item(key = "tv_about_info") {
                                     TvSettingActionRow(
-                                        title = "Kestrel Media Client",
+                                        title = "Kizaku Media Client",
                                         subtitle = "Unified Android Phone & Android TV experience • Review startup disclaimer",
                                         trailingText = "Reset >",
                                         rowBg = rowBg,
@@ -1144,7 +1144,7 @@ fun TvSettingsScreen(
                                 item(key = "adv_smooth_scroll") {
                                     TvSettingToggleRow(
                                         title = "Smooth Focus Scrolling",
-                                        subtitle = "Use Kestrel's smooth focus scroll animation and positioning",
+                                        subtitle = "Use Kizaku's smooth focus scroll animation and positioning",
                                         checked = state.appCustomize.tvSmoothFocusScrolling,
                                         rowBg = rowBg,
                                         onToggle = viewModel::setTvSmoothFocusScrolling
@@ -1322,7 +1322,7 @@ fun TvSettingsScreen(
 
             TvSettingsModal.APP_FONT -> TvChoicePickerDialog(
                 title = "App Font",
-                subtitle = "Choose the typeface used across Kestrel TV",
+                subtitle = "Choose the typeface used across Kizaku TV",
                 options = TvAppFont.entries.map { TvPickerOption(it, it.displayName, it.subtitle) },
                 selectedValue = state.appAppearance.tvAppFont,
                 onSelect = viewModel::setTvAppFont,
@@ -1441,7 +1441,7 @@ fun TvSettingsScreen(
 }
 
 /**
- * Reusable "-  ====o====  +" size card with quick presets (preserved from existing Kestrel TV Customize).
+ * Reusable "-  ====o====  +" size card with quick presets (preserved from existing Kizaku TV Customize).
  */
 @Composable
 private fun TvScaleSettingCard(

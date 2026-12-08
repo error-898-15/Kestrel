@@ -289,7 +289,7 @@ fun MusicPlayerSheet(
         }
     }
     val headerTitle = playerState.playlistTitle.ifBlank {
-        track.albumTitle?.takeIf { it.isNotBlank() } ?: track.artist.ifBlank { "Kestrel Music" }
+        track.albumTitle?.takeIf { it.isNotBlank() } ?: track.artist.ifBlank { "Kizaku Music" }
     }
 
     Box(
@@ -1656,7 +1656,7 @@ private fun SleepTimerSheetContent(
 internal fun copyTrackToClipboard(context: Context, track: MusicTrack) {
     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
     val text = "${track.title} - ${track.artist}\nhttps://music.youtube.com/watch?v=${track.videoId}"
-    cm.setPrimaryClip(ClipData.newPlainText("Kestrel Music Track", text))
+    cm.setPrimaryClip(ClipData.newPlainText("Kizaku Music Track", text))
 }
 
 @Composable

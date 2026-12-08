@@ -643,7 +643,7 @@ fun PlayerCustomizationPage(
             item(key = "colors") {
                 CustomizerCard(
                     title = "Icon & Accent Colors",
-                    subtitle = "Leave empty to follow Kestrel's default theme"
+                    subtitle = "Leave empty to follow Kizaku's default theme"
                 ) {
                     Text("Icon Color", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
                     Spacer(modifier = Modifier.height(8.dp))
@@ -914,7 +914,7 @@ fun PlayerCustomizationPage(
             }
         }
 
-        // Sticky Apply Button using Kestrel's default active theme accent
+        // Sticky Apply Button using Kizaku's default active theme accent
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)

@@ -1007,7 +1007,7 @@ fun IconCreatorStudioPage(
                                         )
                                     )
                                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                    cm?.setPrimaryClip(ClipData.newPlainText("Kestrel Icon Pack", exportJson))
+                                    cm?.setPrimaryClip(ClipData.newPlainText("Kizaku Icon Pack", exportJson))
                                     statusNotice = "Icon pack JSON copied to clipboard"
                                 }
                                 .padding(vertical = 10.dp),

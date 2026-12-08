@@ -4,7 +4,7 @@ package com.kestrel.domain.model
 import kotlinx.serialization.Serializable
 
 /**
- * Every customizable button/control slot inside Kestrel's video player.
+ * Every customizable button/control slot inside Kizaku's video player.
  */
 @Serializable
 enum class PlayerIconSlot(
@@ -255,11 +255,11 @@ data class CustomPlayerIcon(
 )
 
 /**
- * Serializable export/import bundle for sharing custom Kestrel player icon packs.
+ * Serializable export/import bundle for sharing custom Kizaku player icon packs.
  */
 @Serializable
 data class CustomIconPackExport(
-    val packName: String = "Kestrel Custom Pack",
+    val packName: String = "Kizaku Custom Pack",
     val version: Int = 1,
     val icons: Map<PlayerIconSlot, CustomPlayerIcon> = emptyMap(),
     val positions: Map<PlayerIconSlot, VectorPoint> = emptyMap()
@@ -276,7 +276,7 @@ data class ContentAdvisoryItem(
 
 /**
  * Complete persisted Player UI Customization configuration.
- * All color hex fields default to empty so Kestrel's active theme colors apply automatically.
+ * All color hex fields default to empty so Kizaku's active theme colors apply automatically.
  * [customIconPositions] maps any [PlayerIconSlot] to a normalized (0.06..0.94) screen coordinate
  * set interactively by dragging or tapping on the Live Player Preview.
  */

@@ -201,7 +201,7 @@ fun AppUiEditorStudioPage(
                                 draft = AppUiStudioSettings(enabled = false)
                                 activePreset = StudioGaragePreset.KESTREL_DEFAULT
                                 onResetStudio()
-                                statusNotice = "Restored Kestrel default UI"
+                                statusNotice = "Restored Kizaku default UI"
                             }
                             .padding(horizontal = 10.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -553,7 +553,7 @@ fun AppUiEditorStudioPage(
                                 onValueChange = { draft = draft.copy(enabled = true, customBrandTitle = it.take(24)) },
                                 singleLine = true,
                                 label = { Text("Custom App Header Title", fontSize = 11.5.sp) },
-                                placeholder = { Text("Kestrel", color = colors.textMuted) },
+                                placeholder = { Text("Kizaku", color = colors.textMuted) },
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(12.dp),
                                 colors = OutlinedTextFieldDefaults.colors(
@@ -817,7 +817,7 @@ fun AppUiEditorStudioPage(
                                     .clickable {
                                         val json = Json.encodeToString(draft)
                                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                        cm?.setPrimaryClip(ClipData.newPlainText("Kestrel UI Studio Build", json))
+                                        cm?.setPrimaryClip(ClipData.newPlainText("Kizaku UI Studio Build", json))
                                         statusNotice = "Studio UI Blueprint JSON copied to clipboard"
                                     }
                                     .padding(vertical = 11.dp),
@@ -846,7 +846,7 @@ fun AppUiEditorStudioPage(
             }
         }
 
-        // Sticky Apply Button using Kestrel's default active theme accent
+        // Sticky Apply Button using Kizaku's default active theme accent
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -876,7 +876,7 @@ fun AppUiEditorStudioPage(
                 Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = if (draft.enabled) "Apply Studio UI to Entire App" else "Apply Default Kestrel UI",
+                    text = if (draft.enabled) "Apply Studio UI to Entire App" else "Apply Default Kizaku UI",
                     fontSize = 14.5.sp,
                     fontWeight = FontWeight.Bold
                 )
@@ -1196,7 +1196,7 @@ private fun LiveInteractiveHomeHeaderPreview(
                                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         Text(
-                                            text = studio.customBrandTitle.ifBlank { "Kestrel" },
+                                            text = studio.customBrandTitle.ifBlank { "Kizaku" },
                                             fontSize = 13.sp,
                                             fontWeight = FontWeight.ExtraBold,
                                             color = Color.White,

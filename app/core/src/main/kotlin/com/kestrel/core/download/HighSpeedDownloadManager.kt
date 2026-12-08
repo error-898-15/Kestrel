@@ -236,7 +236,7 @@ class HighSpeedDownloadManager @Inject constructor(
             id = id,
             mediaId = videoId,
             providerId = MUSIC_PROVIDER_ID,
-            providerName = "Kestrel Music",
+            providerName = "Kizaku Music",
             title = title,
             mediaType = MediaType.OTHER,
             episodeId = videoId,
@@ -325,7 +325,7 @@ class HighSpeedDownloadManager @Inject constructor(
 
     /**
      * Constructs an offline [PlaybackSession] backed by the downloaded local `file://` URI
-     * so Kestrel's ExoPlayer plays it immediately with zero network usage.
+     * so Kizaku's ExoPlayer plays it immediately with zero network usage.
      */
     fun buildOfflinePlaybackSession(task: DownloadTask): PlaybackSession? {
         if (task.status != DownloadStatus.COMPLETED) return null

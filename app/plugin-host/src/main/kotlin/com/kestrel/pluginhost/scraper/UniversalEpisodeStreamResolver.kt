@@ -36,7 +36,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * High-reliability All-Server Episode Stream Resolver for Kestrel's Universal Scraper.
+ * High-reliability All-Server Episode Stream Resolver for Kizaku's Universal Scraper.
  *
  * Pipeline:
  * - Phase 1A: Parallel Wave BFS across all server tabs/mirrors (ToroPlay trembed + data-tplayernv,

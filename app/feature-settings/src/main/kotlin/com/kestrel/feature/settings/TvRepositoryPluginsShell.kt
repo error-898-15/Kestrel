@@ -1084,7 +1084,7 @@ internal fun TvRepositoryPluginsShell(
                                 ) {
                                     Text(
                                         text = detail.description.ifBlank {
-                                            "${detail.title} provider integrated into Kestrel TV for fast, reliable discovery and playback."
+                                            "${detail.title} provider integrated into Kizaku TV for fast, reliable discovery and playback."
                                         },
                                         color = colors.textPrimary.copy(alpha = 0.9f),
                                         fontSize = 13.5.sp,

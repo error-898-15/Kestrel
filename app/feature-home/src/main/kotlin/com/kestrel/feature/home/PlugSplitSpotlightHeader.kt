@@ -62,7 +62,7 @@ private val SpotlightTrendingPurple = Color(0xFF4F46E5)
 private val SpotlightGoldStar = Color(0xFFFACC15)
 
 /**
- * Kestrel Plug — "Solo Spotlight Header" (Phone Only).
+ * Kizaku Plug — "Solo Spotlight Header" (Phone Only).
  * Rounded framed split hero card with violet Trending badge, bold title, gold star rating,
  * frosted genre pills, 3-line synopsis, crisp solid white Watch Now CTA, circular + button,
  * right-aligned artwork blend, and bottom-right pager dots.

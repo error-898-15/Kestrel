@@ -37,7 +37,7 @@ fun FirstLaunchDisclaimerDialog(
         text = {
             Column {
                 Text(
-                    text = "Kestrel does not host, bundle, or provide any media content or content repositories.",
+                    text = "Kizaku does not host, bundle, or provide any media content or content repositories.",
                     style = MaterialTheme.typography.bodyLarge,
                     color = colors.textPrimary
                 )

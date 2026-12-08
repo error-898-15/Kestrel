@@ -618,7 +618,7 @@ fun DetailsScreen(
                         }
                     }
                 } else {
-                    // ==================== CLASSIC KESTREL DETAILS SCREEN ====================
+                    // ==================== CLASSIC KIZAKU DETAILS SCREEN ====================
                     LazyColumn(
                         state = listState,
                         modifier = Modifier

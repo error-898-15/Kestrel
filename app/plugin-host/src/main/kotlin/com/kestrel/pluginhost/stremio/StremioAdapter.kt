@@ -25,7 +25,7 @@ import kotlinx.serialization.json.contentOrNull
 import java.security.MessageDigest
 
 /**
- * Adapts a Stremio HTTP addon manifest.json into Kestrel's [SourceProvider].
+ * Adapts a Stremio HTTP addon manifest.json into Kizaku's [SourceProvider].
  */
 class StremioAdapter(
     private val plugin: PluginMetadata,

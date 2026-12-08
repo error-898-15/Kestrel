@@ -10,7 +10,7 @@ enum class UiLayoutMode(
 ) {
     MODERN_HUB("Modern Hub", "Default redesigned hub with tall backdrop & provider dock"),
     SPOTLIGHT_SIMPLE("Spotlight Simple", "Clean top bar, side-scrollable pills & 160Hz Spotlight carousel"),
-    CLASSIC_KESTREL("Classic Kestrel", "Original Kestrel Home & Details layout")
+    CLASSIC_KESTREL("Classic Kizaku", "Original Kizaku Home & Details layout")
 }
 
 @Serializable
@@ -90,7 +90,7 @@ enum class TvHomeHeaderStyle(
 ) {
     CLASSIC(
         "Existing Header",
-        "Keep the original Kestrel framed TV header design unchanged"
+        "Keep the original Kizaku framed TV header design unchanged"
     ),
     CINEMATIC_HERO(
         "New Dynamic Header",
@@ -579,11 +579,11 @@ enum class StudioGaragePreset(val displayName: String, val tagline: String) {
     CINEMATIC_IMAX("Cinematic IMAX", "Tall full-bleed banner & bold title"),
     CRYSTAL_MINIMAL("Crystal Minimal", "Liquid glass floating card & clean rows"),
     STACKED_DECK("Stacked Deck", "Layered 3D cards with neon border glow"),
-    KESTREL_DEFAULT("Kestrel Default", "Reset to Kestrel standard layout")
+    KESTREL_DEFAULT("Kizaku Default", "Reset to Kizaku standard layout")
 }
 
 /**
- * Full-app UI Studio settings allowing users to strip down and redesign Kestrel's
+ * Full-app UI Studio settings allowing users to strip down and redesign Kizaku's
  * Home header, poster orientation/tilt, corners, spacing, badges,
  * top bar, typography, CTA buttons, and bottom navigation dock.
  */
@@ -605,7 +605,7 @@ data class AppUiStudioSettings(
     // 2. Header Content & Placement
     val headerContentAlignment: StudioAlignment = StudioAlignment.CENTER,
     val headerContentPlacement: StudioContentPlacement = StudioContentPlacement.BELOW_POSTER,
-    val customBrandTitle: String = "Kestrel",
+    val customBrandTitle: String = "Kizaku",
     val showTopBar: Boolean = true,
     val topBarStyle: StudioTopBarStyle = StudioTopBarStyle.FLOATING_GLASS,
     val showBrandTitle: Boolean = true,

@@ -102,7 +102,7 @@ internal fun TvAddonsScreen(
             title = displayName.ifBlank { internalName },
             subtitle = description.ifBlank { repositoryUrl ?: downloadUrl },
             description = description.ifBlank {
-                "$displayName Stremio add-on providing catalogs, metadata, and stream providers inside Kestrel TV."
+                "$displayName Stremio add-on providing catalogs, metadata, and stream providers inside Kizaku TV."
             },
             iconUrl = iconUrl,
             tags = tags,

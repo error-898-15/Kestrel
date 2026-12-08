@@ -50,7 +50,7 @@ class AppPreferences @Inject constructor(
 
     /**
      * Synchronous, zero-block startup snapshot of the user's selected theme & appearance.
-     * Used on frame 0 in MainActivity so the Kestrel intro animation immediately renders
+     * Used on frame 0 in MainActivity so the Kizaku intro animation immediately renders
      * with the user's selected theme & accent color instead of flashing the default color.
      */
     fun getCachedAppearanceSettings(): AppAppearanceSettings {

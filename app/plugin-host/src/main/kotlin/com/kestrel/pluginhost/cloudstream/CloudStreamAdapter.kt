@@ -24,7 +24,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Collections
 
 /**
- * Adapts a single CloudStream [MainAPI] instance to Kestrel's [SourceProvider],
+ * Adapts a single CloudStream [MainAPI] instance to Kizaku's [SourceProvider],
  * isolating every call inside [PluginSandbox].
  */
 class CloudStreamAdapter(

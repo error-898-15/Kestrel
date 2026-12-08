@@ -186,7 +186,7 @@ internal fun TvUniversalScraperScreen(
 
     TvRepositoryPluginsShell(
         title = "Universal Scraper",
-        exploreSubtitle = "Scrape any website ad-free inside Kestrel TV",
+        exploreSubtitle = "Scrape any website ad-free inside Kizaku TV",
         installedSubtitle = "Manage scraped websites, rules & provider settings",
         headerIcon = Icons.Outlined.Language,
         reposTabLabel = "Engines",

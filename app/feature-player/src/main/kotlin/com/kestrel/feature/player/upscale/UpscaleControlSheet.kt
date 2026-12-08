@@ -49,8 +49,8 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * Full real-time Picture & Kestrel 4K Upscale control panel rendered inside
- * Kestrel's existing player drawer / bottom sheet.
+ * Full real-time Picture & Kizaku 4K Upscale control panel rendered inside
+ * Kizaku's existing player drawer / bottom sheet.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -101,7 +101,7 @@ fun UpscaleControlSheetContent(
                         )
                         Column {
                             Text(
-                                text = "Picture & Kestrel 4K",
+                                text = "Picture & Kizaku 4K",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = inkPrimary
@@ -389,7 +389,7 @@ fun UpscaleControlSheetContent(
         }
 
         // ------------------------------------------------------------------
-        // Kestrel 4K Upscale Master Section
+        // Kizaku 4K Upscale Master Section
         // ------------------------------------------------------------------
         item(key = "upscale_engine_header") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -401,7 +401,7 @@ fun UpscaleControlSheetContent(
                 ) {
                     Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                         Text(
-                            text = "Kestrel 4K Engine",
+                            text = "Kizaku 4K Engine",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = inkPrimary
@@ -476,7 +476,7 @@ fun UpscaleControlSheetContent(
                 )
                 if (settings.stylizeLook.replacesRestorePass) {
                     Text(
-                        text = "Used instead of the Kestrel 4K restore pass, so the picture is not sharpened twice.",
+                        text = "Used instead of the Kizaku 4K restore pass, so the picture is not sharpened twice.",
                         style = MaterialTheme.typography.bodySmall,
                         color = accent.copy(alpha = 0.88f)
                     )

@@ -88,8 +88,8 @@ private const val GENRE_ANIME = "Anime"
 private val MintPlayGreen = Color(0xFF2EE59D)
 
 /**
- * Exact Ambient Cinema Phone Home UI (installed via Kestrel Plug -> UI).
- * Dynamically tints the full screen from the featured hero poster, displays Kestrel's own
+ * Exact Ambient Cinema Phone Home UI (installed via Kizaku Plug -> UI).
+ * Dynamically tints the full screen from the featured hero poster, displays Kizaku's own
  * launcher icon on the top-left beside live multi-scraper Genre pills, and renders the
  * screenshot-exact Hero, Continue watching, For you, Because you watched, and On now rows.
  */
@@ -236,7 +236,7 @@ internal fun AmbientCinemaHomeScreen(
                     )
                 }
 
-                // 1. Hero Billboard (Switches to Solo Spotlight Split Header when installed in Kestrel Plug)
+                // 1. Hero Billboard (Switches to Solo Spotlight Split Header when installed in Kizaku Plug)
                 if (heroItems.isNotEmpty() && ambientPlugState.isSoloSpotlightHeaderActive) {
                     item(key = "ambient_plug_spotlight_header") {
                         PlugSplitSpotlightHeader(
@@ -458,7 +458,7 @@ internal fun AmbientCinemaHomeScreen(
             }
         }
 
-        // Floating Sticky Top Bar: Kestrel App Icon on Left + Scrollable Translucent Genre Pills
+        // Floating Sticky Top Bar: Kizaku App Icon on Left + Scrollable Translucent Genre Pills
         Row(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -530,7 +530,7 @@ internal fun AmbientCinemaHomeScreen(
     }
 }
 
-/** Renders Kestrel's own launcher app icon on the top-left of the Ambient Cinema UI bar. */
+/** Renders Kizaku's own launcher app icon on the top-left of the Ambient Cinema UI bar. */
 @Composable
 private fun KestrelAppBrandIcon(
     onClick: () -> Unit,
@@ -556,7 +556,7 @@ private fun KestrelAppBrandIcon(
         if (iconBitmap != null) {
             Image(
                 bitmap = iconBitmap.asImageBitmap(),
-                contentDescription = "Kestrel",
+                contentDescription = "Kizaku",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )

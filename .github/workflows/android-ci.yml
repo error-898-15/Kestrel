@@ -174,7 +174,7 @@ jobs:
               *arm64-v8a*)   abi="arm64-v8a" ;;
               *) continue ;;
             esac
-            cp "$f" "${STAGE}/Kestrel-${VERSION_NAME}-${abi}.apk"
+            cp "$f" "${STAGE}/Kizaku-${VERSION_NAME}-${abi}.apk"
             count=$((count + 1))
           done
           if [ "$count" -eq 0 ]; then
@@ -186,7 +186,7 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --draft \
             --target "$GITHUB_SHA" \
-            --title "Kestrel ${VERSION_NAME}" \
+            --title "Kizaku ${VERSION_NAME}" \
             --notes "Test build #${GITHUB_RUN_NUMBER} (commit ${GITHUB_SHA::7}). Install and test, then publish."
 
           {

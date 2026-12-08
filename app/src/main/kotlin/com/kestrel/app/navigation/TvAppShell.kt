@@ -119,7 +119,7 @@ private tailrec fun Context.findActivityOrNull(): Activity? = when (this) {
 }
 
 /**
- * TV Navigation Chrome hosting ALL Kestrel tabs (Discover, Search, Manga, Library, Settings),
+ * TV Navigation Chrome hosting ALL Kizaku tabs (Discover, Search, Manga, Library, Settings),
  * Profile Avatar ("Who's watching?"), and switching between:
  * - Left Collapsible / Persistent Modern or Classic Sidebar Rail (for MODERN_SIDEBAR and GRID_DISCOVERY)
  * - Floating Top Navigation Bar (for CLASSIC_TOP_BAR)
@@ -148,7 +148,7 @@ fun TvNavigationChrome(
         currentRoute == KestrelRoute.Library.route ||
         currentRoute == KestrelRoute.Settings.route
 
-    // Double-click Back on Home opens the "Exit Kestrel TV?" confirmation dialog with Cancel / Exit App
+    // Double-click Back on Home opens the "Exit Kizaku TV?" confirmation dialog with Cancel / Exit App
     var lastBackPressMs by remember { mutableLongStateOf(0L) }
     var showExitHint by remember { mutableStateOf(false) }
     var showExitConfirmDialog by remember { mutableStateOf(false) }
@@ -204,7 +204,7 @@ fun TvNavigationChrome(
                             .padding(horizontal = 22.dp, vertical = 10.dp)
                     ) {
                         Text(
-                            text = "Press Back again to exit Kestrel",
+                            text = "Press Back again to exit Kizaku",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = Color.White
@@ -482,7 +482,7 @@ fun TvNavigationChrome(
                             verticalArrangement = Arrangement.SpaceBetween,
                             horizontalAlignment = Alignment.Start
                         ) {
-                            // Brand Header ("KESTREL")
+                            // Brand Header ("KIZAKU")
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -505,7 +505,7 @@ fun TvNavigationChrome(
                                     )
                                 }
                                 Text(
-                                    text = "KESTREL",
+                                    text = "KIZAKU",
                                     fontSize = 18.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     letterSpacing = 1.6.sp,
@@ -514,7 +514,7 @@ fun TvNavigationChrome(
                                 )
                             }
 
-                            // All 5 Kestrel Tabs in Overlay Sidebar — clicking any tab navigates & hides sidebar
+                            // All 5 Kizaku Tabs in Overlay Sidebar — clicking any tab navigates & hides sidebar
                             Column(
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                                 horizontalAlignment = Alignment.Start,
@@ -687,7 +687,7 @@ private fun TvExitConfirmDialog(
                 }
 
                 Text(
-                    text = "Exit Kestrel TV?",
+                    text = "Exit Kizaku TV?",
                     fontSize = 22.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
@@ -789,7 +789,7 @@ private fun TvClassicTopNavBar(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Left: Profile Avatar + Kestrel Brand
+        // Left: Profile Avatar + Kizaku Brand
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -811,7 +811,7 @@ private fun TvClassicTopNavBar(
                 )
             }
             Text(
-                text = "KESTREL",
+                text = "KIZAKU",
                 fontSize = 14.sp,
                 fontWeight = FontWeight.ExtraBold,
                 letterSpacing = 1.6.sp,
@@ -1014,7 +1014,7 @@ private fun TvClassicTopNavBar(
 }
 
 /**
- * Full-Screen Kestrel TV Profile Switcher ("KESTREL — Who's watching?")
+ * Full-Screen Kizaku TV Profile Switcher ("KIZAKU — Who's watching?")
  */
 @Composable
 fun TvProfileSelectorScreen(
@@ -1048,7 +1048,7 @@ fun TvProfileSelectorScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    text = "KESTREL",
+                    text = "KIZAKU",
                     fontSize = 28.sp,
                     fontWeight = FontWeight.ExtraBold,
                     letterSpacing = 4.sp,

@@ -1018,7 +1018,7 @@ private fun NovelReleaseRowCard(
             Text(
                 text = novel.description?.takeIf { it.isNotBlank() }
                     ?: novel.author?.takeIf { it.isNotBlank() }?.let { "By $it • Available via ${novel.sourceName}" }
-                    ?: "Available to read cleanly in Kestrel Novel Reader via ${novel.sourceName}.",
+                    ?: "Available to read cleanly in Kizaku Novel Reader via ${novel.sourceName}.",
                 color = colors.textSecondary,
                 fontSize = 12.sp,
                 lineHeight = 16.5.sp,

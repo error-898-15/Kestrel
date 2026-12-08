@@ -728,7 +728,7 @@ fun HomeScreen(
             }
         }
 
-        // Clean Top Bar (Kestrel brand + Search + Provider Select dropdown) — never overlap Studio header
+        // Clean Top Bar (Kizaku brand + Search + Provider Select dropdown) — never overlap Studio header
         val studioHeaderRendered = customizeSettings.studio.enabled && heroItems.isNotEmpty()
         if (!isModern && !studioHeaderRendered) {
             val activeProviderLabel = state.selectedProviderId?.let { providersById[it]?.name }
@@ -743,7 +743,7 @@ fun HomeScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = customizeSettings.studio.customBrandTitle.ifBlank { "Kestrel" },
+                    text = customizeSettings.studio.customBrandTitle.ifBlank { "Kizaku" },
                     fontSize = 20.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = if (colors.isLightTheme && heroItems.isEmpty()) colors.textPrimary else Color.White,

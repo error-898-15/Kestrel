@@ -981,7 +981,7 @@ private fun SettingsHubPage(
             ),
             SettingsSearchEntry(
                 title = "App Customize",
-                breadcrumb = "Layout • Spotlight Simple, Modern Hub, Classic Kestrel & Hero Size",
+                breadcrumb = "Layout • Spotlight Simple, Modern Hub, Classic Kizaku & Hero Size",
                 keywords = "app customize ui layout modern hub classic kestrel hero header streaming icons liquid glass blur frosted nav bar",
                 icon = Icons.Outlined.Tune,
                 destination = SettingsDestination.APP_CUSTOMIZE
@@ -1023,7 +1023,7 @@ private fun SettingsHubPage(
             ),
             SettingsSearchEntry(
                 title = "Universal Scraper",
-                breadcrumb = "Sources • Scrape any website link inside Kestrel without ads",
+                breadcrumb = "Sources • Scrape any website link inside Kizaku without ads",
                 keywords = "universal scraper website link scrape html animesalt bollyflix animedekho 4khdhub adblock",
                 icon = Icons.Outlined.Language,
                 destination = SettingsDestination.UNIVERSAL_SCRAPER
@@ -1102,7 +1102,7 @@ private fun SettingsHubPage(
                         color = InkPrimary
                     )
                     Text(
-                        text = "Customize your Kestrel experience",
+                        text = "Customize your Kizaku experience",
                         fontSize = 13.sp,
                         color = InkSecondary
                     )
@@ -1287,7 +1287,7 @@ private fun SettingsHubPage(
                     val modeLabel = when (state.appCustomize.uiLayoutMode) {
                         UiLayoutMode.SPOTLIGHT_SIMPLE -> "Spotlight Simple"
                         UiLayoutMode.MODERN_HUB -> "Modern Hub"
-                        UiLayoutMode.CLASSIC_KESTREL -> "Classic Kestrel"
+                        UiLayoutMode.CLASSIC_KESTREL -> "Classic Kizaku"
                     }
                     SettingsMenuRow(
                         icon = Icons.Outlined.Tune,
@@ -1364,7 +1364,7 @@ private fun SettingsHubPage(
                     SettingsMenuRow(
                         icon = Icons.Outlined.Language,
                         title = "Universal Scraper",
-                        subtitle = "Scrape any website via link inside Kestrel without ads or redirects",
+                        subtitle = "Scrape any website via link inside Kizaku without ads or redirects",
                         onClick = { onNavigate(SettingsDestination.UNIVERSAL_SCRAPER) }
                     )
                     HorizontalDivider(
@@ -1506,7 +1506,7 @@ private fun SettingsHubPage(
 
             item(key = "hub_version_footer") {
                 Text(
-                    text = "Kestrel v${state.currentVersionName} • ${state.totalActiveExtensions} active extensions",
+                    text = "Kizaku v${state.currentVersionName} • ${state.totalActiveExtensions} active extensions",
                     fontSize = 12.sp,
                     color = InkMuted,
                     modifier = Modifier

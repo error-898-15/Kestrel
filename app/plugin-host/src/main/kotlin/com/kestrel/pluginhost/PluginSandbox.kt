@@ -16,7 +16,7 @@ import javax.inject.Singleton
 
 /**
  * Wraps every third-party plugin invocation in strict timeouts, transient retries,
- * and Throwable isolation so a broken or incompatible plugin never crashes Kestrel.
+ * and Throwable isolation so a broken or incompatible plugin never crashes Kizaku.
  */
 @Singleton
 class PluginSandbox @Inject constructor() {

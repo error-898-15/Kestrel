@@ -148,7 +148,7 @@ fun TvLibraryScreen(
                     }
                 }
                 Text(
-                    text = "KESTREL",
+                    text = "KIZAKU",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 1.4.sp,

@@ -613,7 +613,7 @@ fun WatchPartySidePanel(
                             IconButton(
                                 onClick = {
                                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                    cm?.setPrimaryClip(ClipData.newPlainText("Kestrel Watch Party", code))
+                                    cm?.setPrimaryClip(ClipData.newPlainText("Kizaku Watch Party", code))
                                     copiedNotice = true
                                 },
                                 modifier = Modifier.size(30.dp)
@@ -696,7 +696,7 @@ fun WatchPartySidePanel(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
                             .clickable {
-                                val shareText = "Join my Kestrel Watch Party! Open Kestrel -> Settings -> Watch Party and enter code: ${state.roomCode}"
+                                val shareText = "Join my Kizaku Watch Party! Open Kizaku -> Settings -> Watch Party and enter code: ${state.roomCode}"
                                 val intent = Intent(Intent.ACTION_SEND).apply {
                                     type = "text/plain"
                                     putExtra(Intent.EXTRA_TEXT, shareText)

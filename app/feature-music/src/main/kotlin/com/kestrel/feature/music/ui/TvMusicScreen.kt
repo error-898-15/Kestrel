@@ -233,7 +233,7 @@ fun TvMusicScreen(
                     contentPadding = PaddingValues(top = 18.dp, bottom = 36.dp),
                     verticalArrangement = Arrangement.spacedBy(20.dp)
                 ) {
-                    // Compact TV action strip (NO Spotify top nav bar; lives cleanly under Kestrel's own navigation)
+                    // Compact TV action strip (NO Spotify top nav bar; lives cleanly under Kizaku's own navigation)
                     item(key = "tv_music_top_strip") {
                         Row(
                             modifier = Modifier
@@ -313,7 +313,7 @@ fun TvMusicScreen(
                                         )
                                     }
                                     Text(
-                                        text = "Kestrel Music",
+                                        text = "Kizaku Music",
                                         color = colors.textPrimary,
                                         fontSize = 20.sp,
                                         fontWeight = FontWeight.Bold

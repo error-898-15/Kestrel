@@ -36,7 +36,7 @@ data class SiteEmbedTarget(
 )
 
 /**
- * Dedicated invisible site-playback extraction engine for Kestrel.
+ * Dedicated invisible site-playback extraction engine for Kizaku.
  *
  * Replaces any visible in-player browser UI with a background multi-strategy pipeline
  * that harvests genuine direct `.m3u8`, `.mpd`, `.mp4`, `.mkv`, and CDN streams + subtitles +

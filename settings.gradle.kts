@@ -37,7 +37,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Kestrel"
+rootProject.name = "Kizaku"
 
 // Layout: the APK module (app/) holds every other module inside it, e.g. app/core, app/feature-home.
 // Gradle files (settings, build, gradle/, gradlew, compose-stability.conf) stay in the repo root.

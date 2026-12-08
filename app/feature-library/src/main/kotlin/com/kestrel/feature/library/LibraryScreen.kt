@@ -341,7 +341,7 @@ fun LibraryScreen(
                         else -> Triple(
                             Icons.Outlined.History,
                             "Watch history is empty",
-                            "Everything you stream inside Kestrel will show up right here."
+                            "Everything you stream inside Kizaku will show up right here."
                         )
                     }
                     CrystalGlassCard(

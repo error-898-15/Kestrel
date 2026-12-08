@@ -234,7 +234,7 @@ fun SpotlightHomeScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 flingBehavior = rememberKestrelFling()
             ) {
-                // 1. Clean Top Header: Kestrel brand name + Search + Provider Select dropdown bar ONLY
+                // 1. Clean Top Header: Kizaku brand name + Search + Provider Select dropdown bar ONLY
                 item(key = "spotlight_top_header", contentType = "spotlight_header") {
                     val activeProviderName = state.providers.firstOrNull {
                         it.providerId == state.selectedProviderId
@@ -248,7 +248,7 @@ fun SpotlightHomeScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = customizeSettings.studio.customBrandTitle.ifBlank { "Kestrel" },
+                            text = customizeSettings.studio.customBrandTitle.ifBlank { "Kizaku" },
                             fontSize = 20.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = if (colors.isLightTheme) colors.textPrimary else Color.White,

@@ -116,7 +116,7 @@ fun UniversalScraperPage(
                         color = colors.textPrimary
                     )
                     Text(
-                        text = "Scrape any streaming link inside Kestrel with ads and redirects stripped",
+                        text = "Scrape any streaming link inside Kizaku with ads and redirects stripped",
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.textSecondary,
                         maxLines = 2,
@@ -388,7 +388,7 @@ fun UniversalScraperPage(
                         .padding(20.dp)
                 ) {
                     Text(
-                        text = "No websites added yet. Paste any website link above to integrate its catalog, search, details, and clean ad-free streams into Kestrel.",
+                        text = "No websites added yet. Paste any website link above to integrate its catalog, search, details, and clean ad-free streams into Kizaku.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.textSecondary
                     )

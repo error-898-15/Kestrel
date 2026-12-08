@@ -370,7 +370,7 @@ class MusicViewModel @Inject constructor(
             }
             val contextTitle = playable.albumTitle?.takeIf { it.isNotBlank() }
                 ?: shelfTitle.takeIf { it.isNotBlank() }
-                ?: if (_browseState.value.searchActive) _browseState.value.searchQuery else "Kestrel Music"
+                ?: if (_browseState.value.searchActive) _browseState.value.searchQuery else "Kizaku Music"
 
             playbackController.playTrack(
                 track = playable,

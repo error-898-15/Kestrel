@@ -4,7 +4,7 @@ package com.kestrel.domain.model
 import kotlinx.serialization.Serializable
 
 /**
- * Kestrel Plug — Phone-only downloadable UI & iOS Liquid Glass pack system.
+ * Kizaku Plug — Phone-only downloadable UI & iOS Liquid Glass pack system.
  * Android TV layout always ignores these packs and preserves all TV features untouched.
  */
 @Serializable
@@ -16,7 +16,7 @@ enum class KestrelPlugCategory(val label: String) {
 }
 
 /**
- * Independent UI pack slots inside Kestrel Plug's `UI` section so users can combine
+ * Independent UI pack slots inside Kizaku Plug's `UI` section so users can combine
  * Home Layout, Split Spotlight Header, Glass Transparent Player UI, Aura Violet Controls,
  * and Animated Buffering UI — and delete any pack individually to restore the original UI.
  */
@@ -42,7 +42,7 @@ enum class KestrelUiPack(
     AMBIENT_CINEMA(
         packId = "ui_ambient_cinema",
         displayName = "Ambient Cinema UI",
-        description = "Dynamic poster-tinted Phone Home UI with top Kestrel icon, multi-scraper genre pills & 4-icon floating glass dock.",
+        description = "Dynamic poster-tinted Phone Home UI with top Kizaku icon, multi-scraper genre pills & 4-icon floating glass dock.",
         slot = KestrelUiSlot.HOME_LAYOUT,
         swatchHex = 0xFF2EE59D,
         iconContainerHex = 0xFF153830,
