@@ -203,7 +203,7 @@ class TvPlaybackManager(
             .setConstantBitrateSeekingAlwaysEnabled(true)
 
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
-            .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(4))
+            .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(8))
 
         exoPlayer = ExoPlayer.Builder(appContext, renderersFactory)
             .setMediaSourceFactory(mediaSourceFactory)
@@ -211,6 +211,7 @@ class TvPlaybackManager(
             .setLoadControl(loadControl)
             .setAudioAttributes(audioAttrs, true)
             .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .setVideoScalingMode(C.VIDEO_SCALING_MODE_SCALE_TO_FIT)
             .setVideoChangeFrameRateStrategy(frameRateStrategy)
             .build()
@@ -284,27 +285,27 @@ class TvPlaybackManager(
             useLowMem -> {
                 DefaultLoadControl.Builder()
                     .setBufferDurationsMs(
-                        /* minBufferMs = */ 12_000,
-                        /* maxBufferMs = */ 28_000,
-                        /* bufferForPlaybackMs = */ 1_000,
-                        /* bufferForPlaybackAfterRebufferMs = */ 2_000
+                        /* minBufferMs = */ 18_000,
+                        /* maxBufferMs = */ 45_000,
+                        /* bufferForPlaybackMs = */ 1_200,
+                        /* bufferForPlaybackAfterRebufferMs = */ 2_200
                     )
-                    .setBackBuffer(/* backBufferDurationMs = */ 6_000, /* retainBackBufferFromKeyframe = */ true)
-                    .setTargetBufferBytes(22 * 1024 * 1024)
-                    .setPrioritizeTimeOverSizeThresholds(false)
+                    .setBackBuffer(/* backBufferDurationMs = */ 8_000, /* retainBackBufferFromKeyframe = */ true)
+                    .setTargetBufferBytes(32 * 1024 * 1024)
+                    .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
             }
             else -> {
                 DefaultLoadControl.Builder()
                     .setBufferDurationsMs(
-                        /* minBufferMs = */ 15_000,
-                        /* maxBufferMs = */ 45_000,
-                        /* bufferForPlaybackMs = */ 1_000,
-                        /* bufferForPlaybackAfterRebufferMs = */ 2_000
+                        /* minBufferMs = */ 25_000,
+                        /* maxBufferMs = */ 90_000,
+                        /* bufferForPlaybackMs = */ 1_200,
+                        /* bufferForPlaybackAfterRebufferMs = */ 2_200
                     )
-                    .setBackBuffer(/* backBufferDurationMs = */ 10_000, /* retainBackBufferFromKeyframe = */ true)
-                    .setTargetBufferBytes(40 * 1024 * 1024)
-                    .setPrioritizeTimeOverSizeThresholds(false)
+                    .setBackBuffer(/* backBufferDurationMs = */ 15_000, /* retainBackBufferFromKeyframe = */ true)
+                    .setTargetBufferBytes(64 * 1024 * 1024)
+                    .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
             }
         }

@@ -71,6 +71,7 @@ import com.kestrel.core.designsystem.SourceBadge
 import com.kestrel.core.designsystem.kestrelCrystalGlass
 import com.kestrel.core.designsystem.kestrelNavClearance
 import com.kestrel.core.designsystem.rememberIsTvLayout
+import com.kestrel.core.designsystem.posterReveal
 import com.kestrel.core.designsystem.rememberKestrelFling
 import com.kestrel.core.designsystem.rememberKestrelImageRequest
 import com.kestrel.domain.model.AppDeviceMode
@@ -159,53 +160,13 @@ fun LibraryScreen(
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
-                top = 14.dp,
+                top = 8.dp,
                 bottom = navClearance + 26.dp
             ),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
             flingBehavior = rememberKestrelFling()
         ) {
-            // Liquid Crystal Glass Header
-            item(key = "library_header") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "Library",
-                            fontSize = 30.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.5).sp,
-                            color = colors.textPrimary
-                        )
-                        Text(
-                            text = "${state.downloads.size} downloads • ${state.favorites.size} saved • ${state.history.size} history",
-                            fontSize = 12.5.sp,
-                            color = colors.textSecondary
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (state.selectedTab == LibraryTab.HISTORY && state.history.isNotEmpty()) {
-                            CrystalGlassCircleButton(
-                                icon = Icons.Outlined.DeleteSweep,
-                                contentDescription = "Clear history",
-                                tint = colors.statusError,
-                                onClick = viewModel::clearHistory
-                            )
-                        }
-                        CrystalGlassCircleButton(
-                            icon = Icons.Outlined.Extension,
-                            contentDescription = "Extensions",
-                            tint = colors.textPrimary,
-                            onClick = onOpenExtensions
-                        )
-                    }
-                }
-            }
-
-            // Translucent Crystal Glass Search Capsule
+            // Translucent Crystal Glass Search Capsule (placed right at top for maximum Library space)
             item(key = "library_search") {
                 Row(
                     modifier = Modifier
@@ -252,6 +213,15 @@ fun LibraryScreen(
                             modifier = Modifier
                                 .size(18.dp)
                                 .clickable { searchQuery = "" }
+                        )
+                    } else if (state.selectedTab == LibraryTab.HISTORY && state.history.isNotEmpty()) {
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteSweep,
+                            contentDescription = "Clear history",
+                            tint = colors.statusError,
+                            modifier = Modifier
+                                .size(19.dp)
+                                .clickable { viewModel.clearHistory() }
                         )
                     }
                 }
@@ -424,7 +394,9 @@ private fun CrystalDownloadTaskCard(
     CrystalGlassCard(
         cornerRadius = 22.dp,
         elevated = true,
-        modifier = Modifier.clickable(enabled = isCompleted, onClick = onPlayOffline)
+        modifier = Modifier
+            .posterReveal()
+            .clickable(enabled = isCompleted, onClick = onPlayOffline)
     ) {
         Column(
             modifier = Modifier
@@ -703,7 +675,9 @@ private fun CrystalLibraryEntryCard(
     CrystalGlassCard(
         cornerRadius = 22.dp,
         elevated = true,
-        modifier = Modifier.clickable(onClick = onOpen)
+        modifier = Modifier
+            .posterReveal()
+            .clickable(onClick = onOpen)
     ) {
         Row(
             modifier = Modifier

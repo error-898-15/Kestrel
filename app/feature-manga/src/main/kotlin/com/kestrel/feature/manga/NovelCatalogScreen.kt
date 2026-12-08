@@ -926,6 +926,7 @@ private fun NovelReleaseRowCard(
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .posterReveal()
             .clip(RoundedCornerShape(18.dp))
             .background(cardBg)
             .border(1.dp, cardBorder, RoundedCornerShape(18.dp))

@@ -87,8 +87,15 @@ class MusicRepository @Inject constructor(
         ioScope.launch { loadPersistedUserState() }
     }
 
-    suspend fun fetchHome(browseId: String = "FEmusic_home", params: String? = null): Result<MusicHomeResponse> =
-        youTubeMusicClient.fetchHome(browseId = browseId, params = params)
+    suspend fun fetchHome(
+        browseId: String = "FEmusic_home",
+        params: String? = null,
+        forceRefresh: Boolean = false
+    ): Result<MusicHomeResponse> =
+        youTubeMusicClient.fetchHome(browseId = browseId, params = params, forceRefresh = forceRefresh)
+
+    suspend fun getSearchSuggestions(query: String): List<String> =
+        youTubeMusicClient.getSearchSuggestions(query)
 
     suspend fun fetchHomeContinuation(continuationToken: String, pageIndex: Int): Result<MusicHomeResponse> =
         youTubeMusicClient.fetchHomeContinuation(continuationToken = continuationToken, pageIndex = pageIndex)

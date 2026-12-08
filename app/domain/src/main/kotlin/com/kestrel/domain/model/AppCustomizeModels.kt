@@ -296,7 +296,7 @@ data class AppCustomizeSettings(
     val tallHeroHeader: Boolean = true,
     val heroHeightDp: Int = 580,
     val showStreamingServices: Boolean = true,
-    val verticalEpisodeList: Boolean = true,
+    val verticalEpisodeList: Boolean = false,
     val showProviderButton: Boolean = true,
     val dynamicBackground: Boolean = true,
     // App Layout & TV UI preferences

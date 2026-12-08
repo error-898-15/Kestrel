@@ -572,6 +572,7 @@ private fun SpotlightPosterCard(
 
     Column(
         modifier = modifier
+            .posterReveal(index = revealIndex, listState = rowState)
             .clickable(onClick = onClick),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {

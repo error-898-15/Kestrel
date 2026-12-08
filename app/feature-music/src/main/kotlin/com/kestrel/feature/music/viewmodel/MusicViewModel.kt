@@ -46,6 +46,8 @@ data class MusicBrowseUiState(
     val searchFilter: MusicSearchFilter = MusicSearchFilter.ALL,
     val isSearching: Boolean = false,
     val searchResults: List<MusicShelf> = emptyList(),
+    val searchSuggestions: List<String> = emptyList(),
+    val isShowingSuggestions: Boolean = false,
     val activeDetail: MusicCollectionDetail? = null,
     val isLoadingDetail: Boolean = false,
     val offlineOnlyMode: Boolean = false,
@@ -85,6 +87,7 @@ class MusicViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
     private var searchJob: Job? = null
+    private var suggestionJob: Job? = null
     private var homeLoadMoreJob: Job? = null
     private var hasLoadedInitial = false
     private var homeContinuationToken: String? = null
@@ -129,7 +132,10 @@ class MusicViewModel @Inject constructor(
     fun ensureHomeLoaded(force: Boolean = false) {
         if (hasLoadedInitial && !force && _browseState.value.shelves.isNotEmpty()) return
         hasLoadedInitial = true
-        loadHomeForChip(MusicMoodChip(id = "home", title = "Home", browseId = "FEmusic_home"))
+        loadHomeForChip(
+            chip = MusicMoodChip(id = "home", title = "Home", browseId = "FEmusic_home"),
+            forceRefresh = force
+        )
     }
 
     fun selectChip(chip: MusicMoodChip) {
@@ -162,7 +168,7 @@ class MusicViewModel @Inject constructor(
         }
     }
 
-    private fun loadHomeForChip(chip: MusicMoodChip) {
+    private fun loadHomeForChip(chip: MusicMoodChip, forceRefresh: Boolean = false) {
         homeLoadMoreJob?.cancel()
         homeContinuationToken = null
         homePageIndex = 1
@@ -172,7 +178,7 @@ class MusicViewModel @Inject constructor(
         viewModelScope.launch {
             _browseState.update {
                 it.copy(
-                    isLoading = true,
+                    isLoading = it.shelves.isEmpty() || forceRefresh,
                     isLoadingMoreHome = false,
                     hasMoreHome = true,
                     errorMessage = null
@@ -181,7 +187,8 @@ class MusicViewModel @Inject constructor(
             val browseId = chip.browseId ?: "FEmusic_home"
             val result = musicRepository.fetchHome(
                 browseId = browseId,
-                params = chip.params
+                params = chip.params,
+                forceRefresh = forceRefresh
             )
             result.onSuccess { home ->
                 homeContinuationToken = home.continuationToken
@@ -301,24 +308,60 @@ class MusicViewModel @Inject constructor(
     }
 
     fun setSearchActive(active: Boolean) {
+        if (!active) {
+            suggestionJob?.cancel()
+            searchJob?.cancel()
+        }
         _browseState.update {
             it.copy(
                 searchActive = active,
-                searchResults = if (!active) emptyList() else it.searchResults
+                searchResults = if (!active) emptyList() else it.searchResults,
+                searchSuggestions = if (!active) emptyList() else it.searchSuggestions,
+                isShowingSuggestions = if (!active) false else it.isShowingSuggestions
             )
         }
     }
 
     fun onSearchQueryChanged(query: String) {
         _browseState.update { it.copy(searchQuery = query) }
+        suggestionJob?.cancel()
         searchJob?.cancel()
-        if (query.trim().length < 2) {
-            _browseState.update { it.copy(searchResults = emptyList(), isSearching = false) }
+        val trimmed = query.trim()
+        if (trimmed.length < 2) {
+            _browseState.update {
+                it.copy(
+                    searchResults = emptyList(),
+                    searchSuggestions = emptyList(),
+                    isShowingSuggestions = false,
+                    isSearching = false
+                )
+            }
             return
         }
+        _browseState.update { it.copy(isShowingSuggestions = true) }
+        suggestionJob = viewModelScope.launch {
+            delay(110L)
+            val suggestions = musicRepository.getSearchSuggestions(trimmed)
+            if (_browseState.value.searchQuery.trim() == trimmed && _browseState.value.isShowingSuggestions) {
+                _browseState.update { it.copy(searchSuggestions = suggestions) }
+            }
+        }
+    }
+
+    fun onSelectSearchSuggestion(suggestion: String) {
+        val clean = suggestion.trim()
+        if (clean.isEmpty()) return
+        suggestionJob?.cancel()
+        searchJob?.cancel()
+        _browseState.update {
+            it.copy(
+                searchQuery = clean,
+                searchSuggestions = emptyList(),
+                isShowingSuggestions = false
+            )
+        }
         searchJob = viewModelScope.launch {
-            delay(280L)
-            executeSearch(query, _browseState.value.searchFilter)
+            executeSearch(clean, _browseState.value.searchFilter)
         }
     }
 
@@ -326,15 +369,24 @@ class MusicViewModel @Inject constructor(
         _browseState.update { it.copy(searchFilter = filter) }
         val q = _browseState.value.searchQuery
         if (q.trim().length >= 2) {
+            suggestionJob?.cancel()
             searchJob?.cancel()
+            _browseState.update { it.copy(isShowingSuggestions = false) }
             searchJob = viewModelScope.launch { executeSearch(q, filter) }
         }
     }
 
     fun submitSearch() {
-        val q = _browseState.value.searchQuery
-        if (q.trim().isBlank()) return
+        val q = _browseState.value.searchQuery.trim()
+        if (q.isBlank()) return
+        suggestionJob?.cancel()
         searchJob?.cancel()
+        _browseState.update {
+            it.copy(
+                isShowingSuggestions = false,
+                searchSuggestions = emptyList()
+            )
+        }
         searchJob = viewModelScope.launch { executeSearch(q, _browseState.value.searchFilter) }
     }
 

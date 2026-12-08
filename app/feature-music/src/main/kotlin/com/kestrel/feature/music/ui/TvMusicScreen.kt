@@ -93,6 +93,7 @@ fun TvMusicScreen(
     onSetSearchActive: (Boolean) -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onSelectSearchFilter: (MusicSearchFilter) -> Unit,
+    onSelectSearchSuggestion: (String) -> Unit = {},
     onSubmitSearch: () -> Unit,
     onCardClick: (MusicCardItem, List<MusicCardItem>) -> Unit,
     onPlayTrack: (MusicTrack, List<MusicTrack>, String) -> Unit,
@@ -165,7 +166,7 @@ fun TvMusicScreen(
                         .height(340.dp)
                 ) {
                     AsyncImage(
-                        model = rememberKestrelImageRequest(heroCard.thumbnailUrl),
+                        model = rememberKestrelImageRequest(heroCard.thumbnailUrl, width = 640, height = 360),
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         alpha = 0.42f,
@@ -261,7 +262,7 @@ fun TvMusicScreen(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     AsyncImage(
-                                        model = rememberKestrelImageRequest(currentTrack.thumbnailUrl),
+                                        model = rememberKestrelImageRequest(currentTrack.thumbnailUrl, width = 160, height = 160),
                                         contentDescription = currentTrack.title,
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier
@@ -369,9 +370,12 @@ fun TvMusicScreen(
                             query = browseState.searchQuery,
                             filter = browseState.searchFilter,
                             isSearching = browseState.isSearching,
+                            suggestions = browseState.searchSuggestions,
+                            isShowingSuggestions = browseState.isShowingSuggestions,
                             results = browseState.searchResults,
                             downloadedIds = downloadedVideoIds,
                             onQueryChange = onSearchQueryChange,
+                            onSelectSuggestion = onSelectSearchSuggestion,
                             onSelectFilter = onSelectSearchFilter,
                             onSubmit = onSubmitSearch,
                             onFocusedCard = { focusedHeroCard = it },
@@ -521,6 +525,95 @@ fun TvMusicScreen(
                                 }
                             }
 
+                            // Recently Played Music Shelf right inside TV Home
+                            if (browseState.selectedChipId == "home" && browseState.recentTracks.isNotEmpty()) {
+                                val recentTracks = browseState.recentTracks.take(14)
+                                item(key = "tv_recently_played") {
+                                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 36.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "Recently Played",
+                                                color = colors.textPrimary,
+                                                fontSize = 19.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            TvActionPillButton(
+                                                label = "Play all",
+                                                icon = Icons.Outlined.PlayArrow,
+                                                onClick = {
+                                                    recentTracks.firstOrNull()?.let { first ->
+                                                        onPlayTrack(first, recentTracks, "Recently Played")
+                                                    }
+                                                }
+                                            )
+                                        }
+                                        LazyRow(
+                                            contentPadding = PaddingValues(horizontal = 36.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                        ) {
+                                            items(recentTracks, key = { "tv_recent_${it.videoId}" }) { track ->
+                                                Column(
+                                                    modifier = Modifier
+                                                        .width(154.dp)
+                                                        .tvFocusable(
+                                                            shape = RoundedCornerShape(14.dp),
+                                                            focusedScale = 1.05f,
+                                                            focusedBorderColor = colors.accent,
+                                                            unfocusedBorderColor = colors.borderSubtle.copy(alpha = 0.55f),
+                                                            focusedBackground = colors.surfaceHigh,
+                                                            unfocusedBackground = colors.surface.copy(alpha = 0.85f),
+                                                            onClick = {
+                                                                onPlayTrack(track, recentTracks, "Recently Played")
+                                                            }
+                                                        )
+                                                        .padding(8.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(138.dp)
+                                                            .clip(RoundedCornerShape(10.dp))
+                                                            .background(colors.surfaceHigh)
+                                                    ) {
+                                                        AsyncImage(
+                                                            model = rememberKestrelImageRequest(
+                                                                track.thumbnailUrl,
+                                                                width = 300,
+                                                                height = 300
+                                                            ),
+                                                            contentDescription = track.title,
+                                                            contentScale = ContentScale.Crop,
+                                                            modifier = Modifier.fillMaxSize()
+                                                        )
+                                                    }
+                                                    Text(
+                                                        text = track.title,
+                                                        color = colors.textPrimary,
+                                                        fontSize = 13.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = track.artist.ifBlank { "Song" },
+                                                        color = colors.textSecondary,
+                                                        fontSize = 11.sp,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
                             // Downloaded Music Shelf right inside TV Home
                             val completedDownloads = browseState.downloads.filter { it.status == DownloadStatus.COMPLETED }
                             if (completedDownloads.isNotEmpty()) {
@@ -560,7 +653,7 @@ fun TvMusicScreen(
                                                             .background(colors.surface)
                                                     ) {
                                                         AsyncImage(
-                                                            model = rememberKestrelImageRequest(task.posterUrl),
+                                                            model = rememberKestrelImageRequest(task.posterUrl, width = 300, height = 300),
                                                             contentDescription = task.title,
                                                             contentScale = ContentScale.Crop,
                                                             modifier = Modifier.fillMaxSize()
@@ -799,7 +892,7 @@ private fun TvMusicCarouselShelf(
                             .background(colors.surface)
                     ) {
                         AsyncImage(
-                            model = rememberKestrelImageRequest(card.thumbnailUrl),
+                            model = rememberKestrelImageRequest(card.thumbnailUrl, width = 320, height = 320),
                             contentDescription = card.title,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
@@ -909,7 +1002,7 @@ private fun TvMusicDownloadsSection(
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         AsyncImage(
-                            model = rememberKestrelImageRequest(task.posterUrl),
+                            model = rememberKestrelImageRequest(task.posterUrl, width = 180, height = 180),
                             contentDescription = task.title,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
@@ -983,9 +1076,12 @@ private fun LazyListScope.tvMusicSearchItems(
     query: String,
     filter: MusicSearchFilter,
     isSearching: Boolean,
+    suggestions: List<String>,
+    isShowingSuggestions: Boolean,
     results: List<MusicShelf>,
     downloadedIds: Set<String>,
     onQueryChange: (String) -> Unit,
+    onSelectSuggestion: (String) -> Unit,
     onSelectFilter: (MusicSearchFilter) -> Unit,
     onSubmit: () -> Unit,
     onFocusedCard: (MusicCardItem) -> Unit,
@@ -1074,6 +1170,44 @@ private fun LazyListScope.tvMusicSearchItems(
         }
     }
 
+    if (isShowingSuggestions && query.trim().length >= 2 && suggestions.isNotEmpty()) {
+        itemsIndexed(suggestions, key = { idx, s -> "tv_music_sug_${idx}_$s" }) { _, suggestion ->
+            val colors = KestrelTheme.colors
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 36.dp)
+                    .tvFocusable(
+                        shape = RoundedCornerShape(14.dp),
+                        focusedScale = 1.02f,
+                        focusedBorderColor = colors.accent,
+                        unfocusedBorderColor = colors.borderSubtle.copy(alpha = 0.45f),
+                        focusedBackground = colors.surfaceHigh,
+                        unfocusedBackground = colors.surface.copy(alpha = 0.78f),
+                        onClick = { onSelectSuggestion(suggestion) }
+                    )
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Search,
+                    contentDescription = null,
+                    tint = colors.textSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = suggestion,
+                    color = colors.textPrimary,
+                    fontSize = 15.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        return
+    }
+
     if (isSearching) {
         item(key = "tv_search_loading") {
             val colors = KestrelTheme.colors
@@ -1147,7 +1281,7 @@ private fun LazyListScope.tvMusicSearchItems(
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         AsyncImage(
-                            model = rememberKestrelImageRequest(item.thumbnailUrl),
+                            model = rememberKestrelImageRequest(item.thumbnailUrl, width = 180, height = 180),
                             contentDescription = item.title,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
@@ -1258,7 +1392,7 @@ private fun TvMusicCollectionDetailView(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     AsyncImage(
-                        model = rememberKestrelImageRequest(detail.thumbnailUrl),
+                        model = rememberKestrelImageRequest(detail.thumbnailUrl, width = 480, height = 480),
                         contentDescription = detail.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
@@ -1379,7 +1513,7 @@ private fun TvMusicCollectionDetailView(
                         modifier = Modifier.width(28.dp)
                     )
                     AsyncImage(
-                        model = rememberKestrelImageRequest(track.thumbnailUrl),
+                        model = rememberKestrelImageRequest(track.thumbnailUrl, width = 180, height = 180),
                         contentDescription = track.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier

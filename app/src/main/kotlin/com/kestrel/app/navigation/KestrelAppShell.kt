@@ -102,6 +102,8 @@ import com.kestrel.core.designsystem.GlassNavBar
 import com.kestrel.core.designsystem.GlassNavItem
 import com.kestrel.core.designsystem.HubBottomDock
 import com.kestrel.core.designsystem.LiquidGlassDock
+import com.kestrel.core.designsystem.kestrelScreenEnterTransition
+import com.kestrel.core.designsystem.kestrelScreenExitTransition
 import com.kestrel.core.designsystem.LiquidGlassUiConfig
 import com.kestrel.core.designsystem.glassBackdropSource
 import com.kestrel.core.designsystem.rememberGlassBackdrop
@@ -495,10 +497,22 @@ fun KestrelAppShell(
             NavHost(
                 navController = navController,
                 startDestination = KestrelRoute.Home.route,
-                enterTransition = { fadeIn(animationSpec = tween(60)) },
-                exitTransition = { fadeOut(animationSpec = tween(45)) },
-                popEnterTransition = { fadeIn(animationSpec = tween(60)) },
-                popExitTransition = { fadeOut(animationSpec = tween(45)) },
+                enterTransition = {
+                    if (isTvLayout) fadeIn(animationSpec = tween(70))
+                    else kestrelScreenEnterTransition()
+                },
+                exitTransition = {
+                    if (isTvLayout) fadeOut(animationSpec = tween(55))
+                    else kestrelScreenExitTransition()
+                },
+                popEnterTransition = {
+                    if (isTvLayout) fadeIn(animationSpec = tween(70))
+                    else kestrelScreenEnterTransition()
+                },
+                popExitTransition = {
+                    if (isTvLayout) fadeOut(animationSpec = tween(55))
+                    else kestrelScreenExitTransition()
+                },
                 modifier = Modifier.fillMaxSize()
             ) {
                 composable(KestrelRoute.Home.route) {
@@ -766,7 +780,7 @@ fun KestrelAppShell(
                     .then(
                         if (liquidUiActive) Modifier.nestedScroll(liquidScrollConnection) else Modifier
                     )
-                    .glassBackdropSource(backdrop = liquidBackdrop, enabled = liquidDockVisible)
+                    .glassBackdropSource(backdrop = liquidBackdrop, enabled = liquidDockVisible, bottomStripDp = 96.dp)
             ) {
                 navHostContent()
             }

@@ -107,6 +107,7 @@ import com.kestrel.core.designsystem.kestrelNavClearance
 import com.kestrel.core.designsystem.rememberDynamicBackdropColor
 import com.kestrel.core.designsystem.rememberIsTvLayout
 import com.kestrel.core.designsystem.rememberKestrelFadeRequest
+import com.kestrel.core.designsystem.posterReveal
 import com.kestrel.core.designsystem.rememberKestrelFling
 import com.kestrel.domain.model.AppCustomizeSettings
 import com.kestrel.domain.model.CatalogRow
@@ -886,7 +887,8 @@ private fun CatalogRowSection(
                         rating = item.rating,
                         subtitle = item.year?.toString(),
                         posterHeaders = item.posterHeaders,
-                        onClick = { onOpenMedia(item) }
+                        onClick = { onOpenMedia(item) },
+                        modifier = Modifier.posterReveal()
                     )
                 }
             }
@@ -909,6 +911,7 @@ private fun LandscapeCatalogCard(
     Column(
         modifier = Modifier
             .width(214.dp)
+            .posterReveal()
             .clickable(onClick = onClick),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {

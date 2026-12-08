@@ -2696,7 +2696,7 @@ private fun TvCatalogCarouselRow(
                     posterScale = posterScale,
                     forcedVariant = forcedVariant,
                     rankNumber = if (forcedVariant == TvHomeCardVariant.POSTER_RANKED) idx + 1 else null,
-                    fastScroll = homeManager?.isRapidScrolling == true,
+                    fastScroll = true,
                     focusRequester = if (idx == 0) firstItemFocus else null,
                     upFocusRequester = upFocusRequester,
                     onFocused = {

@@ -1364,42 +1364,7 @@ private fun ModernHubHeroSection(
                 }
             }
 
-            // Technical Quality Badges Row (4K, Dolby VISION, Dolby ATMOS, SDH)
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                val techBadges = buildList {
-                    add("4K")
-                    add("Dolby VISION")
-                    add("Dolby ATMOS")
-                    add("SDH")
-                }
-                val liquid = KestrelTheme.liquidGlass
-                techBadges.forEach { label ->
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(if (liquid.enabled) 8.dp else 5.dp))
-                            .then(
-                                if (liquid.enabled) {
-                                    Modifier.iosLiquidGlass(tokens = liquid, cornerRadius = 8.dp)
-                                } else {
-                                    Modifier
-                                        .background(Color.Black.copy(alpha = 0.35f))
-                                        .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(5.dp))
-                                }
-                            )
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
-                    ) {
-                        Text(
-                            text = label,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White.copy(alpha = 0.95f)
-                        )
-                    }
-                }
-            }
+            // Fake hardcoded 4K / Dolby Vision / Dolby Atmos / SDH badges intentionally removed.
         }
     }
 }

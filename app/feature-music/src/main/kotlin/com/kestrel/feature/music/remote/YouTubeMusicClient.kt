@@ -37,6 +37,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.net.URLEncoder
 import java.security.SecureRandom
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -150,6 +151,9 @@ class YouTubeMusicClient @Inject constructor(
 
     private val secureRandom = SecureRandom()
 
+    /** Fast in-memory cache for Music Home & mood chips (8-min TTL) so Music opens instantly. */
+    private val homeCache = ConcurrentHashMap<String, Pair<Long, MusicHomeResponse>>()
+
     private val webRemixClient = InnerClientConfig(
         tag = "WEB_REMIX",
         clientName = "WEB_REMIX",
@@ -260,9 +264,19 @@ class YouTubeMusicClient @Inject constructor(
 
     suspend fun fetchHome(
         browseId: String = "FEmusic_home",
-        params: String? = null
+        params: String? = null,
+        forceRefresh: Boolean = false
     ): Result<MusicHomeResponse> = withContext(Dispatchers.IO) {
         runCatching {
+            val cacheKey = "$browseId|${params.orEmpty()}"
+            val now = System.currentTimeMillis()
+            if (!forceRefresh) {
+                homeCache[cacheKey]?.let { (cachedAt, cachedHome) ->
+                    if (now - cachedAt < HOME_CACHE_TTL_MS && cachedHome.shelves.isNotEmpty()) {
+                        return@runCatching cachedHome
+                    }
+                }
+            }
             val payload = buildJsonObject {
                 putContext(webRemixClient)
                 put("browseId", browseId)
@@ -277,12 +291,80 @@ class YouTubeMusicClient @Inject constructor(
                 ?.obj("tabRenderer")?.obj("content")?.obj("sectionListRenderer")
             val shelves = parseSectionListShelves(sectionList, pageSeed = 0)
             val continuation = extractContinuationToken(sectionList)
-            MusicHomeResponse(
+            val response = MusicHomeResponse(
                 chips = chips,
                 shelves = shelves,
                 continuationToken = continuation
             )
+            if (shelves.isNotEmpty()) {
+                homeCache[cacheKey] = now to response
+            }
+            response
         }
+    }
+
+    /**
+     * Fetches live YouTube Music search suggestions as soon as the user types 2+ characters.
+     * Primary: InnerTube `music/get_search_suggestions`.
+     * Fast fallback: Google/YouTube Music suggestqueries endpoint (~40–80ms latency).
+     */
+    suspend fun getSearchSuggestions(query: String): List<String> = withContext(Dispatchers.IO) {
+        val clean = query.trim()
+        if (clean.length < 2) return@withContext emptyList()
+
+        // 1. Try InnerTube YouTube Music suggestions first
+        val innerTubeSuggestions = runCatching {
+            val payload = buildJsonObject {
+                putContext(webRemixClient)
+                put("input", clean)
+            }
+            val root = postInnerTube(
+                client = webRemixClient,
+                endpoint = "music/get_search_suggestions",
+                payload = payload,
+                useCleanStreamClient = true
+            )
+            val out = LinkedHashSet<String>()
+            root.arr("contents")?.forEach { sectionEl ->
+                val section = sectionEl.objOrNull()?.obj("searchSuggestionsSectionRenderer") ?: return@forEach
+                section.arr("contents")?.forEach { itemEl ->
+                    val renderer = itemEl.objOrNull()?.obj("searchSuggestionRenderer") ?: return@forEach
+                    val navQuery = renderer.obj("navigationEndpoint")
+                        ?.obj("searchEndpoint")
+                        ?.str("query")
+                        ?.trim()
+                    val runsText = renderer.obj("suggestion")
+                        ?.arr("runs")
+                        ?.joinToString("") { it.objOrNull()?.str("text").orEmpty() }
+                        ?.trim()
+                    val text = navQuery?.takeIf { it.isNotBlank() } ?: runsText.orEmpty()
+                    if (text.isNotBlank()) out.add(text)
+                }
+            }
+            out.take(10)
+        }.getOrDefault(emptyList())
+
+        if (innerTubeSuggestions.isNotEmpty()) return@withContext innerTubeSuggestions
+
+        // 2. Ultra-fast YouTube Music suggestqueries fallback
+        runCatching {
+            val encoded = URLEncoder.encode(clean, "UTF-8")
+            val req = Request.Builder()
+                .url("https://suggestqueries-clients6.youtube.com/complete/search?client=firefox&ds=yt&q=$encoded")
+                .header("User-Agent", webRemixClient.userAgent)
+                .header("Accept", "application/json")
+                .get()
+                .build()
+            probeClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use emptyList()
+                val raw = resp.body?.string().orEmpty()
+                val arr = json.parseToJsonElement(raw) as? JsonArray ?: return@use emptyList()
+                val list = arr.getOrNull(1) as? JsonArray ?: return@use emptyList()
+                list.mapNotNull { (it as? JsonPrimitive)?.content?.trim()?.takeIf { s -> s.isNotBlank() } }
+                    .distinct()
+                    .take(10)
+            }
+        }.getOrDefault(emptyList())
     }
 
     suspend fun fetchHomeContinuation(
@@ -2126,6 +2208,7 @@ class YouTubeMusicClient @Inject constructor(
 
         private const val CPN_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
         private const val DEFAULT_STREAM_TTL_MS = 20 * 60 * 1000L
+        private const val HOME_CACHE_TTL_MS = 8 * 60 * 1000L
         private const val VISITOR_DATA_TTL_MS = 20 * 60 * 1000L
 
         private val EXPIRE_PARAM_REGEX = Regex("[?&]expire=(\\d+)")

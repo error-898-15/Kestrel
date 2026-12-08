@@ -8,6 +8,7 @@ import com.kestrel.core.designsystem.LocalGlassBackdrop
 import com.kestrel.core.designsystem.LocalLiquidGlassUi
 import com.kestrel.core.designsystem.glassBackdropSource
 import com.kestrel.core.designsystem.liquidGlassSurface
+import com.kestrel.core.designsystem.posterReveal
 import com.kestrel.core.designsystem.rememberGlassBackdrop
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.draw.drawWithCache
@@ -3354,25 +3355,26 @@ private fun LiquidGlassWallpaper(
                     bokehOrb(Color(0xFF8EF0D6), w * 0.74f, h * 0.52f, w * 0.22f, 0.38f)
                 )
             } else {
-                base = Color(0xFF040608)
+                // Cool obsidian-sapphire & twilight-indigo smoked glass palette (zero muddy olive/brown)
+                base = Color(0xFF05070E)
                 blobs = listOf(
-                    // warm amber-gold glow, top-left
-                    blob(Color(0xFF8C5A14), w * 0.02f, h * 0.16f, w * 0.96f, 0.60f),
-                    // deep emerald-teal, upper middle / right
-                    blob(Color(0xFF144B40), w * 0.68f, h * 0.08f, w * 0.84f, 0.66f),
-                    // olive-moss atmospheric haze across middle
-                    blob(Color(0xFF4E5024), w * 0.48f, h * 0.38f, w * 0.85f, 0.58f),
-                    // warm golden spotlight, left-middle
-                    blob(Color(0xFFB89E54), w * 0.04f, h * 0.54f, w * 0.62f, 0.48f),
-                    // pale sage-cyan refraction patch, right-lower
-                    blob(Color(0xFF7FA096), w * 0.82f, h * 0.64f, w * 0.64f, 0.34f),
-                    // warm amber glow, bottom-left
-                    blob(Color(0xFF6B4812), w * 0.10f, h * 0.86f, w * 0.76f, 0.54f),
-                    // crisp bokeh accents that visibly soften/blur as blurPercent increases
-                    bokehOrb(Color(0xFFDAA94A), w * 0.18f, h * 0.22f, w * 0.18f, 0.36f),
-                    bokehOrb(Color(0xFF3AC4A4), w * 0.76f, h * 0.34f, w * 0.20f, 0.32f),
-                    bokehOrb(Color(0xFFC2B278), w * 0.28f, h * 0.60f, w * 0.17f, 0.30f),
-                    bokehOrb(Color(0xFF9AC0B6), w * 0.78f, h * 0.78f, w * 0.20f, 0.28f)
+                    // deep midnight sapphire glow, top-right
+                    blob(Color(0xFF1A2F63), w * 0.76f, h * 0.12f, w * 0.92f, 0.58f),
+                    // soft twilight indigo veil, upper-left
+                    blob(Color(0xFF1B2344), w * 0.08f, h * 0.18f, w * 0.86f, 0.54f),
+                    // royal amethyst-violet depth, right-middle
+                    blob(Color(0xFF3C255E), w * 0.82f, h * 0.42f, w * 0.82f, 0.50f),
+                    // cool steel-cobalt atmospheric haze, left-middle
+                    blob(Color(0xFF1D3558), w * 0.12f, h * 0.52f, w * 0.78f, 0.46f),
+                    // subtle deep teal-slate refraction, lower-right
+                    blob(Color(0xFF163D52), w * 0.78f, h * 0.76f, w * 0.76f, 0.44f),
+                    // midnight indigo anchor, bottom-left
+                    blob(Color(0xFF1F2248), w * 0.14f, h * 0.88f, w * 0.76f, 0.48f),
+                    // crisp cool bokeh accents that visibly soften/blur as blurPercent increases
+                    bokehOrb(Color(0xFF5678C8), w * 0.22f, h * 0.20f, w * 0.18f, 0.30f),
+                    bokehOrb(Color(0xFF7D5CC8), w * 0.78f, h * 0.36f, w * 0.20f, 0.30f),
+                    bokehOrb(Color(0xFF4C8BB8), w * 0.28f, h * 0.62f, w * 0.17f, 0.26f),
+                    bokehOrb(Color(0xFF6A84B8), w * 0.74f, h * 0.80f, w * 0.19f, 0.24f)
                 )
             }
             onDrawBehind {
@@ -3393,6 +3395,7 @@ private fun OledGroupCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .posterReveal()
             .clip(RoundedCornerShape(corner))
             .settingsGlass(cornerRadius = corner, elevated = true),
         content = content

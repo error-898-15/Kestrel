@@ -80,6 +80,7 @@ import com.kestrel.core.designsystem.CrystalGlassAmbientBackdrop
 import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.kestrelNavClearance
 import com.kestrel.core.designsystem.rememberIsTvLayout
+import com.kestrel.core.designsystem.posterReveal
 import com.kestrel.core.designsystem.rememberKestrelFling
 import com.kestrel.core.designsystem.rememberKestrelImageRequest
 import com.kestrel.domain.model.AppDeviceMode
@@ -125,6 +126,7 @@ fun MusicScreen(
             onSetSearchActive = viewModel::setSearchActive,
             onSearchQueryChange = viewModel::onSearchQueryChanged,
             onSelectSearchFilter = viewModel::selectSearchFilter,
+            onSelectSearchSuggestion = viewModel::onSelectSearchSuggestion,
             onSubmitSearch = viewModel::submitSearch,
             onCardClick = { card, items -> viewModel.onCardClick(card, items) },
             onPlayTrack = { track, queue, title ->
@@ -247,10 +249,13 @@ fun MusicScreen(
                             query = browseState.searchQuery,
                             filter = browseState.searchFilter,
                             isSearching = browseState.isSearching,
+                            suggestions = browseState.searchSuggestions,
+                            isShowingSuggestions = browseState.isShowingSuggestions,
                             results = browseState.searchResults,
                             downloadedIds = downloadedIds,
                             downloadingIds = downloadingIds,
                             onQueryChange = viewModel::onSearchQueryChanged,
+                            onSelectSuggestion = viewModel::onSelectSearchSuggestion,
                             onSelectFilter = viewModel::selectSearchFilter,
                             onSubmit = viewModel::submitSearch,
                             onCardClick = { card, items, shelfTitle ->
@@ -306,8 +311,38 @@ fun MusicScreen(
                                 )
                             }
                         } else {
+                            if (browseState.selectedChipId == "home" && browseState.recentTracks.isNotEmpty()) {
+                                item(key = "music_recently_played", contentType = "recently_played") {
+                                    PhoneRecentlyPlayedSection(
+                                        tracks = browseState.recentTracks.take(8),
+                                        onPlayAll = {
+                                            val list = browseState.recentTracks
+                                            list.firstOrNull()?.let { first ->
+                                                viewModel.playTrack(
+                                                    track = first,
+                                                    queue = list,
+                                                    playlistTitle = "Recently Played",
+                                                    sourceLabel = "Playing from Recently Played",
+                                                    openPlayer = true
+                                                )
+                                            }
+                                        },
+                                        onPlayTrack = { track ->
+                                            viewModel.playTrack(
+                                                track = track,
+                                                queue = browseState.recentTracks,
+                                                playlistTitle = "Recently Played",
+                                                sourceLabel = "Playing from Recently Played",
+                                                openPlayer = true
+                                            )
+                                        },
+                                        onMoreTrack = { optionsTargetTrack = it }
+                                    )
+                                }
+                            }
+
                             if (browseState.activeDownloadCount > 0 || browseState.downloadedTracks.isNotEmpty()) {
-                                item(key = "inline_downloads_preview") {
+                                item(key = "inline_downloads_preview", contentType = "offline_shelf") {
                                     PhoneOfflineShelf(
                                         downloads = browseState.downloads.take(12),
                                         onSeeAll = {
@@ -390,7 +425,7 @@ fun MusicScreen(
                                     }
                                 }
                             } else {
-                                items(browseState.shelves, key = { it.id }) { shelf ->
+                                items(browseState.shelves, key = { it.id }, contentType = { if (it.isTwoColumnCompactList) "mix_cols" else "carousel" }) { shelf ->
                                     if (shelf.isTwoColumnCompactList) {
                                         PhoneSongMixColumnsShelf(
                                             shelf = shelf,
@@ -533,10 +568,13 @@ private fun LazyListScope.phoneMusicSearchItems(
     query: String,
     filter: MusicSearchFilter,
     isSearching: Boolean,
+    suggestions: List<String>,
+    isShowingSuggestions: Boolean,
     results: List<MusicShelf>,
     downloadedIds: Set<String>,
     downloadingIds: Set<String>,
     onQueryChange: (String) -> Unit,
+    onSelectSuggestion: (String) -> Unit,
     onSelectFilter: (MusicSearchFilter) -> Unit,
     onSubmit: () -> Unit,
     onCardClick: (MusicCardItem, List<MusicCardItem>, String) -> Unit,
@@ -613,6 +651,44 @@ private fun LazyListScope.phoneMusicSearchItems(
                     }
                 }
             }
+        }
+    }
+
+    if (isShowingSuggestions && query.trim().length >= 2) {
+        if (suggestions.isNotEmpty()) {
+            itemsIndexed(
+                items = suggestions,
+                key = { idx, s -> "music_sug_${idx}_$s" },
+                contentType = { _, _ -> "search_suggestion" }
+            ) { _, suggestion ->
+                val colors = KestrelTheme.colors
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .posterReveal()
+                        .clickable { onSelectSuggestion(suggestion) }
+                        .padding(horizontal = 20.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Search,
+                        contentDescription = null,
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(19.dp)
+                    )
+                    Text(
+                        text = suggestion,
+                        color = colors.textPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Normal,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+            return
         }
     }
 
@@ -763,7 +839,7 @@ private fun PhoneSearchTopResultHero(
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             AsyncImage(
-                model = rememberKestrelImageRequest(card.thumbnailUrl),
+                model = rememberKestrelImageRequest(card.thumbnailUrl, width = 240, height = 240),
                 contentDescription = card.title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
@@ -875,9 +951,10 @@ private fun PhoneSearchResultRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
+            .posterReveal()
             .clip(RoundedCornerShape(14.dp))
-            .background(colors.surface.copy(alpha = 0.85f))
-            .border(1.dp, colors.borderSubtle, RoundedCornerShape(14.dp))
+            .background(colors.surface.copy(alpha = 0.92f))
+            .border(1.dp, colors.borderSubtle.copy(alpha = 0.72f), RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -885,12 +962,12 @@ private fun PhoneSearchResultRow(
     ) {
         Box(
             modifier = Modifier
-                .size(52.dp)
-                .clip(if (card.type == MusicItemType.ARTIST) CircleShape else RoundedCornerShape(10.dp))
+                .size(50.dp)
+                .clip(if (card.type == MusicItemType.ARTIST) CircleShape else RoundedCornerShape(9.dp))
                 .background(colors.surfaceHigh)
         ) {
             AsyncImage(
-                model = rememberKestrelImageRequest(card.thumbnailUrl),
+                model = rememberKestrelImageRequest(card.thumbnailUrl, width = 160, height = 160),
                 contentDescription = card.title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
@@ -1151,12 +1228,14 @@ private fun PhoneCarouselShelf(
 
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            flingBehavior = rememberKestrelFling()
         ) {
-            items(shelf.items, key = { "${shelf.id}_${it.id}" }) { card ->
+            items(shelf.items, key = { "${shelf.id}_${it.id}" }, contentType = { "music_carousel_card" }) { card ->
                 Column(
                     modifier = Modifier
                         .width(146.dp)
+                        .posterReveal()
                         .clip(RoundedCornerShape(14.dp))
                         .clickable { onCardClick(card) },
                     verticalArrangement = Arrangement.spacedBy(7.dp)
@@ -1168,7 +1247,7 @@ private fun PhoneCarouselShelf(
                             .background(colors.surface)
                     ) {
                         AsyncImage(
-                            model = rememberKestrelImageRequest(card.thumbnailUrl),
+                            model = rememberKestrelImageRequest(card.thumbnailUrl, width = 360, height = 360),
                             contentDescription = card.title,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
@@ -1246,29 +1325,39 @@ private fun PhoneSongMixColumnsShelf(
         }
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            flingBehavior = rememberKestrelFling()
         ) {
-            itemsIndexed(columns, key = { idx, _ -> "${shelf.id}_col_$idx" }) { _, group ->
+            itemsIndexed(columns, key = { idx, _ -> "${shelf.id}_col_$idx" }, contentType = { _, _ -> "music_mix_col" }) { _, group ->
                 Column(
-                    modifier = Modifier.width(302.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    modifier = Modifier
+                        .width(308.dp)
+                        .posterReveal(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    group.forEach { card ->
+                    group.forEachIndexed { rowIdx, card ->
                         val vid = card.videoId
                         val isDownloaded = vid != null && vid in downloadedIds
                         val isDownloading = vid != null && vid in downloadingIds
+                        val boxShape = when {
+                            group.size == 1 -> RoundedCornerShape(16.dp)
+                            rowIdx == 0 -> RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 5.dp, bottomEnd = 5.dp)
+                            rowIdx == group.lastIndex -> RoundedCornerShape(topStart = 5.dp, topEnd = 5.dp, bottomStart = 16.dp, bottomEnd = 16.dp)
+                            else -> RoundedCornerShape(5.dp)
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(colors.surface.copy(alpha = 0.72f))
+                                .clip(boxShape)
+                                .background(colors.surface.copy(alpha = 0.92f))
+                                .border(1.dp, colors.borderSubtle.copy(alpha = 0.65f), boxShape)
                                 .clickable { onCardClick(card) }
-                                .padding(horizontal = 8.dp, vertical = 7.dp),
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(11.dp)
                         ) {
                             AsyncImage(
-                                model = rememberKestrelImageRequest(card.thumbnailUrl),
+                                model = rememberKestrelImageRequest(card.thumbnailUrl, width = 160, height = 160),
                                 contentDescription = card.title,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
@@ -1339,6 +1428,125 @@ private fun PhoneSongMixColumnsShelf(
 }
 
 @Composable
+private fun PhoneRecentlyPlayedSection(
+    tracks: List<MusicTrack>,
+    onPlayAll: () -> Unit,
+    onPlayTrack: (MusicTrack) -> Unit,
+    onMoreTrack: (MusicTrack) -> Unit
+) {
+    val colors = KestrelTheme.colors
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "RECENTLY PLAYED",
+                color = colors.textSecondary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.8.sp
+            )
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(colors.surface.copy(alpha = 0.55f))
+                    .border(1.dp, colors.borderStrong.copy(alpha = 0.85f), CircleShape)
+                    .clickable(onClick = onPlayAll)
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = "Play all",
+                    color = colors.textPrimary,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            tracks.forEachIndexed { idx, track ->
+                val shape = when {
+                    tracks.size == 1 -> RoundedCornerShape(16.dp)
+                    idx == 0 -> RoundedCornerShape(
+                        topStart = 16.dp,
+                        topEnd = 16.dp,
+                        bottomStart = 5.dp,
+                        bottomEnd = 5.dp
+                    )
+                    idx == tracks.lastIndex -> RoundedCornerShape(
+                        topStart = 5.dp,
+                        topEnd = 5.dp,
+                        bottomStart = 16.dp,
+                        bottomEnd = 16.dp
+                    )
+                    else -> RoundedCornerShape(5.dp)
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .posterReveal()
+                        .clip(shape)
+                        .background(colors.surface.copy(alpha = 0.92f))
+                        .border(1.dp, colors.borderSubtle.copy(alpha = 0.65f), shape)
+                        .clickable { onPlayTrack(track) }
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    AsyncImage(
+                        model = rememberKestrelImageRequest(track.thumbnailUrl, width = 160, height = 160),
+                        contentDescription = track.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(colors.surfaceHigh)
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = track.title,
+                            color = colors.textPrimary,
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = track.artist.ifBlank { "Unknown Artist" },
+                            color = colors.textSecondary,
+                            fontSize = 12.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(
+                        onClick = { onMoreTrack(track) },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.MoreVert,
+                            contentDescription = "Track Options",
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun PhoneOfflineShelf(
     downloads: List<DownloadTask>,
     onSeeAll: () -> Unit,
@@ -1387,7 +1595,7 @@ private fun PhoneOfflineShelf(
                             .background(colors.surface)
                     ) {
                         AsyncImage(
-                            model = rememberKestrelImageRequest(task.posterUrl),
+                            model = rememberKestrelImageRequest(task.posterUrl, width = 300, height = 300),
                             contentDescription = task.title,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
@@ -1483,7 +1691,7 @@ private fun PhoneDownloadsSection(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     AsyncImage(
-                        model = rememberKestrelImageRequest(task.posterUrl),
+                        model = rememberKestrelImageRequest(task.posterUrl, width = 160, height = 160),
                         contentDescription = task.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
@@ -1611,7 +1819,7 @@ private fun PhoneCollectionDetailView(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     AsyncImage(
-                        model = rememberKestrelImageRequest(detail.thumbnailUrl),
+                        model = rememberKestrelImageRequest(detail.thumbnailUrl, width = 480, height = 480),
                         contentDescription = detail.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
@@ -1703,7 +1911,7 @@ private fun PhoneCollectionDetailView(
                     modifier = Modifier.width(22.dp)
                 )
                 AsyncImage(
-                    model = rememberKestrelImageRequest(track.thumbnailUrl),
+                    model = rememberKestrelImageRequest(track.thumbnailUrl, width = 160, height = 160),
                     contentDescription = track.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier

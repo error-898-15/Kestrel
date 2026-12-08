@@ -143,6 +143,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
@@ -178,6 +179,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 private enum class PlayerSheetMode(val tabTitle: String) {
     NONE(""),
@@ -489,6 +491,10 @@ fun PlayerScreen(
             // strips fake PNG/GIF/JPEG preambles from TS segments, normalizes #EXTM3U MIME,
             // bridges WebView cookies, and self-heals 403/416 CDN rejections per host.
             val playerOkHttpClient = viewModel.okHttpClient.newBuilder()
+                .retryOnConnectionFailure(true)
+                .connectTimeout(20, TimeUnit.SECONDS)
+                .readTimeout(45, TimeUnit.SECONDS)
+                .writeTimeout(20, TimeUnit.SECONDS)
                 .addInterceptor(DisguisedHlsMediaInterceptor())
                 .build()
 
@@ -515,8 +521,17 @@ fun PlayerScreen(
                     .setAllowAudioMixedChannelCountAdaptiveness(true)
                     .build()
             }
+            // CloudStream/Hikari-grade buffer tuning: smooth ahead-of-time buffering + fast rebuffer recovery.
             val loadControl = DefaultLoadControl.Builder()
-                .setBufferDurationsMs(15_000, 60_000, 2_000, 4_000)
+                .setBufferDurationsMs(
+                    /* minBufferMs = */ 25_000,
+                    /* maxBufferMs = */ 90_000,
+                    /* bufferForPlaybackMs = */ 1_500,
+                    /* bufferForPlaybackAfterRebufferMs = */ 2_500
+                )
+                .setBackBuffer(/* backBufferDurationMs = */ 15_000, /* retainBackBufferFromKeyframe = */ true)
+                .setTargetBufferBytes(64 * 1024 * 1024)
+                .setPrioritizeTimeOverSizeThresholds(true)
                 .build()
             val audioAttrs = AudioAttributes.Builder()
                 .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
@@ -524,12 +539,15 @@ fun PlayerScreen(
                 .build()
 
             val defaultDataSourceFactory = DefaultDataSource.Factory(context, okHttpFactory)
+            val resilientMediaSourceFactory = DefaultMediaSourceFactory(defaultDataSourceFactory)
+                .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(8))
 
             ExoPlayer.Builder(context, renderersFactory)
                 .setTrackSelector(phoneTrackSelector)
-                .setMediaSourceFactory(DefaultMediaSourceFactory(defaultDataSourceFactory))
+                .setMediaSourceFactory(resilientMediaSourceFactory)
                 .setLoadControl(loadControl)
                 .setAudioAttributes(audioAttrs, true)
+                .setWakeMode(C.WAKE_MODE_NETWORK)
                 .build()
                 .apply {
                     volume = 1f
@@ -586,6 +604,10 @@ fun PlayerScreen(
             val isLocalFile = src.url.startsWith("file:", ignoreCase = true) || src.url.startsWith("/")
             if (mimeType == MimeTypes.APPLICATION_M3U8 && !isLocalFile) {
                 val playerHttp = viewModel.okHttpClient.newBuilder()
+                    .retryOnConnectionFailure(true)
+                    .connectTimeout(20, TimeUnit.SECONDS)
+                    .readTimeout(45, TimeUnit.SECONDS)
+                    .writeTimeout(20, TimeUnit.SECONDS)
                     .addInterceptor(DisguisedHlsMediaInterceptor())
                     .build()
                 val rawHeaders = buildMap {
@@ -597,9 +619,10 @@ fun PlayerScreen(
                 val ua = rawHeaders.entries.firstOrNull { it.key.equals("user-agent", true) }?.value ?: DEFAULT_PLAYER_UA
                 val dsFactory = OkHttpDataSource.Factory(playerHttp)
                     .setUserAgent(ua)
-                    .setDefaultRequestProperties(rawHeaders.filterKeys { !it.equals("user-agent", true) && !it.equals("origin", true) })
+                    .setDefaultRequestProperties(rawHeaders.filterKeys { !it.equals("user-agent", true) })
                 val hlsSource = HlsMediaSource.Factory(dsFactory)
                     .setAllowChunklessPreparation(true)
+                    .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(8))
                     .createMediaSource(builtItem)
                 exoPlayer.setMediaSource(hlsSource)
             } else if (mimeType == MimeTypes.APPLICATION_M3U8 && isLocalFile) {
@@ -838,9 +861,28 @@ fun PlayerScreen(
                 }
             }
 
+            private var midStreamReconnects = 0
+
             override fun onPlayerError(error: PlaybackException) {
                 Log.e("KestrelPlayer", "PlaybackException: ${error.errorCodeName}", error)
                 val curSession = latestSession
+                val isTransientNetworkDrop = error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE ||
+                    error.errorCode == PlaybackException.ERROR_CODE_TIMEOUT
+                if (latestHasReachedReady && isTransientNetworkDrop && midStreamReconnects < 2) {
+                    midStreamReconnects++
+                    val resumeAt = exoPlayer.currentPosition.coerceAtLeast(0L)
+                    Log.w("KestrelPlayer", "Transient mid-stream drop (#$midStreamReconnects); reconnecting at ${resumeAt}ms")
+                    playerError = null
+                    isBuffering = true
+                    exoPlayer.seekTo(resumeAt)
+                    exoPlayer.prepare()
+                    exoPlayer.playWhenReady = true
+                    return
+                }
+                midStreamReconnects = 0
                 val hasExternalSubs = !latestDisableExternalSubtitles &&
                     (curSession.links.subtitles.isNotEmpty() || curSession.selectedSource.subtitles.isNotEmpty())
                 val isCapsOrDecoder = KestrelDecoderCompat.isCapabilitiesOrDecoderError(error)

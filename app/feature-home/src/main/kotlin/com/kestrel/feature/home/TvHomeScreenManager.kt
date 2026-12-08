@@ -113,14 +113,17 @@ class TvHomeScreenManager(
         } else {
             isRapidScrolling = false
             rapidScrollResetJob?.cancel()
-            settledHeroMedia = item
+            // PERF: Debounce settledHeroMedia by 220ms so holding/tapping D-pad across TV catalog
+            // rows never triggers full-screen hero backdrop decode storms mid-scroll.
             heroSettleJob?.cancel()
             heroSettleJob = scope.launch {
-                delay(HERO_SINGLE_TAP_ENRICH_MS)
+                delay(220L)
+                settledHeroMedia = item
+                if (rowItems != null && itemIndex >= 0) {
+                    scheduleDirectionalPrefetch(rowItems, itemIndex, direction, isLandscape)
+                }
+                delay((HERO_SINGLE_TAP_ENRICH_MS - 220L).coerceAtLeast(180L))
                 onRequestHeroDetails().invoke(item)
-            }
-            if (rowItems != null && itemIndex >= 0) {
-                scheduleDirectionalPrefetch(rowItems, itemIndex, direction, isLandscape)
             }
         }
     }
