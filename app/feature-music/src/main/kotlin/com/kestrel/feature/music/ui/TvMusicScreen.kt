@@ -1100,7 +1100,7 @@ private fun TvMusicSearchSection(
                     .padding(24.dp)
             ) {
                 Text(
-                    text = "No results found for "$query". Try another filter or keyword.",
+                    text = "No results found for \"$query\". Try another filter or keyword.",
                     color = colors.textSecondary,
                     fontSize = 14.sp
                 )

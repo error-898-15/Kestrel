@@ -193,8 +193,8 @@ fun TvMusicPlayerScreen(
             verticalArrangement = Arrangement.spacedBy(24.dp)
         ) {
             // Spotify-style balanced top bar: Back button | Centered PLAYING FROM context | Audio / Video switcher + Notice
-            val playingFromLabel = if (track.album.isNotBlank()) "PLAYING FROM ALBUM" else "PLAYING FROM PLAYLIST"
-            val playingSourceName = track.album.ifBlank { playerState.playlistTitle.ifBlank { "Kestrel Music" } }
+            val playingFromLabel = if (!track.albumTitle.isNullOrBlank()) "PLAYING FROM ALBUM" else "PLAYING FROM PLAYLIST"
+            val playingSourceName = track.albumTitle.orEmpty().ifBlank { playerState.playlistTitle.ifBlank { "Kestrel Music" } }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,

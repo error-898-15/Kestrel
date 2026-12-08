@@ -606,7 +606,7 @@ class MusicPlaybackController @Inject constructor(
             current.add(insertAt, track)
             s.copy(
                 queue = current,
-                statusNotice = "Playing "${track.title}" next"
+                statusNotice = "Playing \"${track.title}\" next"
             )
         }
     }
@@ -616,7 +616,7 @@ class MusicPlaybackController @Inject constructor(
             val updated = (s.queue.filterNot { it.videoId == track.videoId } + track)
             s.copy(
                 queue = updated,
-                statusNotice = "Added "${track.title}" to queue"
+                statusNotice = "Added \"${track.title}\" to queue"
             )
         }
     }

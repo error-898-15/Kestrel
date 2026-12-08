@@ -187,7 +187,7 @@ internal fun UnifiedPluginManagerPage(
     val plugins = state.allNonStremioPlugins
     val pluginById = remember(plugins) { plugins.associateBy { it.id } }
 
-    val repos = remember(state.pluginRepos, state.pluginCountByRepo, state.actions.refreshingRepoIds, state.actions.installingAllRepoIds) {
+    val repos = remember(state.pluginRepos, state.pluginCountByRepo, state.actions.refreshingRepoIds, state.actions.installingRepoIds) {
         state.pluginRepos.map { repo ->
             val count = state.pluginCountByRepo[repo.id] ?: 0
             UnifiedRepoCardItem(
@@ -198,7 +198,7 @@ internal fun UnifiedPluginManagerPage(
                 versionLabel = repo.type.name.lowercase(Locale.US).replaceFirstChar { it.uppercase(Locale.US) },
                 iconUrl = null,
                 isRefreshing = repo.id in state.actions.refreshingRepoIds,
-                isInstallingAll = repo.id in state.actions.installingAllRepoIds,
+                isInstallingAll = repo.id in state.actions.installingRepoIds,
                 canInstallAll = true,
                 canDelete = true
             )
@@ -217,7 +217,7 @@ internal fun UnifiedPluginManagerPage(
             val types = p.tvTypes.ifEmpty { listOf("Movie", "Series") }
             val badges = buildList {
                 if (p.language.isNotBlank()) add(p.language.uppercase(Locale.US))
-                if (p.versionName.isNotBlank()) add("v${p.versionName}")
+                add("v${p.version}")
                 add(p.repoType.name.lowercase(Locale.US).replaceFirstChar { it.uppercase(Locale.US) })
                 addAll(types.take(2))
             }.distinct()
@@ -239,9 +239,9 @@ internal fun UnifiedPluginManagerPage(
                 subtitle = "$repoName • ${types.joinToString(", ")}",
                 description = p.description.ifBlank { "${p.displayName} provider from $repoName supporting ${types.joinToString(", ")}." },
                 typeLabel = types.firstOrNull()?.replaceFirstChar { it.uppercase(Locale.US) } ?: "Provider",
-                versionLabel = if (p.versionName.isNotBlank()) "v${p.versionName}" else "v1.0.0",
+                versionLabel = "v${p.version}",
                 installedOnLabel = if (isInst) "Installed" else "Available",
-                sizeLabel = if (p.fileSizeBytes > 0) "${(p.fileSizeBytes / 1024).coerceAtLeast(1)} KB" else "Compact",
+                sizeLabel = if ((p.fileSizeBytes ?: 0L) > 0L) "${((p.fileSizeBytes ?: 0L) / 1024L).coerceAtLeast(1L)} KB" else "Compact",
                 repoName = repoName,
                 packageName = p.id,
                 iconUrl = p.iconUrl,

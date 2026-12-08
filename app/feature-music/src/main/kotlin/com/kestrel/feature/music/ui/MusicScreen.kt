@@ -1127,7 +1127,7 @@ private fun PhoneMusicSearchSection(
             ) {
                 Icon(Icons.Outlined.MusicNote, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(30.dp))
                 Text(
-                    text = "No results found for "$query"",
+                    text = "No results found for \"$query\"",
                     color = colors.textPrimary,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold

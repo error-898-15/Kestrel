@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -857,7 +858,7 @@ private fun RepositoriesMetricsAndActions(
 }
 
 @Composable
-private fun RepositoriesLeftPaneContent(
+private fun ColumnScope.RepositoriesLeftPaneContent(
     repositories: List<UnifiedRepoCardItem>,
     installedCount: Int,
     selectedRepoId: String?,
@@ -939,7 +940,7 @@ private fun RepositoriesLeftPaneContent(
 }
 
 @Composable
-private fun InstalledLeftPaneContent(
+private fun ColumnScope.InstalledLeftPaneContent(
     installedSectionTitle: String,
     items: List<UnifiedCatalogCardItem>,
     selectedId: String?,
@@ -1055,7 +1056,7 @@ private fun InstalledLeftPaneContent(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ExploreRightPaneContent(
+private fun ColumnScope.ExploreRightPaneContent(
     rightSectionTitle: String,
     items: List<UnifiedCatalogCardItem>,
     categories: List<String>,
@@ -2017,17 +2018,17 @@ fun TvProviderSettingsModal(
     val title = when (target) {
         is ProviderSettingsUiTarget.NuvioConfig -> "${target.displayName} Settings"
         is ProviderSettingsUiTarget.StremioConfig -> "${target.displayName} Settings"
-        ProviderSettingsUiTarget.NativeCloudStreamOpened -> return
+        is ProviderSettingsUiTarget.NativeCloudStreamOpened -> return
     }
     val initialFields = when (target) {
         is ProviderSettingsUiTarget.NuvioConfig -> target.fields
         is ProviderSettingsUiTarget.StremioConfig -> target.fields
-        ProviderSettingsUiTarget.NativeCloudStreamOpened -> emptyList()
+        is ProviderSettingsUiTarget.NativeCloudStreamOpened -> emptyList()
     }
     val initialHeaders = when (target) {
         is ProviderSettingsUiTarget.NuvioConfig -> target.customHeaders
         is ProviderSettingsUiTarget.StremioConfig -> target.customHeaders
-        ProviderSettingsUiTarget.NativeCloudStreamOpened -> emptyMap()
+        is ProviderSettingsUiTarget.NativeCloudStreamOpened -> emptyMap()
     }
     var manifestUrl by remember(target) {
         mutableStateOf((target as? ProviderSettingsUiTarget.StremioConfig)?.manifestUrl.orEmpty())
@@ -2230,7 +2231,7 @@ fun TvProviderSettingsModal(
                                     is ProviderSettingsUiTarget.StremioConfig -> {
                                         onSaveStremio(target.pluginId, manifestUrl.trim(), fieldValues.toMap(), headerMap)
                                     }
-                                    ProviderSettingsUiTarget.NativeCloudStreamOpened -> Unit
+                                    is ProviderSettingsUiTarget.NativeCloudStreamOpened -> Unit
                                 }
                             }
                         )
@@ -2359,6 +2360,7 @@ private fun TvProviderSettingFieldRow(
         }
 
         ProviderSettingType.PASSWORD,
+        ProviderSettingType.NUMBER,
         ProviderSettingType.TEXT -> {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(field.label, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -2367,7 +2369,7 @@ private fun TvProviderSettingFieldRow(
                     onValueChange = { values[field.key] = it },
                     singleLine = true,
                     visualTransformation = if (field.type == ProviderSettingType.PASSWORD) PasswordVisualTransformation() else VisualTransformation.None,
-                    placeholder = { Text(field.placeholder.ifBlank { field.defaultValue }, color = Color.White.copy(alpha = 0.4f)) },
+                    placeholder = { Text(field.defaultValue, color = Color.White.copy(alpha = 0.4f)) },
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = UnifiedViolet,
                         unfocusedBorderColor = Color.White.copy(alpha = 0.2f),

@@ -48,6 +48,9 @@ data class MusicBrowseUiState(
     val activeDetail: MusicCollectionDetail? = null,
     val isLoadingDetail: Boolean = false,
     val offlineOnlyMode: Boolean = false,
+    val isLoadingMoreHome: Boolean = false,
+    val homeContinuationToken: String? = null,
+    val hasMoreHome: Boolean = true,
     val errorMessage: String? = null,
     val toastMessage: String? = null
 ) {

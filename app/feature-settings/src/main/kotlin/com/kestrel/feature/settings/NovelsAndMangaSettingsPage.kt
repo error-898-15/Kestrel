@@ -130,7 +130,7 @@ private fun UnifiedMangaAndNovelPage(
                 name = repo.name,
                 url = repo.url,
                 countLabel = "$cnt sources",
-                versionLabel = repo.format.name.lowercase(Locale.US).replaceFirstChar { it.uppercase(Locale.US) },
+                versionLabel = repo.badgeLabel.ifBlank { "Manga" },
                 iconUrl = null,
                 isRefreshing = repo.id in state.refreshingRepoIds,
                 isInstallingAll = repo.id in state.installingAllRepoIds,
@@ -144,26 +144,26 @@ private fun UnifiedMangaAndNovelPage(
         state.extensions.map { ext ->
             val isInst = ext.installState == MangaExtensionInstallState.INSTALLED
             val repoName = repoNameById[ext.repoId] ?: "Repository"
-            val testNote = state.testResults[ext.id]?.summary
+            val testNote = state.testResults[ext.id]?.let { r -> if (r.isReachable) "Reachable • ${r.latencyMs} ms" else (r.error ?: "Unreachable") }
             val langTag = ext.lang.uppercase(Locale.US).ifBlank { "ALL" }
-            val kindTag = if (ext.format.name.contains("LN", true) || ext.format.name.contains("NOVEL", true)) "Novels" else "Manga"
+            val kindTag = if (ext.isNovelExtension) "Novels" else "Manga"
             UnifiedCatalogCardItem(
                 id = ext.id,
                 title = ext.name,
                 subtitle = "$repoName • $langTag • ${ext.sources.size.coerceAtLeast(1)} source(s)",
                 description = testNote ?: "${ext.name} (${ext.packageName}) for $kindTag reading inside Kestrel.",
                 typeLabel = kindTag,
-                versionLabel = if (ext.versionName.isNotBlank()) "v${ext.versionName}" else "v1.0.0",
+                versionLabel = "v${ext.versionName}",
                 installedOnLabel = if (isInst) "Installed" else "Available",
                 sizeLabel = "${ext.sources.size.coerceAtLeast(1)} src",
                 repoName = repoName,
                 packageName = ext.packageName,
                 iconUrl = ext.iconUrl,
-                badges = listOf(langTag, kindTag, ext.format.name).distinct(),
+                badges = listOf(langTag, kindTag, ext.pluginKind.badge).distinct(),
                 categoryTags = listOf(kindTag, langTag, "All Sources").distinct(),
                 isInstalled = isInst,
                 isEnabled = isInst,
-                hasUpdate = ext.hasUpdate,
+                hasUpdate = false,
                 isBusy = ext.id in state.busyIds || ext.id in state.testingIds || ext.installState == MangaExtensionInstallState.INSTALLING,
                 isConfigurable = false,
                 canDisable = false,

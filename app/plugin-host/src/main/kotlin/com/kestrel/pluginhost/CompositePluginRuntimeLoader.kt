@@ -235,7 +235,7 @@ class CompositePluginRuntimeLoader @Inject constructor(
                 val inspectedFields = runCatching {
                     val file = plugin.localFilePath?.let(::File)?.takeIf { it.exists() && it.isFile }
                     if (file != null && plugin.repoType == RepoType.SKYSTREAM) {
-                        val payload = skyStreamJsEngine.loadArchive(file)
+                        val payload = skyStreamJsEngine.readArchive(file)
                         nuvioJsEngine.inspectSettingsSchema(
                             pluginId = plugin.id,
                             scraperId = "sky-${plugin.internalName}",
