@@ -14,7 +14,10 @@ enum class MangaExtensionInstallState {
 enum class MangaPluginKind(val badge: String) {
     ANIYOMI("Aniyomi"),
     KOTATSU("Kotatsu"),
-    LNREADER("LNReader")
+    LNREADER("LNReader"),
+    ANYMEX_MANGA("AnymeX Manga"),
+    ANYMEX_NOVEL("AnymeX Novel"),
+    LEGADO("Legado Novel")
 }
 
 @Serializable
@@ -61,6 +64,12 @@ data class MangaExtensionMetadata(
 ) {
     val pluginKind: MangaPluginKind
         get() = when {
+            packageName.startsWith("legado.") || apkUrl.startsWith("legado://", ignoreCase = true) ->
+                MangaPluginKind.LEGADO
+            packageName.startsWith("anymex.novel.") || apkUrl.startsWith("anymex-novel://", ignoreCase = true) ->
+                MangaPluginKind.ANYMEX_NOVEL
+            packageName.startsWith("anymex.manga.") || apkUrl.startsWith("anymex-manga://", ignoreCase = true) ->
+                MangaPluginKind.ANYMEX_MANGA
             packageName.startsWith("lnreader.") || apkUrl.endsWith(".js", ignoreCase = true) ->
                 MangaPluginKind.LNREADER
             packageName.startsWith("kotatsu.") || apkUrl.contains("kotatsu-parsers", ignoreCase = true) ->
@@ -69,7 +78,9 @@ data class MangaExtensionMetadata(
         }
 
     val isNovelExtension: Boolean
-        get() = pluginKind == MangaPluginKind.LNREADER
+        get() = pluginKind == MangaPluginKind.LNREADER ||
+            pluginKind == MangaPluginKind.LEGADO ||
+            pluginKind == MangaPluginKind.ANYMEX_NOVEL
 }
 
 @Serializable

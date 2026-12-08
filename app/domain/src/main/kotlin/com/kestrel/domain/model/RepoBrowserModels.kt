@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package com.kestrel.domain.model
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+enum class RepoEcosystemCategory(val label: String, val badge: String) {
+    ALL("All Ecosystems", "ALL"),
+    CLOUDSTREAM("CloudStream (CS3)", "CS3"),
+    NUVIO("Nuvio", "NUVIO"),
+    STREMIO("Stremio", "STREMIO"),
+    ANYMEX("AnymeX", "ANYMEX"),
+    LEGADO("Legado Novels", "LEGADO"),
+    VEGA("Vega", "VEGA"),
+    ZANGETSU("Zangetsu", "ZANGETSU"),
+    SKYSTREAM("SkyStream", "SKY"),
+    HIKARI("Hikari", "HIKARI"),
+    MANGA_ANIYOMI("Aniyomi / Manga", "MANGA")
+}
+
+@Serializable
+data class DiscoveredGitHubRepo(
+    val id: String,
+    val fullName: String,
+    val displayName: String,
+    val owner: String,
+    val description: String = "",
+    val htmlUrl: String,
+    val manifestUrl: String,
+    val ecosystem: RepoEcosystemCategory,
+    val stars: Int = 0,
+    val updatedAtIso: String = "",
+    val language: String = "",
+    val topics: List<String> = emptyList(),
+    val isAdded: Boolean = false,
+    val addedRepoId: String? = null,
+    val isCurated: Boolean = false,
+    val estimatedProviderCount: Int? = null
+)
+
+@Serializable
+data class DiscoveredProviderPreview(
+    val id: String,
+    val name: String,
+    val language: String = "en",
+    val version: String = "1",
+    val description: String = "",
+    val iconUrl: String? = null,
+    val types: List<String> = emptyList(),
+    val isInstalled: Boolean = false,
+    val pluginId: String? = null,
+    val isMangaOrNovel: Boolean = false
+)

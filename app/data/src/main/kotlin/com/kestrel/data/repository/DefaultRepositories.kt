@@ -2,12 +2,16 @@
 package com.kestrel.data.repository
 
 /**
- * Default pre-configured repositories seeded automatically on first launch
- * so users can immediately install extensions across Vega, Zangetsu,
- * SkyStream, and Hikari alongside CloudStream, Nuvio, and Stremio.
+ * Default pre-configured video/anime repositories including AnymeX (Mangayomi/Sora),
+ * Vega, Zangetsu, SkyStream, and Hikari alongside user-added CloudStream, Nuvio & Stremio repos.
  */
 object DefaultRepositories {
+    const val ANYMEX_ANIME_DEFAULT_URL =
+        "https://raw.githubusercontent.com/kodjodevf/mangayomi-extensions/main/anime_index.json"
+
     val ALL: List<String> = listOf(
+        // AnymeX (Mangayomi / Sora compatible Anime providers)
+        ANYMEX_ANIME_DEFAULT_URL,
         // Vega Repositories
         "https://raw.githubusercontent.com/DHR-Store/vega-providers/main/manifest.json",
         "https://raw.githubusercontent.com/Zenda-Cross/vega-providers/main/manifest.json",

@@ -11,7 +11,10 @@ enum class RepoType {
     VEGA,
     ZANGETSU,
     SKYSTREAM,
-    HIKARI
+    HIKARI,
+    ANYMEX,
+    LEGADO,
+    HOME_SERVER
 }
 
 @Serializable
