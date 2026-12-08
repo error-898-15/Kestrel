@@ -18,16 +18,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ChildCare
@@ -77,7 +71,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -102,19 +95,6 @@ fun IptvScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showPlaylistsDialog by remember { mutableStateOf(false) }
-
-    if (state.selectedGroupOriginalName != null) {
-        BackHandler { viewModel.closeGroup() }
-        IptvGroupChannelsGridScreen(
-            title = state.selectedGroupDisplayName,
-            channels = state.selectedGroupChannels,
-            searchQuery = state.groupSearchQuery,
-            onBack = viewModel::closeGroup,
-            onSearchQueryChange = viewModel::setGroupSearchQuery,
-            onOpenChannel = onOpenChannel
-        )
-        return
-    }
 
     Column(
         modifier = Modifier
@@ -447,29 +427,59 @@ fun IptvScreen(
                                 }
                             }
                         } else {
-                            // 1. "Recently watched" genre card -> opens dedicated channel grid page
+                            // 1. Expandable "Recently watched" card (Screenshot 1 & 2)
                             if (state.recentlyWatched.isNotEmpty()) {
+                                val recentExpanded = RECENT_GROUP_KEY in state.expandedGroupKeys
                                 item(key = RECENT_GROUP_KEY, contentType = "recent_header") {
                                     RecentlyWatchedCard(
                                         channels = state.recentlyWatched,
-                                        expanded = false,
-                                        onToggleExpand = { viewModel.openGroup(RECENT_GROUP_KEY) }
+                                        expanded = recentExpanded,
+                                        onToggleExpand = { viewModel.toggleGroupExpanded(RECENT_GROUP_KEY) }
                                     )
+                                }
+                                if (recentExpanded) {
+                                    items(
+                                        items = state.recentlyWatched,
+                                        key = { ch -> "recent_ch_${ch.id}" },
+                                        contentType = { "channel_row" }
+                                    ) { ch ->
+                                        IptvChannelCard(
+                                            channel = ch,
+                                            groupDisplayName = ch.groupTitle,
+                                            onClick = { onOpenChannel(ch.id) }
+                                        )
+                                    }
                                 }
                             }
 
-                            // 2. Genre cards with preview logos + > chevron -> opens dedicated channel grid page
-                            items(
-                                items = state.groups,
-                                key = { grp -> "grp_${grp.originalName}" },
-                                contentType = { "group_header" }
-                            ) { group ->
-                                IptvGroupCard(
-                                    group = group,
-                                    expanded = false,
-                                    onToggleExpand = { viewModel.openGroup(group.originalName) },
-                                    onToggleFavorite = { viewModel.toggleGroupFavorite(group.originalName) }
-                                )
+                            // 2. Virtualized expandable Group cards + inline expanded channel rows
+                            state.groups.forEach { group ->
+                                val expanded = group.originalName in state.expandedGroupKeys
+                                item(
+                                    key = "grp_${group.originalName}",
+                                    contentType = "group_header"
+                                ) {
+                                    IptvGroupCard(
+                                        group = group,
+                                        expanded = expanded,
+                                        onToggleExpand = { viewModel.toggleGroupExpanded(group.originalName) },
+                                        onToggleFavorite = { viewModel.toggleGroupFavorite(group.originalName) }
+                                    )
+                                }
+                                if (expanded) {
+                                    val groupChannels = state.channelsByGroup[group.originalName].orEmpty()
+                                    items(
+                                        items = groupChannels,
+                                        key = { ch -> "grp_ch_${group.originalName}_${ch.id}" },
+                                        contentType = { "channel_row" }
+                                    ) { ch ->
+                                        IptvChannelCard(
+                                            channel = ch,
+                                            groupDisplayName = group.displayName,
+                                            onClick = { onOpenChannel(ch.id) }
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -595,20 +605,12 @@ private fun RecentlyWatchedCard(
             }
         }
 
-        Box(
-            modifier = Modifier
-                .size(32.dp)
-                .clip(CircleShape)
-                .background(Color(0xFF21232B)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.ChevronRight,
-                contentDescription = "Open genre channels",
-                tint = Color.White.copy(alpha = 0.88f),
-                modifier = Modifier.size(20.dp)
-            )
-        }
+        Icon(
+            imageVector = if (expanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
+            contentDescription = if (expanded) "Collapse" else "Expand",
+            tint = Color.White.copy(alpha = 0.8f),
+            modifier = Modifier.size(24.dp)
+        )
     }
 }
 
@@ -665,11 +667,10 @@ private fun IptvGroupCard(
                     MiniChannelLogoBadge(logoUrl = logo)
                 }
                 Spacer(modifier = Modifier.width(2.dp))
-                val extraCount = (group.channelCount - group.previewLogos.size).coerceAtLeast(0)
                 Text(
-                    text = if (extraCount > 0 && group.previewLogos.isNotEmpty()) "+$extraCount more" else "${group.channelCount} channels",
-                    fontSize = 12.5.sp,
-                    color = Color.White.copy(alpha = 0.66f),
+                    text = group.channelCount.toString(),
+                    fontSize = 13.5.sp,
+                    color = Color.White.copy(alpha = 0.68f),
                     fontWeight = FontWeight.Medium
                 )
             }
@@ -687,20 +688,12 @@ private fun IptvGroupCard(
             )
         }
 
-        Box(
-            modifier = Modifier
-                .size(32.dp)
-                .clip(CircleShape)
-                .background(Color(0xFF21232B)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.ChevronRight,
-                contentDescription = "Open genre channels",
-                tint = Color.White.copy(alpha = 0.88f),
-                modifier = Modifier.size(20.dp)
-            )
-        }
+        Icon(
+            imageVector = if (expanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
+            contentDescription = if (expanded) "Collapse" else "Expand",
+            tint = Color.White.copy(alpha = 0.8f),
+            modifier = Modifier.size(24.dp)
+        )
     }
 }
 
@@ -1051,199 +1044,5 @@ internal fun groupCategoryIcon(groupName: String): ImageVector {
         "general" in g || "entertain" in g || "comedy" in g -> Icons.Outlined.TheaterComedy
         "classic" in g || "series" in g -> Icons.Outlined.Tv
         else -> Icons.Outlined.LiveTv
-    }
-}
-
-
-@Composable
-private fun IptvGroupChannelsGridScreen(
-    title: String,
-    channels: List<IptvChannel>,
-    searchQuery: String,
-    onBack: () -> Unit,
-    onSearchQueryChange: (String) -> Unit,
-    onOpenChannel: (String) -> Unit
-) {
-    val colors = KestrelTheme.colors
-    var searchOpen by remember { mutableStateOf(searchQuery.isNotBlank()) }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xFF0A0B0D))
-            .statusBarsPadding()
-    ) {
-        // Dedicated Genre Header: <- Genre Name + Search icon (NO top quality filter pills)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                    contentDescription = "Back to Live TV",
-                    tint = Color.White
-                )
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    color = Color.White,
-                    fontSize = 21.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "${channels.size} channels",
-                    color = Color.White.copy(alpha = 0.58f),
-                    fontSize = 12.sp
-                )
-            }
-            IconButton(
-                onClick = {
-                    if (searchOpen && searchQuery.isNotBlank()) {
-                        onSearchQueryChange("")
-                    }
-                    searchOpen = !searchOpen
-                }
-            ) {
-                Icon(
-                    imageVector = if (searchOpen) Icons.Outlined.Close else Icons.Outlined.Search,
-                    contentDescription = "Search channels in $title",
-                    tint = Color.White
-                )
-            }
-        }
-
-        if (searchOpen) {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = onSearchQueryChange,
-                singleLine = true,
-                placeholder = {
-                    Text(
-                        text = "Search in $title...",
-                        color = Color.White.copy(alpha = 0.45f),
-                        fontSize = 14.sp
-                    )
-                },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Outlined.Search,
-                        contentDescription = null,
-                        tint = Color.White.copy(alpha = 0.65f)
-                    )
-                },
-                shape = RoundedCornerShape(14.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = colors.accent,
-                    unfocusedBorderColor = Color.White.copy(alpha = 0.16f),
-                    focusedTextColor = Color.White,
-                    unfocusedTextColor = Color.White
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 4.dp)
-            )
-        }
-
-        if (channels.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(32.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "No channels found in $title.",
-                    color = Color.White.copy(alpha = 0.65f),
-                    fontSize = 14.sp
-                )
-            }
-        } else {
-            WithoutPlatformOverscroll {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(3),
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 108.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    gridItems(
-                        items = channels,
-                        key = { ch -> "grid_ch_${ch.id}" }
-                    ) { channel ->
-                        IptvLogoGridTile(
-                            channel = channel,
-                            onClick = { onOpenChannel(channel.id) }
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun IptvLogoGridTile(
-    channel: IptvChannel,
-    onClick: () -> Unit
-) {
-    val logoReq = rememberKestrelImageRequest(
-        url = channel.logoUrl,
-        headers = emptyMap(),
-        width = 220,
-        height = 140
-    )
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-            .padding(2.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(78.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(Color(0xFF14151A))
-                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp)),
-            contentAlignment = Alignment.Center
-        ) {
-            if (logoReq != null) {
-                AsyncImage(
-                    model = logoReq,
-                    contentDescription = channel.name,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(10.dp)
-                )
-            } else {
-                Text(
-                    text = channel.name.take(3).uppercase(),
-                    color = Color.White.copy(alpha = 0.72f),
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.ExtraBold
-                )
-            }
-        }
-        Text(
-            text = channel.name,
-            color = Color.White.copy(alpha = 0.88f),
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth()
-        )
     }
 }

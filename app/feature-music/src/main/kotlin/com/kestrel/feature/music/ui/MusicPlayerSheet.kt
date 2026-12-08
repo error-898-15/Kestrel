@@ -32,21 +32,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.QueueMusic
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.automirrored.outlined.ArrowForward
-import androidx.compose.material.icons.outlined.Album
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.GraphicEq
-import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.PlaylistAdd
-import androidx.compose.material.icons.outlined.PlaylistPlay
-import androidx.compose.material.icons.outlined.ThumbDown
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.window.Dialog
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Lyrics
@@ -218,17 +207,12 @@ fun MusicPlayerSheet(
     val colors = KestrelTheme.colors
     var activeSubPanel by remember { mutableStateOf(PhonePlayerSubPanel.NONE) }
     var showMoreMenu by remember { mutableStateOf(false) }
-    var showAudioDetails by remember { mutableStateOf(false) }
-    var noticeText by remember { mutableStateOf<String?>(null) }
-    @Suppress("DEPRECATION")
-    val clipboardManager = LocalClipboardManager.current
 
     BackHandler {
-        when {
-            showAudioDetails -> showAudioDetails = false
-            showMoreMenu -> showMoreMenu = false
-            activeSubPanel != PhonePlayerSubPanel.NONE -> activeSubPanel = PhonePlayerSubPanel.NONE
-            else -> onDismiss()
+        if (activeSubPanel != PhonePlayerSubPanel.NONE) {
+            activeSubPanel = PhonePlayerSubPanel.NONE
+        } else {
+            onDismiss()
         }
     }
 
@@ -277,19 +261,9 @@ fun MusicPlayerSheet(
                         .background(colors.textMuted.copy(alpha = 0.55f))
                 )
                 Spacer(modifier = Modifier.height(10.dp))
-                val contextEyebrow = when {
-                    !track.albumTitle.isNullOrBlank() -> "PLAYING FROM ALBUM"
-                    playerState.playlistTitle.contains("mix", ignoreCase = true) -> "PLAYING FROM MIX"
-                    playerState.playlistTitle.isNotBlank() -> "PLAYING FROM PLAYLIST"
-                    else -> "NOW PLAYING"
-                }
-                val contextSourceTitle = track.albumTitle?.takeIf { it.isNotBlank() }
-                    ?: playerState.playlistTitle.takeIf { it.isNotBlank() }
-                    ?: track.artist.ifBlank { "Kestrel Music" }
-
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
@@ -307,104 +281,89 @@ fun MusicPlayerSheet(
                         )
                     }
 
-                    // Spotify-style centered context header filling the top gap
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 4.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            text = contextEyebrow,
-                            color = colors.textSecondary,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Medium,
-                            letterSpacing = 0.9.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = contextSourceTitle,
-                            color = colors.textPrimary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Crisp 2-pill Audio | Video Switcher
-                        Row(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(colors.surfaceHigh.copy(alpha = 0.78f))
-                                .border(1.dp, colors.borderSubtle, CircleShape)
-                                .padding(2.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                        if (playerState.hasVideoStream || playerState.isVideoMode) {
                             Row(
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .background(if (!playerState.isVideoMode) Color.White else Color.Transparent)
-                                    .clickable { controller.setVideoMode(false) }
-                                    .padding(horizontal = 9.dp, vertical = 5.dp),
+                                    .background(if (playerState.isVideoMode) colors.accent else colors.surfaceHigh.copy(alpha = 0.72f))
+                                    .clickable { controller.toggleVideoMode() }
+                                    .padding(horizontal = 12.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.MusicNote,
-                                    contentDescription = "Audio",
-                                    tint = if (!playerState.isVideoMode) Color(0xFF0B0D12) else colors.textSecondary,
-                                    modifier = Modifier.size(13.dp)
+                                    imageVector = if (playerState.isVideoMode) Icons.Outlined.MusicNote else Icons.Outlined.OndemandVideo,
+                                    contentDescription = null,
+                                    tint = if (playerState.isVideoMode) colors.onAccent else colors.textPrimary,
+                                    modifier = Modifier.size(16.dp)
                                 )
                                 Text(
-                                    text = "Audio",
-                                    color = if (!playerState.isVideoMode) Color(0xFF0B0D12) else colors.textSecondary,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(if (playerState.isVideoMode) colors.accent else Color.Transparent)
-                                    .clickable { controller.setVideoMode(true) }
-                                    .padding(horizontal = 9.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.OndemandVideo,
-                                    contentDescription = "Video",
-                                    tint = if (playerState.isVideoMode) colors.onAccent else colors.textSecondary,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                                Text(
-                                    text = "Video",
-                                    color = if (playerState.isVideoMode) colors.onAccent else colors.textSecondary,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold
+                                    text = if (playerState.isVideoMode) "Audio" else "Video",
+                                    color = if (playerState.isVideoMode) colors.onAccent else colors.textPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
                                 )
                             }
                         }
 
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(colors.surfaceHigh.copy(alpha = 0.72f))
-                                .clickable { showMoreMenu = true },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.MoreHoriz,
-                                contentDescription = "More Options",
-                                tint = colors.textPrimary
-                            )
+                        Box {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.surfaceHigh.copy(alpha = 0.72f))
+                                    .clickable { showMoreMenu = true },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.MoreHoriz,
+                                    contentDescription = "More Options",
+                                    tint = colors.textPrimary
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showMoreMenu,
+                                onDismissRequest = { showMoreMenu = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text(if (track.isDownloaded) "Downloaded Offline" else "Download Audio") },
+                                    leadingIcon = { Icon(Icons.Outlined.Download, contentDescription = null) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        controller.downloadCurrentTrack()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Sleep Timer: 15 min") },
+                                    leadingIcon = { Icon(Icons.Outlined.Timer, contentDescription = null) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        controller.setSleepTimerMinutes(15)
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Sleep Timer: 30 min") },
+                                    leadingIcon = { Icon(Icons.Outlined.Timer, contentDescription = null) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        controller.setSleepTimerMinutes(30)
+                                    }
+                                )
+                                if (playerState.sleepTimerRemainingMs != null) {
+                                    DropdownMenuItem(
+                                        text = { Text("Cancel Sleep Timer") },
+                                        leadingIcon = { Icon(Icons.Outlined.Close, contentDescription = null) },
+                                        onClick = {
+                                            showMoreMenu = false
+                                            controller.setSleepTimerMinutes(0)
+                                        }
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -727,19 +686,12 @@ fun MusicPlayerSheet(
             }
         }
 
-        LaunchedEffect(noticeText) {
-            if (noticeText != null) {
-                kotlinx.coroutines.delay(2_200L)
-                noticeText = null
-            }
-        }
-
-        val bannerText = playerState.errorMessage ?: noticeText ?: playerState.statusNotice
+        val bannerText = playerState.errorMessage ?: playerState.statusNotice
         if (!bannerText.isNullOrBlank()) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = 64.dp)
+                    .padding(top = 60.dp)
                     .clip(CircleShape)
                     .background(if (playerState.errorMessage != null) colors.statusError else colors.surfaceHigh)
                     .padding(horizontal = 16.dp, vertical = 8.dp)
@@ -754,395 +706,6 @@ fun MusicPlayerSheet(
                 )
             }
         }
-
-        if (showMoreMenu) {
-            SpotifyStyleSongOptionsOverlay(
-                track = track,
-                playerState = playerState,
-                onDismiss = { showMoreMenu = false },
-                onStartMix = {
-                    showMoreMenu = false
-                    controller.startMixFromCurrent()
-                },
-                onTogglePlayPause = {
-                    showMoreMenu = false
-                    controller.togglePlayPause()
-                },
-                onPlayNext = {
-                    showMoreMenu = false
-                    controller.playNext(track)
-                },
-                onAddToQueue = {
-                    showMoreMenu = false
-                    controller.addToQueue(track)
-                },
-                onDownloadHiRes = {
-                    showMoreMenu = false
-                    controller.downloadCurrentTrack()
-                },
-                onCopySong = {
-                    showMoreMenu = false
-                    clipboardManager.setText(AnnotatedString("https://music.youtube.com/watch?v=${track.videoId}"))
-                    noticeText = "Copied song link"
-                },
-                onWatchVideo = {
-                    showMoreMenu = false
-                    controller.setVideoMode(true)
-                },
-                onShowAudioDetails = {
-                    showMoreMenu = false
-                    showAudioDetails = true
-                },
-                onSetSleepTimer = { mins ->
-                    showMoreMenu = false
-                    controller.setSleepTimerMinutes(mins)
-                }
-            )
-        }
-
-        if (showAudioDetails) {
-            AudioDetailsModal(
-                track = track,
-                playerState = playerState,
-                onDismiss = { showAudioDetails = false }
-            )
-        }
-    }
-}
-
-@Composable
-private fun SpotifyStyleSongOptionsOverlay(
-    track: com.kestrel.feature.music.model.MusicTrack,
-    playerState: MusicPlayerUiState,
-    onDismiss: () -> Unit,
-    onStartMix: () -> Unit,
-    onTogglePlayPause: () -> Unit,
-    onPlayNext: () -> Unit,
-    onAddToQueue: () -> Unit,
-    onDownloadHiRes: () -> Unit,
-    onCopySong: () -> Unit,
-    onWatchVideo: () -> Unit,
-    onShowAudioDetails: () -> Unit,
-    onSetSleepTimer: (Int) -> Unit
-) {
-    val colors = KestrelTheme.colors
-    val cardTileBg = colors.surfaceHigh.copy(alpha = 0.86f)
-    val bitrateText = if (playerState.audioBitrateKbps > 0) {
-        "Hi-Res • ${playerState.audioBitrateKbps} kbps"
-    } else {
-        "Hi-Res"
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.62f))
-            .clickable(onClick = onDismiss),
-        contentAlignment = Alignment.BottomCenter
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-                .background(Color(0xFF101114))
-                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-                .clickable(enabled = false) {}
-                .padding(horizontal = 18.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .width(38.dp)
-                    .height(4.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.35f))
-            )
-
-            // Header track row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                AsyncImage(
-                    model = rememberKestrelImageRequest(track.thumbnailUrl),
-                    contentDescription = track.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(54.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(colors.surface)
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = track.title,
-                        color = Color.White,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = track.artist.ifBlank { "Unknown Artist" },
-                        color = Color.White.copy(alpha = 0.68f),
-                        fontSize = 13.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            // Album + Quality tag strip
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(Icons.Outlined.Album, contentDescription = null, tint = Color.White.copy(alpha = 0.65f), modifier = Modifier.size(15.dp))
-                    Text(
-                        text = track.albumTitle?.takeIf { it.isNotBlank() } ?: track.title,
-                        color = Color.White.copy(alpha = 0.82f),
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Text(
-                    text = "${playerState.audioCodec ?: "OPUS Hi-Res"} • ${playerState.audioBitrateKbps.coerceAtLeast(160)} kbps",
-                    color = colors.accent,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-
-            // Start a mix primary pastel/accent pill CTA
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(CircleShape)
-                    .background(colors.accent.copy(alpha = 0.24f))
-                    .border(1.dp, colors.accent.copy(alpha = 0.45f), CircleShape)
-                    .clickable(onClick = onStartMix)
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Icon(Icons.Outlined.Shuffle, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
-                    Text("Start a mix", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                }
-                Icon(Icons.AutoMirrored.Outlined.ArrowForward, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-            }
-
-            // 3 Quick Actions Row: Play | Play next | Add to queue
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OptionsActionSquare(
-                    icon = if (playerState.isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
-                    label = if (playerState.isPlaying) "Pause" else "Play",
-                    onClick = onTogglePlayPause,
-                    modifier = Modifier.weight(1f)
-                )
-                OptionsActionSquare(
-                    icon = Icons.Outlined.PlaylistPlay,
-                    label = "Play next",
-                    onClick = onPlayNext,
-                    modifier = Modifier.weight(1f)
-                )
-                OptionsActionSquare(
-                    icon = Icons.Outlined.PlaylistAdd,
-                    label = "Add to queue",
-                    onClick = onAddToQueue,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            // 2-Column Grid: Download Hi-Res | Copy song  and  Artist | Album
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OptionsWideCell(
-                    icon = if (track.isDownloaded) Icons.Outlined.CheckCircle else Icons.Outlined.Download,
-                    title = if (track.isDownloaded) "Downloaded" else "Download",
-                    subtitle = if (track.isDownloaded) "Offline Hi-Res" else bitrateText,
-                    accent = track.isDownloaded,
-                    onClick = onDownloadHiRes,
-                    modifier = Modifier.weight(1f)
-                )
-                OptionsWideCell(
-                    icon = Icons.Outlined.ContentCopy,
-                    title = "Copy song",
-                    subtitle = null,
-                    accent = false,
-                    onClick = onCopySong,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            // Watch Video full-width action row
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(cardTileBg)
-                    .clickable(onClick = onWatchVideo)
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Icon(Icons.Outlined.OndemandVideo, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
-                Text("Watch Video", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                Spacer(modifier = Modifier.weight(1f))
-                Text(
-                    text = playerState.videoQualityLabel ?: "YouTube HD",
-                    color = colors.accent,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-
-            // Audio details + Sleep timer rows
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OptionsWideCell(
-                    icon = Icons.Outlined.Info,
-                    title = "Audio details",
-                    subtitle = "${playerState.audioSampleRateHz / 1000} kHz • ${playerState.audioBitrateKbps.coerceAtLeast(160)} kbps",
-                    accent = false,
-                    onClick = onShowAudioDetails,
-                    modifier = Modifier.weight(1f)
-                )
-                OptionsWideCell(
-                    icon = Icons.Outlined.Timer,
-                    title = if (playerState.sleepTimerRemainingMs != null) "Timer On" else "Sleep timer",
-                    subtitle = if (playerState.sleepTimerRemainingMs != null) "Tap to cancel" else "30 min",
-                    accent = playerState.sleepTimerRemainingMs != null,
-                    onClick = { onSetSleepTimer(if (playerState.sleepTimerRemainingMs != null) 0 else 30) },
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            Spacer(modifier = Modifier.height(4.dp))
-        }
-    }
-}
-
-@Composable
-private fun OptionsActionSquare(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val colors = KestrelTheme.colors
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(colors.surfaceHigh.copy(alpha = 0.86f))
-            .clickable(onClick = onClick)
-            .padding(vertical = 12.dp, horizontal = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(20.dp))
-        Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-    }
-}
-
-@Composable
-private fun OptionsWideCell(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    title: String,
-    subtitle: String?,
-    accent: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val colors = KestrelTheme.colors
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(colors.surfaceHigh.copy(alpha = 0.86f))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = title,
-            tint = if (accent) colors.statusSuccess else Color.White,
-            modifier = Modifier.size(20.dp)
-        )
-        Column {
-            Text(title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-            if (!subtitle.isNullOrBlank()) {
-                Text(subtitle, color = Color.White.copy(alpha = 0.62f), fontSize = 11.sp, maxLines = 1)
-            }
-        }
-    }
-}
-
-@Composable
-private fun AudioDetailsModal(
-    track: com.kestrel.feature.music.model.MusicTrack,
-    playerState: MusicPlayerUiState,
-    onDismiss: () -> Unit
-) {
-    val colors = KestrelTheme.colors
-    Dialog(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(22.dp))
-                .background(Color(0xFF151820))
-                .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(22.dp))
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text("Audio Details", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            Text(track.title, color = colors.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            DetailLine("Audio Codec", playerState.audioCodec ?: "OPUS Hi-Res / AAC")
-            DetailLine("Bitrate", "${playerState.audioBitrateKbps.coerceAtLeast(160)} kbps (Very High)")
-            DetailLine("Sample Rate", "${playerState.audioSampleRateHz.coerceAtLeast(48_000)} Hz")
-            DetailLine("Channels", if (playerState.audioChannels >= 2) "Stereo (${playerState.audioChannels} ch)" else "Mono")
-            DetailLine("Mode", if (track.isDownloaded) "Offline Hi-Res Cache" else "Adaptive Hi-Res Stream")
-            Spacer(modifier = Modifier.height(6.dp))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(CircleShape)
-                    .background(colors.accent)
-                    .clickable(onClick = onDismiss)
-                    .padding(vertical = 10.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text("Close", color = colors.onAccent, fontWeight = FontWeight.Bold)
-            }
-        }
-    }
-}
-
-@Composable
-private fun DetailLine(label: String, value: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(label, color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp)
-        Text(value, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 

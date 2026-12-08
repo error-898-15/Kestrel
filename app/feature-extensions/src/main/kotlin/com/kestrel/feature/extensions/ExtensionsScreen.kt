@@ -14,7 +14,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -708,7 +707,12 @@ private fun PluginList(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         items(plugins, key = { it.id }, contentType = { "plugin_row" }) { plugin ->
-            val canOpenSettings = plugin.isInstalled() || plugin.id in state.configurablePluginIds
+            val canOpenSettings = plugin.id in state.configurablePluginIds ||
+                plugin.repoType == RepoType.STREMIO ||
+                ((plugin.repoType == RepoType.NUVIO ||
+                    plugin.repoType == RepoType.VEGA ||
+                    plugin.repoType == RepoType.ZANGETSU ||
+                    plugin.repoType == RepoType.SKYSTREAM) && plugin.isInstalled())
             PluginCard(
                 plugin = plugin,
                 isBusy = plugin.id in state.busyPluginIds,
@@ -1466,57 +1470,51 @@ private fun SettingsFieldsSection(
                 val currentVal = values[field.key] ?: field.defaultValue
                 val currentLabel = field.options.firstOrNull { it.value == currentVal }?.label
                     ?: currentVal.ifBlank { "Select…" }
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         text = field.label,
                         style = MaterialTheme.typography.labelLarge,
                         color = colors.textPrimary
                     )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(Color.White.copy(alpha = 0.06f))
-                            .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(16.dp))
-                            .clickable { expanded = !expanded }
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(currentLabel, color = colors.textPrimary, style = MaterialTheme.typography.bodyMedium)
-                        Icon(
-                            imageVector = Icons.Outlined.ArrowDropDown,
-                            contentDescription = null,
-                            tint = colors.textSecondary
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        OutlinedTextField(
+                            value = currentLabel,
+                            onValueChange = {},
+                            readOnly = true,
+                            trailingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.ArrowDropDown,
+                                    contentDescription = null,
+                                    tint = colors.textSecondary
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = false,
+                            shape = RoundedCornerShape(16.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                disabledTextColor = colors.textPrimary,
+                                disabledBorderColor = Color.White.copy(alpha = 0.25f),
+                                disabledContainerColor = Color.White.copy(alpha = 0.06f)
+                            )
                         )
-                    }
-                    if (expanded && field.options.isNotEmpty()) {
-                        Column(
+                        Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(Color(0xFF1F193E))
-                                .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(12.dp))
-                                .padding(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                .matchParentSize()
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable { expanded = true }
+                        )
+                        DropdownMenu(
+                            expanded = expanded,
+                            onDismissRequest = { expanded = false }
                         ) {
                             field.options.forEach { opt ->
-                                val selectedOpt = opt.value == currentVal
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(if (selectedOpt) colors.accentTeal.copy(alpha = 0.22f) else Color.Transparent)
-                                        .clickable {
-                                            values[field.key] = opt.value
-                                            expanded = false
-                                        }
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(opt.label, color = colors.textPrimary, style = MaterialTheme.typography.bodySmall)
-                                }
+                                DropdownMenuItem(
+                                    text = { Text(opt.label) },
+                                    onClick = {
+                                        values[field.key] = opt.value
+                                        expanded = false
+                                    }
+                                )
                             }
                         }
                     }

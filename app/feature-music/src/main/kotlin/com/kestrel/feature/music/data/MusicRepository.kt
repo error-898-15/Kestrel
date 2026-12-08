@@ -86,9 +86,6 @@ class MusicRepository @Inject constructor(
     suspend fun fetchHome(browseId: String = "FEmusic_home", params: String? = null): Result<MusicHomeResponse> =
         youTubeMusicClient.fetchHome(browseId = browseId, params = params)
 
-    suspend fun fetchHomeContinuation(continuationToken: String): Result<MusicHomeResponse> =
-        youTubeMusicClient.fetchHomeContinuation(continuationToken)
-
     suspend fun search(query: String, filter: MusicSearchFilter): Result<List<MusicShelf>> =
         youTubeMusicClient.search(query = query, filter = filter)
 
@@ -128,12 +125,7 @@ class MusicRepository @Inject constructor(
         }
         return youTubeMusicClient.resolveStreams(track.videoId).mapCatching { resolved ->
             val audioUrl = resolved.audioUrl ?: error("No downloadable audio stream available")
-            val codecShort = resolved.audioCodec.ifBlank { "OPUS" }
-            val qualityLabel = if (resolved.audioBitrateKbps > 0) {
-                "Hi-Res • ${resolved.audioBitrateKbps} kbps $codecShort"
-            } else {
-                "Hi-Res Audio"
-            }
+            val qualityLabel = if (resolved.audioBitrateKbps > 0) "${resolved.audioBitrateKbps} kbps" else "High Audio"
             highSpeedDownloadManager.enqueueMusicDownload(
                 videoId = track.videoId,
                 title = track.title.ifBlank { resolved.title ?: "Unknown Track" },

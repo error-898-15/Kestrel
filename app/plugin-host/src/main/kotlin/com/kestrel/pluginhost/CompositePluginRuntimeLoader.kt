@@ -82,9 +82,7 @@ class CompositePluginRuntimeLoader @Inject constructor(
         when (plugin.repoType) {
             RepoType.CLOUDSTREAM -> cs3PluginLoader.loadPlugin(plugin)
 
-            RepoType.HIKARI -> hikiPluginLoader.loadPlugin(plugin).onSuccess {
-                _otherConfigurableIds.update { ids -> ids + plugin.id }
-            }
+            RepoType.HIKARI -> hikiPluginLoader.loadPlugin(plugin)
 
             RepoType.VEGA -> withContext(ioDispatcher) {
                 runCatching {
@@ -213,86 +211,59 @@ class CompositePluginRuntimeLoader @Inject constructor(
 
     override suspend fun openOrLoadSettings(plugin: PluginMetadata): Result<ProviderSettingsUiTarget> =
         when (plugin.repoType) {
-            RepoType.CLOUDSTREAM -> {
-                val res = cs3PluginLoader.openOrLoadSettings(plugin)
-                if (res.isSuccess) {
-                    res
-                } else {
-                    Result.success(buildStandardOverrideConfig(plugin, defaultNote = res.exceptionOrNull()?.message))
+            RepoType.CLOUDSTREAM -> cs3PluginLoader.openOrLoadSettings(plugin)
+
+            RepoType.HIKARI -> Result.failure(IllegalStateException("${plugin.displayName} has no settings menu"))
+
+            RepoType.VEGA, RepoType.SKYSTREAM -> withContext(ioDispatcher) {
+                runCatching {
+                    ProviderSettingsUiTarget.NuvioConfig(
+                        pluginId = plugin.id,
+                        displayName = plugin.displayName,
+                        fields = emptyList(),
+                        customHeaders = settingsStore.getHeaders(plugin.id)
+                    )
                 }
             }
 
-            RepoType.HIKARI -> withContext(ioDispatcher) {
-                Result.success(
-                    buildStandardOverrideConfig(
-                        plugin = plugin,
-                        defaultNote = "Configure domain mirror override and custom HTTP headers for ${plugin.displayName}."
-                    )
-                )
-            }
-
-            RepoType.VEGA, RepoType.SKYSTREAM -> withContext(ioDispatcher) {
-                val inspectedFields = runCatching {
-                    val file = plugin.localFilePath?.let(::File)?.takeIf { it.exists() && it.isFile }
-                    if (file != null && plugin.repoType == RepoType.SKYSTREAM) {
-                        val payload = skyStreamJsEngine.readArchive(file)
-                        nuvioJsEngine.inspectSettingsSchema(
-                            pluginId = plugin.id,
-                            scraperId = "sky-${plugin.internalName}",
-                            scriptCode = payload.scriptCode
-                        )
-                    } else {
-                        emptyList()
-                    }
-                }.getOrDefault(emptyList())
-
-                Result.success(
-                    buildStandardOverrideConfig(
-                        plugin = plugin,
-                        scriptFields = inspectedFields,
-                        defaultNote = null
-                    )
-                )
-            }
-
             RepoType.ZANGETSU -> withContext(ioDispatcher) {
-                val inspectedFields = runCatching {
-                    val file = plugin.localFilePath?.let(::File)?.takeIf { it.exists() && it.isFile }
-                        ?: return@runCatching emptyList()
-                    zangetsuJsEngine.inspectSettingsSchema(
+                runCatching {
+                    val filePath = plugin.localFilePath
+                        ?: error("Install ${plugin.displayName} before configuring settings")
+                    val file = File(filePath)
+                    require(file.exists()) { "Missing Zangetsu script for ${plugin.displayName}" }
+                    val fields = zangetsuJsEngine.inspectSettingsSchema(
                         pluginId = plugin.id,
                         sourceId = plugin.internalName,
                         scriptCode = file.readText()
                     )
-                }.getOrDefault(emptyList())
-
-                Result.success(
-                    buildStandardOverrideConfig(
-                        plugin = plugin,
-                        scriptFields = inspectedFields,
-                        defaultNote = null
+                    ProviderSettingsUiTarget.NuvioConfig(
+                        pluginId = plugin.id,
+                        displayName = plugin.displayName,
+                        fields = fields,
+                        customHeaders = settingsStore.getHeaders(plugin.id)
                     )
-                )
+                }
             }
 
             RepoType.NUVIO -> withContext(ioDispatcher) {
-                val inspectedFields = runCatching {
-                    val file = plugin.localFilePath?.let(::File)?.takeIf { it.exists() && it.isFile }
-                        ?: return@runCatching emptyList()
-                    nuvioJsEngine.inspectSettingsSchema(
+                runCatching {
+                    val filePath = plugin.localFilePath
+                        ?: error("Install ${plugin.displayName} before configuring settings")
+                    val file = File(filePath)
+                    require(file.exists()) { "Missing scraper file for ${plugin.displayName}" }
+                    val fields = nuvioJsEngine.inspectSettingsSchema(
                         pluginId = plugin.id,
                         scraperId = plugin.internalName,
                         scriptCode = file.readText()
                     )
-                }.getOrDefault(emptyList())
-
-                Result.success(
-                    buildStandardOverrideConfig(
-                        plugin = plugin,
-                        scriptFields = inspectedFields,
-                        defaultNote = null
+                    ProviderSettingsUiTarget.NuvioConfig(
+                        pluginId = plugin.id,
+                        displayName = plugin.displayName,
+                        fields = fields,
+                        customHeaders = settingsStore.getHeaders(plugin.id)
                     )
-                )
+                }
             }
 
             RepoType.STREMIO -> withContext(ioDispatcher) {
@@ -328,7 +299,7 @@ class CompositePluginRuntimeLoader @Inject constructor(
                                 }
                                 else -> null
                             }
-                        }.distinctBy { it.value }
+                        }
                         val key = field.key.ifBlank { "config_$idx" }
                         ProviderSettingField(
                             key = key,
@@ -339,7 +310,7 @@ class CompositePluginRuntimeLoader @Inject constructor(
                             options = options,
                             required = field.required
                         )
-                    }.distinctBy { it.key }
+                    }
 
                     ProviderSettingsUiTarget.StremioConfig(
                         pluginId = plugin.id,
@@ -352,70 +323,9 @@ class CompositePluginRuntimeLoader @Inject constructor(
                         fields = fields,
                         customHeaders = savedHeaders
                     )
-                }.recoverCatching {
-                    ProviderSettingsUiTarget.StremioConfig(
-                        pluginId = plugin.id,
-                        displayName = plugin.displayName,
-                        manifestUrl = plugin.downloadUrl,
-                        configureWebUrl = stremioClient.configureUrlOf(plugin.downloadUrl, null),
-                        isConfigurable = true,
-                        fields = emptyList(),
-                        customHeaders = settingsStore.getHeaders(plugin.id)
-                    )
                 }
             }
         }
-
-    private fun buildStandardOverrideConfig(
-        plugin: PluginMetadata,
-        scriptFields: List<ProviderSettingField> = emptyList(),
-        defaultNote: String? = null
-    ): ProviderSettingsUiTarget.NuvioConfig {
-        val savedValues = settingsStore.getValues(plugin.id)
-        val savedHeaders = settingsStore.getHeaders(plugin.id)
-        val merged = mutableListOf<ProviderSettingField>()
-        if (!defaultNote.isNullOrBlank()) {
-            merged.add(
-                ProviderSettingField(
-                    key = "_provider_note",
-                    type = ProviderSettingType.HEADER,
-                    label = "${plugin.displayName} Configuration",
-                    description = defaultNote
-                )
-            )
-        }
-        merged.addAll(scriptFields)
-        if (merged.none { it.key.equals("customBaseUrl", ignoreCase = true) || it.key.equals("baseUrl", ignoreCase = true) }) {
-            merged.add(
-                ProviderSettingField(
-                    key = "customBaseUrl",
-                    type = ProviderSettingType.TEXT,
-                    label = "Domain / Base URL Override",
-                    description = "Optional mirror URL (e.g. https://mirror.example.com)",
-                    defaultValue = "",
-                    currentValue = savedValues["customBaseUrl"].orEmpty()
-                )
-            )
-        }
-        if (merged.none { it.key.equals("userAgent", ignoreCase = true) }) {
-            merged.add(
-                ProviderSettingField(
-                    key = "userAgent",
-                    type = ProviderSettingType.TEXT,
-                    label = "Custom User-Agent",
-                    description = "Optional User-Agent header override",
-                    defaultValue = "",
-                    currentValue = savedValues["userAgent"].orEmpty()
-                )
-            )
-        }
-        return ProviderSettingsUiTarget.NuvioConfig(
-            pluginId = plugin.id,
-            displayName = plugin.displayName,
-            fields = merged.distinctBy { it.key },
-            customHeaders = savedHeaders
-        )
-    }
 
     override suspend fun saveProviderSettings(
         plugin: PluginMetadata,
@@ -424,10 +334,7 @@ class CompositePluginRuntimeLoader @Inject constructor(
     ): Result<Unit> = withContext(ioDispatcher) {
         runCatching {
             when (plugin.repoType) {
-                RepoType.CLOUDSTREAM -> {
-                    cs3PluginLoader.saveProviderSettings(plugin, values, customHeaders).getOrThrow()
-                }
-                RepoType.HIKARI,
+                RepoType.CLOUDSTREAM, RepoType.HIKARI -> Unit
                 RepoType.NUVIO,
                 RepoType.STREMIO,
                 RepoType.VEGA,

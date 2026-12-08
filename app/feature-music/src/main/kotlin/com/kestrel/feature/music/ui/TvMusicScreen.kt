@@ -20,7 +20,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -35,7 +34,6 @@ import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.DownloadForOffline
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.MusicNote
-import androidx.compose.material.icons.outlined.OndemandVideo
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
@@ -45,9 +43,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -95,7 +91,6 @@ fun TvMusicScreen(
     onSubmitSearch: () -> Unit,
     onCardClick: (MusicCardItem, List<MusicCardItem>) -> Unit,
     onPlayTrack: (MusicTrack, List<MusicTrack>, String) -> Unit,
-    onPlayTrackVideo: (MusicTrack, List<MusicTrack>, String) -> Unit = onPlayTrack,
     onPlayOffline: (DownloadTask) -> Unit,
     onDownloadTrack: (MusicTrack) -> Unit,
     onDownloadCollection: (MusicCollectionDetail) -> Unit,
@@ -103,7 +98,6 @@ fun TvMusicScreen(
     onCloseDetail: () -> Unit,
     onOpenPlayer: () -> Unit,
     onRefresh: () -> Unit,
-    onLoadMoreHome: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val colors = KestrelTheme.colors
@@ -202,29 +196,7 @@ fun TvMusicScreen(
                     onOpenSubCard = { card -> onCardClick(card, emptyList()) }
                 )
             } else {
-                val tvHomeListState = rememberLazyListState()
-                LaunchedEffect(
-                    tvHomeListState,
-                    browseState.shelves.size,
-                    browseState.hasMoreHome,
-                    browseState.isLoadingMoreHome,
-                    browseState.searchActive,
-                    browseState.offlineOnlyMode,
-                    browseState.selectedChipId
-                ) {
-                    if (browseState.searchActive || browseState.offlineOnlyMode) return@LaunchedEffect
-                    snapshotFlow {
-                        val info = tvHomeListState.layoutInfo
-                        val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
-                        lastVisible to info.totalItemsCount
-                    }.collect { (lastVisible, total) ->
-                        if (total > 0 && lastVisible >= total - 2 && browseState.hasMoreHome && !browseState.isLoadingMoreHome) {
-                            onLoadMoreHome()
-                        }
-                    }
-                }
                 LazyColumn(
-                    state = tvHomeListState,
                     modifier = Modifier.fillMaxSize(),
                     flingBehavior = rememberKestrelFling(),
                     contentPadding = PaddingValues(top = 18.dp, bottom = 36.dp),
@@ -369,20 +341,10 @@ fun TvMusicScreen(
                                 isSearching = browseState.isSearching,
                                 results = browseState.searchResults,
                                 downloadedIds = downloadedVideoIds,
-                                downloadingIds = downloadingVideoIds,
                                 onQueryChange = onSearchQueryChange,
                                 onSelectFilter = onSelectSearchFilter,
                                 onSubmit = onSubmitSearch,
                                 onCardClick = onCardClick,
-                                onPlayVideoCard = { card, list ->
-                                    val track = card.toTrackOrNull()
-                                    if (track != null) {
-                                        val queue = list.mapNotNull { it.toTrackOrNull() }.ifEmpty { listOf(track) }
-                                        onPlayTrackVideo(track, queue, "Music Video")
-                                    } else {
-                                        onCardClick(card, list)
-                                    }
-                                },
                                 onDownloadTrack = onDownloadTrack
                             )
                         }
@@ -670,31 +632,6 @@ fun TvMusicScreen(
                                         onFocusedCard = { card -> focusedHeroCard = card },
                                         onCardClick = { card -> onCardClick(card, shelf.items) }
                                     )
-                                }
-                                if (browseState.isLoadingMoreHome || (browseState.hasMoreHome && browseState.shelves.isNotEmpty())) {
-                                    item(key = "tv_music_infinite_loader") {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(vertical = 18.dp),
-                                            horizontalArrangement = Arrangement.Center,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            if (browseState.isLoadingMoreHome) {
-                                                CircularProgressIndicator(
-                                                    modifier = Modifier.size(22.dp),
-                                                    strokeWidth = 2.dp,
-                                                    color = colors.accent
-                                                )
-                                                Spacer(modifier = Modifier.width(12.dp))
-                                                Text(
-                                                    text = "Loading more shelves...",
-                                                    color = colors.textSecondary,
-                                                    fontSize = 13.sp
-                                                )
-                                            }
-                                        }
-                                    }
                                 }
                             }
                         }
@@ -994,12 +931,10 @@ private fun TvMusicSearchSection(
     isSearching: Boolean,
     results: List<MusicShelf>,
     downloadedIds: Set<String>,
-    downloadingIds: Set<String>,
     onQueryChange: (String) -> Unit,
     onSelectFilter: (MusicSearchFilter) -> Unit,
     onSubmit: () -> Unit,
     onCardClick: (MusicCardItem, List<MusicCardItem>) -> Unit,
-    onPlayVideoCard: (MusicCardItem, List<MusicCardItem>) -> Unit,
     onDownloadTrack: (MusicTrack) -> Unit
 ) {
     val colors = KestrelTheme.colors
@@ -1023,7 +958,7 @@ private fun TvMusicSearchSection(
             Box(modifier = Modifier.weight(1f)) {
                 if (query.isEmpty()) {
                     Text(
-                        text = "Search songs, videos, albums, artists, playlists...",
+                        text = "Search songs, albums, artists, playlists…",
                         color = colors.textMuted,
                         fontSize = 15.sp
                     )
@@ -1090,163 +1025,17 @@ private fun TvMusicSearchSection(
             ) {
                 CircularProgressIndicator(color = colors.accent)
             }
-        } else if (query.isNotBlank() && results.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(colors.surface)
-                    .border(1.dp, colors.borderSubtle, RoundedCornerShape(16.dp))
-                    .padding(24.dp)
-            ) {
-                Text(
-                    text = "No results found for \"$query\". Try another filter or keyword.",
-                    color = colors.textSecondary,
-                    fontSize = 14.sp
-                )
-            }
         } else {
-            val topShelf = results.firstOrNull { it.items.isNotEmpty() }
-            val topCard = topShelf?.items?.firstOrNull()
-            if (filter == MusicSearchFilter.ALL && topCard != null) {
-                val topVid = topCard.videoId
-                val isTopDl = topVid != null && topVid in downloadedIds
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(colors.surface)
-                        .border(1.dp, colors.borderSubtle, RoundedCornerShape(18.dp))
-                        .padding(16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(16.dp)
-                    ) {
-                        AsyncImage(
-                            model = rememberKestrelImageRequest(topCard.thumbnailUrl),
-                            contentDescription = topCard.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(76.dp)
-                                .clip(if (topCard.type == MusicItemType.ARTIST) CircleShape else RoundedCornerShape(12.dp))
-                                .background(colors.surfaceLow)
-                        )
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                text = "TOP RESULT",
-                                color = colors.accent,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 1.sp
-                            )
-                            Text(
-                                text = topCard.title,
-                                color = colors.textPrimary,
-                                fontSize = 20.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = topCard.subtitle.ifBlank { topCard.type.name.lowercase().replaceFirstChar { it.uppercase() } },
-                                color = colors.textSecondary,
-                                fontSize = 13.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Row(
-                            modifier = Modifier
-                                .tvFocusable(
-                                    shape = CircleShape,
-                                    focusedScale = 1.05f,
-                                    focusedBorderColor = Color.White,
-                                    focusedBackground = colors.accent,
-                                    unfocusedBackground = colors.accent,
-                                    onClick = { onCardClick(topCard, topShelf.items) }
-                                )
-                                .padding(horizontal = 18.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(Icons.Outlined.PlayArrow, contentDescription = null, tint = colors.onAccent, modifier = Modifier.size(18.dp))
-                            Text(if (topVid != null) "Play Audio" else "Open", color = colors.onAccent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                        }
-                        if (topVid != null) {
-                            Row(
-                                modifier = Modifier
-                                    .tvFocusable(
-                                        shape = CircleShape,
-                                        focusedScale = 1.05f,
-                                        focusedBorderColor = colors.accent,
-                                        unfocusedBorderColor = colors.borderSubtle,
-                                        focusedBackground = colors.surfaceHigh,
-                                        unfocusedBackground = colors.surfaceLow,
-                                        onClick = { onPlayVideoCard(topCard, topShelf.items) }
-                                    )
-                                    .padding(horizontal = 16.dp, vertical = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(Icons.Outlined.OndemandVideo, contentDescription = null, tint = colors.textPrimary, modifier = Modifier.size(17.dp))
-                                Text("Watch Video", color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .tvFocusable(
-                                        shape = CircleShape,
-                                        focusedScale = 1.05f,
-                                        focusedBorderColor = colors.accent,
-                                        unfocusedBorderColor = colors.borderSubtle,
-                                        focusedBackground = colors.surfaceHigh,
-                                        unfocusedBackground = colors.surfaceLow,
-                                        onClick = { if (!isTopDl) topCard.toTrackOrNull()?.let(onDownloadTrack) }
-                                    )
-                                    .padding(horizontal = 16.dp, vertical = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (isTopDl) Icons.Outlined.CheckCircle else Icons.Outlined.Download,
-                                    contentDescription = null,
-                                    tint = if (isTopDl) colors.statusSuccess else colors.textPrimary,
-                                    modifier = Modifier.size(17.dp)
-                                )
-                                Text(if (isTopDl) "Downloaded" else "Hi-Res", color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                    }
-                }
-            }
-
             results.forEach { shelf ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = shelf.title,
-                        color = colors.textPrimary,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "${shelf.items.size} results",
-                        color = colors.textSecondary,
-                        fontSize = 12.sp
-                    )
-                }
+                Text(
+                    text = shelf.title,
+                    color = colors.textPrimary,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold
+                )
                 shelf.items.forEach { item ->
                     val vid = item.videoId
                     val isDownloaded = vid != null && vid in downloadedIds
-                    val isDownloading = vid != null && vid in downloadingIds
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -1273,7 +1062,7 @@ private fun TvMusicSearchSection(
                                 contentDescription = item.title,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
-                                    .size(52.dp)
+                                    .size(50.dp)
                                     .clip(if (item.type == MusicItemType.ARTIST) CircleShape else RoundedCornerShape(10.dp))
                                     .background(colors.surfaceLow)
                             )
@@ -1307,45 +1096,18 @@ private fun TvMusicSearchSection(
                                         unfocusedBorderColor = colors.borderSubtle,
                                         focusedBackground = colors.surfaceHigh,
                                         unfocusedBackground = colors.surface,
-                                        onClick = { onPlayVideoCard(item, shelf.items) }
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.OndemandVideo,
-                                    contentDescription = "Watch Video",
-                                    tint = colors.textPrimary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .tvFocusable(
-                                        shape = CircleShape,
-                                        focusedScale = 1.08f,
-                                        focusedBorderColor = colors.accent,
-                                        unfocusedBorderColor = colors.borderSubtle,
-                                        focusedBackground = colors.surfaceHigh,
-                                        unfocusedBackground = colors.surface,
                                         onClick = {
-                                            if (!isDownloaded && !isDownloading) {
-                                                item.toTrackOrNull()?.let(onDownloadTrack)
-                                            }
+                                            if (!isDownloaded) item.toTrackOrNull()?.let(onDownloadTrack)
                                         }
                                     ),
                                 contentAlignment = Alignment.Center
                             ) {
-                                if (isDownloading) {
-                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = colors.accent)
-                                } else {
-                                    Icon(
-                                        imageVector = if (isDownloaded) Icons.Outlined.CheckCircle else Icons.Outlined.Download,
-                                        contentDescription = if (isDownloaded) "Downloaded" else "Download Hi-Res",
-                                        tint = if (isDownloaded) colors.statusSuccess else colors.textPrimary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
+                                Icon(
+                                    imageVector = if (isDownloaded) Icons.Outlined.CheckCircle else Icons.Outlined.Download,
+                                    contentDescription = if (isDownloaded) "Downloaded" else "Download",
+                                    tint = if (isDownloaded) colors.statusSuccess else colors.textPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
                         }
                     }

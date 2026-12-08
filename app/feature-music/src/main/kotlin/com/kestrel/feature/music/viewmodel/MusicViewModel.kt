@@ -48,9 +48,6 @@ data class MusicBrowseUiState(
     val activeDetail: MusicCollectionDetail? = null,
     val isLoadingDetail: Boolean = false,
     val offlineOnlyMode: Boolean = false,
-    val isLoadingMoreHome: Boolean = false,
-    val homeContinuationToken: String? = null,
-    val hasMoreHome: Boolean = true,
     val errorMessage: String? = null,
     val toastMessage: String? = null
 ) {
@@ -179,9 +176,6 @@ class MusicViewModel @Inject constructor(
                 _browseState.update {
                     it.copy(
                         isLoading = false,
-                        isLoadingMoreHome = false,
-                        homeContinuationToken = home.continuationToken,
-                        hasMoreHome = !home.continuationToken.isNullOrBlank() || chip.id == "home",
                         chips = if (chip.id == "home" && home.chips.isNotEmpty()) mergedChips else it.chips,
                         shelves = home.shelves,
                         errorMessage = null
@@ -195,52 +189,6 @@ class MusicViewModel @Inject constructor(
                         errorMessage = if (it.downloadedTracks.isNotEmpty()) null else (err.message ?: "Unable to connect to music catalog")
                     )
                 }
-            }
-        }
-    }
-
-    private val infiniteExploreBatches = listOf(
-        "FEmusic_explore" to null,
-        "FEmusic_charts" to null,
-        "FEmusic_new_releases" to null,
-        "FEmusic_moods_and_genres" to null
-    )
-    private var exploreBatchCursor = 0
-
-    fun loadMoreHomeShelves() {
-        val current = _browseState.value
-        if (current.isLoading || current.isLoadingMoreHome || current.offlineOnlyMode || current.searchActive) return
-        if (!current.hasMoreHome) return
-
-        val token = current.homeContinuationToken
-        viewModelScope.launch {
-            _browseState.update { it.copy(isLoadingMoreHome = true) }
-            val result = if (!token.isNullOrBlank()) {
-                musicRepository.fetchHomeContinuation(token)
-            } else if (exploreBatchCursor < infiniteExploreBatches.size) {
-                val (browseId, params) = infiniteExploreBatches[exploreBatchCursor++]
-                musicRepository.fetchHome(browseId = browseId, params = params)
-            } else {
-                _browseState.update { it.copy(isLoadingMoreHome = false, hasMoreHome = false) }
-                return@launch
-            }
-
-            result.onSuccess { page ->
-                _browseState.update { state ->
-                    val existingTitles = state.shelves.map { it.title.lowercase() }.toSet()
-                    val freshShelves = page.shelves.filter { shelf ->
-                        shelf.items.isNotEmpty() && shelf.title.lowercase() !in existingTitles
-                    }
-                    val hasNext = !page.continuationToken.isNullOrBlank() || exploreBatchCursor < infiniteExploreBatches.size
-                    state.copy(
-                        isLoadingMoreHome = false,
-                        homeContinuationToken = page.continuationToken,
-                        hasMoreHome = hasNext,
-                        shelves = state.shelves + freshShelves
-                    )
-                }
-            }.onFailure {
-                _browseState.update { it.copy(isLoadingMoreHome = false) }
             }
         }
     }

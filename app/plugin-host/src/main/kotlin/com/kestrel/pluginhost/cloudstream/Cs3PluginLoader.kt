@@ -2,38 +2,27 @@
 package com.kestrel.pluginhost.cloudstream
 
 import android.app.Activity
-import android.app.UiModeManager
 import android.content.Context
 import android.content.res.AssetManager
-import android.content.res.Configuration
 import android.content.res.Resources
-import android.os.Bundle
 import android.util.Log
-import android.view.LayoutInflater
-import android.view.View
-import android.view.ViewGroup
-import androidx.fragment.app.Fragment
-import androidx.fragment.app.FragmentActivity
-import androidx.fragment.app.FragmentManager
-import androidx.lifecycle.Lifecycle
 import com.hikari.app.HikariApp
 import com.kestrel.core.di.IoDispatcher
 import com.kestrel.domain.model.PluginMetadata
-import com.kestrel.domain.model.ProviderSettingField
-import com.kestrel.domain.model.ProviderSettingType
 import com.kestrel.domain.model.ProviderSettingsUiTarget
 import com.kestrel.domain.model.RepoType
 import com.kestrel.domain.provider.SourceProvider
 import com.kestrel.domain.repository.PluginRuntimeLoader
 import com.kestrel.pluginhost.AdapterRegistry
 import com.kestrel.pluginhost.PluginSandbox
-import com.kestrel.pluginhost.settings.ProviderSettingsStore
 import com.lagradost.cloudstream3.APIHolder
 import com.lagradost.cloudstream3.CloudStreamApp
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
 import com.lagradost.cloudstream3.CommonActivity
+import com.lagradost.cloudstream3.findFragmentActivity
 import com.lagradost.cloudstream3.LoadResponse
 import com.lagradost.cloudstream3.MainAPI
-import com.lagradost.cloudstream3.findFragmentActivity
 import com.lagradost.cloudstream3.plugins.BasePlugin
 import com.lagradost.cloudstream3.plugins.Plugin
 import com.lagradost.cloudstream3.plugins.PluginData
@@ -75,7 +64,6 @@ class Cs3PluginLoader @Inject constructor(
     @ApplicationContext private val context: Context,
     private val adapterRegistry: AdapterRegistry,
     private val sandbox: PluginSandbox,
-    private val settingsStore: ProviderSettingsStore,
     private val json: Json,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher
 ) : PluginRuntimeLoader {
@@ -85,7 +73,6 @@ class Cs3PluginLoader @Inject constructor(
         val filePath: String,
         val instance: BasePlugin,
         val providers: List<SourceProvider>,
-        val apis: List<MainAPI>,
         val metadata: PluginMetadata
     )
 
@@ -101,6 +88,11 @@ class Cs3PluginLoader @Inject constructor(
     private val _homeReloadRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     override val homeReloadRequests: Flow<Unit> = _homeReloadRequests.asSharedFlow()
 
+    /**
+     * PERF: CloudStreamApp.init() reflectively loads MainAPIKt, nicehttp Requests, Jackson
+     * ObjectMapper, and SSL/OkHttp shims. Running it inside Hilt constructor init {} blocked
+     * the Main Thread for seconds on cold start! Initialize lazily on ioDispatcher instead.
+     */
     private fun ensureCloudStreamInitialized() {
         if (cloudStreamInitialized.compareAndSet(false, true)) {
             CloudStreamApp.init(context)
@@ -126,7 +118,6 @@ class Cs3PluginLoader @Inject constructor(
                 ensureCloudStreamInitialized()
                 val existing = loadedByPluginId[plugin.id]
                 if (existing != null) {
-                    applyStoredOverrides(plugin.id, existing.apis)
                     return@withLock Result.success(existing.providers)
                 }
 
@@ -134,6 +125,7 @@ class Cs3PluginLoader @Inject constructor(
                     val path = plugin.localFilePath ?: error("Plugin has not been downloaded")
                     val file = File(path)
                     require(file.exists() && file.length() > 0L) { "Missing .cs3 file at $path" }
+                    // Android 14+ refuses dynamic code loading from writable files.
                     runCatching { file.setReadOnly() }
 
                     val dexOutDir = File(context.codeCacheDir, "cs3_dex/${plugin.id}")
@@ -162,6 +154,8 @@ class Cs3PluginLoader @Inject constructor(
                     val instance = pluginClass.getDeclaredConstructor().newInstance()
                     instance.filename = file.absolutePath
 
+                    // Attach plugin APK resources whenever requested or bundled in the zip,
+                    // even if manifest.json omitted requiresResources=true.
                     if (instance is Plugin && (manifest.requiresResources || hasZipResources(file))) {
                         attachPluginResources(file, instance)
                     }
@@ -182,7 +176,6 @@ class Cs3PluginLoader @Inject constructor(
                     if (activeActivity != null) {
                         injectActivityIntoApis(matchingApis, activeActivity)
                     }
-                    applyStoredOverrides(plugin.id, matchingApis)
 
                     val adapters = matchingApis.mapIndexed { idx, api ->
                         if (api.sourcePlugin.isNullOrBlank()) {
@@ -204,15 +197,17 @@ class Cs3PluginLoader @Inject constructor(
                         filePath = file.absolutePath,
                         instance = instance,
                         providers = adapters,
-                        apis = matchingApis,
                         metadata = plugin
                     )
                     syncOnlinePluginsList()
 
-                    _configurablePluginIds.update { current -> current + plugin.id }
+                    val hasSettings = (instance as? Plugin)?.openSettings != null
+                    _configurablePluginIds.update { current ->
+                        if (hasSettings) current + plugin.id else current - plugin.id
+                    }
 
                     sandbox.markHealthy(plugin.id)
-                    Log.i(TAG, "Loaded ${plugin.displayName} (${adapters.size} MainAPI provider(s))")
+                    Log.i(TAG, "Loaded ${plugin.displayName} (${adapters.size} MainAPI provider(s), hasSettings=$hasSettings)")
                     adapters
                 }.onFailure { err ->
                     Log.e(TAG, "Failed to load ${plugin.displayName}", err)
@@ -238,32 +233,21 @@ class Cs3PluginLoader @Inject constructor(
             return Result.failure(IllegalArgumentException("Not a CloudStream plugin"))
         }
         CloudStreamApp.bindContextOnly(context)
-
-        // Ensure loaded if installed, without crashing if disabled or missing local archive
-        if (loadedByPluginId[plugin.id] == null && !plugin.localFilePath.isNullOrBlank()) {
-            runCatching { loadPlugin(plugin) }
+        val existing = loadedByPluginId[plugin.id]
+        if (existing == null) {
+            loadPlugin(plugin).onFailure { return Result.failure(it) }
         }
-
         val record = loadedByPluginId[plugin.id]
-        val csPlugin = record?.instance as? Plugin
+            ?: return Result.failure(IllegalStateException("Enable ${plugin.displayName} to open settings"))
+        val csPlugin = record.instance as? Plugin
         val openSettingsFn = csPlugin?.openSettings
-        val defaultMainUrl = record?.apis?.firstOrNull()?.mainUrl.orEmpty()
-
-        val uiMode = runCatching {
-            (context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager)?.currentModeType
-        }.getOrNull()
-        val isTvDevice = uiMode == Configuration.UI_MODE_TYPE_TELEVISION
-
+            ?: return Result.failure(IllegalStateException("${plugin.displayName} has no settings menu"))
         val rawActivity = liveActivity()
-        val hostActivity = rawActivity?.findFragmentActivity() ?: rawActivity
+            ?: return Result.failure(IllegalStateException("No active screen available for settings"))
+        val hostActivity = rawActivity.findFragmentActivity() ?: rawActivity
 
-        // On Android TV or when native openSettings is unavailable, always open Kestrel's safe TV/Mobile settings modal
-        if (openSettingsFn == null || hostActivity == null || isTvDevice) {
-            return Result.success(buildSafeFallbackConfig(plugin, defaultMainUrl, null))
-        }
-
-        // Attach merged resources defensively so plugin XML layouts never crash on missing host attributes
-        if (csPlugin.resources == null && record != null) {
+        // Defensive: attach bundled plugin resources if the plugin didn't declare requiresResources
+        if (csPlugin.resources == null) {
             val archive = File(record.filePath)
             if (archive.exists() && hasZipResources(archive)) {
                 attachPluginResources(archive, csPlugin)
@@ -271,7 +255,7 @@ class Cs3PluginLoader @Inject constructor(
         }
 
         return withContext(Dispatchers.Main.immediate) {
-            val nativeAttempt = runCatching {
+            runCatching {
                 if (hostActivity.isFinishing || hostActivity.isDestroyed) {
                     error("Host screen is closing")
                 }
@@ -281,77 +265,28 @@ class Cs3PluginLoader @Inject constructor(
                     APIHolder.allProviders.filter { it.sourcePlugin == record.filePath },
                     hostActivity
                 )
-
                 if (hostActivity is FragmentActivity && hostActivity.supportFragmentManager.isStateSaved) {
-                    var waitedMs = 0L
-                    while (hostActivity.supportFragmentManager.isStateSaved && waitedMs < 1_500L) {
-                        delay(100L)
-                        waitedMs += 100L
-                    }
-                    if (hostActivity.supportFragmentManager.isStateSaved) {
-                        error("FragmentManager state saved")
-                    }
-                }
-
-                // Monitor immediate Fragment/inflation errors and prevent uncaught UI crash
-                var inflationFailed: Throwable? = null
-                val fragmentActivity = hostActivity as? FragmentActivity
-                val callback = if (fragmentActivity != null) {
-                    object : FragmentManager.FragmentLifecycleCallbacks() {
-                        override fun onFragmentPreAttached(fm: FragmentManager, f: Fragment, ctx: Context) {
-                            runCatching {
-                                ctx.setTheme(hostActivity.applicationInfo.theme)
-                            }
+                    if (hostActivity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                        // Wait (max ~3s) until the screen has resumed and the fragment manager accepts transactions.
+                        var waitedMs = 0L
+                        while (hostActivity.supportFragmentManager.isStateSaved && waitedMs < 3_000L) {
+                            delay(100L)
+                            waitedMs += 100L
                         }
-
-                        override fun onFragmentViewCreated(
-                            fm: FragmentManager,
-                            f: Fragment,
-                            v: View,
-                            savedInstanceState: Bundle?
-                        ) {
-                            // Successfully inflated
+                        if (hostActivity.supportFragmentManager.isStateSaved) {
+                            error("Wait for screen to resume before opening provider settings")
                         }
-                    }.also { cb ->
-                        fragmentActivity.supportFragmentManager.registerFragmentLifecycleCallbacks(cb, true)
+                        openSettingsFn.invoke(hostActivity)
+                    } else {
+                        error("Wait for screen to resume before opening provider settings")
                     }
-                } else null
-
-                val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
-                try {
-                    Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
-                        Log.e(TAG, "Caught async plugin settings error for ${plugin.displayName}", throwable)
-                        inflationFailed = throwable
-                    }
+                } else {
                     openSettingsFn.invoke(hostActivity)
-                } finally {
-                    Thread.setDefaultUncaughtExceptionHandler(previousHandler)
-                    if (fragmentActivity != null && callback != null) {
-                        runCatching {
-                            fragmentActivity.supportFragmentManager.unregisterFragmentLifecycleCallbacks(callback)
-                        }
-                    }
-                }
-
-                if (inflationFailed != null) {
-                    throw inflationFailed!!
                 }
                 ProviderSettingsUiTarget.NativeCloudStreamOpened(plugin.id)
+            }.onFailure { err ->
+                Log.e(TAG, "Failed to open settings for ${plugin.displayName}", err)
             }
-
-            nativeAttempt.fold(
-                onSuccess = { Result.success(it) },
-                onFailure = { err ->
-                    Log.w(TAG, "Native .cs3 settings fell back to Kestrel modal for ${plugin.displayName}: ${err.message}")
-                    Result.success(
-                        buildSafeFallbackConfig(
-                            plugin = plugin,
-                            defaultMainUrl = defaultMainUrl,
-                            note = "Native plugin dialog could not render safely (${err.javaClass.simpleName}). Use Kestrel provider overrides below."
-                        )
-                    )
-                }
-            )
         }
     }
 
@@ -359,83 +294,7 @@ class Cs3PluginLoader @Inject constructor(
         plugin: PluginMetadata,
         values: Map<String, String>,
         customHeaders: Map<String, String>
-    ): Result<Unit> = withContext(ioDispatcher) {
-        runCatching {
-            settingsStore.saveValues(plugin.id, values)
-            settingsStore.saveHeaders(plugin.id, customHeaders)
-            loadedByPluginId[plugin.id]?.let { rec ->
-                applyStoredOverrides(plugin.id, rec.apis)
-            }
-            Unit
-        }
-    }
-
-    private fun buildSafeFallbackConfig(
-        plugin: PluginMetadata,
-        defaultMainUrl: String,
-        note: String?
-    ): ProviderSettingsUiTarget.NuvioConfig {
-        val savedValues = settingsStore.getValues(plugin.id)
-        val savedHeaders = settingsStore.getHeaders(plugin.id)
-        val fields = buildList {
-            if (!note.isNullOrBlank()) {
-                add(
-                    ProviderSettingField(
-                        key = "_cs3_notice",
-                        type = ProviderSettingType.HEADER,
-                        label = "${plugin.displayName} Safe Configuration",
-                        description = note
-                    )
-                )
-            }
-            add(
-                ProviderSettingField(
-                    key = "customBaseUrl",
-                    type = ProviderSettingType.TEXT,
-                    label = "Domain / Mirror URL Override",
-                    description = if (defaultMainUrl.isNotBlank()) "Current: $defaultMainUrl" else "https://example.com",
-                    defaultValue = defaultMainUrl,
-                    currentValue = savedValues["customBaseUrl"] ?: defaultMainUrl
-                )
-            )
-            add(
-                ProviderSettingField(
-                    key = "userAgent",
-                    type = ProviderSettingType.TEXT,
-                    label = "Custom User-Agent",
-                    description = "Optional User-Agent override for protected streams",
-                    defaultValue = "",
-                    currentValue = savedValues["userAgent"].orEmpty()
-                )
-            )
-            add(
-                ProviderSettingField(
-                    key = "preferDoh",
-                    type = ProviderSettingType.TOGGLE,
-                    label = "Prefer DoH / Mirror Bypass",
-                    description = "Route provider lookups using Kestrel DNS resolver settings",
-                    defaultValue = "false",
-                    currentValue = savedValues["preferDoh"] ?: "false"
-                )
-            )
-        }
-        return ProviderSettingsUiTarget.NuvioConfig(
-            pluginId = plugin.id,
-            displayName = plugin.displayName,
-            fields = fields,
-            customHeaders = savedHeaders
-        )
-    }
-
-    private fun applyStoredOverrides(pluginId: String, apis: List<MainAPI>) {
-        val values = settingsStore.getValues(pluginId)
-        val baseUrl = values["customBaseUrl"]?.trim()?.trimEnd('/').orEmpty()
-        if (baseUrl.isNotBlank() && (baseUrl.startsWith("http://") || baseUrl.startsWith("https://"))) {
-            apis.forEach { api ->
-                runCatching { api.mainUrl = baseUrl }
-            }
-        }
-    }
+    ): Result<Unit> = Result.success(Unit)
 
     private fun liveActivity(): Activity? {
         fun usable(a: Activity?): Boolean = a != null && !a.isFinishing && !a.isDestroyed
@@ -524,7 +383,6 @@ class Cs3PluginLoader @Inject constructor(
         runCatching {
             val assets = AssetManager::class.java.getDeclaredConstructor().newInstance()
             val addAssetPath = AssetManager::class.java.getMethod("addAssetPath", String::class.java)
-            runCatching { addAssetPath.invoke(assets, context.applicationInfo.sourceDir) }
             addAssetPath.invoke(assets, file.absolutePath)
             @Suppress("DEPRECATION")
             plugin.resources = Resources(
