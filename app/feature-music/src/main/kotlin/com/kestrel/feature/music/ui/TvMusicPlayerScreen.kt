@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.feature.music.ui
 
-import android.view.SurfaceView
-import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
@@ -82,10 +80,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.ui.AspectRatioFrameLayout
-import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
 import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.TvModalFocusScope
@@ -200,42 +195,44 @@ fun TvMusicPlayerScreen(
                     }
                 }
         ) {
-            // 1. Full-screen High-Resolution Stage (Sharp 1200px Artwork, Full-bleed 16:9 YouTube Video, or AMOLED Dark Mode)
+            // 1. Full-screen High-Resolution Stage (Sharp 1200px Artwork, Full-bleed 16:9 Hardware TextureView Video, or AMOLED Dark Mode)
             if (!playerState.darkCinemaMode) {
-                if (playerState.isVideoMode) {
-                    AndroidView(
-                        factory = { ctx ->
-                            PlayerView(ctx).apply {
-                                useController = false
-                                isFocusable = false
-                                isFocusableInTouchMode = false
-                                descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
-                                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                                layoutParams = ViewGroup.LayoutParams(
-                                    ViewGroup.LayoutParams.MATCH_PARENT,
-                                    ViewGroup.LayoutParams.MATCH_PARENT
-                                )
-                                (videoSurfaceView as? SurfaceView)?.setZOrderMediaOverlay(false)
-                                player = controller.exoPlayer
-                            }
-                        },
-                        update = { view ->
-                            view.isFocusable = false
-                            view.isFocusableInTouchMode = false
-                            if (view.player !== controller.exoPlayer) {
-                                view.player = controller.exoPlayer
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else if (highResArtworkUrl.isNotBlank()) {
+                if (highResArtworkUrl.isNotBlank()) {
                     AsyncImage(
                         model = rememberKestrelImageRequest(highResArtworkUrl),
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
-                        alpha = 0.92f,
+                        alpha = if (playerState.isVideoMode) 0.55f else 0.92f,
                         modifier = Modifier.fillMaxSize()
                     )
+                }
+                if (playerState.isVideoMode) {
+                    MusicVideoSurface(
+                        exoPlayer = controller.exoPlayer,
+                        centerCrop = true,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    if (playerState.isResolvingVideo) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = 0.45f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                CircularProgressIndicator(color = colors.accent)
+                                Text(
+                                    text = "Loading YouTube Music Video…",
+                                    color = Color.White,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
                 }
 
                 // Cinematic gradient scrim: keeps top 50% crystal sharp and vibrant, darkens lower HUD for crisp white controls

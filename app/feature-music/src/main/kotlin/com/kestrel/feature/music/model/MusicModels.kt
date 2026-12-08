@@ -135,7 +135,8 @@ data class AudioQualityOption(
     val mimeType: String,
     val url: String,
     val contentLengthBytes: Long = 0L,
-    val isHiRes: Boolean = false
+    val isHiRes: Boolean = false,
+    val isHls: Boolean = false
 ) {
     /** Short codec name for UI, e.g. "OPUS" or "AAC". */
     val codecLabel: String
@@ -164,10 +165,13 @@ data class ResolvedMusicStreams(
     val audioQualityOptions: List<AudioQualityOption> = emptyList(),
     val videoUrl: String? = null,
     val videoAdaptiveUrl: String? = null,
+    val audioHlsUrl: String? = null,
     val hlsVideoUrl: String? = null,
     val videoQualityLabel: String? = null,
     val resolvedVideoId: String? = null,
     val requestHeaders: Map<String, String> = emptyMap(),
+    val clientTag: String = "",
+    val expiresAtMs: Long = 0L,
     val durationSeconds: Int = 0,
     val title: String? = null,
     val author: String? = null,

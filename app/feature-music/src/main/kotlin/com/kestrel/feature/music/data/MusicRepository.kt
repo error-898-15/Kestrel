@@ -108,11 +108,23 @@ class MusicRepository @Inject constructor(
     suspend fun fetchMixForTrack(videoId: String): Result<MusicUpNextResult> =
         youTubeMusicClient.fetchUpNextAndRelated(videoId = videoId, playlistId = "RDAMVM$videoId")
 
-    suspend fun resolveStreams(videoId: String): Result<ResolvedMusicStreams> =
-        youTubeMusicClient.resolveStreams(videoId = videoId)
+    suspend fun resolveStreams(
+        videoId: String,
+        excludeClients: Set<String> = emptySet()
+    ): Result<ResolvedMusicStreams> =
+        youTubeMusicClient.resolveStreams(
+            videoId = videoId,
+            excludeClients = excludeClients
+        )
 
-    suspend fun resolveMusicVideoForTrack(track: MusicTrack): Result<ResolvedMusicStreams> =
-        youTubeMusicClient.resolveMusicVideoForTrack(track = track)
+    suspend fun resolveMusicVideoForTrack(
+        track: MusicTrack,
+        excludeClients: Set<String> = emptySet()
+    ): Result<ResolvedMusicStreams> =
+        youTubeMusicClient.resolveMusicVideoForTrack(
+            track = track,
+            excludeClients = excludeClients
+        )
 
     suspend fun fetchLyrics(track: MusicTrack): LyricsState =
         lyricsClient.fetchLyrics(
@@ -147,15 +159,21 @@ class MusicRepository @Inject constructor(
             }
         }
         return youTubeMusicClient.resolveStreams(track.videoId).mapCatching { resolved ->
-            val selectedOpt = preferredQuality?.let { pref ->
-                resolved.audioQualityOptions.firstOrNull { it.itag == pref.itag && it.itag != 0 }
-                    ?: resolved.audioQualityOptions.firstOrNull {
+            val downloadableOptions = resolved.audioQualityOptions.filterNot { it.isHls }
+            val selectedOpt = preferredQuality?.takeUnless { it.isHls }?.let { pref ->
+                downloadableOptions.firstOrNull { it.itag == pref.itag && it.itag != 0 }
+                    ?: downloadableOptions.firstOrNull {
                         it.codec == pref.codec && it.bitrateKbps == pref.bitrateKbps
                     }
                     ?: pref
-            } ?: resolved.audioQualityOptions.firstOrNull()
+            } ?: downloadableOptions.firstOrNull()
 
-            val audioUrl = selectedOpt?.url ?: resolved.audioUrl
+            val audioUrl = selectedOpt?.url
+                ?: resolved.audioUrl?.takeUnless {
+                    it.contains(".m3u8", ignoreCase = true) ||
+                        it.contains("hls_playlist", ignoreCase = true) ||
+                        it.contains("hls_variant", ignoreCase = true)
+                }
                 ?: error("No downloadable Hi-Res audio stream available")
             val codec = selectedOpt?.codec ?: resolved.audioCodec
             val kbps = selectedOpt?.bitrateKbps ?: resolved.audioBitrateKbps

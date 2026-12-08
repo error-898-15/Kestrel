@@ -3,7 +3,6 @@ package com.kestrel.feature.music.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
@@ -95,9 +94,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.media3.ui.AspectRatioFrameLayout
-import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
 import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.iosLiquidGlass
@@ -435,22 +431,16 @@ fun MusicPlayerSheet(
                                     .background(Color.Black)
                                     .border(1.dp, colors.borderStrong, RoundedCornerShape(22.dp))
                             ) {
-                                AndroidView(
-                                    factory = { ctx ->
-                                        PlayerView(ctx).apply {
-                                            useController = false
-                                            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                                            layoutParams = ViewGroup.LayoutParams(
-                                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                                ViewGroup.LayoutParams.MATCH_PARENT
-                                            )
-                                            player = controller.ensurePlayerInitialized()
-                                        }
-                                    },
-                                    update = { view ->
-                                        val exo = controller.ensurePlayerInitialized()
-                                        if (view.player !== exo) view.player = exo
-                                    },
+                                AsyncImage(
+                                    model = rememberKestrelImageRequest(upgradeMusicArtworkUrl(track.thumbnailUrl, 1200)),
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    alpha = 0.35f,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                MusicVideoSurface(
+                                    exoPlayer = controller.ensurePlayerInitialized(),
+                                    centerCrop = false,
                                     modifier = Modifier.fillMaxSize()
                                 )
                                 if (playerState.isResolvingVideo || playerState.isResolvingStream || playerState.isBuffering) {
