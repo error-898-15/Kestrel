@@ -1255,7 +1255,7 @@ internal fun TvRepositoryPluginsShell(
 
         // Repository ⋮ Quick Actions Modal Dialog
         repoActionMenuTarget?.let { targetRepo ->
-            TvModalFocusScope(onDismiss = { repoActionMenuTarget = null }) {
+            TvModalFocusScope(onDismissRequest = { repoActionMenuTarget = null }) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -1905,7 +1905,7 @@ internal fun TvShellAddUrlDialog(
         runCatching { inputFocus.requestFocus() }
     }
 
-    TvModalFocusScope(onDismiss = onDismiss) {
+    TvModalFocusScope(onDismissRequest = onDismiss) {
         Box(
             modifier = Modifier
                 .fillMaxSize()

@@ -290,7 +290,7 @@ private fun TvScraperSiteConfigDialog(
     var stripRedirects by remember(site.id) { mutableStateOf(site.stripRedirects) }
     var wpFallback by remember(site.id) { mutableStateOf(site.useWpJsonFallback) }
 
-    TvModalFocusScope(onDismiss = onDismiss) {
+    TvModalFocusScope(onDismissRequest = onDismiss) {
         Box(
             modifier = Modifier
                 .fillMaxSize()

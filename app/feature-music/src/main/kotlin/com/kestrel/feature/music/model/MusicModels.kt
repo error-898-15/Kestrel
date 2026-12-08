@@ -136,7 +136,19 @@ data class AudioQualityOption(
     val url: String,
     val contentLengthBytes: Long = 0L,
     val isHiRes: Boolean = false
-)
+) {
+    /** Short codec name for UI, e.g. "OPUS" or "AAC". */
+    val codecLabel: String
+        get() = codec.trim().uppercase().ifBlank { "AUDIO" }
+
+    /** Tier badge for toasts / chips, e.g. "Hi-Res" or "160 kbps". */
+    val qualityBadge: String
+        get() = when {
+            isHiRes -> "Hi-Res"
+            bitrateKbps > 0 -> "$bitrateKbps kbps"
+            else -> "Hi-Res"
+        }
+}
 
 @Immutable
 data class ResolvedMusicStreams(
