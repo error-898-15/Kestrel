@@ -618,7 +618,7 @@ fun TvMusicPlayerScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = formatTvTime(playerState.positionMs),
+                                    text = formatTvPlayerTime(playerState.positionMs),
                                     color = if (seekBarFocused) Color.White else Color.White.copy(alpha = 0.82f),
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.SemiBold
@@ -632,7 +632,7 @@ fun TvMusicPlayerScreen(
                                     )
                                 }
                                 Text(
-                                    text = "-${formatTvTime(remainingMs)}",
+                                    text = "-${formatTvPlayerTime(remainingMs)}",
                                     color = if (seekBarFocused) Color.White else Color.White.copy(alpha = 0.82f),
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.SemiBold

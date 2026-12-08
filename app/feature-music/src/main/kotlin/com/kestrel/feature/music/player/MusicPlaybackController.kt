@@ -465,7 +465,7 @@ class MusicPlaybackController @Inject constructor(
             mutable.add(insertAt, track)
             s.copy(
                 queue = mutable,
-                statusNotice = ""${track.title}" will play next"
+                statusNotice = "\"${track.title}\" will play next"
             )
         }
         if (_state.value.currentTrack == null) {
@@ -482,7 +482,7 @@ class MusicPlaybackController @Inject constructor(
             val updated = (s.queue + track).distinctBy { it.videoId }
             s.copy(
                 queue = updated,
-                statusNotice = "Added "${track.title}" to queue"
+                statusNotice = "Added \"${track.title}\" to queue"
             )
         }
     }
@@ -969,7 +969,7 @@ class MusicPlaybackController @Inject constructor(
             musicRepository.downloadTrack(track, preferredQuality)
                 .onSuccess { task ->
                     _state.update {
-                        it.copy(statusNotice = "Downloading "${track.title}" (${task.qualityLabel})")
+                        it.copy(statusNotice = "Downloading \"${track.title}\" (${task.qualityLabel})")
                     }
                 }
                 .onFailure { err ->
