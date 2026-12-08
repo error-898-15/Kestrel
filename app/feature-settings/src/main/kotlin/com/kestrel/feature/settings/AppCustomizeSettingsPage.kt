@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,6 +24,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -49,9 +53,14 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.LiquidGlassUiConfig
+import com.kestrel.core.designsystem.LocalGlassBackdrop
+import com.kestrel.core.designsystem.LocalLiquidGlassUi
 import com.kestrel.core.designsystem.glassBackdropSource
 import com.kestrel.core.designsystem.liquidGlassSurface
 import com.kestrel.core.designsystem.rememberGlassBackdrop
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
 import com.kestrel.core.designsystem.kestrelNavClearance
 import com.kestrel.domain.model.AppCustomizeSettings
 import com.kestrel.domain.model.UiLayoutMode
@@ -122,11 +131,11 @@ internal fun AppCustomizePage(
             var blurDraft by remember(settings.liquidGlassBlurPercent) {
                 mutableFloatStateOf(settings.liquidGlassBlurPercent.coerceIn(0, 100).toFloat())
             }
+            val currentBlurPct = blurDraft.roundToInt().coerceIn(0, 100)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(cardSurface)
+                    .customizeGlassCard(cardSurface)
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -146,7 +155,7 @@ internal fun AppCustomizePage(
                             color = inkPrimary
                         )
                         Text(
-                            text = "Turns the Settings page and the bottom navigation bar into real frosted glass with a sliding black glass lens. The bar shrinks when you scroll down and grows back when you scroll up.",
+                            text = "Transforms Settings and the floating navigation bar into real frosted Liquid Glass with a 160Hz sliding black glass lens that shrinks on scroll down and expands on scroll up.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = inkSecondary
                         )
@@ -168,23 +177,111 @@ internal fun AppCustomizePage(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "Glass blur",
+                            text = "Background Blur Intensity",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = inkPrimary
                         )
                         Text(
-                            text = "${blurDraft.roundToInt()}%",
+                            text = "$currentBlurPct%",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = accentColor
                         )
                     }
+
+                    // Explicit Decrease (-) and Increase (+) Blur Controls
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val canDecrease = currentBlurPct > 0
+                        val canIncrease = currentBlurPct < 100
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    Color.White.copy(alpha = if (canDecrease) 0.14f else 0.06f)
+                                )
+                                .border(
+                                    width = 1.dp,
+                                    color = Color.White.copy(alpha = if (canDecrease) 0.34f else 0.12f),
+                                    shape = RoundedCornerShape(14.dp)
+                                )
+                                .clickable(enabled = canDecrease) {
+                                    val next = (currentBlurPct - 10).coerceAtLeast(0)
+                                    blurDraft = next.toFloat()
+                                    viewModel.setLiquidGlassBlurPercent(next)
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Remove,
+                                contentDescription = "Decrease Blur",
+                                tint = if (canDecrease) inkPrimary else inkSecondary.copy(alpha = 0.45f),
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Decrease",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (canDecrease) inkPrimary else inkSecondary.copy(alpha = 0.45f)
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    Color.White.copy(alpha = if (canIncrease) 0.14f else 0.06f)
+                                )
+                                .border(
+                                    width = 1.dp,
+                                    color = Color.White.copy(alpha = if (canIncrease) 0.34f else 0.12f),
+                                    shape = RoundedCornerShape(14.dp)
+                                )
+                                .clickable(enabled = canIncrease) {
+                                    val next = (currentBlurPct + 10).coerceAtMost(100)
+                                    blurDraft = next.toFloat()
+                                    viewModel.setLiquidGlassBlurPercent(next)
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Add,
+                                contentDescription = "Increase Blur",
+                                tint = if (canIncrease) inkPrimary else inkSecondary.copy(alpha = 0.45f),
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Increase",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (canIncrease) inkPrimary else inkSecondary.copy(alpha = 0.45f)
+                            )
+                        }
+                    }
+
                     Slider(
                         value = blurDraft,
-                        onValueChange = { blurDraft = it },
+                        onValueChange = { raw ->
+                            blurDraft = raw
+                            val rounded = raw.roundToInt().coerceIn(0, 100)
+                            if (rounded != settings.liquidGlassBlurPercent) {
+                                viewModel.setLiquidGlassBlurPercent(rounded)
+                            }
+                        },
                         onValueChangeFinished = {
-                            viewModel.setLiquidGlassBlurPercent(blurDraft.roundToInt())
+                            viewModel.setLiquidGlassBlurPercent(blurDraft.roundToInt().coerceIn(0, 100))
                         },
                         valueRange = 0f..100f,
                         colors = SliderDefaults.colors(
@@ -199,17 +296,17 @@ internal fun AppCustomizePage(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "Less blur (clear glass)",
+                            text = "Clear glass (0%)",
                             style = MaterialTheme.typography.bodySmall,
                             color = inkSecondary
                         )
                         Text(
-                            text = "More blur (frosted)",
+                            text = "Heavy frost blur (100%)",
                             style = MaterialTheme.typography.bodySmall,
                             color = inkSecondary
                         )
                     }
-                    LiquidGlassBlurPreview(blurPercent = blurDraft.roundToInt())
+                    LiquidGlassBlurPreview(blurPercent = currentBlurPct)
                 }
             }
         }
@@ -218,8 +315,7 @@ internal fun AppCustomizePage(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(cardSurface)
+                    .customizeGlassCard(cardSurface)
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -331,8 +427,7 @@ internal fun AppCustomizePage(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(cardSurface)
+                    .customizeGlassCard(cardSurface)
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -457,8 +552,7 @@ internal fun AppCustomizePage(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(cardSurface)
+                    .customizeGlassCard(cardSurface)
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -570,8 +664,7 @@ internal fun AppCustomizePage(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(cardSurface)
+                    .customizeGlassCard(cardSurface)
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
@@ -644,7 +737,27 @@ private fun CustomizeToggleRow(
     }
 }
 
-/** Live preview of the glass blur strength (updates while the slider is being dragged). */
+@Composable
+private fun Modifier.customizeGlassCard(fallbackSurface: Color): Modifier {
+    val glassCfg = LocalLiquidGlassUi.current
+    val glassBackdrop = LocalGlassBackdrop.current
+    return if (glassCfg.enabled && glassBackdrop != null) {
+        this
+            .clip(RoundedCornerShape(22.dp))
+            .liquidGlassSurface(
+                cornerRadius = 22.dp,
+                elevated = true,
+                backdrop = glassBackdrop,
+                config = glassCfg
+            )
+    } else {
+        this
+            .clip(RoundedCornerShape(22.dp))
+            .background(fallbackSurface)
+    }
+}
+
+/** Live preview of the glass blur intensity + Black Glass lens (updates live on Increase/Decrease/Slide). */
 @Composable
 private fun LiquidGlassBlurPreview(blurPercent: Int) {
     val backdrop = rememberGlassBackdrop(preBlurred = false)
@@ -654,7 +767,7 @@ private fun LiquidGlassBlurPreview(blurPercent: Int) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(104.dp)
+            .height(112.dp)
             .clip(RoundedCornerShape(20.dp))
     ) {
         Box(
@@ -663,35 +776,73 @@ private fun LiquidGlassBlurPreview(blurPercent: Int) {
                 .glassBackdropSource(backdrop)
                 .background(
                     Brush.linearGradient(
-                        colors = listOf(Color(0xFFE8892B), Color(0xFF8A5CF0), Color(0xFF1C9A78))
+                        colors = listOf(Color(0xFF965A16), Color(0xFF1E5D4E), Color(0xFF43318B))
                     )
                 )
                 .drawBehind {
-                    val r = 13.dp.toPx()
-                    drawCircle(Color.White.copy(alpha = 0.95f), r, Offset(size.width * 0.16f, size.height * 0.30f))
-                    drawCircle(Color(0xFF111111), r, Offset(size.width * 0.38f, size.height * 0.72f))
-                    drawCircle(Color.White.copy(alpha = 0.95f), r, Offset(size.width * 0.62f, size.height * 0.28f))
-                    drawCircle(Color(0xFF111111), r, Offset(size.width * 0.84f, size.height * 0.70f))
+                    val r = 15.dp.toPx()
+                    drawCircle(Color(0xFFFFD37A).copy(alpha = 0.92f), r, Offset(size.width * 0.16f, size.height * 0.30f))
+                    drawCircle(Color(0xFF111318), r * 0.9f, Offset(size.width * 0.36f, size.height * 0.74f))
+                    drawCircle(Color(0xFF7CF0D0).copy(alpha = 0.90f), r, Offset(size.width * 0.62f, size.height * 0.28f))
+                    drawCircle(Color(0xFFF5A3FF).copy(alpha = 0.85f), r * 0.95f, Offset(size.width * 0.84f, size.height * 0.68f))
                 }
         )
         Box(
             modifier = Modifier
                 .align(Alignment.Center)
-                .fillMaxWidth(0.84f)
-                .height(54.dp)
+                .fillMaxWidth(0.86f)
+                .height(56.dp)
                 .liquidGlassSurface(
-                    cornerRadius = 27.dp,
+                    cornerRadius = 28.dp,
                     elevated = true,
                     backdrop = backdrop,
-                    config = glassConfig
-                ),
+                    config = glassConfig,
+                    bar = true
+                )
+                .drawBehind {
+                    // Mini glossy Black Liquid Glass orb preview on the left side
+                    val orbD = size.height * 1.12f
+                    val orbLeft = 6.dp.toPx()
+                    val orbTop = (size.height - orbD) / 2f
+                    val corner = CornerRadius(orbD / 2f, orbD / 2f)
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                Color(0xFF343944).copy(alpha = 0.86f),
+                                Color(0xFF07080B).copy(alpha = 0.90f),
+                                Color(0xFF1B1F29).copy(alpha = 0.84f)
+                            ),
+                            startY = orbTop,
+                            endY = orbTop + orbD
+                        ),
+                        topLeft = Offset(orbLeft, orbTop),
+                        size = Size(orbD, orbD),
+                        cornerRadius = corner
+                    )
+                    drawRoundRect(
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.92f),
+                                Color.White.copy(alpha = 0.12f),
+                                Color.White.copy(alpha = 0.65f)
+                            ),
+                            start = Offset(orbLeft, orbTop),
+                            end = Offset(orbLeft + orbD, orbTop + orbD)
+                        ),
+                        topLeft = Offset(orbLeft, orbTop),
+                        size = Size(orbD, orbD),
+                        cornerRadius = corner,
+                        style = Stroke(width = 1.2.dp.toPx())
+                    )
+                },
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = "Liquid Glass",
+                text = "Liquid Glass • $blurPercent% Blur",
                 color = Color.White,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(start = 34.dp)
             )
         }
     }

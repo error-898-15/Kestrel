@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.core.designsystem
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -28,9 +27,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -44,6 +45,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -61,19 +63,26 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 private val LiquidDockInnerPad = 6.dp
-private val LiquidDockExpandedHeight = 70.dp
+private val LiquidDockExpandedHeight = 66.dp
 private val LiquidDockShrunkHeight = 46.dp
+private val LiquidDockMaxWidth = 352.dp
 
 /**
- * Floating "Liquid Glass" navigation bar (phone only).
+ * Floating "Liquid Glass" navigation bar (phone only) engineered for 120Hz–160Hz fluidity:
  *
- * - real blurred glass body ([liquidGlassSurface], blur strength = Liquid Glass slider),
- * - a round dark glass ball (as tall as the bar) that slides (elastic, spring driven) to the
- *   selected tab and stretches while it moves; the ball can also be dragged with a finger,
- * - not full width; when [shrunk] is true (list scrolled down) the bar becomes a smaller, labelless
- *   pill that sits lower, and grows back when [shrunk] is false (scrolled up).
+ * - Sleek non-full-width floating pill ([LiquidDockMaxWidth]) with real blurred glass body
+ *   controlled by the App Customize Liquid Glass blur level.
+ * - Large, prominent 3D glossy **Black Liquid Glass** lens orb (slightly taller than the bar at
+ *   rest, just like iMessage / iOS 26 liquid glass) with curved top-left specular sheen, bottom
+ *   caustic glow, and bright refractive rim.
+ * - Continuous sub-pixel finger sliding AND high-refresh-rate spring gliding with velocity-driven
+ *   liquid droplet stretch, touch lift, and live icon proximity magnification.
+ * - Smoothly compacts (shorter, narrower, labelless, and lower) when scrolling down a catalog list,
+ *   and expands smoothly back up when scrolling up.
  */
 @Composable
 fun LiquidGlassDock(
@@ -89,51 +98,67 @@ fun LiquidGlassDock(
     val light = KestrelTheme.colors.isLightTheme
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
     val count = items.size
     val currentSelected by rememberUpdatedState(selectedIndex)
     val currentOnSelect by rememberUpdatedState(onSelect)
 
-    // 0f = fully grown, 1f = shrunk
+    // 0f = fully expanded (scrolled up / top), 1f = compact lower pill (scrolled down)
     val shrink by animateFloatAsState(
         targetValue = if (shrunk) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.82f, stiffness = 520f),
+        animationSpec = spring(dampingRatio = 0.80f, stiffness = 540f),
         label = "liquidDockShrink"
     )
     val dockHeight = lerp(LiquidDockExpandedHeight, LiquidDockShrunkHeight, shrink)
-    val widthFraction = 1f - 0.22f * shrink
-    val labelAlpha = (1f - shrink * 1.7f).coerceIn(0f, 1f)
+    val widthFraction = 1f - 0.24f * shrink
+    val labelAlpha = (1f - shrink * 1.85f).coerceIn(0f, 1f)
+    val bottomOffset = lerp(14.dp, 6.dp, shrink)
+
+    // Extra vertical headroom around the bar so the big Black Glass lens orb can rise cleanly
+    // above and below the bar without ever getting clipped.
+    val orbOverflow = lerp(6.dp, 3.dp, shrink)
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 24.dp),
+            .padding(start = 22.dp, end = 22.dp, bottom = bottomOffset),
         contentAlignment = Alignment.BottomCenter
     ) {
         BoxWithConstraints(
             modifier = Modifier
-                .widthIn(max = 380.dp)
+                .widthIn(max = LiquidDockMaxWidth)
                 .fillMaxWidth(widthFraction)
-                .height(dockHeight)
+                .height(dockHeight + orbOverflow * 2)
         ) {
-            val totalPx = with(density) { maxWidth.toPx() }
             val padPx = with(density) { LiquidDockInnerPad.toPx() }
-            val slotPx = ((totalPx - padPx * 2f) / count).coerceAtLeast(1f)
+            val overflowPx = with(density) { orbOverflow.toPx() }
 
-            // Lens position is stored in "slot units" so it stays correct while the bar resizes.
+            // Lens leading & trailing edges in continuous slot units (0f..count.toFloat()).
+            // Using dual Animatables gives authentic 160Hz asymmetric liquid-droplet stretch
+            // when tapping tabs AND continuous pixel-locked finger tracking when scrubbing.
             val lensStart = remember { Animatable(0f) }
             val lensEnd = remember { Animatable(1f) }
             var placed by remember { mutableStateOf(false) }
-            var dragIndex by remember { mutableIntStateOf(-1) }
-            val targetIndex = if (dragIndex in items.indices) dragIndex else selectedIndex
+            var isDragging by remember { mutableStateOf(false) }
+            var lastDragSlot by remember { mutableIntStateOf(-1) }
+            var dragVelocityStretch by remember { mutableFloatStateOf(0f) }
+
+            val pressLift by animateFloatAsState(
+                targetValue = if (isDragging) 1f else 0f,
+                animationSpec = spring(dampingRatio = 0.68f, stiffness = 920f),
+                label = "liquidDockPressLift"
+            )
             val lensAlpha by animateFloatAsState(
-                targetValue = if (targetIndex in items.indices) 1f else 0f,
-                animationSpec = tween(durationMillis = 160),
+                targetValue = if (isDragging || selectedIndex in items.indices) 1f else 0f,
+                animationSpec = tween(durationMillis = 150),
                 label = "liquidDockLensAlpha"
             )
 
-            LaunchedEffect(targetIndex) {
-                if (targetIndex !in items.indices) return@LaunchedEffect
-                val ts = targetIndex.toFloat()
+            // Smooth 160Hz liquid spring glide when tapping tabs or returning from drag
+            LaunchedEffect(selectedIndex, isDragging) {
+                if (isDragging) return@LaunchedEffect
+                if (selectedIndex !in items.indices) return@LaunchedEffect
+                val ts = selectedIndex.toFloat()
                 val te = ts + 1f
                 if (!placed) {
                     lensStart.snapTo(ts)
@@ -142,36 +167,86 @@ fun LiquidGlassDock(
                     return@LaunchedEffect
                 }
                 val movingRight = ts > lensStart.value
-                val fast = spring<Float>(dampingRatio = 0.78f, stiffness = 1400f)
-                val slow = spring<Float>(dampingRatio = 0.86f, stiffness = 520f)
+                // Asymmetric high-stiffness leading edge + fluid trailing edge = 160Hz liquid glide
+                val leadSpring = spring<Float>(dampingRatio = 0.72f, stiffness = 1550f)
+                val trailSpring = spring<Float>(dampingRatio = 0.78f, stiffness = 560f)
                 coroutineScope {
-                    launch { lensStart.animateTo(ts, if (movingRight) slow else fast) }
-                    launch { lensEnd.animateTo(te, if (movingRight) fast else slow) }
+                    launch { lensStart.animateTo(ts, if (movingRight) trailSpring else leadSpring) }
+                    launch { lensEnd.animateTo(te, if (movingRight) leadSpring else trailSpring) }
                 }
             }
+
+            // Continuous center slot position (0f..count-1) for real-time icon proximity glow
+            val liveCenterSlot = ((lensStart.value + lensEnd.value) * 0.5f - 0.5f)
+                .coerceIn(0f, (count - 1).toFloat())
 
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .graphicsLayer { clip = false }
                     .pointerInput(count) {
                         detectHorizontalDragGestures(
                             onDragStart = { offset ->
-                                val slot = ((size.width - padPx * 2f) / count).coerceAtLeast(1f)
-                                dragIndex = ((offset.x - padPx) / slot).toInt().coerceIn(0, count - 1)
-                            },
-                            onDragEnd = {
-                                val picked = dragIndex
-                                dragIndex = -1
-                                if (picked in 0 until count && picked != currentSelected) {
-                                    currentOnSelect(picked)
+                                val slotW = ((size.width - padPx * 2f) / count).coerceAtLeast(1f)
+                                val rawSlot = ((offset.x - padPx) / slotW - 0.5f)
+                                    .coerceIn(0f, (count - 1).toFloat())
+                                isDragging = true
+                                dragVelocityStretch = 0f
+                                lastDragSlot = rawSlot.roundToInt().coerceIn(0, count - 1)
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                scope.launch {
+                                    lensStart.snapTo(rawSlot)
+                                    lensEnd.snapTo(rawSlot + 1f)
+                                    placed = true
                                 }
                             },
-                            onDragCancel = { dragIndex = -1 },
-                            onHorizontalDrag = { change, _ ->
-                                val slot = ((size.width - padPx * 2f) / count).coerceAtLeast(1f)
-                                val idx = ((change.position.x - padPx) / slot).toInt().coerceIn(0, count - 1)
-                                if (idx != dragIndex) {
-                                    dragIndex = idx
+                            onDragEnd = {
+                                val target = (((lensStart.value + lensEnd.value) * 0.5f) - 0.5f)
+                                    .roundToInt()
+                                    .coerceIn(0, count - 1)
+                                isDragging = false
+                                dragVelocityStretch = 0f
+                                lastDragSlot = -1
+                                if (target != currentSelected) {
+                                    currentOnSelect(target)
+                                } else {
+                                    // Snap cleanly back to the current tab center with liquid spring
+                                    val ts = target.toFloat()
+                                    val te = ts + 1f
+                                    scope.launch {
+                                        val settle = spring<Float>(dampingRatio = 0.72f, stiffness = 820f)
+                                        coroutineScope {
+                                            launch { lensStart.animateTo(ts, settle) }
+                                            launch { lensEnd.animateTo(te, settle) }
+                                        }
+                                    }
+                                }
+                            },
+                            onDragCancel = {
+                                isDragging = false
+                                dragVelocityStretch = 0f
+                                lastDragSlot = -1
+                            },
+                            onHorizontalDrag = { change, dragAmount ->
+                                val slotW = ((size.width - padPx * 2f) / count).coerceAtLeast(1f)
+                                val rawSlot = ((change.position.x - padPx) / slotW - 0.5f)
+                                    .coerceIn(0f, (count - 1).toFloat())
+                                val velocityStretch = (abs(dragAmount) / (slotW * 0.45f)).coerceIn(0f, 0.42f)
+                                dragVelocityStretch = dragVelocityStretch * 0.65f + velocityStretch * 0.35f
+
+                                // Elastic directional stretch while finger slides across the glass bar
+                                val halfExtra = dragVelocityStretch * 0.45f
+                                val stretchedStart = (rawSlot - halfExtra).coerceAtLeast(-0.14f)
+                                val stretchedEnd = (rawSlot + 1f + halfExtra).coerceAtMost(count + 0.14f)
+
+                                scope.launch {
+                                    lensStart.snapTo(stretchedStart)
+                                    lensEnd.snapTo(stretchedEnd)
+                                }
+
+                                val hoveredIdx = rawSlot.roundToInt().coerceIn(0, count - 1)
+                                if (hoveredIdx != lastDragSlot) {
+                                    lastDragSlot = hoveredIdx
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 }
                                 change.consume()
@@ -179,10 +254,12 @@ fun LiquidGlassDock(
                         )
                     }
             ) {
-                // 1) Glass body (blurred backdrop + tint + rim)
+                // 1) Frosted Liquid Glass pill body (centered vertically inside overflow container)
                 Box(
                     modifier = Modifier
-                        .fillMaxSize()
+                        .align(Alignment.Center)
+                        .fillMaxWidth()
+                        .height(dockHeight)
                         .liquidGlassSurface(
                             cornerRadius = 40.dp,
                             elevated = true,
@@ -192,57 +269,54 @@ fun LiquidGlassDock(
                         )
                 )
 
-                // 2) Round dark glass ball (slides to the selected tab, stretches while moving)
+                // 2) Large glossy 3D Black Liquid Glass Lens Orb (slides at 160Hz, stretches dynamically,
+                //    and rises slightly taller than the glass bar at rest just like iOS / iMessage)
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
+                        .graphicsLayer { clip = false }
                         .drawBehind {
                             val a = lensAlpha
                             if (a <= 0.01f) return@drawBehind
+                            val barH = (size.height - overflowPx * 2f).coerceAtLeast(1f)
                             val slot = ((size.width - padPx * 2f) / count).coerceAtLeast(1f)
-                            // ball diameter = bar height (a perfect circle at rest)
-                            val d = size.height * 0.94f
+
+                            // Prominent big Black Glass orb: 1.15x bar height when expanded, 1.12x when compact
+                            val baseOrbDiameter = barH * (1.15f - 0.03f * shrink) * (1f + 0.07f * pressLift)
                             val span = (lensEnd.value - lensStart.value) * slot
                             val centre = padPx + (lensStart.value + lensEnd.value) * 0.5f * slot
-                            // elastic stretch while the ball travels between tabs
-                            val extra = (span - slot).coerceAtLeast(0f)
-                            val width = d + extra
-                            val stretch = (extra / slot).coerceIn(0f, 1.2f)
-                            val h = d * (1f - 0.07f * stretch)
-                            val l = centre - width / 2f
-                            val r = centre + width / 2f
+
+                            // Dynamic liquid stretch while travelling or finger-scrubbing
+                            val travelExtra = (span - slot).coerceAtLeast(0f)
+                            val minPillWidth = maxOf(baseOrbDiameter, slot * 0.96f)
+                            val width = minPillWidth + travelExtra * 0.92f
+                            val stretchRatio = (travelExtra / slot).coerceIn(0f, 1.25f)
+                            val h = baseOrbDiameter * (1f - 0.075f * stretchRatio)
+
+                            val l = (centre - width / 2f).coerceIn(
+                                -overflowPx * 0.65f,
+                                size.width - width + overflowPx * 0.65f
+                            )
+                            val r = l + width
                             val top = (size.height - h) / 2f
                             val corner = CornerRadius(h / 2f, h / 2f)
 
-                            // soft ground shadow
+                            // 2a. Deep ambient shadow grounding the raised Black Glass lens
                             drawRoundRect(
-                                color = Color.Black.copy(alpha = 0.22f * a),
-                                topLeft = Offset(l, top + 2.5.dp.toPx()),
-                                size = Size(width, h),
+                                color = Color.Black.copy(alpha = (0.34f + 0.08f * pressLift) * a),
+                                topLeft = Offset(l - 1.dp.toPx(), top + 3.dp.toPx()),
+                                size = Size(width + 2.dp.toPx(), h),
                                 cornerRadius = corner
                             )
-                            // dark smoked-glass body (translucent, so the bar still shows through)
-                            drawRoundRect(
-                                brush = Brush.verticalGradient(
-                                    colors = listOf(
-                                        Color(0xFF2E323C).copy(alpha = (if (light) 0.66f else 0.74f) * a),
-                                        Color(0xFF0B0D12).copy(alpha = (if (light) 0.62f else 0.70f) * a),
-                                        Color(0xFF181B22).copy(alpha = (if (light) 0.66f else 0.74f) * a)
-                                    ),
-                                    startY = top,
-                                    endY = top + h
-                                ),
-                                topLeft = Offset(l, top),
-                                size = Size(width, h),
-                                cornerRadius = corner
-                            )
-                            // soft inner glow along the bottom (glass thickness)
+
+                            // 2b. Deep Obsidian Black Smoked-Glass Body (glossy, translucent depth)
                             drawRoundRect(
                                 brush = Brush.verticalGradient(
                                     colorStops = arrayOf(
-                                        0.0f to Color.Transparent,
-                                        0.60f to Color.Transparent,
-                                        1.0f to Color.White.copy(alpha = 0.16f * a)
+                                        0.00f to Color(0xFF343944).copy(alpha = (if (light) 0.78f else 0.84f) * a),
+                                        0.28f to Color(0xFF101218).copy(alpha = (if (light) 0.84f else 0.88f) * a),
+                                        0.72f to Color(0xFF06070A).copy(alpha = (if (light) 0.82f else 0.86f) * a),
+                                        1.00f to Color(0xFF1D212B).copy(alpha = (if (light) 0.80f else 0.85f) * a)
                                     ),
                                     startY = top,
                                     endY = top + h
@@ -251,52 +325,99 @@ fun LiquidGlassDock(
                                 size = Size(width, h),
                                 cornerRadius = corner
                             )
-                            // glossy specular highlight on the upper-left of the ball
+
+                            // 2c. Radial optical dome depth (bright glass crown + luminous bottom refraction)
+                            drawRoundRect(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = (0.24f + 0.08f * pressLift) * a),
+                                        Color.Transparent
+                                    ),
+                                    center = Offset(l + width * 0.34f, top + h * 0.16f),
+                                    radius = maxOf(width, h) * 0.68f
+                                ),
+                                topLeft = Offset(l, top),
+                                size = Size(width, h),
+                                cornerRadius = corner
+                            )
+
+                            // 2d. Glossy upper specular crescent highlight (classic liquid glass dome glint)
                             drawRoundRect(
                                 brush = Brush.verticalGradient(
                                     colors = listOf(
-                                        Color.White.copy(alpha = 0.28f * a),
+                                        Color.White.copy(alpha = (0.38f + 0.10f * pressLift) * a),
+                                        Color.White.copy(alpha = 0.08f * a),
                                         Color.Transparent
                                     ),
-                                    startY = top,
-                                    endY = top + h * 0.45f
+                                    startY = top + h * 0.03f,
+                                    endY = top + h * 0.44f
                                 ),
-                                topLeft = Offset(l + width * 0.14f, top + h * 0.05f),
-                                size = Size(width * 0.72f, h * 0.42f),
-                                cornerRadius = CornerRadius(h * 0.21f, h * 0.21f)
+                                topLeft = Offset(l + width * 0.12f, top + h * 0.04f),
+                                size = Size(width * 0.76f, h * 0.38f),
+                                cornerRadius = CornerRadius(h * 0.19f, h * 0.19f)
                             )
-                            // bright rim: strong top-left and bottom-right, faint in between
-                            val rimPx = 1.3.dp.toPx()
+
+                            // 2e. Soft bottom internal caustic glow (glass thickness)
+                            drawRoundRect(
+                                brush = Brush.verticalGradient(
+                                    colorStops = arrayOf(
+                                        0.00f to Color.Transparent,
+                                        0.62f to Color.Transparent,
+                                        1.00f to Color.White.copy(alpha = 0.22f * a)
+                                    ),
+                                    startY = top,
+                                    endY = top + h
+                                ),
+                                topLeft = Offset(l, top),
+                                size = Size(width, h),
+                                cornerRadius = corner
+                            )
+
+                            // 2f. High-contrast refractive liquid rim (bright 10-o'clock & 4-o'clock speculars)
+                            val rimPx = (1.45f + 0.25f * pressLift).dp.toPx()
                             drawRoundRect(
                                 brush = Brush.linearGradient(
                                     colors = listOf(
-                                        Color.White.copy(alpha = 0.85f * a),
+                                        Color.White.copy(alpha = 0.94f * a),
+                                        Color.White.copy(alpha = 0.16f * a),
                                         Color.White.copy(alpha = 0.10f * a),
-                                        Color.White.copy(alpha = 0.08f * a),
-                                        Color.White.copy(alpha = 0.58f * a)
+                                        Color.White.copy(alpha = 0.70f * a)
                                     ),
                                     start = Offset(l, top),
                                     end = Offset(r, top + h)
                                 ),
                                 topLeft = Offset(l + rimPx / 2f, top + rimPx / 2f),
                                 size = Size((width - rimPx).coerceAtLeast(0f), (h - rimPx).coerceAtLeast(0f)),
-                                cornerRadius = CornerRadius((h - rimPx) / 2f),
+                                cornerRadius = CornerRadius(((h - rimPx) / 2f).coerceAtLeast(0f)),
                                 style = Stroke(width = rimPx)
                             )
                         }
                 )
 
-                // 3) Icons + labels
+                // 3) Interactive icons + labels with live continuous lens-proximity illumination
                 Row(
                     modifier = Modifier
-                        .fillMaxSize()
+                        .align(Alignment.Center)
+                        .fillMaxWidth()
+                        .height(dockHeight)
                         .padding(horizontal = LiquidDockInnerPad),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     items.forEachIndexed { index, item ->
+                        val focusWeight = if (lensAlpha > 0.05f) {
+                            (1f - abs(liveCenterSlot - index)).coerceIn(0f, 1f)
+                        } else {
+                            0f
+                        }
+                        val isActive = if (isDragging) {
+                            index == liveCenterSlot.roundToInt()
+                        } else {
+                            index == selectedIndex
+                        }
                         LiquidDockItemButton(
                             item = item,
-                            selected = index == targetIndex,
+                            selected = isActive,
+                            focusWeight = focusWeight,
                             labelAlpha = labelAlpha,
                             light = light,
                             modifier = Modifier
@@ -320,23 +441,17 @@ fun LiquidGlassDock(
 private fun LiquidDockItemButton(
     item: GlassDockItem,
     selected: Boolean,
+    focusWeight: Float,
     labelAlpha: Float,
     light: Boolean,
     modifier: Modifier,
     onClick: () -> Unit
 ) {
-    val idleColor = if (light) Color(0xFF3E424F) else Color(0xE6FFFFFF)
-    val tint by animateColorAsState(
-        targetValue = if (selected) Color.White else idleColor,
-        animationSpec = tween(durationMillis = 160),
-        label = "liquidDockIconTint"
-    )
-    val iconScale by animateFloatAsState(
-        targetValue = if (selected) 1.10f else 1f,
-        animationSpec = spring(dampingRatio = 0.6f, stiffness = 600f),
-        label = "liquidDockIconScale"
-    )
+    val idleColor = if (light) Color(0xFF2E3340) else Color(0xD9FFFFFF)
+    val tint = lerpColor(idleColor, Color.White, focusWeight)
+    val iconScale = 1f + 0.15f * focusWeight
     val interaction = remember { MutableInteractionSource() }
+
     Column(
         modifier = modifier
             .semantics(mergeDescendants = true) {
@@ -355,15 +470,15 @@ private fun LiquidDockItemButton(
         if (!item.profileAvatarUrl.isNullOrBlank()) {
             Box(
                 modifier = Modifier
-                    .size(25.dp)
+                    .size(24.dp)
                     .graphicsLayer {
                         scaleX = iconScale
                         scaleY = iconScale
                     }
                     .clip(CircleShape)
                     .border(
-                        width = if (selected) 2.dp else 1.2.dp,
-                        color = if (selected) Color.White else Color.White.copy(alpha = 0.55f),
+                        width = if (focusWeight > 0.5f) 2.dp else 1.2.dp,
+                        color = lerpColor(Color.White.copy(alpha = 0.55f), Color.White, focusWeight),
                         shape = CircleShape
                     )
             ) {
@@ -378,11 +493,11 @@ private fun LiquidDockItemButton(
             }
         } else {
             Icon(
-                imageVector = if (selected) item.selectedIcon else item.icon,
+                imageVector = if (focusWeight > 0.45f) item.selectedIcon else item.icon,
                 contentDescription = null,
                 tint = tint,
                 modifier = Modifier
-                    .size(24.dp)
+                    .size(22.dp)
                     .graphicsLayer {
                         scaleX = iconScale
                         scaleY = iconScale
@@ -392,20 +507,20 @@ private fun LiquidDockItemButton(
         if (labelAlpha > 0.02f) {
             Box(
                 modifier = Modifier
-                    .height(14.dp * labelAlpha)
+                    .height(13.dp * labelAlpha)
                     .graphicsLayer { alpha = labelAlpha },
                 contentAlignment = Alignment.TopCenter
             ) {
                 Text(
                     text = item.label,
                     color = tint,
-                    fontSize = 10.sp,
-                    lineHeight = 12.sp,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    fontSize = 9.5.sp,
+                    lineHeight = 11.sp,
+                    fontWeight = if (focusWeight > 0.5f) FontWeight.SemiBold else FontWeight.Medium,
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Clip,
-                    modifier = Modifier.padding(top = 2.dp)
+                    modifier = Modifier.padding(top = 1.5.dp)
                 )
             }
         }

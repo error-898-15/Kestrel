@@ -828,6 +828,7 @@ fun SettingsScreen(
                     // The wallpaper is a SIBLING of the content (never its parent) so the glass
                     // cards can safely sample and blur it.
                     LiquidGlassWallpaper(
+                        blurPercent = glassUiBlur,
                         modifier = Modifier
                             .fillMaxSize()
                             .glassBackdropSource(
@@ -1122,12 +1123,17 @@ private fun SettingsHubPage(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                val isGlassUi = LocalLiquidGlassUi.current.enabled
                 Box(
                     modifier = Modifier
                         .size(46.dp)
                         .clip(CircleShape)
-                        .background(CrimsonIconBg)
-                        .border(1.5.dp, CrimsonAccent.copy(alpha = 0.6f), CircleShape),
+                        .background(if (isGlassUi) Color.White.copy(alpha = 0.14f) else CrimsonIconBg)
+                        .border(
+                            width = if (isGlassUi) 1.2.dp else 1.5.dp,
+                            color = if (isGlassUi) Color.White.copy(alpha = 0.58f) else CrimsonAccent.copy(alpha = 0.6f),
+                            shape = CircleShape
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     if (activeProfile != null && !activeProfile.avatarUrl.isNullOrBlank()) {
@@ -1141,7 +1147,7 @@ private fun SettingsHubPage(
                         Icon(
                             imageVector = Icons.Outlined.Person,
                             contentDescription = null,
-                            tint = CrimsonAccent,
+                            tint = if (isGlassUi) Color.White else CrimsonAccent,
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -3296,24 +3302,43 @@ private fun Modifier.settingsGlass(cornerRadius: Dp, elevated: Boolean): Modifie
  * it once more (blur slider) and add their milky veil on top.
  */
 @Composable
-private fun LiquidGlassWallpaper(modifier: Modifier = Modifier) {
+private fun LiquidGlassWallpaper(
+    blurPercent: Int,
+    modifier: Modifier = Modifier
+) {
     val light = KestrelTheme.colors.isLightTheme
+    val blurFrac = blurPercent.coerceIn(0, 100) / 100f
     Box(
         modifier = modifier.drawWithCache {
             val w = size.width
             val h = size.height
+            // As blur increases, bokeh orbs expand and soften; as blur decreases, they sharpen
+            // so Increase/Decrease Blur is unmistakably visible behind every glass card.
+            val softness = 0.42f + 0.58f * blurFrac
 
             fun blob(color: Color, cx: Float, cy: Float, radius: Float, a: Float): Brush =
                 Brush.radialGradient(
                     colorStops = arrayOf(
                         0.00f to color.copy(alpha = a),
-                        0.30f to color.copy(alpha = a * 0.78f),
-                        0.60f to color.copy(alpha = a * 0.34f),
-                        0.85f to color.copy(alpha = a * 0.08f),
+                        (0.26f + 0.14f * softness) to color.copy(alpha = a * 0.82f),
+                        (0.56f + 0.16f * softness) to color.copy(alpha = a * 0.34f),
+                        0.88f to color.copy(alpha = a * 0.08f),
                         1.00f to Color.Transparent
                     ),
                     center = Offset(cx, cy),
-                    radius = radius
+                    radius = radius * (0.78f + 0.38f * blurFrac)
+                )
+
+            fun bokehOrb(color: Color, cx: Float, cy: Float, baseRadius: Float, a: Float): Brush =
+                Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.00f to color.copy(alpha = a),
+                        (0.62f - 0.36f * blurFrac) to color.copy(alpha = a * 0.75f),
+                        (0.84f - 0.18f * blurFrac) to color.copy(alpha = a * 0.22f),
+                        1.00f to Color.Transparent
+                    ),
+                    center = Offset(cx, cy),
+                    radius = baseRadius * (0.85f + 0.75f * blurFrac)
                 )
 
             val base: Color
@@ -3321,26 +3346,33 @@ private fun LiquidGlassWallpaper(modifier: Modifier = Modifier) {
             if (light) {
                 base = Color(0xFFEAEDF5)
                 blobs = listOf(
-                    blob(Color(0xFFE8A24A), w * 0.00f, h * 0.20f, w * 0.95f, 0.50f),
-                    blob(Color(0xFF4DB59A), w * 0.65f, h * 0.34f, w * 0.75f, 0.40f),
-                    blob(Color(0xFF9B7CF0), w * 1.00f, h * 0.62f, w * 0.85f, 0.42f),
-                    blob(Color(0xFF5C8EE6), w * 0.05f, h * 0.82f, w * 0.80f, 0.40f)
+                    blob(Color(0xFFE8A24A), w * 0.04f, h * 0.18f, w * 0.90f, 0.54f),
+                    blob(Color(0xFF4DB59A), w * 0.68f, h * 0.32f, w * 0.78f, 0.44f),
+                    blob(Color(0xFF9B7CF0), w * 0.96f, h * 0.62f, w * 0.85f, 0.45f),
+                    blob(Color(0xFF5C8EE6), w * 0.08f, h * 0.82f, w * 0.80f, 0.42f),
+                    bokehOrb(Color(0xFFFFCF86), w * 0.24f, h * 0.24f, w * 0.20f, 0.42f),
+                    bokehOrb(Color(0xFF8EF0D6), w * 0.74f, h * 0.52f, w * 0.22f, 0.38f)
                 )
             } else {
                 base = Color(0xFF040608)
                 blobs = listOf(
-                    // warm amber / brown glow, top-left
-                    blob(Color(0xFF7A4F10), w * 0.00f, h * 0.20f, w * 1.00f, 0.52f),
-                    // dark teal-green, upper middle / right
-                    blob(Color(0xFF123F36), w * 0.62f, h * 0.07f, w * 0.80f, 0.60f),
-                    // dark olive haze across the middle
-                    blob(Color(0xFF454620), w * 0.48f, h * 0.36f, w * 0.85f, 0.55f),
-                    // soft olive-gold highlight, left-middle
-                    blob(Color(0xFFA08C50), w * 0.00f, h * 0.55f, w * 0.60f, 0.42f),
-                    // pale sage highlight, right-lower (gives the frosted cards a lighter patch)
-                    blob(Color(0xFF7E8C80), w * 0.80f, h * 0.64f, w * 0.60f, 0.26f),
-                    // dark amber, bottom-left
-                    blob(Color(0xFF5C4010), w * 0.08f, h * 0.84f, w * 0.75f, 0.50f)
+                    // warm amber-gold glow, top-left
+                    blob(Color(0xFF8C5A14), w * 0.02f, h * 0.16f, w * 0.96f, 0.60f),
+                    // deep emerald-teal, upper middle / right
+                    blob(Color(0xFF144B40), w * 0.68f, h * 0.08f, w * 0.84f, 0.66f),
+                    // olive-moss atmospheric haze across middle
+                    blob(Color(0xFF4E5024), w * 0.48f, h * 0.38f, w * 0.85f, 0.58f),
+                    // warm golden spotlight, left-middle
+                    blob(Color(0xFFB89E54), w * 0.04f, h * 0.54f, w * 0.62f, 0.48f),
+                    // pale sage-cyan refraction patch, right-lower
+                    blob(Color(0xFF7FA096), w * 0.82f, h * 0.64f, w * 0.64f, 0.34f),
+                    // warm amber glow, bottom-left
+                    blob(Color(0xFF6B4812), w * 0.10f, h * 0.86f, w * 0.76f, 0.54f),
+                    // crisp bokeh accents that visibly soften/blur as blurPercent increases
+                    bokehOrb(Color(0xFFDAA94A), w * 0.18f, h * 0.22f, w * 0.18f, 0.36f),
+                    bokehOrb(Color(0xFF3AC4A4), w * 0.76f, h * 0.34f, w * 0.20f, 0.32f),
+                    bokehOrb(Color(0xFFC2B278), w * 0.28f, h * 0.60f, w * 0.17f, 0.30f),
+                    bokehOrb(Color(0xFF9AC0B6), w * 0.78f, h * 0.78f, w * 0.20f, 0.28f)
                 )
             }
             onDrawBehind {
@@ -3383,17 +3415,29 @@ private fun SettingsMenuRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        val isLiquidGlass = LocalLiquidGlassUi.current.enabled
         Box(
             modifier = Modifier
                 .size(38.dp)
                 .clip(RoundedCornerShape(11.dp))
-                .background(CrimsonIconBg),
+                .background(if (isLiquidGlass) Color.White.copy(alpha = 0.15f) else CrimsonIconBg)
+                .then(
+                    if (isLiquidGlass) {
+                        Modifier.border(
+                            width = 0.85.dp,
+                            color = Color.White.copy(alpha = 0.42f),
+                            shape = RoundedCornerShape(11.dp)
+                        )
+                    } else {
+                        Modifier
+                    }
+                ),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = CrimsonAccent,
+                tint = if (isLiquidGlass) Color.White else CrimsonAccent,
                 modifier = Modifier.size(20.dp)
             )
         }

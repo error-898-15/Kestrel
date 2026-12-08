@@ -384,7 +384,7 @@ fun KestrelAppShell(
         currentRoute == KestrelRoute.Home.route
 
     // ---- Liquid Glass UI (App Customize -> Liquid Glass UI): glass nav bar, shrinks on scroll ----
-    val liquidUiActive = !isTvLayout && !useAmbientCinemaUi && customize.liquidGlassUiEnabled
+    val liquidUiActive = !isTvLayout && customize.liquidGlassUiEnabled
     val liquidDockVisible = liquidUiActive &&
         (isTopLevelModern || currentRoute == KestrelRoute.Settings.route)
     val liquidGlassConfig = remember(customize.liquidGlassBlurPercent) {
@@ -396,16 +396,31 @@ fun KestrelAppShell(
         object : NestedScrollConnection {
             private var travelled = 0f
 
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                val dy = available.y
-                if (dy == 0f || abs(dy) < abs(available.x)) return Offset.Zero
-                // Finger moving up (list scrolls down) => dy < 0 => shrink. Moving down => grow.
+            private fun handleVerticalDelta(dy: Float, dx: Float) {
+                if (dy == 0f || abs(dy) < abs(dx)) return
+                // Finger moving up (catalog list scrolls down) => dy < 0 => shrink & drop lower.
+                // Finger moving down (catalog list scrolls up) => dy > 0 => expand back big.
                 if ((dy < 0f) != (travelled < 0f)) travelled = 0f
                 travelled += dy
-                if (travelled < -42f && !liquidDockShrunk) {
+                if (travelled < -28f && !liquidDockShrunk) {
                     liquidDockShrunk = true
-                } else if (travelled > 18f && liquidDockShrunk) {
+                } else if (travelled > 14f && liquidDockShrunk) {
                     liquidDockShrunk = false
+                }
+            }
+
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                handleVerticalDelta(available.y, available.x)
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                if (consumed.y != 0f) {
+                    handleVerticalDelta(consumed.y, consumed.x)
                 }
                 return Offset.Zero
             }
@@ -835,7 +850,6 @@ fun KestrelAppShell(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(bottom = 14.dp)
             )
         } else if (useAmbientCinemaUi && isTopLevelModern) {
             AmbientCinemaBottomCapsuleDock(
@@ -1208,7 +1222,8 @@ fun KestrelAppShell(
 
         val inFullscreenVideoRoute = currentRoute == "player" || currentRoute?.startsWith("iptv_player") == true
         if (!isTvLayout && musicPlayerState.currentTrack != null && !isMusicExpanded && !inFullscreenVideoRoute) {
-            val hasBottomDock = (useAmbientCinemaUi && isTopLevelModern) ||
+            val hasBottomDock = liquidDockVisible ||
+                (useAmbientCinemaUi && isTopLevelModern) ||
                 (isSpotlightSimple && isTopLevelModern) ||
                 (customize.uiLayoutMode == UiLayoutMode.MODERN_HUB && isTopLevelModern) ||
                 (customize.uiLayoutMode == UiLayoutMode.CLASSIC_KESTREL && classicSelectedIndex >= 0)

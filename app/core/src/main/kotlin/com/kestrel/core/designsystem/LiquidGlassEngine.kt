@@ -6,6 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -38,22 +39,29 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /**
- * Runtime switch for the phone-only "Liquid Glass UI" (App Customize -> Liquid Glass).
+ * Runtime switch for the phone-only "Liquid Glass UI" (App Customize -> Liquid Glass UI).
  *
- * [blurPercent] 0..100: higher = more blurry background behind every glass surface.
+ * [blurPercent] 0..100:
+ * - Decreasing (towards 0%) reduces background blur for clearer transparent glass.
+ * - Increasing (towards 100%) intensifies background blur & creamy frosted glass depth.
  */
 @Immutable
 data class LiquidGlassUiConfig(
     val enabled: Boolean = false,
     val blurPercent: Int = 55
 ) {
-    /** Blur radius in dp applied to the content behind glass. 0% = clear glass, 100% = very frosted. */
-    val blurRadiusDp: Float get() = blurPercent.coerceIn(0, 100) / 100f * 76f
+    /** Perceptually smooth blur radius in dp applied to content behind glass (0dp..60dp). */
+    val blurRadiusDp: Float
+        get() {
+            val t = blurPercent.coerceIn(0, 100) / 100f
+            return if (t <= 0.005f) 0f else t.pow(1.12f) * 60f
+        }
 
-    /** 0f..1f frost amount (used to make the tint a little denser as blur increases). */
+    /** 0f..1f frost amount controlling optical frost veil & specular softness. */
     val frost: Float get() = blurPercent.coerceIn(0, 100) / 100f
 
     companion object {
@@ -69,6 +77,7 @@ val LocalLiquidGlassUi = staticCompositionLocalOf { LiquidGlassUiConfig.Disabled
  * - [layer]: raw capture of the content (recorded by [glassBackdropSource]).
  * - [blurred]: optional pre-blurred copy (used by static backgrounds so many cards share ONE blur).
  * - [origin]: position of the source in the root, used to align the sampled region.
+ * - [appliedBlurPx]: reactive state so changing blur immediately redraws all glass surfaces.
  */
 @Stable
 class GlassBackdrop internal constructor(
@@ -76,6 +85,7 @@ class GlassBackdrop internal constructor(
     val blurred: GraphicsLayer?
 ) {
     var origin by mutableStateOf(Offset.Zero)
+    var appliedBlurPx by mutableFloatStateOf(-1f)
 }
 
 val LocalGlassBackdrop = staticCompositionLocalOf<GlassBackdrop?> { null }
@@ -88,7 +98,7 @@ fun rememberGlassBackdrop(preBlurred: Boolean = false): GlassBackdrop {
 }
 
 private val GlassSaturationFilter: ColorFilter =
-    ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(1.12f) })
+    ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(1.18f) })
 
 private fun GraphicsLayer.applyBlur(radiusPx: Float, saturation: ColorFilter?) {
     renderEffect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && radiusPx > 0.5f) {
@@ -102,9 +112,10 @@ private fun GraphicsLayer.applyBlur(radiusPx: Float, saturation: ColorFilter?) {
 /**
  * Marks a composable as the content that glass surfaces blur. Glass surfaces must be drawn
  * AFTER (above) this node and must not be children of it (e.g. the floating nav bar is a sibling
- * of the NavHost).
+ * of the NavHost, and the Settings wallpaper is a sibling of the Settings list).
  *
- * [blurRadiusPx] only matters when the backdrop was created with `preBlurred = true`.
+ * [blurRadiusPx] is tracked reactively so increasing or decreasing the blur slider/buttons
+ * immediately updates the recorded blur pass for every listening glass card.
  */
 fun Modifier.glassBackdropSource(
     backdrop: GlassBackdrop,
@@ -126,6 +137,9 @@ fun Modifier.glassBackdropSource(
                 pre.record(this, layoutDirection, IntSize(w, h)) {
                     drawLayer(backdrop.layer)
                 }
+                if (backdrop.appliedBlurPx != blurRadiusPx) {
+                    backdrop.appliedBlurPx = blurRadiusPx
+                }
             }
             drawLayer(backdrop.layer)
         }
@@ -136,13 +150,14 @@ private class GlassOriginHolder {
 }
 
 /**
- * Real iOS-style liquid glass surface:
- * 1. blurred + saturated copy of the content behind it (strength from the Liquid Glass slider),
- * 2. soft frosted tint, top sheen and specular highlight,
- * 3. bright refractive rim (top-left / bottom-right), inner glow and warm/cool edge reflections.
+ * Real iOS 26-style Liquid Glass surface:
+ * 1. Real blurred + vibrancy-boosted copy of the backdrop behind it (controlled by Increase/Decrease blur),
+ * 2. Luminous smoked/frosted glass veil with depth shading,
+ * 3. Specular top-left & bottom-right corner flares + dual refractive silver-white liquid rim.
  *
- * Works inside LazyColumn items. On Android < 12 (no RenderEffect) it falls back to a denser
- * frosted tint so text stays readable.
+ * Works smoothly inside LazyColumn items and at 120Hz–160Hz on floating navigation bars.
+ * On Android < 12 (no hardware RenderEffect) it smoothly scales frosted veil opacity so
+ * Increase / Decrease blur remains visibly responsive.
  */
 fun Modifier.liquidGlassSurface(
     cornerRadius: Dp,
@@ -157,10 +172,17 @@ fun Modifier.liquidGlassSurface(
     val light = KestrelTheme.colors.isLightTheme
     val blurLayer = rememberGraphicsLayer()
     val origin = remember { GlassOriginHolder() }
+    val blurPercentKey = cfg.blurPercent
+    val appliedBlurKey = bd?.appliedBlurPx ?: 0f
 
     Modifier
         .onGloballyPositioned { origin.value = it.positionInRoot() }
         .drawWithCache {
+            // Read reactive keys so Compose invalidates draw cache immediately on blur adjustments.
+            val currentBlurPct = blurPercentKey
+            @Suppress("UNUSED_VARIABLE")
+            val observedBackdropBlur = appliedBlurKey
+
             val w = size.width
             val h = size.height
             if (w <= 1f || h <= 1f) {
@@ -172,81 +194,90 @@ fun Modifier.liquidGlassSurface(
 
             val blurPx = cfg.blurRadiusDp * density
             val canBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-            val frost = cfg.frost
+            val frost = (currentBlurPct.coerceIn(0, 100) / 100f)
             val hasRealBackdrop = bd != null && (bd.blurred != null || canBlur)
-            val extraFrost = if (hasRealBackdrop) 0f else 0.24f
-            val saturation = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(1.12f) })
+            val extraFrost = if (hasRealBackdrop) 0f else (0.14f + 0.24f * frost)
 
+            // Frosted smoked-glass veil: clearer at low blur, creamier/frostier at high blur.
             val baseTint = if (light) {
                 Color.White.copy(
-                    alpha = ((if (bar) 0.40f else 0.30f) + 0.28f * frost + extraFrost).coerceAtMost(0.90f)
+                    alpha = ((if (bar) 0.34f else 0.24f) + 0.36f * frost + extraFrost).coerceAtMost(0.90f)
                 )
             } else {
-                // Milky grey-white frost veil (not a dark tint): the blurred backdrop stays visible
-                // and the card reads as lighter smoked glass, like iOS Liquid Glass.
-                Color(0xFF8F99A4).copy(
+                Color(0xFF9AA5B2).copy(
                     alpha = (
-                        (if (bar) 0.24f else 0.19f) +
-                            0.16f * frost +
-                            (if (elevated) 0.02f else 0f) +
+                        (if (bar) 0.16f else 0.12f) +
+                            0.24f * frost +
+                            (if (elevated) 0.03f else 0f) +
                             extraFrost
-                        ).coerceAtMost(0.80f)
+                        ).coerceAtMost(0.76f)
                 )
             }
             val tintOverlay = tint?.copy(alpha = 0.16f)
 
-            val sheenTop = if (light) 0.34f else 0.16f
+            val sheenTop = if (light) 0.38f else (0.16f + 0.08f * frost)
             val sheen = Brush.verticalGradient(
                 colors = listOf(Color.White.copy(alpha = sheenTop), Color.Transparent),
                 startY = 0f,
-                endY = h * 0.58f
+                endY = h * 0.56f
             )
             val groundShade = Brush.verticalGradient(
                 colorStops = arrayOf(
                     0.0f to Color.Transparent,
-                    0.62f to Color.Transparent,
-                    1.0f to Color.Black.copy(alpha = if (light) 0.06f else 0.20f)
+                    0.58f to Color.Transparent,
+                    1.0f to Color.Black.copy(alpha = if (light) 0.07f else 0.26f)
                 ),
                 startY = 0f,
                 endY = h
             )
-            val specCenter = Offset(r * 1.15f, r * 0.55f)
-            val specRadius = max(r * 2.4f, min(w, h) * 0.62f)
+            val specCenter = Offset(r * 1.15f, r * 0.45f)
+            val specRadius = max(r * 2.6f, min(w, h) * 0.68f)
             val specular = Brush.radialGradient(
-                colors = listOf(Color.White.copy(alpha = if (light) 0.42f else 0.16f), Color.Transparent),
+                colors = listOf(
+                    Color.White.copy(alpha = if (light) 0.48f else (0.20f + 0.10f * frost)),
+                    Color.Transparent
+                ),
                 center = specCenter,
                 radius = specRadius
             )
-            val glowCenter = Offset(w - r * 1.1f, h - r * 0.6f)
+            val glowCenter = Offset(w - r * 1.1f, h - r * 0.55f)
             val glow = Brush.radialGradient(
-                colors = listOf(Color.White.copy(alpha = if (light) 0.24f else 0.09f), Color.Transparent),
+                colors = listOf(
+                    Color.White.copy(alpha = if (light) 0.28f else (0.12f + 0.08f * frost)),
+                    Color.Transparent
+                ),
                 center = glowCenter,
-                radius = specRadius
+                radius = specRadius * 0.92f
             )
 
-            val rimW = 0.9.dp.toPx()
+            // Crisp iOS 26 diagonal luminous glass rim (strong top-left & bottom-right highlights)
+            val rimW = (if (bar) 1.15f else 1.0f).dp.toPx()
             val rimBrush = Brush.linearGradient(
                 colors = listOf(
-                    Color.White.copy(alpha = if (elevated) 0.62f else 0.50f),
+                    Color.White.copy(alpha = if (elevated) 0.78f else 0.62f),
+                    Color.White.copy(alpha = 0.16f),
                     Color.White.copy(alpha = 0.10f),
-                    Color.White.copy(alpha = 0.07f),
-                    Color.White.copy(alpha = if (elevated) 0.48f else 0.38f)
+                    Color.White.copy(alpha = if (elevated) 0.60f else 0.46f)
                 ),
                 start = Offset.Zero,
                 end = Offset(w, h)
             )
             val crossRim = Brush.linearGradient(
-                colors = listOf(Color.Transparent, Color.White.copy(alpha = 0.10f), Color.Transparent),
+                colors = listOf(
+                    Color.Transparent,
+                    Color.White.copy(alpha = 0.16f),
+                    Color.Transparent
+                ),
                 start = Offset(0f, h),
                 end = Offset(w, 0f)
             )
-            val edgeW = 1.5.dp.toPx()
+            val edgeW = 1.6.dp.toPx()
             val edgeReflect = Brush.horizontalGradient(
                 colorStops = arrayOf(
-                    0.00f to Color.White.copy(alpha = 0.10f),
-                    0.24f to Color.Transparent,
-                    0.76f to Color.Transparent,
-                    1.00f to Color.White.copy(alpha = 0.10f)
+                    0.00f to Color.White.copy(alpha = 0.16f),
+                    0.22f to Color.Transparent,
+                    0.78f to Color.Transparent,
+                    1.00f to Color.White.copy(alpha = 0.16f)
                 ),
                 startX = 0f,
                 endX = w
@@ -254,7 +285,7 @@ fun Modifier.liquidGlassSurface(
             val rimTopLeft = Offset(rimW / 2f, rimW / 2f)
             val rimSize = Size(w - rimW, h - rimW)
             val rimCorner = CornerRadius(max(r - rimW / 2f, 0f))
-            val innerInset = rimW + 0.5f
+            val innerInset = rimW + 0.6f
             val innerTopLeft = Offset(innerInset, innerInset)
             val innerSize = Size(max(w - innerInset * 2f, 1f), max(h - innerInset * 2f, 1f))
             val innerCorner = CornerRadius(max(r - innerInset, 0f))
@@ -276,7 +307,7 @@ fun Modifier.liquidGlassSurface(
                         val pad = min(blurPx * 2f, 320f)
                         val lw = (w + pad * 2f).roundToInt().coerceAtLeast(1)
                         val lh = (h + pad * 2f).roundToInt().coerceAtLeast(1)
-                        blurLayer.applyBlur(blurPx, saturation)
+                        blurLayer.applyBlur(blurPx, GlassSaturationFilter)
                         blurLayer.record(this, layoutDirection, IntSize(lw, lh)) {
                             translate(pad - ox, pad - oy) { drawLayer(bd.layer) }
                         }
@@ -290,7 +321,7 @@ fun Modifier.liquidGlassSurface(
                     }
                 }
 
-                // 2) Tint + sheen ----------------------------------------------------------
+                // 2) Frosted tint + specular glass depth -----------------------------------
                 clipPath(shape) {
                     drawRect(color = baseTint)
                     if (tintOverlay != null) drawRect(color = tintOverlay)
@@ -307,7 +338,7 @@ fun Modifier.liquidGlassSurface(
                     )
                 }
 
-                // 3) Refractive rim --------------------------------------------------------
+                // 3) Refractive liquid rim -------------------------------------------------
                 drawRoundRect(
                     brush = rimBrush,
                     topLeft = rimTopLeft,
@@ -320,7 +351,7 @@ fun Modifier.liquidGlassSurface(
                     topLeft = innerTopLeft,
                     size = innerSize,
                     cornerRadius = innerCorner,
-                    style = Stroke(width = 0.8.dp.toPx())
+                    style = Stroke(width = 0.85.dp.toPx())
                 )
             }
         }
