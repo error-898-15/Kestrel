@@ -204,16 +204,20 @@ class ZangetsuJsEngine @Inject constructor(
             })();
         """.trimIndent()
 
-        val output = nuvioJsEngine.evaluateCustomScript(
-            pluginId = pluginId,
-            scraperId = "zangetsu-$sourceId-settings",
-            setupScript = baseSetup(sourceId),
-            scriptCode = scriptCode,
-            callScript = callScript,
-            timeoutMs = timeoutMs
-        )
+        val output = runCatching {
+            nuvioJsEngine.evaluateCustomScript(
+                pluginId = pluginId,
+                scraperId = "zangetsu-$sourceId-settings",
+                setupScript = baseSetup(sourceId),
+                scriptCode = scriptCode,
+                callScript = callScript,
+                timeoutMs = timeoutMs
+            )
+        }.getOrElse { JSONObject() }
 
-        val fields = nuvioJsEngine.parseSettingsArray(pluginId, output.optJSONArray("fields")).toMutableList()
+        val fields = runCatching {
+            nuvioJsEngine.parseSettingsArray(pluginId, output.optJSONArray("fields"))
+        }.getOrDefault(emptyList()).distinctBy { it.key }.toMutableList()
         if (scriptCode.contains("api.themoviedb.org") &&
             fields.none { it.key.equals("tmdbApiKey", ignoreCase = true) || it.key.equals("tmdb_api_key", ignoreCase = true) }
         ) {

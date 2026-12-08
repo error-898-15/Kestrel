@@ -192,65 +192,101 @@ fun TvMusicPlayerScreen(
                 .padding(horizontal = 44.dp, vertical = 28.dp),
             verticalArrangement = Arrangement.spacedBy(24.dp)
         ) {
-            // Minimal top strip: Back button + Playlist source context on left, Status toast on right
+            // Spotify-style balanced top bar: Back button | Centered PLAYING FROM context | Audio / Video switcher + Notice
+            val playingFromLabel = if (track.album.isNotBlank()) "PLAYING FROM ALBUM" else "PLAYING FROM PLAYLIST"
+            val playingSourceName = track.album.ifBlank { playerState.playlistTitle.ifBlank { "Kestrel Music" } }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
+                    modifier = Modifier
+                        .tvFocusable(
+                            shape = CircleShape,
+                            focusedScale = 1.05f,
+                            focusedBorderColor = colors.accent,
+                            unfocusedBorderColor = colors.borderSubtle,
+                            focusedBackground = colors.surfaceHigh,
+                            unfocusedBackground = colors.surface.copy(alpha = 0.72f),
+                            onClick = onDismiss
+                        )
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .tvFocusable(
-                                shape = CircleShape,
-                                focusedScale = 1.05f,
-                                focusedBorderColor = colors.accent,
-                                unfocusedBorderColor = colors.borderSubtle,
-                                focusedBackground = colors.surfaceHigh,
-                                unfocusedBackground = colors.surface.copy(alpha = 0.72f),
-                                onClick = onDismiss
-                            )
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                            contentDescription = "Back",
-                            tint = colors.textPrimary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text("Back", color = colors.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    }
-
-                    if (playerState.playlistTitle.isNotBlank()) {
-                        Text(
-                            text = playerState.playlistTitle,
-                            color = colors.textSecondary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                        contentDescription = "Back",
+                        tint = colors.textPrimary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text("Back", color = colors.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
 
-                playerState.statusNotice?.let { notice ->
-                    Box(
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = playingFromLabel,
+                        color = colors.textSecondary,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 1.1.sp,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = playingSourceName,
+                        color = colors.textPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    playerState.statusNotice?.let { notice ->
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(colors.surfaceHigh.copy(alpha = 0.94f))
+                                .border(1.dp, colors.accent.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
+                                .padding(horizontal = 14.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = notice,
+                                color = colors.textPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                    Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(colors.surfaceHigh.copy(alpha = 0.94f))
-                            .border(1.dp, colors.accent.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
-                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                            .clip(CircleShape)
+                            .background(colors.surface.copy(alpha = 0.85f))
+                            .border(1.dp, colors.borderSubtle, CircleShape)
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Text(
-                            text = notice,
-                            color = colors.textPrimary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium
+                        TvPlayerModePill(
+                            icon = Icons.Outlined.MusicNote,
+                            label = "Audio",
+                            selected = !playerState.isVideoMode,
+                            onClick = { controller.setVideoMode(false) }
+                        )
+                        TvPlayerModePill(
+                            icon = Icons.Outlined.OndemandVideo,
+                            label = "Video",
+                            selected = playerState.isVideoMode,
+                            onClick = { controller.setVideoMode(true) }
                         )
                     }
                 }
@@ -331,6 +367,25 @@ fun TvMusicPlayerScreen(
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
+                            }
+                            val hiresLabel = if (playerState.audioBitrateKbps > 0) {
+                                "HI-RES • ${playerState.audioBitrateKbps} kbps"
+                            } else {
+                                "HI-RES AUDIO"
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(colors.accent.copy(alpha = 0.16f))
+                                    .border(1.dp, colors.accent.copy(alpha = 0.42f), RoundedCornerShape(6.dp))
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            ) {
+                                Text(
+                                    text = hiresLabel,
+                                    color = colors.accent,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
                         }
                     }
@@ -1213,4 +1268,43 @@ private fun formatTvPlayerTime(ms: Long): String {
     val mins = totalSec / 60L
     val secs = totalSec % 60L
     return String.format(Locale.US, "%02d:%02d", mins, secs)
+}
+
+
+@Composable
+private fun TvPlayerModePill(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val colors = KestrelTheme.colors
+    Row(
+        modifier = Modifier
+            .tvFocusable(
+                shape = CircleShape,
+                focusedScale = 1.05f,
+                focusedBorderColor = colors.accent,
+                unfocusedBorderColor = Color.Transparent,
+                focusedBackground = if (selected) colors.accent else colors.surfaceHigh,
+                unfocusedBackground = if (selected) colors.accent else Color.Transparent,
+                onClick = onClick
+            )
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = if (selected) colors.onAccent else colors.textPrimary,
+            modifier = Modifier.size(14.dp)
+        )
+        Text(
+            text = label,
+            color = if (selected) colors.onAccent else colors.textPrimary,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
 }

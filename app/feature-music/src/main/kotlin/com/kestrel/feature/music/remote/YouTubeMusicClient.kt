@@ -35,7 +35,8 @@ import javax.inject.Singleton
 
 data class MusicHomeResponse(
     val chips: List<MusicMoodChip> = emptyList(),
-    val shelves: List<MusicShelf> = emptyList()
+    val shelves: List<MusicShelf> = emptyList(),
+    val continuationToken: String? = null
 )
 
 data class MusicUpNextResult(
@@ -167,9 +168,40 @@ class YouTubeMusicClient @Inject constructor(
                 }
             }
             val root = postInnerTube(webRemixClient, "browse", payload)
+            val sectionList = root.obj("contents")?.obj("singleColumnBrowseResultsRenderer")
+                ?.arr("tabs")?.firstOrNull()?.objOrNull()
+                ?.obj("tabRenderer")?.obj("content")?.obj("sectionListRenderer")
             val chips = parseHomeChips(root)
             val shelves = parseBrowseShelves(root)
-            MusicHomeResponse(chips = chips, shelves = shelves)
+            val continuation = extractContinuationToken(sectionList)
+            MusicHomeResponse(
+                chips = chips,
+                shelves = shelves,
+                continuationToken = continuation
+            )
+        }
+    }
+
+    suspend fun fetchHomeContinuation(
+        continuationToken: String
+    ): Result<MusicHomeResponse> = withContext(Dispatchers.IO) {
+        runCatching {
+            val payload = buildJsonObject {
+                putContext(webRemixClient)
+                put("continuation", continuationToken)
+            }
+            val root = postInnerTube(webRemixClient, "browse", payload)
+            val sectionList = root.obj("continuationContents")?.obj("sectionListContinuation")
+                ?: root.obj("contents")?.obj("singleColumnBrowseResultsRenderer")
+                    ?.arr("tabs")?.firstOrNull()?.objOrNull()
+                    ?.obj("tabRenderer")?.obj("content")?.obj("sectionListRenderer")
+            val shelves = parseSectionListShelves(sectionList)
+            val nextToken = extractContinuationToken(sectionList)
+            MusicHomeResponse(
+                chips = emptyList(),
+                shelves = shelves,
+                continuationToken = nextToken
+            )
         }
     }
 
@@ -186,7 +218,25 @@ class YouTubeMusicClient @Inject constructor(
                 filter.innerTubeParams?.let { put("params", it) }
             }
             val root = postInnerTube(webRemixClient, "search", payload)
-            parseSearchShelves(root, filter)
+            val primaryShelves = parseSearchShelves(root, filter).toMutableList()
+            val totalItems = primaryShelves.sumOf { it.items.size }
+            if (filter == MusicSearchFilter.ALL && (primaryShelves.size < 2 || totalItems < 5)) {
+                runCatching {
+                    val songPayload = buildJsonObject {
+                        putContext(webRemixClient)
+                        put("query", cleanQuery)
+                        MusicSearchFilter.SONGS.innerTubeParams?.let { put("params", it) }
+                    }
+                    val songRoot = postInnerTube(webRemixClient, "search", songPayload)
+                    val extraShelves = parseSearchShelves(songRoot, MusicSearchFilter.SONGS)
+                    extraShelves.forEach { extra ->
+                        if (primaryShelves.none { it.title.equals(extra.title, ignoreCase = true) }) {
+                            primaryShelves.add(extra)
+                        }
+                    }
+                }
+            }
+            primaryShelves
         }
     }
 
@@ -326,10 +376,15 @@ class YouTubeMusicClient @Inject constructor(
                 if (attempt != null && !attempt.audioUrl.isNullOrBlank()) {
                     // Prefer candidates that have BOTH audio and direct/HLS video URL if available,
                     // otherwise keep the first valid audio stream and finish immediately when video is also present.
-                    if (bestResult == null || (!attempt.videoUrl.isNullOrBlank() && bestResult.videoUrl.isNullOrBlank())) {
+                    val betterBitrate = attempt.audioBitrateKbps > (bestResult?.audioBitrateKbps ?: 0)
+                    val gainsVideo = (!attempt.videoUrl.isNullOrBlank() || !attempt.adaptiveVideoUrl.isNullOrBlank()) &&
+                        (bestResult?.videoUrl.isNullOrBlank() && bestResult?.adaptiveVideoUrl.isNullOrBlank())
+                    if (bestResult == null || gainsVideo || (betterBitrate && (!attempt.videoUrl.isNullOrBlank() || !attempt.adaptiveVideoUrl.isNullOrBlank()))) {
                         bestResult = attempt
                     }
-                    if (!attempt.audioUrl.isNullOrBlank() && !attempt.videoUrl.isNullOrBlank()) {
+                    val hasHiResAndVideo = attempt.audioBitrateKbps >= 160 &&
+                        (!attempt.videoUrl.isNullOrBlank() || !attempt.adaptiveVideoUrl.isNullOrBlank())
+                    if (hasHiResAndVideo) {
                         return@runCatching attempt
                     }
                 }
@@ -418,24 +473,29 @@ class YouTubeMusicClient @Inject constructor(
 
         var bestAudioUrl: String? = null
         var bestAudioMime: String? = null
+        var bestAudioCodec = "AAC"
         var bestAudioScore = -1
         var bestAudioKbps = 0
+        var bestSampleRate = 48_000
+        var bestChannels = 2
 
         var bestVideoUrl: String? = null
+        var bestAdaptiveVideoUrl: String? = null
         var bestVideoQuality: String? = null
-        var bestVideoHeight = -1
+        var bestMuxedHeight = -1
+        var bestAdaptiveHeight = -1
 
         val formats = streaming.arr("formats").orEmpty()
         val adaptive = streaming.arr("adaptiveFormats").orEmpty()
 
-        // Muxed formats (video+audio) work cleanly for "Switch to video" with instant seek
+        // Muxed formats (video+audio) work for instant playback fallback
         formats.forEach { el ->
             val f = el.objOrNull() ?: return@forEach
             val url = f.str("url") ?: return@forEach
             val height = f.int("height") ?: 0
             val mime = f.str("mimeType").orEmpty()
-            if (mime.startsWith("video/") && height in 240..1080 && height > bestVideoHeight) {
-                bestVideoHeight = height
+            if (mime.startsWith("video/") && height in 240..1080 && height > bestMuxedHeight) {
+                bestMuxedHeight = height
                 bestVideoUrl = url
                 bestVideoQuality = f.str("qualityLabel") ?: "${height}p"
             }
@@ -447,27 +507,53 @@ class YouTubeMusicClient @Inject constructor(
             bestVideoQuality = "HD"
         }
 
-        // Audio-only adaptive formats (prefer m4a/mp4a for ExoPlayer + Android MediaPlayer download compatibility)
+        // True Hi-Res audio scoring: rank by highest real bitrate + sample rate + itag tier (256kbps Opus/AAC first!)
         adaptive.forEach { el ->
             val f = el.objOrNull() ?: return@forEach
             val url = f.str("url") ?: return@forEach
             val mime = f.str("mimeType").orEmpty()
+            if (mime.startsWith("video/")) {
+                val height = f.int("height") ?: 0
+                val isMp4 = mime.contains("mp4", ignoreCase = true)
+                val effectiveHeight = if (isMp4) height + 1 else height
+                if (height in 360..1080 && effectiveHeight > bestAdaptiveHeight) {
+                    bestAdaptiveHeight = effectiveHeight
+                    bestAdaptiveVideoUrl = url
+                    if (height > bestMuxedHeight) {
+                        bestVideoQuality = f.str("qualityLabel") ?: "${height}p"
+                    }
+                }
+                return@forEach
+            }
             if (!mime.startsWith("audio/")) return@forEach
             val bitrate = f.int("bitrate") ?: 0
-            val isM4a = mime.contains("mp4", ignoreCase = true) || mime.contains("mp4a", ignoreCase = true)
-            val score = bitrate + if (isM4a) 64_000 else 0
+            val itag = f.int("itag") ?: 0
+            val sampleRate = f.str("audioSampleRate")?.toIntOrNull() ?: 48_000
+            val channels = f.int("audioChannels") ?: 2
+            val isOpus = mime.contains("opus", ignoreCase = true) || mime.contains("webm", ignoreCase = true)
+            val isAac = mime.contains("mp4", ignoreCase = true) || mime.contains("mp4a", ignoreCase = true)
+            val tierBonus = when (itag) {
+                774, 141, 258 -> 50_000 // 256kbps Opus / AAC Hi-Res tier
+                251 -> 30_000           // 160kbps Opus VBR
+                140 -> 20_000           // 128kbps AAC-LC
+                else -> if (isOpus || isAac) 10_000 else 0
+            }
+            val score = bitrate + tierBonus + (sampleRate / 100)
             if (score > bestAudioScore) {
                 bestAudioScore = score
                 bestAudioUrl = url
                 bestAudioMime = mime.substringBefore(";").trim()
+                bestAudioCodec = if (isOpus) "OPUS Hi-Res" else if (isAac) "AAC-LC" else "Audio"
                 bestAudioKbps = (bitrate / 1000).coerceAtLeast(128)
+                bestSampleRate = sampleRate
+                bestChannels = channels
             }
         }
 
-        // Fallback to muxed video if adaptive audio isn't exposed by that client
         if (bestAudioUrl == null && !bestVideoUrl.isNullOrBlank()) {
             bestAudioUrl = bestVideoUrl
             bestAudioMime = "audio/mp4"
+            bestAudioCodec = "AAC"
             bestAudioKbps = 128
         }
 
@@ -480,8 +566,12 @@ class YouTubeMusicClient @Inject constructor(
             videoId = videoId,
             audioUrl = bestAudioUrl,
             audioMimeType = bestAudioMime ?: "audio/mp4",
+            audioCodec = bestAudioCodec,
             audioBitrateKbps = bestAudioKbps,
-            videoUrl = bestVideoUrl,
+            audioSampleRateHz = bestSampleRate,
+            audioChannels = bestChannels,
+            videoUrl = bestVideoUrl ?: bestAdaptiveVideoUrl,
+            adaptiveVideoUrl = bestAdaptiveVideoUrl,
             videoQualityLabel = bestVideoQuality,
             requestHeaders = mapOf(
                 "User-Agent" to client.userAgent,
@@ -591,12 +681,24 @@ class YouTubeMusicClient @Inject constructor(
         }
     }
 
+    private fun extractContinuationToken(sectionList: JsonObject?): String? {
+        val conts = sectionList?.arr("continuations").orEmpty()
+        for (el in conts) {
+            val next = el.objOrNull()?.obj("nextContinuationData")?.str("continuation")
+            if (!next.isNullOrBlank()) return next
+        }
+        return null
+    }
+
     private fun parseBrowseShelves(root: JsonObject): List<MusicShelf> {
         val sectionList = root.obj("contents")?.obj("singleColumnBrowseResultsRenderer")
             ?.arr("tabs")?.firstOrNull()?.objOrNull()
             ?.obj("tabRenderer")?.obj("content")?.obj("sectionListRenderer")
-            ?: return emptyList()
+        return parseSectionListShelves(sectionList)
+    }
 
+    private fun parseSectionListShelves(sectionList: JsonObject?): List<MusicShelf> {
+        if (sectionList == null) return emptyList()
         val result = mutableListOf<MusicShelf>()
         sectionList.arr("contents").orEmpty().forEachIndexed { index, secEl ->
             val sec = secEl.objOrNull() ?: return@forEachIndexed
@@ -605,6 +707,22 @@ class YouTubeMusicClient @Inject constructor(
             }
             sec.obj("musicShelfRenderer")?.let { shelf ->
                 parseListShelf(shelf, index)?.let(result::add)
+            }
+            sec.obj("gridRenderer")?.let { grid ->
+                val gridItems = grid.arr("items").orEmpty().mapNotNull { g ->
+                    g.objOrNull()?.obj("musicTwoRowItemRenderer")?.let(::parseTwoRowItem)
+                }
+                if (gridItems.isNotEmpty()) {
+                    val gTitle = grid.obj("header")?.obj("gridHeaderRenderer")?.obj("title")?.let(::extractRunsText)
+                        ?.ifBlank { "Explore More" } ?: "Explore More"
+                    result.add(
+                        MusicShelf(
+                            id = "grid_${index}_${gTitle.hashCode()}",
+                            title = gTitle,
+                            items = gridItems.distinctBy { it.id }
+                        )
+                    )
+                }
             }
         }
         return result
@@ -660,10 +778,23 @@ class YouTubeMusicClient @Inject constructor(
     }
 
     private fun parseSearchShelves(root: JsonObject, filter: MusicSearchFilter): List<MusicShelf> {
-        val sections = root.obj("contents")?.obj("tabbedSearchResultsRenderer")
+        val rawSections = root.obj("contents")?.obj("tabbedSearchResultsRenderer")
             ?.arr("tabs")?.firstOrNull()?.objOrNull()
             ?.obj("tabRenderer")?.obj("content")?.obj("sectionListRenderer")
             ?.arr("contents").orEmpty()
+
+        // Flatten optional itemSectionRenderer wrappers that modern InnerTube search responses return
+        val sections = buildList {
+            rawSections.forEach { el ->
+                val obj = el.objOrNull() ?: return@forEach
+                val nested = obj.obj("itemSectionRenderer")?.arr("contents")
+                if (nested != null) {
+                    nested.forEach { add(it) }
+                } else {
+                    add(el)
+                }
+            }
+        }
 
         val shelves = mutableListOf<MusicShelf>()
         sections.forEachIndexed { idx, el ->
@@ -674,8 +805,17 @@ class YouTubeMusicClient @Inject constructor(
                 val title = card.obj("title")?.let(::extractRunsText).orEmpty()
                 val subtitle = card.obj("subtitle")?.let(::extractRunsText).orEmpty()
                 val thumb = extractThumbUrl(card.obj("thumbnail")?.obj("musicThumbnailRenderer"))
+
+                val buttonEp = card.arr("buttons").orEmpty().firstNotNullOfOrNull { btn ->
+                    val br = btn.objOrNull()?.obj("buttonRenderer")
+                    br?.obj("command") ?: br?.obj("navigationEndpoint")
+                }
+                val overlayEp = card.obj("thumbnailOverlay")?.obj("musicItemThumbnailOverlayRenderer")
+                    ?.obj("content")?.obj("musicPlayButtonRenderer")?.obj("playNavigationEndpoint")
                 val ep = card.obj("title")?.arr("runs")?.firstOrNull()?.objOrNull()?.obj("navigationEndpoint")
                     ?: card.obj("onTap")
+                    ?: overlayEp
+                    ?: buttonEp
                 val watch = ep?.obj("watchEndpoint")
                 val browse = ep?.obj("browseEndpoint")
                 val topItem = if (!watch?.str("videoId").isNullOrBlank() || !browse?.str("browseId").isNullOrBlank()) {

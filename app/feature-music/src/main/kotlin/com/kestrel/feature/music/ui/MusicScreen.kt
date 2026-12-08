@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -36,6 +37,7 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.DownloadForOffline
 import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.OndemandVideo
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
@@ -51,6 +53,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -118,6 +121,10 @@ fun MusicScreen(
             onPlayTrack = { track, queue, title ->
                 viewModel.playTrack(track, queue, title, openPlayer = true)
             },
+            onPlayTrackVideo = { track, queue, title ->
+                viewModel.playTrack(track, queue, title, openPlayer = true)
+                viewModel.playbackController.setVideoMode(true)
+            },
             onPlayOffline = viewModel::playOfflineDownload,
             onDownloadTrack = viewModel::downloadTrack,
             onDownloadCollection = viewModel::downloadAllInCollection,
@@ -125,6 +132,7 @@ fun MusicScreen(
             onCloseDetail = viewModel::closeCollection,
             onOpenPlayer = { viewModel.playbackController.openPlayerOverlay() },
             onRefresh = { viewModel.ensureHomeLoaded(force = true) },
+            onLoadMoreHome = viewModel::loadMoreHomeShelves,
             modifier = modifier
         )
         return
@@ -168,7 +176,29 @@ fun MusicScreen(
                     onOpenSubCard = { card -> viewModel.onCardClick(card, emptyList()) }
                 )
             } else {
+                val homeListState = rememberLazyListState()
+                LaunchedEffect(
+                    homeListState,
+                    browseState.shelves.size,
+                    browseState.hasMoreHome,
+                    browseState.isLoadingMoreHome,
+                    browseState.searchActive,
+                    browseState.offlineOnlyMode,
+                    browseState.selectedChipId
+                ) {
+                    if (browseState.searchActive || browseState.offlineOnlyMode) return@LaunchedEffect
+                    snapshotFlow {
+                        val info = homeListState.layoutInfo
+                        val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+                        lastVisible to info.totalItemsCount
+                    }.collect { (lastVisible, total) ->
+                        if (total > 0 && lastVisible >= total - 3 && browseState.hasMoreHome && !browseState.isLoadingMoreHome) {
+                            viewModel.loadMoreHomeShelves()
+                        }
+                    }
+                }
                 LazyColumn(
+                    state = homeListState,
                     modifier = Modifier
                         .fillMaxSize()
                         .statusBarsPadding(),
@@ -197,10 +227,24 @@ fun MusicScreen(
                                 isSearching = browseState.isSearching,
                                 results = browseState.searchResults,
                                 downloadedIds = browseState.downloadedTracks.map { it.videoId }.toSet(),
+                                downloadingIds = browseState.downloads
+                                    .filter { it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.QUEUED }
+                                    .map { it.mediaId }
+                                    .toSet(),
                                 onQueryChange = viewModel::onSearchQueryChanged,
                                 onSelectFilter = viewModel::selectSearchFilter,
                                 onSubmit = viewModel::submitSearch,
                                 onCardClick = viewModel::onCardClick,
+                                onPlayVideoCard = { card, list ->
+                                    val track = card.toTrackOrNull()
+                                    if (track != null) {
+                                        val queue = list.mapNotNull { it.toTrackOrNull() }.ifEmpty { listOf(track) }
+                                        viewModel.playTrack(track, queue, "Music Video", openPlayer = true)
+                                        viewModel.playbackController.setVideoMode(true)
+                                    } else {
+                                        viewModel.onCardClick(card, list)
+                                    }
+                                },
                                 onDownloadTrack = viewModel::downloadTrack
                             )
                         }
@@ -350,6 +394,31 @@ fun MusicScreen(
                                                 }
                                             }
                                         )
+                                    }
+                                }
+                                if (browseState.isLoadingMoreHome || (browseState.hasMoreHome && browseState.shelves.isNotEmpty())) {
+                                    item(key = "music_home_infinite_loader") {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 18.dp),
+                                            horizontalArrangement = Arrangement.Center,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            if (browseState.isLoadingMoreHome) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(20.dp),
+                                                    strokeWidth = 2.dp,
+                                                    color = colors.accent
+                                                )
+                                                Spacer(modifier = Modifier.width(10.dp))
+                                                Text(
+                                                    text = "Loading more songs & mixes...",
+                                                    color = colors.textSecondary,
+                                                    fontSize = 13.sp
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -951,16 +1020,18 @@ private fun PhoneMusicSearchSection(
     isSearching: Boolean,
     results: List<MusicShelf>,
     downloadedIds: Set<String>,
+    downloadingIds: Set<String>,
     onQueryChange: (String) -> Unit,
     onSelectFilter: (MusicSearchFilter) -> Unit,
     onSubmit: () -> Unit,
     onCardClick: (MusicCardItem, List<MusicCardItem>) -> Unit,
+    onPlayVideoCard: (MusicCardItem, List<MusicCardItem>) -> Unit,
     onDownloadTrack: (MusicTrack) -> Unit
 ) {
     val colors = KestrelTheme.colors
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Row(
             modifier = Modifier
@@ -973,11 +1044,11 @@ private fun PhoneMusicSearchSection(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Icon(Icons.Outlined.Search, contentDescription = null, tint = colors.textSecondary)
+            Icon(Icons.Outlined.Search, contentDescription = null, tint = colors.accent)
             Box(modifier = Modifier.weight(1f)) {
                 if (query.isEmpty()) {
                     Text(
-                        text = "Songs, artists, albums, playlists…",
+                        text = "Songs, videos, artists, albums, playlists...",
                         color = colors.textMuted,
                         fontSize = 14.sp
                     )
@@ -1015,6 +1086,11 @@ private fun PhoneMusicSearchSection(
                     modifier = Modifier
                         .clip(CircleShape)
                         .background(if (selected) colors.accent else colors.surfaceHigh)
+                        .border(
+                            1.dp,
+                            if (selected) colors.accent else colors.borderSubtle,
+                            CircleShape
+                        )
                         .clickable { onSelectFilter(f) }
                         .padding(horizontal = 14.dp, vertical = 7.dp)
                 ) {
@@ -1032,28 +1108,178 @@ private fun PhoneMusicSearchSection(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 32.dp),
+                    .padding(vertical = 36.dp),
                 contentAlignment = Alignment.Center
             ) {
                 CircularProgressIndicator(color = colors.accent)
             }
-        } else {
-            results.forEach { shelf ->
+        } else if (query.isNotBlank() && results.isEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 24.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(colors.surface)
+                    .border(1.dp, colors.borderSubtle, RoundedCornerShape(16.dp))
+                    .padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Outlined.MusicNote, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(30.dp))
                 Text(
-                    text = shelf.title,
+                    text = "No results found for "$query"",
                     color = colors.textPrimary,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 16.dp)
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
                 )
+                Text(
+                    text = "Try switching filters above or refining your song or artist name.",
+                    color = colors.textSecondary,
+                    fontSize = 12.sp
+                )
+            }
+        } else {
+            val topShelf = results.firstOrNull { it.items.isNotEmpty() }
+            val topCard = topShelf?.items?.firstOrNull()
+            if (filter == MusicSearchFilter.ALL && topCard != null) {
+                val topVid = topCard.videoId
+                val isTopDownloaded = topVid != null && topVid in downloadedIds
+                val isTopDownloading = topVid != null && topVid in downloadingIds
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(colors.surface)
+                        .border(1.dp, colors.borderSubtle, RoundedCornerShape(18.dp))
+                        .clickable { onCardClick(topCard, topShelf.items) }
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "TOP RESULT",
+                        color = colors.accent,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.sp
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        AsyncImage(
+                            model = rememberKestrelImageRequest(topCard.thumbnailUrl),
+                            contentDescription = topCard.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(72.dp)
+                                .clip(if (topCard.type == MusicItemType.ARTIST) CircleShape else RoundedCornerShape(12.dp))
+                                .background(colors.surfaceHigh)
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = topCard.title,
+                                color = colors.textPrimary,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = topCard.subtitle.ifBlank { topCard.type.name.lowercase().replaceFirstChar { it.uppercase() } },
+                                color = colors.textSecondary,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    if (topVid != null) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(colors.accent)
+                                    .clickable { onCardClick(topCard, topShelf.items) }
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(Icons.Outlined.PlayArrow, contentDescription = null, tint = colors.onAccent, modifier = Modifier.size(16.dp))
+                                Text("Play Audio", color = colors.onAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(colors.surfaceHigh)
+                                    .border(1.dp, colors.borderSubtle, CircleShape)
+                                    .clickable { onPlayVideoCard(topCard, topShelf.items) }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(Icons.Outlined.OndemandVideo, contentDescription = null, tint = colors.textPrimary, modifier = Modifier.size(16.dp))
+                                Text("Watch Video", color = colors.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.surfaceHigh)
+                                    .clickable {
+                                        if (!isTopDownloaded && !isTopDownloading) {
+                                            topCard.toTrackOrNull()?.let(onDownloadTrack)
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                when {
+                                    isTopDownloaded -> Icon(Icons.Outlined.CheckCircle, contentDescription = "Downloaded", tint = colors.statusSuccess, modifier = Modifier.size(18.dp))
+                                    isTopDownloading -> CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = colors.accent)
+                                    else -> Icon(Icons.Outlined.Download, contentDescription = "Download Hi-Res", tint = colors.textPrimary, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            results.forEach { shelf ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = shelf.title,
+                        color = colors.textPrimary,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "${shelf.items.size}",
+                        color = colors.textSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
                 shelf.items.forEach { item ->
                     val vid = item.videoId
                     val isDownloaded = vid != null && vid in downloadedIds
+                    val isDownloading = vid != null && vid in downloadingIds
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { onCardClick(item, shelf.items) }
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                            .padding(horizontal = 16.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
@@ -1062,11 +1288,11 @@ private fun PhoneMusicSearchSection(
                             contentDescription = item.title,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
-                                .size(52.dp)
+                                .size(54.dp)
                                 .clip(if (item.type == MusicItemType.ARTIST) CircleShape else RoundedCornerShape(10.dp))
                                 .background(colors.surface)
                         )
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                                 text = item.title,
                                 color = colors.textPrimary,
@@ -1084,11 +1310,39 @@ private fun PhoneMusicSearchSection(
                             )
                         }
                         if (vid != null) {
-                            if (isDownloaded) {
-                                Icon(Icons.Outlined.CheckCircle, contentDescription = "Downloaded", tint = colors.statusSuccess)
-                            } else {
-                                IconButton(onClick = { item.toTrackOrNull()?.let(onDownloadTrack) }) {
-                                    Icon(Icons.Outlined.Download, contentDescription = "Download", tint = colors.textSecondary)
+                            IconButton(
+                                onClick = { onPlayVideoCard(item, shelf.items) },
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.OndemandVideo,
+                                    contentDescription = "Watch Video",
+                                    tint = colors.textSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            when {
+                                isDownloaded -> Icon(
+                                    imageVector = Icons.Outlined.CheckCircle,
+                                    contentDescription = "Downloaded",
+                                    tint = colors.statusSuccess,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                isDownloading -> CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = colors.accent
+                                )
+                                else -> IconButton(
+                                    onClick = { item.toTrackOrNull()?.let(onDownloadTrack) },
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Download,
+                                        contentDescription = "Download Hi-Res",
+                                        tint = colors.textSecondary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 }
                             }
                         }

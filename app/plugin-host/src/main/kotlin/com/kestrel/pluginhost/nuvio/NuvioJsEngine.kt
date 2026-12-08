@@ -301,15 +301,19 @@ class NuvioJsEngine @Inject constructor(
             })();
         """.trimIndent()
 
-        val output = runScript(
-            pluginId = pluginId,
-            scraperId = scraperId,
-            scriptCode = scriptCode,
-            callScript = callScript,
-            timeoutMs = timeoutMs
-        )
+        val output = runCatching {
+            runScript(
+                pluginId = pluginId,
+                scraperId = scraperId,
+                scriptCode = scriptCode,
+                callScript = callScript,
+                timeoutMs = timeoutMs
+            )
+        }.getOrElse { return emptyList() }
 
-        return parseSettingsArray(pluginId, output.optJSONArray("fields"))
+        return runCatching {
+            parseSettingsArray(pluginId, output.optJSONArray("fields")).distinctBy { it.key }
+        }.getOrDefault(emptyList())
     }
 
     internal fun parseSettingsArray(

@@ -17,7 +17,10 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import com.kestrel.domain.model.DownloadTask
@@ -89,11 +92,23 @@ class MusicPlaybackController @Inject constructor(
 
     private fun ensurePlayerInitialized(): ExoPlayer {
         _exoPlayer?.let { return it }
-        val player = ExoPlayer.Builder(appContext)
+        val renderersFactory = DefaultRenderersFactory(appContext)
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+        val trackSelector = DefaultTrackSelector(appContext).apply {
+            setParameters(
+                buildUponParameters()
+                    .setForceHighestSupportedBitrate(true)
+                    .setMaxAudioBitrate(Int.MAX_VALUE)
+                    .setAllowAudioMixedMimeTypeAdaptiveness(true)
+                    .setAllowAudioMixedChannelCountAdaptiveness(true)
+            )
+        }
+        val player = ExoPlayer.Builder(appContext, renderersFactory)
+            .setTrackSelector(trackSelector)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .setLoadControl(
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(8_000, 45_000, 800, 1_500)
+                    .setBufferDurationsMs(10_000, 60_000, 750, 1_500)
                     .build()
             )
             .setAudioAttributes(
@@ -319,8 +334,10 @@ class MusicPlaybackController @Inject constructor(
             }
             resolvedCache[track.videoId] = resolved
 
-            val chosenUrl = if (preferVideo && !resolved.videoUrl.isNullOrBlank()) {
-                resolved.videoUrl
+            val hasAnyVideo = !resolved.videoUrl.isNullOrBlank() || !resolved.adaptiveVideoUrl.isNullOrBlank()
+            val videoSelected = preferVideo && hasAnyVideo
+            val chosenUrl = if (videoSelected) {
+                resolved.videoUrl ?: resolved.adaptiveVideoUrl
             } else {
                 resolved.audioUrl ?: resolved.videoUrl
             }
@@ -346,19 +363,35 @@ class MusicPlaybackController @Inject constructor(
             _state.update {
                 it.copy(
                     currentTrack = enrichedTrack,
-                    hasVideoStream = !resolved.videoUrl.isNullOrBlank(),
+                    hasVideoStream = hasAnyVideo,
                     videoQualityLabel = resolved.videoQualityLabel,
-                    isVideoMode = preferVideo && !resolved.videoUrl.isNullOrBlank(),
+                    audioCodec = resolved.audioCodec,
+                    audioBitrateKbps = resolved.audioBitrateKbps,
+                    audioSampleRateHz = resolved.audioSampleRateHz,
+                    audioChannels = resolved.audioChannels,
+                    isVideoMode = videoSelected,
                     isResolvingStream = false
                 )
             }
 
-            prepareMediaUri(
-                uri = Uri.parse(chosenUrl),
-                track = enrichedTrack,
-                headers = resolved.requestHeaders,
-                resumeMs = resumeMs
-            )
+            val adaptiveVideo = resolved.adaptiveVideoUrl
+            val hiResAudio = resolved.audioUrl
+            if (videoSelected && !adaptiveVideo.isNullOrBlank() && !hiResAudio.isNullOrBlank() && adaptiveVideo != hiResAudio) {
+                prepareMergedVideoAndAudio(
+                    videoUri = Uri.parse(adaptiveVideo),
+                    audioUri = Uri.parse(hiResAudio),
+                    track = enrichedTrack,
+                    headers = resolved.requestHeaders,
+                    resumeMs = resumeMs
+                )
+            } else {
+                prepareMediaUri(
+                    uri = Uri.parse(chosenUrl),
+                    track = enrichedTrack,
+                    headers = resolved.requestHeaders,
+                    resumeMs = resumeMs
+                )
+            }
         }
     }
 
@@ -391,6 +424,38 @@ class MusicPlaybackController @Inject constructor(
             exoPlayer.setMediaItem(item, resumeMs)
         } else {
             exoPlayer.setMediaItem(item)
+        }
+        exoPlayer.prepare()
+        exoPlayer.playWhenReady = true
+    }
+
+    private fun prepareMergedVideoAndAudio(
+        videoUri: Uri,
+        audioUri: Uri,
+        track: MusicTrack,
+        headers: Map<String, String>,
+        resumeMs: Long
+    ) {
+        requestHeadersHolder.clear()
+        requestHeadersHolder.putAll(headers)
+        okHttpDataSourceFactory.setDefaultRequestProperties(headers)
+        val ua = headers.entries.firstOrNull { it.key.equals("user-agent", true) }?.value
+            ?: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15"
+        okHttpDataSourceFactory.setUserAgent(ua)
+
+        val msFactory = DefaultMediaSourceFactory(dataSourceFactory)
+        val videoSource = msFactory.createMediaSource(
+            MediaItem.Builder().setUri(videoUri).setMediaId("${track.videoId}_vid").build()
+        )
+        val audioSource = msFactory.createMediaSource(
+            MediaItem.Builder().setUri(audioUri).setMediaId("${track.videoId}_aud").build()
+        )
+        val merged = MergingMediaSource(true, videoSource, audioSource)
+
+        exoPlayer.volume = _state.value.volumeLevel.coerceIn(0f, 1f)
+        exoPlayer.setMediaSource(merged)
+        if (resumeMs > 0L) {
+            exoPlayer.seekTo(resumeMs)
         }
         exoPlayer.prepare()
         exoPlayer.playWhenReady = true
@@ -516,17 +581,64 @@ class MusicPlaybackController @Inject constructor(
     }
 
     fun toggleVideoMode() {
+        setVideoMode(!_state.value.isVideoMode)
+    }
+
+    fun setVideoMode(enableVideo: Boolean) {
         val s = _state.value
         val track = s.currentTrack ?: return
-        val targetVideo = !s.isVideoMode
+        if (s.isVideoMode == enableVideo && !s.isResolvingStream) return
         val resume = exoPlayer.currentPosition.coerceAtLeast(0L)
         _state.update {
             it.copy(
-                isVideoMode = targetVideo,
-                statusNotice = if (targetVideo) "Switching to music video…" else "Switched to audio mode"
+                isVideoMode = enableVideo,
+                isResolvingStream = true,
+                statusNotice = if (enableVideo) "Loading YouTube video…" else "Switched to Hi-Res audio"
             )
         }
-        playResolvedTrack(track, preferVideo = targetVideo, resumeMs = resume)
+        playResolvedTrack(track, preferVideo = enableVideo, resumeMs = resume)
+    }
+
+    fun playNext(track: MusicTrack) {
+        _state.update { s ->
+            val current = s.queue.filterNot { it.videoId == track.videoId }.toMutableList()
+            val insertAt = (s.queueIndex + 1).coerceIn(0, current.size)
+            current.add(insertAt, track)
+            s.copy(
+                queue = current,
+                statusNotice = "Playing "${track.title}" next"
+            )
+        }
+    }
+
+    fun addToQueue(track: MusicTrack) {
+        _state.update { s ->
+            val updated = (s.queue.filterNot { it.videoId == track.videoId } + track)
+            s.copy(
+                queue = updated,
+                statusNotice = "Added "${track.title}" to queue"
+            )
+        }
+    }
+
+    fun startMixFromCurrent() {
+        val track = _state.value.currentTrack ?: return
+        _state.update { it.copy(statusNotice = "Starting mix from ${track.title}…") }
+        scope.launch {
+            val res = musicRepository.fetchUpNextAndRelated(track.videoId, null).getOrNull()
+            val relatedTracks = res?.relatedItems.orEmpty().mapNotNull { it.toTrackOrNull() }
+            val mixQueue = (listOf(track) + res?.queue.orEmpty() + relatedTracks).distinctBy { it.videoId }
+            if (mixQueue.size > 1) {
+                _state.update {
+                    it.copy(
+                        queue = mixQueue,
+                        queueIndex = 0,
+                        playlistTitle = "${track.title} Mix",
+                        statusNotice = "Mix started (${mixQueue.size} tracks)"
+                    )
+                }
+            }
+        }
     }
 
     fun toggleDarkCinemaMode() {

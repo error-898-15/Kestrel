@@ -17,10 +17,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.History
@@ -54,6 +61,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -74,6 +82,19 @@ fun TvIptvScreen(
     val colors = KestrelTheme.colors
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var showPlaylistsDialog by remember { mutableStateOf(false) }
+
+    if (state.selectedGroupOriginalName != null) {
+        BackHandler { viewModel.closeGroup() }
+        TvIptvGroupChannelsScreen(
+            title = state.selectedGroupDisplayName,
+            channels = state.selectedGroupChannels,
+            searchQuery = state.groupSearchQuery,
+            onBack = viewModel::closeGroup,
+            onSearchQueryChange = viewModel::setGroupSearchQuery,
+            onOpenChannel = onOpenChannel
+        )
+        return
+    }
 
     Column(
         modifier = Modifier
@@ -247,66 +268,42 @@ fun TvIptvScreen(
 
                     IptvQuickAction.NONE -> {
                         if (state.recentlyWatched.isNotEmpty()) {
-                            val recentExpanded = RECENT_GROUP_KEY in state.expandedGroupKeys
                             item(key = "tv_recent_header") {
                                 TvGroupCard(
                                     title = "Recently watched",
                                     countText = "${state.recentlyWatched.size} channels",
+                                    previewLogos = state.recentlyWatched.mapNotNull { it.logoUrl?.takeIf(String::isNotBlank) }.take(4),
                                     icon = Icons.Outlined.History,
-                                    expanded = recentExpanded,
+                                    expanded = false,
                                     isFavorite = false,
                                     showFavoriteToggle = false,
-                                    onToggleExpand = { viewModel.toggleGroupExpanded(RECENT_GROUP_KEY) },
+                                    onToggleExpand = { viewModel.openGroup(RECENT_GROUP_KEY) },
                                     onToggleFavorite = {}
                                 )
                             }
-                            if (recentExpanded) {
-                                item(key = "tv_recent_rail") {
-                                    LazyRow(
-                                        contentPadding = PaddingValues(horizontal = 4.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                                    ) {
-                                        items(state.recentlyWatched, key = { "tv_rec_${it.id}" }) { ch ->
-                                            TvIptvTileCard(
-                                                channel = ch,
-                                                onClick = { onOpenChannel(ch.id) }
-                                            )
-                                        }
-                                    }
-                                }
-                            }
                         }
 
-                        state.groups.forEach { group ->
-                            val expanded = group.originalName in state.expandedGroupKeys
-                            item(key = "tv_grp_${group.originalName}") {
-                                TvGroupCard(
-                                    title = group.displayName,
-                                    countText = "${group.channelCount} channels",
-                                    icon = groupCategoryIcon(group.originalName),
-                                    expanded = expanded,
-                                    isFavorite = group.isFavorite,
-                                    showFavoriteToggle = true,
-                                    onToggleExpand = { viewModel.toggleGroupExpanded(group.originalName) },
-                                    onToggleFavorite = { viewModel.toggleGroupFavorite(group.originalName) }
-                                )
+                        items(
+                            items = state.groups,
+                            key = { "tv_grp_${it.originalName}" }
+                        ) { group ->
+                            val extra = (group.channelCount - group.previewLogos.size).coerceAtLeast(0)
+                            val countText = if (extra > 0 && group.previewLogos.isNotEmpty()) {
+                                "+$extra more • ${group.channelCount} channels"
+                            } else {
+                                "${group.channelCount} channels"
                             }
-                            if (expanded) {
-                                val channelsInGroup = state.channelsByGroup[group.originalName].orEmpty()
-                                item(key = "tv_grp_rail_${group.originalName}") {
-                                    LazyRow(
-                                        contentPadding = PaddingValues(horizontal = 4.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                                    ) {
-                                        items(channelsInGroup, key = { "tv_tile_${group.originalName}_${it.id}" }) { ch ->
-                                            TvIptvTileCard(
-                                                channel = ch,
-                                                onClick = { onOpenChannel(ch.id) }
-                                            )
-                                        }
-                                    }
-                                }
-                            }
+                            TvGroupCard(
+                                title = group.displayName,
+                                countText = countText,
+                                previewLogos = group.previewLogos,
+                                icon = groupCategoryIcon(group.originalName),
+                                expanded = false,
+                                isFavorite = group.isFavorite,
+                                showFavoriteToggle = true,
+                                onToggleExpand = { viewModel.openGroup(group.originalName) },
+                                onToggleFavorite = { viewModel.toggleGroupFavorite(group.originalName) }
+                            )
                         }
                     }
                 }
@@ -369,6 +366,7 @@ private fun TvActionChip(
 private fun TvGroupCard(
     title: String,
     countText: String,
+    previewLogos: List<String?> = emptyList(),
     icon: ImageVector,
     expanded: Boolean,
     isFavorite: Boolean,
@@ -408,24 +406,58 @@ private fun TvGroupCard(
             ) {
                 Icon(imageVector = icon, contentDescription = title, tint = Color.White)
             }
-            Column(modifier = Modifier.weight(1f)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text(
                     text = title,
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color.White
                 )
-                Text(
-                    text = countText,
-                    fontSize = 13.sp,
-                    color = Color.White.copy(alpha = 0.65f)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    previewLogos.take(4).forEach { logo ->
+                        val req = rememberKestrelImageRequest(url = logo, headers = emptyMap(), width = 88, height = 56)
+                        Box(
+                            modifier = Modifier
+                                .width(32.dp)
+                                .height(20.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(Color(0xFF0A0B0E)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (req != null) {
+                                AsyncImage(
+                                    model = req,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.fillMaxSize().padding(2.dp)
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = countText,
+                        fontSize = 12.5.sp,
+                        color = Color.White.copy(alpha = 0.66f)
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = if (cardFocused) 0.16f else 0.08f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.ChevronRight,
+                    contentDescription = "Open genre channels",
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp)
                 )
             }
-            Icon(
-                imageVector = if (expanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
-                contentDescription = null,
-                tint = if (cardFocused) Color.White else Color.White.copy(alpha = 0.72f)
-            )
         }
 
         if (showFavoriteToggle) {
@@ -584,5 +616,209 @@ private fun TvIptvChannelRowCard(
                 overflow = TextOverflow.Ellipsis
             )
         }
+    }
+}
+
+
+@Composable
+private fun TvIptvGroupChannelsScreen(
+    title: String,
+    channels: List<IptvChannel>,
+    searchQuery: String,
+    onBack: () -> Unit,
+    onSearchQueryChange: (String) -> Unit,
+    onOpenChannel: (String) -> Unit
+) {
+    val colors = KestrelTheme.colors
+    var showSearch by remember { mutableStateOf(searchQuery.isNotBlank()) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.canvas)
+            .padding(start = 28.dp, end = 28.dp, top = 74.dp, bottom = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // Dedicated TV Genre Header: <- Back + Genre Title + Search button (NO quality filter pills)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .tvFocusable(
+                            shape = CircleShape,
+                            focusedScale = 1.06f,
+                            focusedBorderColor = colors.accent,
+                            unfocusedBorderColor = colors.borderSubtle,
+                            focusedBackground = colors.surfaceHigh,
+                            unfocusedBackground = Color(0xFF17191E),
+                            onClick = onBack
+                        )
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                        contentDescription = "Back",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text("Back", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+
+                Column {
+                    Text(
+                        text = title,
+                        color = Color.White,
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${channels.size} channels",
+                        color = Color.White.copy(alpha = 0.6f),
+                        fontSize = 12.5.sp
+                    )
+                }
+            }
+
+            TvActionChip(
+                icon = if (showSearch) Icons.Outlined.Close else Icons.Outlined.Search,
+                label = if (showSearch) "Hide Search" else "Search",
+                active = showSearch,
+                onClick = {
+                    if (showSearch && searchQuery.isNotBlank()) onSearchQueryChange("")
+                    showSearch = !showSearch
+                }
+            )
+        }
+
+        if (showSearch) {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = onSearchQueryChange,
+                singleLine = true,
+                placeholder = {
+                    Text(
+                        text = "Filter channels in $title...",
+                        color = Color.White.copy(alpha = 0.45f)
+                    )
+                },
+                leadingIcon = {
+                    Icon(Icons.Outlined.Search, contentDescription = null, tint = Color.White.copy(alpha = 0.7f))
+                },
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = colors.accent,
+                    unfocusedBorderColor = Color.White.copy(alpha = 0.2f),
+                    focusedTextColor = Color.White,
+                    unfocusedTextColor = Color.White
+                ),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        if (channels.isEmpty()) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "No channels found in $title.",
+                    color = Color.White.copy(alpha = 0.65f),
+                    fontSize = 15.sp
+                )
+            }
+        } else {
+            WithoutPlatformOverscroll {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(5),
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(top = 6.dp, bottom = 28.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    gridItems(
+                        items = channels,
+                        key = { ch -> "tv_grid_ch_${ch.id}" }
+                    ) { ch ->
+                        TvIptvGridLogoTile(
+                            channel = ch,
+                            onClick = { onOpenChannel(ch.id) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvIptvGridLogoTile(
+    channel: IptvChannel,
+    onClick: () -> Unit
+) {
+    val colors = KestrelTheme.colors
+    val logoReq = rememberKestrelImageRequest(url = channel.logoUrl, headers = emptyMap(), width = 220, height = 132)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .tvFocusable(
+                shape = RoundedCornerShape(16.dp),
+                focusedScale = 1.06f,
+                focusedBorderColor = colors.accent,
+                unfocusedBorderColor = Color.White.copy(alpha = 0.10f),
+                focusedBackground = Color(0xFF23262F),
+                unfocusedBackground = Color(0xFF14161A),
+                onClick = onClick
+            )
+            .padding(10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(82.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color(0xFF0A0B0E)),
+            contentAlignment = Alignment.Center
+        ) {
+            if (logoReq != null) {
+                AsyncImage(
+                    model = logoReq,
+                    contentDescription = channel.name,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(8.dp)
+                )
+            } else {
+                Text(
+                    text = channel.name.take(3).uppercase(),
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White.copy(alpha = 0.72f)
+                )
+            }
+        }
+        Text(
+            text = channel.name,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = Color.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }

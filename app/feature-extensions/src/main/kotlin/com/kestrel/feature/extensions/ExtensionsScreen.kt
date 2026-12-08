@@ -707,12 +707,7 @@ private fun PluginList(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         items(plugins, key = { it.id }, contentType = { "plugin_row" }) { plugin ->
-            val canOpenSettings = plugin.id in state.configurablePluginIds ||
-                plugin.repoType == RepoType.STREMIO ||
-                ((plugin.repoType == RepoType.NUVIO ||
-                    plugin.repoType == RepoType.VEGA ||
-                    plugin.repoType == RepoType.ZANGETSU ||
-                    plugin.repoType == RepoType.SKYSTREAM) && plugin.isInstalled())
+            val canOpenSettings = plugin.isInstalled() || plugin.id in state.configurablePluginIds
             PluginCard(
                 plugin = plugin,
                 isBusy = plugin.id in state.busyPluginIds,
@@ -1470,51 +1465,57 @@ private fun SettingsFieldsSection(
                 val currentVal = values[field.key] ?: field.defaultValue
                 val currentLabel = field.options.firstOrNull { it.value == currentVal }?.label
                     ?: currentVal.ifBlank { "Select…" }
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = field.label,
                         style = MaterialTheme.typography.labelLarge,
                         color = colors.textPrimary
                     )
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        OutlinedTextField(
-                            value = currentLabel,
-                            onValueChange = {},
-                            readOnly = true,
-                            trailingIcon = {
-                                Icon(
-                                    imageVector = Icons.Outlined.ArrowDropDown,
-                                    contentDescription = null,
-                                    tint = colors.textSecondary
-                                )
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            enabled = false,
-                            shape = RoundedCornerShape(16.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                disabledTextColor = colors.textPrimary,
-                                disabledBorderColor = Color.White.copy(alpha = 0.25f),
-                                disabledContainerColor = Color.White.copy(alpha = 0.06f)
-                            )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color.White.copy(alpha = 0.06f))
+                            .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(16.dp))
+                            .clickable { expanded = !expanded }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(currentLabel, color = colors.textPrimary, style = MaterialTheme.typography.bodyMedium)
+                        Icon(
+                            imageVector = Icons.Outlined.ArrowDropDown,
+                            contentDescription = null,
+                            tint = colors.textSecondary
                         )
-                        Box(
+                    }
+                    if (expanded && field.options.isNotEmpty()) {
+                        Column(
                             modifier = Modifier
-                                .matchParentSize()
-                                .clip(RoundedCornerShape(16.dp))
-                                .clickable { expanded = true }
-                        )
-                        DropdownMenu(
-                            expanded = expanded,
-                            onDismissRequest = { expanded = false }
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFF1F193E))
+                                .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(12.dp))
+                                .padding(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             field.options.forEach { opt ->
-                                DropdownMenuItem(
-                                    text = { Text(opt.label) },
-                                    onClick = {
-                                        values[field.key] = opt.value
-                                        expanded = false
-                                    }
-                                )
+                                val selectedOpt = opt.value == currentVal
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (selectedOpt) colors.accentTeal.copy(alpha = 0.22f) else Color.Transparent)
+                                        .clickable {
+                                            values[field.key] = opt.value
+                                            expanded = false
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(opt.label, color = colors.textPrimary, style = MaterialTheme.typography.bodySmall)
+                                }
                             }
                         }
                     }

@@ -69,6 +69,10 @@ data class IptvUiState(
     val expandedGroupKeys: Set<String> = emptySet(),
     val activeAction: IptvQuickAction = IptvQuickAction.NONE,
     val searchQuery: String = "",
+    val selectedGroupOriginalName: String? = null,
+    val selectedGroupDisplayName: String = "",
+    val groupSearchQuery: String = "",
+    val selectedGroupChannels: List<IptvChannel> = emptyList(),
     val filteredChannels: List<IptvChannel> = emptyList(),
     val guideRows: List<IptvGuideRow> = emptyList()
 )
@@ -76,7 +80,9 @@ data class IptvUiState(
 private data class IptvLocalUiControl(
     val expandedGroupKeys: Set<String> = emptySet(),
     val activeAction: IptvQuickAction = IptvQuickAction.NONE,
-    val searchQuery: String = ""
+    val searchQuery: String = "",
+    val selectedGroupOriginalName: String? = null,
+    val groupSearchQuery: String = ""
 )
 
 @HiltViewModel
@@ -173,6 +179,28 @@ class IptvViewModel @Inject constructor(
 
     fun setSearchQuery(query: String) {
         localControl.update { it.copy(searchQuery = query) }
+    }
+
+    fun openGroup(groupOriginalName: String) {
+        localControl.update {
+            it.copy(
+                selectedGroupOriginalName = groupOriginalName,
+                groupSearchQuery = ""
+            )
+        }
+    }
+
+    fun closeGroup() {
+        localControl.update {
+            it.copy(
+                selectedGroupOriginalName = null,
+                groupSearchQuery = ""
+            )
+        }
+    }
+
+    fun setGroupSearchQuery(query: String) {
+        localControl.update { it.copy(groupSearchQuery = query) }
     }
 
     fun toggleGroupFavorite(groupOriginalName: String) {
@@ -316,6 +344,27 @@ class IptvViewModel @Inject constructor(
             else -> emptyList()
         }
 
+        val selectedGroupKey = control.selectedGroupOriginalName
+        val selectedGroupDisplayName = when (selectedGroupKey) {
+            null -> ""
+            RECENT_GROUP_KEY -> "Recently watched"
+            else -> visibleGroups.firstOrNull { it.originalName == selectedGroupKey }?.displayName ?: selectedGroupKey
+        }
+        val baseSelectedGroupChannels = when (selectedGroupKey) {
+            null -> emptyList()
+            RECENT_GROUP_KEY -> recents
+            else -> visibleByGroup[selectedGroupKey].orEmpty()
+        }
+        val groupQuery = control.groupSearchQuery.trim()
+        val selectedGroupChannels = if (groupQuery.isEmpty()) {
+            baseSelectedGroupChannels
+        } else {
+            baseSelectedGroupChannels.filter {
+                it.name.contains(groupQuery, ignoreCase = true) ||
+                    it.number.toString() == groupQuery
+            }
+        }
+
         return IptvUiState(
             isLoading = loading,
             errorMessage = error,
@@ -332,6 +381,10 @@ class IptvViewModel @Inject constructor(
             expandedGroupKeys = control.expandedGroupKeys,
             activeAction = control.activeAction,
             searchQuery = control.searchQuery,
+            selectedGroupOriginalName = selectedGroupKey,
+            selectedGroupDisplayName = selectedGroupDisplayName,
+            groupSearchQuery = control.groupSearchQuery,
+            selectedGroupChannels = selectedGroupChannels,
             filteredChannels = filtered,
             guideRows = guideSource
         )

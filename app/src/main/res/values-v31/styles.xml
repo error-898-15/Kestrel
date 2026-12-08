@@ -1,13 +1,25 @@
 <resources>
-    <style name="Theme.Kestrel" parent="Theme.MaterialComponents.NoActionBar">
+    <style name="Theme.Kestrel" parent="Theme.Material3.Dark.NoActionBar">
         <item name="colorPrimary">#E53935</item>
         <item name="colorPrimaryVariant">#B71C1C</item>
         <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorPrimaryContainer">#5C1414</item>
+        <item name="colorOnPrimaryContainer">#FFDAD6</item>
         <item name="colorSecondary">#2DD4BF</item>
         <item name="colorSecondaryVariant">#0D9488</item>
         <item name="colorOnSecondary">#04201C</item>
+        <item name="colorSecondaryContainer">#0F3D37</item>
+        <item name="colorOnSecondaryContainer">#99F6E4</item>
         <item name="colorSurface">#141822</item>
         <item name="colorOnSurface">#F5F5F7</item>
+        <item name="colorSurfaceVariant">#1F2533</item>
+        <item name="colorOnSurfaceVariant">#C4C7D0</item>
+        <item name="colorSurfaceContainer">#161B26</item>
+        <item name="colorSurfaceContainerLow">#10141D</item>
+        <item name="colorSurfaceContainerHigh">#1D2330</item>
+        <item name="colorSurfaceContainerHighest">#252C3B</item>
+        <item name="colorOutline">#3A4254</item>
+        <item name="colorOutlineVariant">#272E3D</item>
         <item name="colorOnBackground">#F5F5F7</item>
         <item name="android:colorAccent">#E53935</item>
         <item name="android:windowBackground">#090B10</item>
@@ -21,5 +33,6 @@
         <item name="android:windowSplashScreenAnimatedIcon">@android:color/transparent</item>
         <item name="android:windowSplashScreenAnimationDuration">0</item>
         <item name="bottomSheetDialogTheme">@style/Theme.Kestrel.BottomSheetDialog</item>
+        <item name="materialAlertDialogTheme">@style/Theme.Kestrel.AlertDialog</item>
     </style>
 </resources>
