@@ -584,7 +584,10 @@ fun SettingsScreen(
                             onUninstallPlugin = viewModel::uninstallPlugin,
                             onToggleEnabled = viewModel::togglePluginEnabled,
                             onOpenSettings = viewModel::openPluginSettings,
-                            onDismissBanner = viewModel::dismissBanner
+                            onDismissBanner = viewModel::dismissBanner,
+                            onRefreshAll = viewModel::refreshAllPluginRepositories,
+                            onUpdateAll = viewModel::updateAllInstalledPlugins,
+                            onUninstallAll = viewModel::uninstallAllInstalledPlugins
                         )
                     } else {
                         PluginsPage(
@@ -624,7 +627,10 @@ fun SettingsScreen(
                             onUninstallPlugin = viewModel::uninstallPlugin,
                             onToggleEnabled = viewModel::togglePluginEnabled,
                             onOpenSettings = viewModel::openPluginSettings,
-                            onDismissBanner = viewModel::dismissBanner
+                            onDismissBanner = viewModel::dismissBanner,
+                            onRefreshAll = viewModel::refreshAllPluginRepositories,
+                            onUpdateAll = viewModel::updateAllInstalledPlugins,
+                            onUninstallAll = viewModel::uninstallAllInstalledPlugins
                         )
                     } else {
                         RepoInstallsPage(
@@ -675,18 +681,41 @@ fun SettingsScreen(
                 }
 
                 SettingsDestination.PLUGIN_DOWNLOAD -> {
-                    PluginDownloadPage(
-                        state = state,
-                        onBack = navigateBack,
-                        onSearchChanged = viewModel::onPluginSearchChanged,
-                        onSelectCategory = viewModel::setPluginDownloadCategory,
-                        onSelectLanguage = viewModel::setPluginDownloadLanguage,
-                        onSelectRepoFilter = viewModel::selectPluginRepoFilter,
-                        onInstallOrUpdatePlugin = viewModel::installOrUpdatePlugin,
-                        onUninstallPlugin = viewModel::uninstallPlugin,
-                        onOpenPluginSettings = viewModel::openPluginSettings,
-                        onDismissBanner = viewModel::dismissBanner
-                    )
+                    if (isTvLayout) {
+                        TvPluginsScreen(
+                            state = state,
+                            onBack = navigateBack,
+                            onRepoInputChanged = viewModel::onPluginRepoInputChanged,
+                            onAddRepo = viewModel::addPluginRepository,
+                            onRefreshRepo = viewModel::refreshRepository,
+                            onInstallAllRepo = viewModel::installAllInRepo,
+                            onDeleteRepo = viewModel::removeRepository,
+                            onSearchChanged = viewModel::onPluginSearchChanged,
+                            onSelectRepoFilter = viewModel::selectPluginRepoFilter,
+                            onSelectFilterMode = viewModel::setPluginFilterMode,
+                            onInstallOrUpdatePlugin = viewModel::installOrUpdatePlugin,
+                            onUninstallPlugin = viewModel::uninstallPlugin,
+                            onToggleEnabled = viewModel::togglePluginEnabled,
+                            onOpenSettings = viewModel::openPluginSettings,
+                            onDismissBanner = viewModel::dismissBanner,
+                            onRefreshAll = viewModel::refreshAllPluginRepositories,
+                            onUpdateAll = viewModel::updateAllInstalledPlugins,
+                            onUninstallAll = viewModel::uninstallAllInstalledPlugins
+                        )
+                    } else {
+                        PluginDownloadPage(
+                            state = state,
+                            onBack = navigateBack,
+                            onSearchChanged = viewModel::onPluginSearchChanged,
+                            onSelectCategory = viewModel::setPluginDownloadCategory,
+                            onSelectLanguage = viewModel::setPluginDownloadLanguage,
+                            onSelectRepoFilter = viewModel::selectPluginRepoFilter,
+                            onInstallOrUpdatePlugin = viewModel::installOrUpdatePlugin,
+                            onUninstallPlugin = viewModel::uninstallPlugin,
+                            onOpenPluginSettings = viewModel::openPluginSettings,
+                            onDismissBanner = viewModel::dismissBanner
+                        )
+                    }
                 }
 
                 SettingsDestination.NOTIFICATIONS -> {
@@ -722,9 +751,15 @@ fun SettingsScreen(
                 }
 
                 SettingsDestination.UNIVERSAL_SCRAPER -> {
-                    UniversalScraperPage(
-                        onBack = navigateBack
-                    )
+                    if (isTvLayout) {
+                        TvUniversalScraperScreen(
+                            onBack = navigateBack
+                        )
+                    } else {
+                        UniversalScraperPage(
+                            onBack = navigateBack
+                        )
+                    }
                 }
                 SettingsDestination.SERVERS -> {
                     if (isTvLayout) {

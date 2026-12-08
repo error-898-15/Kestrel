@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.res.AssetManager
 import android.content.res.Resources
 import android.util.Log
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
 import com.hikari.app.HikariApp
 import com.kestrel.core.di.IoDispatcher
 import com.kestrel.domain.model.PluginMetadata
@@ -17,12 +19,10 @@ import com.kestrel.pluginhost.AdapterRegistry
 import com.kestrel.pluginhost.PluginSandbox
 import com.lagradost.cloudstream3.APIHolder
 import com.lagradost.cloudstream3.CloudStreamApp
-import androidx.fragment.app.FragmentActivity
-import androidx.lifecycle.Lifecycle
 import com.lagradost.cloudstream3.CommonActivity
-import com.lagradost.cloudstream3.findFragmentActivity
 import com.lagradost.cloudstream3.LoadResponse
 import com.lagradost.cloudstream3.MainAPI
+import com.lagradost.cloudstream3.findFragmentActivity
 import com.lagradost.cloudstream3.plugins.BasePlugin
 import com.lagradost.cloudstream3.plugins.Plugin
 import com.lagradost.cloudstream3.plugins.PluginData
@@ -116,8 +116,13 @@ class Cs3PluginLoader @Inject constructor(
                     return@withLock Result.success(emptyList())
                 }
                 ensureCloudStreamInitialized()
+
                 val existing = loadedByPluginId[plugin.id]
                 if (existing != null) {
+                    val hasSettings = (existing.instance as? Plugin)?.openSettings != null
+                    if (hasSettings) {
+                        _configurablePluginIds.update { it + plugin.id }
+                    }
                     return@withLock Result.success(existing.providers)
                 }
 
@@ -125,6 +130,7 @@ class Cs3PluginLoader @Inject constructor(
                     val path = plugin.localFilePath ?: error("Plugin has not been downloaded")
                     val file = File(path)
                     require(file.exists() && file.length() > 0L) { "Missing .cs3 file at $path" }
+
                     // Android 14+ refuses dynamic code loading from writable files.
                     runCatching { file.setReadOnly() }
 
@@ -232,7 +238,12 @@ class Cs3PluginLoader @Inject constructor(
         if (plugin.repoType != RepoType.CLOUDSTREAM) {
             return Result.failure(IllegalArgumentException("Not a CloudStream plugin"))
         }
+
+        withContext(ioDispatcher) {
+            ensureCloudStreamInitialized()
+        }
         CloudStreamApp.bindContextOnly(context)
+
         val existing = loadedByPluginId[plugin.id]
         if (existing == null) {
             loadPlugin(plugin).onFailure { return Result.failure(it) }
@@ -242,6 +253,7 @@ class Cs3PluginLoader @Inject constructor(
         val csPlugin = record.instance as? Plugin
         val openSettingsFn = csPlugin?.openSettings
             ?: return Result.failure(IllegalStateException("${plugin.displayName} has no settings menu"))
+
         val rawActivity = liveActivity()
             ?: return Result.failure(IllegalStateException("No active screen available for settings"))
         val hostActivity = rawActivity.findFragmentActivity() ?: rawActivity
@@ -254,35 +266,47 @@ class Cs3PluginLoader @Inject constructor(
             }
         }
 
+        // Ensure PluginManager registries are synced before opening settings (some plugins inspect onlinePluginsList)
+        PluginManager.plugins[record.filePath] = record.instance
+        syncOnlinePluginsList()
+
         return withContext(Dispatchers.Main.immediate) {
             runCatching {
                 if (hostActivity.isFinishing || hostActivity.isDestroyed) {
                     error("Host screen is closing")
                 }
+
                 CommonActivity.setActivityInstance(hostActivity)
+                CloudStreamApp.bindContextOnly(hostActivity)
                 (hostActivity as? com.hikari.app.MainActivity)?.let { HikariApp.mainActivity = it }
                 injectActivityIntoApis(
                     APIHolder.allProviders.filter { it.sourcePlugin == record.filePath },
                     hostActivity
                 )
-                if (hostActivity is FragmentActivity && hostActivity.supportFragmentManager.isStateSaved) {
-                    if (hostActivity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-                        // Wait (max ~3s) until the screen has resumed and the fragment manager accepts transactions.
-                        var waitedMs = 0L
-                        while (hostActivity.supportFragmentManager.isStateSaved && waitedMs < 3_000L) {
-                            delay(100L)
-                            waitedMs += 100L
-                        }
-                        if (hostActivity.supportFragmentManager.isStateSaved) {
-                            error("Wait for screen to resume before opening provider settings")
-                        }
-                        openSettingsFn.invoke(hostActivity)
-                    } else {
+
+                if (hostActivity is FragmentActivity) {
+                    // Wait until lifecycle & FragmentManager are ready to accept BottomSheetDialogFragment.show()
+                    var waitedMs = 0L
+                    while (
+                        (hostActivity.supportFragmentManager.isStateSaved ||
+                            !hostActivity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) &&
+                        waitedMs < 3_000L
+                    ) {
+                        delay(80L)
+                        waitedMs += 80L
+                    }
+                    if (hostActivity.isFinishing || hostActivity.isDestroyed) {
+                        error("Host screen closed before settings could open")
+                    }
+                    if (hostActivity.supportFragmentManager.isStateSaved) {
                         error("Wait for screen to resume before opening provider settings")
                     }
+                    openSettingsFn.invoke(hostActivity)
+                    runCatching { hostActivity.supportFragmentManager.executePendingTransactions() }
                 } else {
                     openSettingsFn.invoke(hostActivity)
                 }
+
                 ProviderSettingsUiTarget.NativeCloudStreamOpened(plugin.id)
             }.onFailure { err ->
                 Log.e(TAG, "Failed to open settings for ${plugin.displayName}", err)
@@ -312,17 +336,27 @@ class Cs3PluginLoader @Inject constructor(
                 var c: Class<*>? = api.javaClass
                 while (c != null && !injected) {
                     runCatching {
-                        c.getDeclaredField("app").apply { isAccessible = true }.set(api, activity)
-                        injected = true
+                        val field = c.getDeclaredField("app")
+                        if (Activity::class.java.isAssignableFrom(field.type) ||
+                            Context::class.java.isAssignableFrom(field.type)
+                        ) {
+                            field.isAccessible = true
+                            field.set(api, activity)
+                            injected = true
+                        }
                     }
                     c = c.superclass
                 }
                 if (!injected) {
                     runCatching {
                         val companion = api.javaClass.getField("Companion").get(null)
-                        companion?.javaClass?.getDeclaredField("app")
-                            ?.apply { isAccessible = true }
-                            ?.set(companion, activity)
+                        val field = companion?.javaClass?.getDeclaredField("app")
+                        if (field != null && (Activity::class.java.isAssignableFrom(field.type) ||
+                                Context::class.java.isAssignableFrom(field.type))
+                        ) {
+                            field.isAccessible = true
+                            field.set(companion, activity)
+                        }
                     }
                 }
             }
@@ -392,6 +426,10 @@ class Cs3PluginLoader @Inject constructor(
             )
         }.onFailure {
             Log.w(TAG, "Could not attach resources for ${file.name}: ${it.message}")
+            // Fallback to host resources so resource lookups don't throw NPE
+            if (plugin.resources == null) {
+                plugin.resources = context.resources
+            }
         }
     }
 

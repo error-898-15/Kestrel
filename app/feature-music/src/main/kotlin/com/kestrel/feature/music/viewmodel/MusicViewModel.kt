@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.feature.music.viewmodel
 
 import androidx.compose.runtime.Immutable
@@ -7,7 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.kestrel.domain.model.DownloadStatus
 import com.kestrel.domain.model.DownloadTask
 import com.kestrel.feature.music.data.MusicRepository
-import com.kestrel.feature.music.model.EqPreset
+import com.kestrel.feature.music.model.AudioQualityOption
 import com.kestrel.feature.music.model.LyricsState
 import com.kestrel.feature.music.model.MusicCardItem
 import com.kestrel.feature.music.model.MusicCollectionDetail
@@ -33,6 +32,8 @@ import javax.inject.Inject
 @Immutable
 data class MusicBrowseUiState(
     val isLoading: Boolean = true,
+    val isLoadingMoreHome: Boolean = false,
+    val hasMoreHome: Boolean = true,
     val selectedChipId: String = "home",
     val chips: List<MusicMoodChip> = defaultChips(),
     val shelves: List<MusicShelf> = emptyList(),
@@ -60,9 +61,8 @@ data class MusicBrowseUiState(
         fun defaultChips(): List<MusicMoodChip> = listOf(
             MusicMoodChip(id = "home", title = "Home", browseId = "FEmusic_home"),
             MusicMoodChip(id = "explore", title = "Explore", browseId = "FEmusic_explore"),
-            MusicMoodChip(id = "energize", title = "Energize", browseId = "FEmusic_home"),
-            MusicMoodChip(id = "relax", title = "Relax", browseId = "FEmusic_home"),
-            MusicMoodChip(id = "feel_good", title = "Feel good", browseId = "FEmusic_home"),
+            MusicMoodChip(id = "charts", title = "Charts", browseId = "FEmusic_charts"),
+            MusicMoodChip(id = "new_releases", title = "New releases", browseId = "FEmusic_new_releases"),
             MusicMoodChip(id = "downloaded", title = "Downloaded", isLocalFilter = true)
         )
     }
@@ -85,7 +85,19 @@ class MusicViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
     private var searchJob: Job? = null
+    private var homeLoadMoreJob: Job? = null
     private var hasLoadedInitial = false
+    private var homeContinuationToken: String? = null
+    private var homePageIndex: Int = 1
+    private var fallbackFeedIndex: Int = 0
+    private val seenShelfSignatures = LinkedHashSet<String>()
+
+    private val infiniteFallbackFeeds = listOf(
+        "FEmusic_explore",
+        "FEmusic_charts",
+        "FEmusic_new_releases",
+        "FEmusic_moods_and_genres"
+    )
 
     init {
         viewModelScope.launch {
@@ -127,6 +139,7 @@ class MusicViewModel @Inject constructor(
                     selectedChipId = chip.id,
                     offlineOnlyMode = true,
                     isLoading = false,
+                    isLoadingMoreHome = false,
                     errorMessage = null
                 )
             }
@@ -150,13 +163,29 @@ class MusicViewModel @Inject constructor(
     }
 
     private fun loadHomeForChip(chip: MusicMoodChip) {
+        homeLoadMoreJob?.cancel()
+        homeContinuationToken = null
+        homePageIndex = 1
+        fallbackFeedIndex = 0
+        seenShelfSignatures.clear()
+
         viewModelScope.launch {
-            _browseState.update { it.copy(isLoading = true, errorMessage = null) }
+            _browseState.update {
+                it.copy(
+                    isLoading = true,
+                    isLoadingMoreHome = false,
+                    hasMoreHome = true,
+                    errorMessage = null
+                )
+            }
+            val browseId = chip.browseId ?: "FEmusic_home"
             val result = musicRepository.fetchHome(
-                browseId = chip.browseId ?: "FEmusic_home",
+                browseId = browseId,
                 params = chip.params
             )
             result.onSuccess { home ->
+                homeContinuationToken = home.continuationToken
+                val uniqueShelves = filterUniqueShelves(home.shelves)
                 val mergedChips = buildList {
                     add(MusicMoodChip(id = "home", title = "Home", browseId = "FEmusic_home"))
                     add(MusicMoodChip(id = "explore", title = "Explore", browseId = "FEmusic_explore"))
@@ -165,32 +194,110 @@ class MusicViewModel @Inject constructor(
                             add(remoteChip)
                         }
                     }
-                    if (none { it.title.equals("Energize", true) }) {
-                        add(MusicMoodChip(id = "energize", title = "Energize", browseId = "FEmusic_explore"))
+                    if (none { it.title.equals("Charts", true) }) {
+                        add(MusicMoodChip(id = "charts", title = "Charts", browseId = "FEmusic_charts"))
                     }
-                    if (none { it.title.equals("Relax", true) }) {
-                        add(MusicMoodChip(id = "relax", title = "Relax", browseId = "FEmusic_explore"))
+                    if (none { it.title.equals("New releases", true) }) {
+                        add(MusicMoodChip(id = "new_releases", title = "New releases", browseId = "FEmusic_new_releases"))
                     }
                     add(MusicMoodChip(id = "downloaded", title = "Downloaded", isLocalFilter = true))
                 }
+                val hasMore = !homeContinuationToken.isNullOrBlank() || fallbackFeedIndex < infiniteFallbackFeeds.size
                 _browseState.update {
                     it.copy(
                         isLoading = false,
+                        hasMoreHome = hasMore,
                         chips = if (chip.id == "home" && home.chips.isNotEmpty()) mergedChips else it.chips,
-                        shelves = home.shelves,
+                        shelves = uniqueShelves,
                         errorMessage = null
                     )
                 }
             }.onFailure { err ->
-                // If user is offline and has downloaded music, keep offline experience usable
                 _browseState.update {
                     it.copy(
                         isLoading = false,
+                        hasMoreHome = false,
                         errorMessage = if (it.downloadedTracks.isNotEmpty()) null else (err.message ?: "Unable to connect to music catalog")
                     )
                 }
             }
         }
+    }
+
+    /**
+     * Infinite scroll loader for Music Home (used on both Phone and TV).
+     * Consumes real YouTube Music continuation tokens first, and seamlessly transitions
+     * into discovery feeds (Explore, Charts, New Releases, Moods) once the primary feed ends.
+     */
+    fun loadMoreHome() {
+        val current = _browseState.value
+        if (current.isLoading || current.isLoadingMoreHome || !current.hasMoreHome || current.offlineOnlyMode || current.searchActive) {
+            return
+        }
+        if (homeLoadMoreJob?.isActive == true) return
+
+        homeLoadMoreJob = viewModelScope.launch {
+            _browseState.update { it.copy(isLoadingMoreHome = true) }
+
+            val token = homeContinuationToken
+            if (!token.isNullOrBlank()) {
+                val page = homePageIndex++
+                val contResult = musicRepository.fetchHomeContinuation(token, page)
+                contResult.onSuccess { nextHome ->
+                    homeContinuationToken = nextHome.continuationToken
+                    val freshShelves = filterUniqueShelves(nextHome.shelves)
+                    if (freshShelves.isNotEmpty()) {
+                        _browseState.update {
+                            it.copy(
+                                isLoadingMoreHome = false,
+                                shelves = it.shelves + freshShelves,
+                                hasMoreHome = !homeContinuationToken.isNullOrBlank() || fallbackFeedIndex < infiniteFallbackFeeds.size
+                            )
+                        }
+                        return@launch
+                    }
+                }.onFailure {
+                    homeContinuationToken = null
+                }
+            }
+
+            // Primary continuation exhausted or yielded duplicate shelves — load next discovery feed
+            var loadedExtra: List<MusicShelf> = emptyList()
+            while (fallbackFeedIndex < infiniteFallbackFeeds.size && loadedExtra.isEmpty()) {
+                val nextBrowseId = infiniteFallbackFeeds[fallbackFeedIndex++]
+                val extraResult = musicRepository.fetchHome(browseId = nextBrowseId, params = null)
+                extraResult.onSuccess { extraHome ->
+                    if (!extraHome.continuationToken.isNullOrBlank()) {
+                        homeContinuationToken = extraHome.continuationToken
+                    }
+                    val pageTag = nextBrowseId.removePrefix("FEmusic_")
+                    val normalized = extraHome.shelves.mapIndexed { idx, shelf ->
+                        shelf.copy(id = "${pageTag}_${fallbackFeedIndex}_${idx}_${shelf.id}")
+                    }
+                    loadedExtra = filterUniqueShelves(normalized)
+                }
+            }
+
+            _browseState.update {
+                it.copy(
+                    isLoadingMoreHome = false,
+                    shelves = if (loadedExtra.isNotEmpty()) it.shelves + loadedExtra else it.shelves,
+                    hasMoreHome = !homeContinuationToken.isNullOrBlank() || fallbackFeedIndex < infiniteFallbackFeeds.size
+                )
+            }
+        }
+    }
+
+    private fun filterUniqueShelves(incoming: List<MusicShelf>): List<MusicShelf> {
+        val result = ArrayList<MusicShelf>(incoming.size)
+        for (shelf in incoming) {
+            if (shelf.items.isEmpty()) continue
+            val sig = "${shelf.title.lowercase()}|${shelf.items.take(3).joinToString(",") { it.videoId ?: it.browseId ?: it.title }}"
+            if (seenShelfSignatures.add(sig)) {
+                result.add(shelf)
+            }
+        }
+        return result
     }
 
     fun setSearchActive(active: Boolean) {
@@ -210,7 +317,7 @@ class MusicViewModel @Inject constructor(
             return
         }
         searchJob = viewModelScope.launch {
-            delay(320L)
+            delay(280L)
             executeSearch(query, _browseState.value.searchFilter)
         }
     }
@@ -247,14 +354,30 @@ class MusicViewModel @Inject constructor(
             }
     }
 
-    fun onCardClick(card: MusicCardItem, shelfItems: List<MusicCardItem> = emptyList()) {
+    fun onCardClick(
+        card: MusicCardItem,
+        shelfItems: List<MusicCardItem> = emptyList(),
+        shelfTitle: String = ""
+    ) {
         val playable = card.toTrackOrNull()
         if (playable != null && (card.type == MusicItemType.SONG || card.type == MusicItemType.VIDEO || card.browseId == null)) {
             val siblingTracks = shelfItems.mapNotNull { it.toTrackOrNull() }.ifEmpty { listOf(playable) }
+            val sourceLabel = when {
+                _browseState.value.searchActive -> "Playing from Search"
+                !playable.albumTitle.isNullOrBlank() -> "Playing from Album"
+                shelfTitle.isNotBlank() -> "Playing from Shelf"
+                else -> "Playing from Music"
+            }
+            val contextTitle = playable.albumTitle?.takeIf { it.isNotBlank() }
+                ?: shelfTitle.takeIf { it.isNotBlank() }
+                ?: if (_browseState.value.searchActive) _browseState.value.searchQuery else "Kestrel Music"
+
             playbackController.playTrack(
                 track = playable,
                 queue = siblingTracks,
                 playlistId = card.playlistId,
+                playlistTitle = contextTitle,
+                sourceLabel = sourceLabel,
                 preferVideo = card.type == MusicItemType.VIDEO,
                 openPlayer = true
             )
@@ -315,16 +438,48 @@ class MusicViewModel @Inject constructor(
         track: MusicTrack,
         queue: List<MusicTrack> = listOf(track),
         playlistTitle: String = "",
+        sourceLabel: String = "",
+        preferVideo: Boolean? = null,
         openPlayer: Boolean = true
     ) {
+        val shouldVideo = preferVideo ?: (
+            track.isVideoSong && _browseState.value.downloads.none {
+                it.mediaId == track.videoId && it.status == DownloadStatus.COMPLETED
+            }
+        )
         playbackController.playTrack(
             track = track,
             queue = queue,
             playlistTitle = playlistTitle,
-            preferVideo = track.isVideoSong && _browseState.value.downloads.none {
-                it.mediaId == track.videoId && it.status == DownloadStatus.COMPLETED
-            },
+            sourceLabel = sourceLabel,
+            preferVideo = shouldVideo,
             openPlayer = openPlayer
+        )
+    }
+
+    fun playNext(track: MusicTrack) {
+        playbackController.playNextInQueue(track)
+        _browseState.update { it.copy(toastMessage = "Playing next: ${track.title}") }
+    }
+
+    fun addToQueue(track: MusicTrack) {
+        playbackController.addToQueue(track)
+        _browseState.update { it.copy(toastMessage = "Added \"${track.title}\" to queue") }
+    }
+
+    fun startMix(track: MusicTrack) {
+        playbackController.startMixForTrack(track)
+        _browseState.update { it.copy(toastMessage = "Starting mix from ${track.title}") }
+    }
+
+    fun watchTrackVideo(track: MusicTrack) {
+        playbackController.playTrack(
+            track = track,
+            queue = listOf(track),
+            playlistTitle = track.title,
+            sourceLabel = "Playing Music Video",
+            preferVideo = true,
+            openPlayer = true
         )
     }
 
@@ -332,12 +487,13 @@ class MusicViewModel @Inject constructor(
         playbackController.playOfflineDownload(task)
     }
 
-    fun downloadTrack(track: MusicTrack) {
+    fun downloadTrack(track: MusicTrack, preferredQuality: AudioQualityOption? = null) {
         viewModelScope.launch {
-            _browseState.update { it.copy(toastMessage = "Preparing download: ${track.title}") }
-            musicRepository.downloadTrack(track)
+            val tier = preferredQuality?.qualityBadge ?: "Hi-Res"
+            _browseState.update { it.copy(toastMessage = "Preparing $tier download: ${track.title}") }
+            musicRepository.downloadTrack(track, preferredQuality)
                 .onSuccess {
-                    _browseState.update { it.copy(toastMessage = "Downloading \"${track.title}\"") }
+                    _browseState.update { it.copy(toastMessage = "Downloading $tier: \"${track.title}\"") }
                 }
                 .onFailure { err ->
                     _browseState.update { it.copy(toastMessage = err.message ?: "Download failed") }
@@ -349,7 +505,7 @@ class MusicViewModel @Inject constructor(
         viewModelScope.launch {
             val tracks = detail.tracks.take(30)
             if (tracks.isEmpty()) return@launch
-            _browseState.update { it.copy(toastMessage = "Queuing ${tracks.size} tracks for offline download…") }
+            _browseState.update { it.copy(toastMessage = "Queuing ${tracks.size} Hi-Res tracks for offline download…") }
             tracks.forEach { t ->
                 musicRepository.downloadTrack(t)
             }
@@ -361,6 +517,10 @@ class MusicViewModel @Inject constructor(
     fun retryDownload(taskId: String) = musicRepository.retryDownload(taskId)
     fun deleteDownload(taskId: String) = musicRepository.deleteDownload(taskId)
     fun deleteDownloadByVideoId(videoId: String) = musicRepository.deleteDownloadByVideoId(videoId)
+
+    fun showToast(message: String) {
+        _browseState.update { it.copy(toastMessage = message) }
+    }
 
     fun dismissToast() {
         _browseState.update { it.copy(toastMessage = null) }

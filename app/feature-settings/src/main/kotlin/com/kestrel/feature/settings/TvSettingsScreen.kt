@@ -85,7 +85,7 @@ enum class TvSettingsCategory(
     PROFILE("Profiles", "Manage active Kestrel profile and startup picker", Icons.Outlined.PersonOutline),
     APPEARANCE("Appearance", "Choose your color theme, OLED mode, font and language", Icons.Outlined.Palette),
     LAYOUT("Layout", "Adjust home layout, content visibility, details and poster behavior", Icons.Outlined.DashboardCustomize),
-    CONTENT("Content & Discovery", "Add-ons, plugins, manga sources and multi-server catalogs", Icons.Outlined.Extension),
+    CONTENT("Repository & Plugins", "Add-ons, plugins, manga & novel, universal scraper and servers", Icons.Outlined.Extension),
     PLAYBACK("Playback", "Configure video playback, audio, subtitles and buffers", Icons.Outlined.PlayCircle),
     CUSTOMIZE("Customize", "Search bar style, player HUD and TV scaling", Icons.Outlined.Tune),
     ABOUT("About", "Kestrel TV info & disclaimer", Icons.Outlined.Info),
@@ -641,7 +641,7 @@ fun TvSettingsScreen(
                             TvSettingsCategory.CONTENT -> {
                                 item(key = "tv_addons_summary") {
                                     TvSettingActionRow(
-                                        title = "Addons",
+                                        title = "Add-ons",
                                         subtitle = "Manage Stremio addons, catalogs and collections • ${state.stremioAddons.size} installed (${state.stremioAddons.count { it.isEnabled }} active)",
                                         trailingText = "Open >",
                                         rowBg = rowBg,
@@ -659,7 +659,7 @@ fun TvSettingsScreen(
                                 }
                                 item(key = "tv_manga_summary") {
                                     TvSettingActionRow(
-                                        title = "Manga Sources",
+                                        title = "Manga & Novel",
                                         subtitle = "Manage Aniyomi & Keiyoushi repositories • $mangaRepoCount repos • $mangaInstalledCount installed",
                                         trailingText = "Open >",
                                         rowBg = rowBg,

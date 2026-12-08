@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.feature.music.ui
 
 import androidx.activity.compose.BackHandler
@@ -11,7 +10,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,9 +18,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -35,33 +35,42 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.DownloadForOffline
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.OndemandVideo
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.WifiOff
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -87,7 +96,9 @@ import com.kestrel.feature.music.model.MusicTrack
 import com.kestrel.feature.music.viewmodel.MusicBrowseUiState
 import com.kestrel.feature.music.viewmodel.MusicViewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MusicScreen(
     appDeviceMode: AppDeviceMode = AppDeviceMode.AUTO,
@@ -96,6 +107,7 @@ fun MusicScreen(
 ) {
     val browseState by viewModel.browseState.collectAsStateWithLifecycle()
     val playerState by viewModel.playerState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
 
     LaunchedEffect(browseState.toastMessage) {
         if (browseState.toastMessage != null) {
@@ -114,17 +126,18 @@ fun MusicScreen(
             onSearchQueryChange = viewModel::onSearchQueryChanged,
             onSelectSearchFilter = viewModel::selectSearchFilter,
             onSubmitSearch = viewModel::submitSearch,
-            onCardClick = viewModel::onCardClick,
+            onCardClick = { card, items -> viewModel.onCardClick(card, items) },
             onPlayTrack = { track, queue, title ->
                 viewModel.playTrack(track, queue, title, openPlayer = true)
             },
             onPlayOffline = viewModel::playOfflineDownload,
-            onDownloadTrack = viewModel::downloadTrack,
+            onDownloadTrack = { track -> viewModel.downloadTrack(track) },
             onDownloadCollection = viewModel::downloadAllInCollection,
             onDeleteDownload = viewModel::deleteDownload,
             onCloseDetail = viewModel::closeCollection,
             onOpenPlayer = { viewModel.playbackController.openPlayerOverlay() },
             onRefresh = { viewModel.ensureHomeLoaded(force = true) },
+            onLoadMoreHome = viewModel::loadMoreHome,
             modifier = modifier
         )
         return
@@ -133,6 +146,35 @@ fun MusicScreen(
     val colors = KestrelTheme.colors
     val navClearance = kestrelNavClearance()
     val bottomPadding = navClearance + if (playerState.currentTrack != null) 82.dp else 16.dp
+    val listState = rememberLazyListState()
+    var optionsTargetTrack by remember { mutableStateOf<MusicTrack?>(null) }
+
+    val downloadedIds = remember(browseState.downloadedTracks) {
+        browseState.downloadedTracks.map { it.videoId }.toSet()
+    }
+    val downloadingIds = remember(browseState.downloads) {
+        browseState.downloads
+            .filter { it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.QUEUED }
+            .map { it.mediaId }
+            .toSet()
+    }
+
+    // Infinite scroll detector for Music Home on Phone
+    LaunchedEffect(listState, browseState.searchActive, browseState.offlineOnlyMode, browseState.hasMoreHome, browseState.isLoadingMoreHome, browseState.shelves.size) {
+        if (browseState.searchActive || browseState.offlineOnlyMode || !browseState.hasMoreHome) return@LaunchedEffect
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val total = info.totalItemsCount
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            total > 0 && lastVisible >= total - 3
+        }
+            .distinctUntilChanged()
+            .collect { nearBottom ->
+                if (nearBottom) {
+                    viewModel.loadMoreHome()
+                }
+            }
+    }
 
     if (browseState.activeDetail != null) {
         BackHandler { viewModel.closeCollection() }
@@ -147,28 +189,39 @@ fun MusicScreen(
                 PhoneCollectionDetailView(
                     detail = activeDetail,
                     isLoading = browseState.isLoadingDetail,
-                    downloadedIds = browseState.downloadedTracks.map { it.videoId }.toSet(),
-                    downloadingIds = browseState.downloads
-                        .filter { it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.QUEUED }
-                        .map { it.mediaId }
-                        .toSet(),
+                    downloadedIds = downloadedIds,
+                    downloadingIds = downloadingIds,
                     bottomPadding = bottomPadding,
                     onBack = viewModel::closeCollection,
                     onPlayAll = {
                         activeDetail.tracks.firstOrNull()?.let { first ->
-                            viewModel.playTrack(first, activeDetail.tracks, activeDetail.title, openPlayer = true)
+                            viewModel.playTrack(
+                                track = first,
+                                queue = activeDetail.tracks,
+                                playlistTitle = activeDetail.title,
+                                sourceLabel = if (activeDetail.itemType == MusicItemType.ALBUM) "Playing from Album" else "Playing from Playlist",
+                                openPlayer = true
+                            )
                         }
                     },
                     onDownloadAll = { viewModel.downloadAllInCollection(activeDetail) },
                     onPlayTrack = { track ->
-                        viewModel.playTrack(track, activeDetail.tracks, activeDetail.title, openPlayer = true)
+                        viewModel.playTrack(
+                            track = track,
+                            queue = activeDetail.tracks,
+                            playlistTitle = activeDetail.title,
+                            sourceLabel = if (activeDetail.itemType == MusicItemType.ALBUM) "Playing from Album" else "Playing from Playlist",
+                            openPlayer = true
+                        )
                     },
-                    onDownloadTrack = viewModel::downloadTrack,
+                    onDownloadTrack = { viewModel.downloadTrack(it) },
                     onDeleteDownload = viewModel::deleteDownloadByVideoId,
-                    onOpenSubCard = { card -> viewModel.onCardClick(card, emptyList()) }
+                    onMoreTrack = { optionsTargetTrack = it },
+                    onOpenSubCard = { card -> viewModel.onCardClick(card, emptyList(), activeDetail.title) }
                 )
             } else {
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier
                         .fillMaxSize()
                         .statusBarsPadding(),
@@ -190,20 +243,22 @@ fun MusicScreen(
                     }
 
                     if (browseState.searchActive) {
-                        item(key = "music_search_box") {
-                            PhoneMusicSearchSection(
-                                query = browseState.searchQuery,
-                                filter = browseState.searchFilter,
-                                isSearching = browseState.isSearching,
-                                results = browseState.searchResults,
-                                downloadedIds = browseState.downloadedTracks.map { it.videoId }.toSet(),
-                                onQueryChange = viewModel::onSearchQueryChanged,
-                                onSelectFilter = viewModel::selectSearchFilter,
-                                onSubmit = viewModel::submitSearch,
-                                onCardClick = viewModel::onCardClick,
-                                onDownloadTrack = viewModel::downloadTrack
-                            )
-                        }
+                        phoneMusicSearchItems(
+                            query = browseState.searchQuery,
+                            filter = browseState.searchFilter,
+                            isSearching = browseState.isSearching,
+                            results = browseState.searchResults,
+                            downloadedIds = downloadedIds,
+                            downloadingIds = downloadingIds,
+                            onQueryChange = viewModel::onSearchQueryChanged,
+                            onSelectFilter = viewModel::selectSearchFilter,
+                            onSubmit = viewModel::submitSearch,
+                            onCardClick = { card, items, shelfTitle ->
+                                viewModel.onCardClick(card, items, shelfTitle)
+                            },
+                            onDownloadTrack = { viewModel.downloadTrack(it) },
+                            onMoreTrack = { optionsTargetTrack = it }
+                        )
                     } else {
                         item(key = "music_chips") {
                             LazyRow(
@@ -306,9 +361,14 @@ fun MusicScreen(
                                                     .clip(CircleShape)
                                                     .background(colors.accent)
                                                     .clickable { viewModel.ensureHomeLoaded(force = true) }
-                                                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                                                    .padding(horizontal = 18.dp, vertical = 9.dp)
                                             ) {
-                                                Text("Retry", color = colors.onAccent, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                                Text(
+                                                    text = "Retry",
+                                                    color = colors.onAccent,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
                                             }
                                             if (browseState.downloadedTracks.isNotEmpty()) {
                                                 Box(
@@ -316,40 +376,67 @@ fun MusicScreen(
                                                         .clip(CircleShape)
                                                         .background(colors.surfaceHigh)
                                                         .clickable { viewModel.toggleOfflineMode() }
-                                                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                                                        .padding(horizontal = 16.dp, vertical = 9.dp)
                                                 ) {
-                                                    Text("Offline Library", color = colors.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                                    Text(
+                                                        text = "Offline Library",
+                                                        color = colors.textPrimary,
+                                                        fontSize = 13.sp,
+                                                        fontWeight = FontWeight.SemiBold
+                                                    )
                                                 }
                                             }
                                         }
                                     }
                                 }
                             } else {
-                                val downloadedIds = browseState.downloadedTracks.map { it.videoId }.toSet()
-                                val downloadingIds = browseState.downloads
-                                    .filter { it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.QUEUED }
-                                    .map { it.mediaId }
-                                    .toSet()
-
                                 items(browseState.shelves, key = { it.id }) { shelf ->
                                     if (shelf.isTwoColumnCompactList) {
                                         PhoneSongMixColumnsShelf(
                                             shelf = shelf,
                                             downloadedIds = downloadedIds,
                                             downloadingIds = downloadingIds,
-                                            onCardClick = { card -> viewModel.onCardClick(card, shelf.items) },
-                                            onDownloadTrack = viewModel::downloadTrack
+                                            onCardClick = { card -> viewModel.onCardClick(card, shelf.items, shelf.title) },
+                                            onDownloadTrack = { viewModel.downloadTrack(it) },
+                                            onMoreTrack = { optionsTargetTrack = it }
                                         )
                                     } else {
                                         PhoneCarouselShelf(
                                             shelf = shelf,
-                                            onCardClick = { card -> viewModel.onCardClick(card, shelf.items) },
+                                            onCardClick = { card -> viewModel.onCardClick(card, shelf.items, shelf.title) },
                                             onMoreClick = {
-                                                shelf.browseId?.let { bId ->
+                                                val bId = shelf.browseId
+                                                if (!bId.isNullOrBlank()) {
                                                     viewModel.openCollection(bId, shelf.params, shelf.title)
                                                 }
                                             }
                                         )
+                                    }
+                                }
+
+                                // Infinite Scroll Footer Indicator
+                                if (browseState.isLoadingMoreHome) {
+                                    item(key = "home_infinite_loading") {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 18.dp),
+                                            horizontalArrangement = Arrangement.Center,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(22.dp),
+                                                strokeWidth = 2.5.dp,
+                                                color = colors.accent
+                                            )
+                                            Spacer(modifier = Modifier.width(10.dp))
+                                            Text(
+                                                text = "Loading more music…",
+                                                color = colors.textSecondary,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -366,17 +453,514 @@ fun MusicScreen(
                         .clip(CircleShape)
                         .background(colors.surfaceHigh)
                         .border(1.dp, colors.accent.copy(alpha = 0.55f), CircleShape)
-                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .padding(horizontal = 16.dp, vertical = 9.dp)
                 ) {
                     Text(
                         text = msg,
                         color = colors.textPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+            }
+        }
+    }
+
+    // Track Options Modal Sheet for Songs from Home / Search / Collections
+    optionsTargetTrack?.let { selectedTrack ->
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { optionsTargetTrack = null },
+            sheetState = sheetState,
+            containerColor = colors.surfaceLow,
+            contentColor = colors.textPrimary
+        ) {
+            MusicTrackOptionsSheetContent(
+                track = selectedTrack.copy(isDownloaded = selectedTrack.videoId in downloadedIds),
+                audioQualityLabel = "Hi-Res OPUS / AAC",
+                isVideoMode = false,
+                sleepTimerRemainingMs = playerState.sleepTimerRemainingMs,
+                onStartMix = {
+                    optionsTargetTrack = null
+                    viewModel.startMix(selectedTrack)
+                },
+                onPlay = {
+                    optionsTargetTrack = null
+                    viewModel.playTrack(selectedTrack, listOf(selectedTrack), openPlayer = true)
+                },
+                onPlayNext = {
+                    optionsTargetTrack = null
+                    viewModel.playNext(selectedTrack)
+                },
+                onAddToQueue = {
+                    optionsTargetTrack = null
+                    viewModel.addToQueue(selectedTrack)
+                },
+                onDownloadHiRes = {
+                    optionsTargetTrack = null
+                    viewModel.downloadTrack(selectedTrack)
+                },
+                onCopySong = {
+                    optionsTargetTrack = null
+                    copyTrackToClipboard(context, selectedTrack)
+                    viewModel.showToast("Copied song link")
+                },
+                onWatchVideo = {
+                    optionsTargetTrack = null
+                    viewModel.watchTrackVideo(selectedTrack)
+                },
+                onSleepTimer = {
+                    optionsTargetTrack = null
+                    viewModel.playbackController.setSleepTimerMinutes(30)
+                    viewModel.showToast("Sleep timer set to 30 min")
+                },
+                onAudioDetails = {
+                    optionsTargetTrack = null
+                    viewModel.playTrack(selectedTrack, listOf(selectedTrack), openPlayer = true)
+                },
+                onEqualizer = {
+                    optionsTargetTrack = null
+                    viewModel.playbackController.openPlayerOverlay()
+                }
+            )
+        }
+    }
+}
+
+private fun LazyListScope.phoneMusicSearchItems(
+    query: String,
+    filter: MusicSearchFilter,
+    isSearching: Boolean,
+    results: List<MusicShelf>,
+    downloadedIds: Set<String>,
+    downloadingIds: Set<String>,
+    onQueryChange: (String) -> Unit,
+    onSelectFilter: (MusicSearchFilter) -> Unit,
+    onSubmit: () -> Unit,
+    onCardClick: (MusicCardItem, List<MusicCardItem>, String) -> Unit,
+    onDownloadTrack: (MusicTrack) -> Unit,
+    onMoreTrack: (MusicTrack) -> Unit
+) {
+    item(key = "phone_search_input") {
+        val colors = KestrelTheme.colors
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(colors.surfaceHigh.copy(alpha = 0.85f))
+                    .border(1.dp, colors.borderStrong, RoundedCornerShape(18.dp))
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(Icons.Outlined.Search, contentDescription = null, tint = colors.accent, modifier = Modifier.size(20.dp))
+                Box(modifier = Modifier.weight(1f)) {
+                    if (query.isEmpty()) {
+                        Text(
+                            text = "Search songs, artists, albums, videos…",
+                            color = colors.textMuted,
+                            fontSize = 14.sp
+                        )
+                    }
+                    BasicTextField(
+                        value = query,
+                        onValueChange = onQueryChange,
+                        singleLine = true,
+                        textStyle = TextStyle(color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium),
+                        cursorBrush = SolidColor(colors.accent),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                if (query.isNotEmpty()) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = "Clear",
+                        tint = colors.textSecondary,
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clickable { onQueryChange("") }
+                    )
+                }
+            }
+
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(MusicSearchFilter.entries, key = { it.name }) { f ->
+                    val selected = filter == f
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(if (selected) colors.accent else colors.surface)
+                            .border(1.dp, if (selected) colors.accent else colors.borderSubtle, CircleShape)
+                            .clickable { onSelectFilter(f) }
+                            .padding(horizontal = 15.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = f.label,
+                            color = if (selected) colors.onAccent else colors.textPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (isSearching) {
+        item(key = "phone_search_loading") {
+            val colors = KestrelTheme.colors
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 44.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(color = colors.accent)
+            }
+        }
+        return
+    }
+
+    if (query.trim().length >= 2 && results.isEmpty()) {
+        item(key = "phone_search_empty") {
+            val colors = KestrelTheme.colors
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 28.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(colors.surface)
+                    .border(1.dp, colors.borderSubtle, RoundedCornerShape(18.dp))
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "No results found for \"$query\"",
+                    color = colors.textSecondary,
+                    fontSize = 14.sp
+                )
+            }
+        }
+        return
+    }
+
+    results.forEachIndexed { shelfIdx, shelf ->
+        val isTopResultShelf = shelf.id == "search_top_result" || shelf.title.equals("Top result", ignoreCase = true)
+        val isCarouselCategory = !isTopResultShelf && (
+            shelf.title.equals("Albums", ignoreCase = true) ||
+                shelf.title.equals("Artists", ignoreCase = true) ||
+                shelf.title.equals("Playlists", ignoreCase = true) ||
+                shelf.title.equals("Community playlists", ignoreCase = true)
+            )
+
+        if (isTopResultShelf && shelf.items.isNotEmpty()) {
+            val hero = shelf.items.first()
+            item(key = "search_hero_${hero.id}") {
+                PhoneSearchTopResultHero(
+                    card = hero,
+                    isDownloaded = hero.videoId != null && hero.videoId in downloadedIds,
+                    isDownloading = hero.videoId != null && hero.videoId in downloadingIds,
+                    onClick = { onCardClick(hero, shelf.items, "Top result") },
+                    onDownload = { hero.toTrackOrNull()?.let(onDownloadTrack) },
+                    onMore = { hero.toTrackOrNull()?.let(onMoreTrack) }
+                )
+            }
+        } else if (isCarouselCategory) {
+            item(key = "search_carousel_${shelfIdx}_${shelf.id}") {
+                PhoneCarouselShelf(
+                    shelf = shelf,
+                    onCardClick = { card -> onCardClick(card, shelf.items, shelf.title) },
+                    onMoreClick = {}
+                )
+            }
+        } else {
+            item(key = "search_header_${shelfIdx}_${shelf.id}") {
+                val colors = KestrelTheme.colors
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = shelf.title,
+                        color = colors.textPrimary,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "${shelf.items.size} items",
+                        color = colors.textMuted,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+
+            itemsIndexed(
+                items = shelf.items,
+                key = { idx, item -> "sr_${shelfIdx}_${idx}_${item.id}" }
+            ) { _, item ->
+                val vid = item.videoId
+                val isDownloaded = vid != null && vid in downloadedIds
+                val isDownloading = vid != null && vid in downloadingIds
+                PhoneSearchResultRow(
+                    card = item,
+                    isDownloaded = isDownloaded,
+                    isDownloading = isDownloading,
+                    onClick = { onCardClick(item, shelf.items, shelf.title) },
+                    onDownload = { item.toTrackOrNull()?.let(onDownloadTrack) },
+                    onMore = { item.toTrackOrNull()?.let(onMoreTrack) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PhoneSearchTopResultHero(
+    card: MusicCardItem,
+    isDownloaded: Boolean,
+    isDownloading: Boolean,
+    onClick: () -> Unit,
+    onDownload: () -> Unit,
+    onMore: () -> Unit
+) {
+    val colors = KestrelTheme.colors
+    val playable = card.toTrackOrNull() != null
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = "Top result",
+            color = colors.textPrimary,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(colors.surfaceHigh.copy(alpha = 0.86f))
+                .border(1.dp, colors.accent.copy(alpha = 0.35f), RoundedCornerShape(20.dp))
+                .clickable(onClick = onClick)
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            AsyncImage(
+                model = rememberKestrelImageRequest(card.thumbnailUrl),
+                contentDescription = card.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(74.dp)
+                    .clip(if (card.type == MusicItemType.ARTIST) CircleShape else RoundedCornerShape(14.dp))
+                    .background(colors.surface)
+            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(colors.accentDim)
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = card.type.name.lowercase().replaceFirstChar { it.uppercase() },
+                        color = colors.accent,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Text(
+                    text = card.title,
+                    color = colors.textPrimary,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (card.subtitle.isNotBlank()) {
+                    Text(
+                        text = card.subtitle,
+                        color = colors.textSecondary,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            if (playable) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(colors.accent)
+                            .clickable(onClick = onClick),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.PlayArrow,
+                            contentDescription = "Play",
+                            tint = colors.onAccent,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    if (isDownloading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = colors.accent
+                        )
+                    } else if (isDownloaded) {
+                        Icon(
+                            imageVector = Icons.Outlined.CheckCircle,
+                            contentDescription = "Downloaded",
+                            tint = colors.statusSuccess,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    } else {
+                        IconButton(onClick = onDownload, modifier = Modifier.size(34.dp)) {
+                            Icon(
+                                imageVector = Icons.Outlined.Download,
+                                contentDescription = "Download Hi-Res",
+                                tint = colors.textPrimary,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+                    IconButton(onClick = onMore, modifier = Modifier.size(32.dp)) {
+                        Icon(
+                            imageVector = Icons.Outlined.MoreVert,
+                            contentDescription = "More",
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PhoneSearchResultRow(
+    card: MusicCardItem,
+    isDownloaded: Boolean,
+    isDownloading: Boolean,
+    onClick: () -> Unit,
+    onDownload: () -> Unit,
+    onMore: () -> Unit
+) {
+    val colors = KestrelTheme.colors
+    val playable = card.toTrackOrNull() != null
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(colors.surface.copy(alpha = 0.85f))
+            .border(1.dp, colors.borderSubtle, RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(52.dp)
+                .clip(if (card.type == MusicItemType.ARTIST) CircleShape else RoundedCornerShape(10.dp))
+                .background(colors.surfaceHigh)
+        ) {
+            AsyncImage(
+                model = rememberKestrelImageRequest(card.thumbnailUrl),
+                contentDescription = card.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            if (card.type == MusicItemType.VIDEO) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(3.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.72f))
+                        .padding(3.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.OndemandVideo,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(11.dp)
+                    )
+                }
+            }
+        }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = card.title,
+                color = colors.textPrimary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (card.subtitle.isNotBlank()) {
+                Text(
+                    text = card.subtitle,
+                    color = colors.textSecondary,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        if (playable) {
+            when {
+                isDownloaded -> Icon(
+                    imageVector = Icons.Outlined.CheckCircle,
+                    contentDescription = "Downloaded",
+                    tint = colors.statusSuccess,
+                    modifier = Modifier.size(20.dp)
+                )
+                isDownloading -> CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = colors.accent
+                )
+                else -> IconButton(onClick = onDownload, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        imageVector = Icons.Outlined.Download,
+                        contentDescription = "Download Hi-Res",
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
+            IconButton(onClick = onMore, modifier = Modifier.size(32.dp)) {
+                Icon(
+                    imageVector = Icons.Outlined.MoreVert,
+                    contentDescription = "Track Options",
+                    tint = colors.textSecondary,
+                    modifier = Modifier.size(19.dp)
+                )
             }
         }
     }
@@ -397,24 +981,45 @@ private fun PhoneMusicHeader(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column {
-            Text(
-                text = "LISTEN",
-                color = colors.textSecondary,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = 1.4.sp
-            )
-            Text(
-                text = "Music",
-                color = colors.textPrimary,
-                fontSize = 30.sp,
-                fontWeight = FontWeight.ExtraBold
-            )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(colors.accentDim)
+                    .border(1.dp, colors.accent.copy(alpha = 0.4f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.MusicNote,
+                    contentDescription = null,
+                    tint = colors.accent,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Column {
+                Text(
+                    text = "Music",
+                    color = colors.textPrimary,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.ExtraBold
+                )
+                if (browseState.offlineOnlyMode) {
+                    Text(
+                        text = "Offline Library",
+                        color = colors.accent,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
         }
 
         Row(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             HeaderGlassActionButton(
@@ -426,8 +1031,8 @@ private fun PhoneMusicHeader(
             Box {
                 HeaderGlassActionButton(
                     icon = Icons.Outlined.DownloadForOffline,
-                    contentDescription = "Music Downloads",
-                    active = browseState.offlineOnlyMode,
+                    contentDescription = "Downloaded Music",
+                    active = browseState.selectedChipId == "downloaded",
                     onClick = onDownloadsClick
                 )
                 val badgeCount = browseState.activeDownloadCount.takeIf { it > 0 }
@@ -461,7 +1066,7 @@ private fun PhoneMusicHeader(
 
 @Composable
 private fun HeaderGlassActionButton(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     contentDescription: String,
     active: Boolean,
     onClick: () -> Unit
@@ -616,11 +1221,11 @@ private fun PhoneSongMixColumnsShelf(
     downloadedIds: Set<String>,
     downloadingIds: Set<String>,
     onCardClick: (MusicCardItem) -> Unit,
-    onDownloadTrack: (MusicTrack) -> Unit
+    onDownloadTrack: (MusicTrack) -> Unit,
+    onMoreTrack: (MusicTrack) -> Unit
 ) {
     val colors = KestrelTheme.colors
-    val columns = shelf.items.chunked(4)
-
+    val columns = remember(shelf.items) { shelf.items.chunked(4) }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Column(modifier = Modifier.padding(horizontal = 16.dp)) {
             if (!shelf.strapline.isNullOrBlank()) {
@@ -636,72 +1241,68 @@ private fun PhoneSongMixColumnsShelf(
                 text = shelf.title,
                 color = colors.textPrimary,
                 fontSize = 20.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                fontWeight = FontWeight.Bold
             )
         }
-
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            itemsIndexed(columns, key = { idx, _ -> "${shelf.id}_col_$idx" }) { _, columnItems ->
+            itemsIndexed(columns, key = { idx, _ -> "${shelf.id}_col_$idx" }) { _, group ->
                 Column(
-                    modifier = Modifier.width(292.dp),
+                    modifier = Modifier.width(302.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    columnItems.forEach { card ->
+                    group.forEach { card ->
                         val vid = card.videoId
                         val isDownloaded = vid != null && vid in downloadedIds
                         val isDownloading = vid != null && vid in downloadingIds
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(colors.surface.copy(alpha = 0.72f))
                                 .clickable { onCardClick(card) }
-                                .padding(vertical = 2.dp),
+                                .padding(horizontal = 8.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             AsyncImage(
                                 model = rememberKestrelImageRequest(card.thumbnailUrl),
                                 contentDescription = card.title,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
-                                    .size(54.dp)
+                                    .size(50.dp)
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(colors.surface)
+                                    .background(colors.surfaceHigh)
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = card.title,
                                     color = colors.textPrimary,
-                                    fontSize = 15.sp,
+                                    fontSize = 14.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                if (card.subtitle.isNotBlank()) {
-                                    Text(
-                                        text = card.subtitle,
-                                        color = colors.textSecondary,
-                                        fontSize = 13.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                                Text(
+                                    text = card.subtitle.ifBlank { "Song" },
+                                    color = colors.textSecondary,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
-                            if (vid != null) {
+                            if (card.toTrackOrNull() != null) {
                                 when {
                                     isDownloaded -> Icon(
                                         imageVector = Icons.Outlined.CheckCircle,
                                         contentDescription = "Downloaded",
                                         tint = colors.statusSuccess,
-                                        modifier = Modifier.size(20.dp)
+                                        modifier = Modifier.size(18.dp)
                                     )
                                     isDownloading -> CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
+                                        modifier = Modifier.size(16.dp),
                                         strokeWidth = 2.dp,
                                         color = colors.accent
                                     )
@@ -711,11 +1312,22 @@ private fun PhoneSongMixColumnsShelf(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Outlined.Download,
-                                            contentDescription = "Download",
+                                            contentDescription = "Download Hi-Res",
                                             tint = colors.textSecondary,
                                             modifier = Modifier.size(18.dp)
                                         )
                                     }
+                                }
+                                IconButton(
+                                    onClick = { card.toTrackOrNull()?.let(onMoreTrack) },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.MoreVert,
+                                        contentDescription = "Options",
+                                        tint = colors.textSecondary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 }
                             }
                         }
@@ -744,59 +1356,56 @@ private fun PhoneOfflineShelf(
             Text(
                 text = "Downloaded Music",
                 color = colors.textPrimary,
-                fontSize = 18.sp,
+                fontSize = 19.sp,
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = "Manage",
+                text = "See all",
                 color = colors.accent,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.clickable(onClick = onSeeAll)
             )
         }
-
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            items(downloads, key = { "dl_shelf_${it.id}" }) { task ->
-                val isCompleted = task.status == DownloadStatus.COMPLETED
+            items(downloads, key = { "dl_preview_${it.id}" }) { task ->
+                val completed = task.status == DownloadStatus.COMPLETED
                 Column(
                     modifier = Modifier
-                        .width(128.dp)
+                        .width(126.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .clickable(enabled = isCompleted) { onPlayOffline(task) },
+                        .clickable(enabled = completed) { onPlayOffline(task) },
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(128.dp)
+                            .size(126.dp)
                             .clip(RoundedCornerShape(14.dp))
                             .background(colors.surface)
                     ) {
-                        if (!task.posterUrl.isNullOrBlank()) {
-                            AsyncImage(
-                                model = rememberKestrelImageRequest(task.posterUrl),
-                                contentDescription = task.title,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        } else {
-                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Icon(Icons.Outlined.MusicNote, contentDescription = null, tint = colors.accent, modifier = Modifier.size(34.dp))
-                            }
-                        }
-                        if (task.status == DownloadStatus.DOWNLOADING || task.status == DownloadStatus.QUEUED) {
-                            LinearProgressIndicator(
-                                progress = { task.progressFraction },
-                                color = colors.accent,
-                                trackColor = Color.Black.copy(alpha = 0.4f),
+                        AsyncImage(
+                            model = rememberKestrelImageRequest(task.posterUrl),
+                            contentDescription = task.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        if (!completed) {
+                            Box(
                                 modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .fillMaxWidth()
-                                    .height(4.dp)
-                            )
+                                    .fillMaxSize()
+                                    .background(Color.Black.copy(alpha = 0.52f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "${(task.progressFraction * 100).toInt()}%",
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
                     }
                     Text(
@@ -853,7 +1462,7 @@ private fun PhoneDownloadsSection(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "No downloaded tracks yet. Tap the download icon on any song or inside the player to save it for offline listening.",
+                    text = "No downloaded tracks yet. Tap the download icon on any song or inside the player to save it in Hi-Res for offline listening.",
                     color = colors.textSecondary,
                     fontSize = 13.sp
                 )
@@ -892,7 +1501,7 @@ private fun PhoneDownloadsSection(
                             overflow = TextOverflow.Ellipsis
                         )
                         val statusText = when (task.status) {
-                            DownloadStatus.COMPLETED -> "${task.episodeLabel ?: "Audio"} • ${StreamMetadataParser.formatBytes(task.totalBytes.coerceAtLeast(task.downloadedBytes))}"
+                            DownloadStatus.COMPLETED -> "${task.episodeLabel ?: "Hi-Res Audio"} • ${StreamMetadataParser.formatBytes(task.totalBytes.coerceAtLeast(task.downloadedBytes))}"
                             DownloadStatus.DOWNLOADING -> "Downloading ${(task.progressFraction * 100).toInt()}% • ${StreamMetadataParser.formatSpeed(task.speedBytesPerSec)}"
                             DownloadStatus.QUEUED -> "Queued…"
                             DownloadStatus.PAUSED -> "Paused (${(task.progressFraction * 100).toInt()}%)"
@@ -945,173 +1554,19 @@ private fun PhoneDownloadsSection(
 }
 
 @Composable
-private fun PhoneMusicSearchSection(
-    query: String,
-    filter: MusicSearchFilter,
-    isSearching: Boolean,
-    results: List<MusicShelf>,
-    downloadedIds: Set<String>,
-    onQueryChange: (String) -> Unit,
-    onSelectFilter: (MusicSearchFilter) -> Unit,
-    onSubmit: () -> Unit,
-    onCardClick: (MusicCardItem, List<MusicCardItem>) -> Unit,
-    onDownloadTrack: (MusicTrack) -> Unit
-) {
-    val colors = KestrelTheme.colors
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(colors.surface)
-                .border(1.dp, colors.borderSubtle, RoundedCornerShape(16.dp))
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Icon(Icons.Outlined.Search, contentDescription = null, tint = colors.textSecondary)
-            Box(modifier = Modifier.weight(1f)) {
-                if (query.isEmpty()) {
-                    Text(
-                        text = "Songs, artists, albums, playlists…",
-                        color = colors.textMuted,
-                        fontSize = 14.sp
-                    )
-                }
-                BasicTextField(
-                    value = query,
-                    onValueChange = onQueryChange,
-                    singleLine = true,
-                    textStyle = TextStyle(color = colors.textPrimary, fontSize = 14.sp),
-                    cursorBrush = SolidColor(colors.accent),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-            if (query.isNotEmpty()) {
-                Icon(
-                    imageVector = Icons.Outlined.Close,
-                    contentDescription = "Clear",
-                    tint = colors.textSecondary,
-                    modifier = Modifier
-                        .size(20.dp)
-                        .clickable { onQueryChange("") }
-                )
-            }
-        }
-
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            items(MusicSearchFilter.entries, key = { it.name }) { f ->
-                val selected = filter == f
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(if (selected) colors.accent else colors.surfaceHigh)
-                        .clickable { onSelectFilter(f) }
-                        .padding(horizontal = 14.dp, vertical = 7.dp)
-                ) {
-                    Text(
-                        text = f.label,
-                        color = if (selected) colors.onAccent else colors.textPrimary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            }
-        }
-
-        if (isSearching) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 32.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                CircularProgressIndicator(color = colors.accent)
-            }
-        } else {
-            results.forEach { shelf ->
-                Text(
-                    text = shelf.title,
-                    color = colors.textPrimary,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
-                shelf.items.forEach { item ->
-                    val vid = item.videoId
-                    val isDownloaded = vid != null && vid in downloadedIds
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onCardClick(item, shelf.items) }
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        AsyncImage(
-                            model = rememberKestrelImageRequest(item.thumbnailUrl),
-                            contentDescription = item.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(52.dp)
-                                .clip(if (item.type == MusicItemType.ARTIST) CircleShape else RoundedCornerShape(10.dp))
-                                .background(colors.surface)
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = item.title,
-                                color = colors.textPrimary,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = item.subtitle.ifBlank { item.type.name.lowercase().replaceFirstChar { it.uppercase() } },
-                                color = colors.textSecondary,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        if (vid != null) {
-                            if (isDownloaded) {
-                                Icon(Icons.Outlined.CheckCircle, contentDescription = "Downloaded", tint = colors.statusSuccess)
-                            } else {
-                                IconButton(onClick = { item.toTrackOrNull()?.let(onDownloadTrack) }) {
-                                    Icon(Icons.Outlined.Download, contentDescription = "Download", tint = colors.textSecondary)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun PhoneCollectionDetailView(
     detail: MusicCollectionDetail,
     isLoading: Boolean,
     downloadedIds: Set<String>,
     downloadingIds: Set<String>,
-    bottomPadding: androidx.compose.ui.unit.Dp,
+    bottomPadding: Dp,
     onBack: () -> Unit,
     onPlayAll: () -> Unit,
     onDownloadAll: () -> Unit,
     onPlayTrack: (MusicTrack) -> Unit,
     onDownloadTrack: (MusicTrack) -> Unit,
     onDeleteDownload: (String) -> Unit,
+    onMoreTrack: (MusicTrack) -> Unit,
     onOpenSubCard: (MusicCardItem) -> Unit
 ) {
     val colors = KestrelTheme.colors
@@ -1119,21 +1574,20 @@ private fun PhoneCollectionDetailView(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding(),
-        flingBehavior = rememberKestrelFling(),
         contentPadding = PaddingValues(bottom = bottomPadding),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item(key = "detail_top") {
+        item(key = "detail_header") {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     IconButton(onClick = onBack) {
                         Icon(
@@ -1275,17 +1729,20 @@ private fun PhoneCollectionDetailView(
                     )
                 }
                 when {
-                    downloaded -> IconButton(onClick = { onDeleteDownload(track.videoId) }) {
-                        Icon(Icons.Outlined.CheckCircle, contentDescription = "Downloaded", tint = colors.statusSuccess)
+                    downloaded -> IconButton(onClick = { onDeleteDownload(track.videoId) }, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Outlined.CheckCircle, contentDescription = "Downloaded", tint = colors.statusSuccess, modifier = Modifier.size(19.dp))
                     }
                     downloading -> CircularProgressIndicator(
                         modifier = Modifier.size(18.dp),
                         strokeWidth = 2.dp,
                         color = colors.accent
                     )
-                    else -> IconButton(onClick = { onDownloadTrack(track) }) {
-                        Icon(Icons.Outlined.Download, contentDescription = "Download", tint = colors.textSecondary)
+                    else -> IconButton(onClick = { onDownloadTrack(track) }, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Outlined.Download, contentDescription = "Download Hi-Res", tint = colors.textSecondary, modifier = Modifier.size(19.dp))
                     }
+                }
+                IconButton(onClick = { onMoreTrack(track) }, modifier = Modifier.size(30.dp)) {
+                    Icon(Icons.Outlined.MoreVert, contentDescription = "Options", tint = colors.textSecondary, modifier = Modifier.size(18.dp))
                 }
             }
         }

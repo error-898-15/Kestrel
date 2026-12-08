@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -43,6 +45,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -78,6 +82,7 @@ import com.kestrel.feature.music.model.MusicSearchFilter
 import com.kestrel.feature.music.model.MusicShelf
 import com.kestrel.feature.music.model.MusicTrack
 import com.kestrel.feature.music.viewmodel.MusicBrowseUiState
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 @Composable
 fun TvMusicScreen(
@@ -98,6 +103,7 @@ fun TvMusicScreen(
     onCloseDetail: () -> Unit,
     onOpenPlayer: () -> Unit,
     onRefresh: () -> Unit,
+    onLoadMoreHome: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val colors = KestrelTheme.colors
@@ -124,6 +130,30 @@ fun TvMusicScreen(
             ?: browseState.shelves.firstOrNull()?.items?.firstOrNull()
     }
     val heroCard = focusedHeroCard ?: defaultHeroCard
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(
+        listState,
+        browseState.searchActive,
+        browseState.offlineOnlyMode,
+        browseState.hasMoreHome,
+        browseState.isLoadingMoreHome,
+        browseState.shelves.size
+    ) {
+        if (browseState.searchActive || browseState.offlineOnlyMode || !browseState.hasMoreHome) return@LaunchedEffect
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val total = info.totalItemsCount
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            total > 0 && lastVisible >= total - 3
+        }
+            .distinctUntilChanged()
+            .collect { nearBottom ->
+                if (nearBottom) {
+                    onLoadMoreHome()
+                }
+            }
+    }
 
     CrystalGlassAmbientBackdrop(modifier = modifier.fillMaxSize()) {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -197,6 +227,7 @@ fun TvMusicScreen(
                 )
             } else {
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxSize(),
                     flingBehavior = rememberKestrelFling(),
                     contentPadding = PaddingValues(top = 18.dp, bottom = 36.dp),
@@ -334,20 +365,19 @@ fun TvMusicScreen(
                     }
 
                     if (browseState.searchActive) {
-                        item(key = "tv_music_search") {
-                            TvMusicSearchSection(
-                                query = browseState.searchQuery,
-                                filter = browseState.searchFilter,
-                                isSearching = browseState.isSearching,
-                                results = browseState.searchResults,
-                                downloadedIds = downloadedVideoIds,
-                                onQueryChange = onSearchQueryChange,
-                                onSelectFilter = onSelectSearchFilter,
-                                onSubmit = onSubmitSearch,
-                                onCardClick = onCardClick,
-                                onDownloadTrack = onDownloadTrack
-                            )
-                        }
+                        tvMusicSearchItems(
+                            query = browseState.searchQuery,
+                            filter = browseState.searchFilter,
+                            isSearching = browseState.isSearching,
+                            results = browseState.searchResults,
+                            downloadedIds = downloadedVideoIds,
+                            onQueryChange = onSearchQueryChange,
+                            onSelectFilter = onSelectSearchFilter,
+                            onSubmit = onSubmitSearch,
+                            onFocusedCard = { focusedHeroCard = it },
+                            onCardClick = onCardClick,
+                            onDownloadTrack = onDownloadTrack
+                        )
                     } else {
                         // Mood & Catalog Filter Chips
                         item(key = "tv_music_chips") {
@@ -632,6 +662,31 @@ fun TvMusicScreen(
                                         onFocusedCard = { card -> focusedHeroCard = card },
                                         onCardClick = { card -> onCardClick(card, shelf.items) }
                                     )
+                                }
+
+                                if (browseState.isLoadingMoreHome) {
+                                    item(key = "tv_home_infinite_loading") {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 20.dp),
+                                            horizontalArrangement = Arrangement.Center,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(22.dp),
+                                                strokeWidth = 2.5.dp,
+                                                color = colors.accent
+                                            )
+                                            Spacer(modifier = Modifier.width(12.dp))
+                                            Text(
+                                                text = "Loading more music…",
+                                                color = colors.textSecondary,
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -924,8 +979,7 @@ private fun TvMusicDownloadsSection(
     }
 }
 
-@Composable
-private fun TvMusicSearchSection(
+private fun LazyListScope.tvMusicSearchItems(
     query: String,
     filter: MusicSearchFilter,
     isSearching: Boolean,
@@ -934,89 +988,95 @@ private fun TvMusicSearchSection(
     onQueryChange: (String) -> Unit,
     onSelectFilter: (MusicSearchFilter) -> Unit,
     onSubmit: () -> Unit,
+    onFocusedCard: (MusicCardItem) -> Unit,
     onCardClick: (MusicCardItem, List<MusicCardItem>) -> Unit,
     onDownloadTrack: (MusicTrack) -> Unit
 ) {
-    val colors = KestrelTheme.colors
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 36.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        Row(
+    item(key = "tv_search_input_bar") {
+        val colors = KestrelTheme.colors
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(colors.surface)
-                .border(1.dp, colors.borderStrong, RoundedCornerShape(16.dp))
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = 36.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Icon(Icons.Outlined.Search, contentDescription = null, tint = colors.accent)
-            Box(modifier = Modifier.weight(1f)) {
-                if (query.isEmpty()) {
-                    Text(
-                        text = "Search songs, albums, artists, playlists…",
-                        color = colors.textMuted,
-                        fontSize = 15.sp
-                    )
-                }
-                BasicTextField(
-                    value = query,
-                    onValueChange = onQueryChange,
-                    singleLine = true,
-                    textStyle = TextStyle(color = colors.textPrimary, fontSize = 15.sp),
-                    cursorBrush = SolidColor(colors.accent),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-            if (query.isNotEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .size(32.dp)
-                        .tvFocusable(
-                            shape = CircleShape,
-                            focusedBorderColor = colors.accent,
-                            onClick = { onQueryChange("") }
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Outlined.Close, contentDescription = "Clear", tint = colors.textSecondary, modifier = Modifier.size(18.dp))
-                }
-            }
-        }
-
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(MusicSearchFilter.entries, key = { "tv_f_${it.name}" }) { f ->
-                val selected = filter == f
-                Box(
-                    modifier = Modifier
-                        .tvFocusable(
-                            shape = CircleShape,
-                            focusedScale = 1.05f,
-                            focusedBorderColor = colors.accent,
-                            unfocusedBorderColor = if (selected) colors.accent else colors.borderSubtle,
-                            focusedBackground = if (selected) colors.accent else colors.surfaceHigh,
-                            unfocusedBackground = if (selected) colors.accent else colors.surface,
-                            onClick = { onSelectFilter(f) }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(colors.surface)
+                    .border(1.dp, colors.borderStrong, RoundedCornerShape(16.dp))
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(Icons.Outlined.Search, contentDescription = null, tint = colors.accent)
+                Box(modifier = Modifier.weight(1f)) {
+                    if (query.isEmpty()) {
+                        Text(
+                            text = "Search songs, albums, artists, videos, playlists…",
+                            color = colors.textMuted,
+                            fontSize = 15.sp
                         )
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
-                ) {
-                    Text(
-                        text = f.label,
-                        color = if (selected) colors.onAccent else colors.textPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
+                    }
+                    BasicTextField(
+                        value = query,
+                        onValueChange = onQueryChange,
+                        singleLine = true,
+                        textStyle = TextStyle(color = colors.textPrimary, fontSize = 15.sp),
+                        cursorBrush = SolidColor(colors.accent),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
+                        modifier = Modifier.fillMaxWidth()
                     )
+                }
+                if (query.isNotEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .tvFocusable(
+                                shape = CircleShape,
+                                focusedBorderColor = colors.accent,
+                                onClick = { onQueryChange("") }
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Outlined.Close, contentDescription = "Clear", tint = colors.textSecondary, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(MusicSearchFilter.entries, key = { "tv_f_${it.name}" }) { f ->
+                    val selected = filter == f
+                    Box(
+                        modifier = Modifier
+                            .tvFocusable(
+                                shape = CircleShape,
+                                focusedScale = 1.05f,
+                                focusedBorderColor = colors.accent,
+                                unfocusedBorderColor = if (selected) colors.accent else colors.borderSubtle,
+                                focusedBackground = if (selected) colors.accent else colors.surfaceHigh,
+                                unfocusedBackground = if (selected) colors.accent else colors.surface,
+                                onClick = { onSelectFilter(f) }
+                            )
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = f.label,
+                            color = if (selected) colors.onAccent else colors.textPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             }
         }
+    }
 
-        if (isSearching) {
+    if (isSearching) {
+        item(key = "tv_search_loading") {
+            val colors = KestrelTheme.colors
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1025,90 +1085,118 @@ private fun TvMusicSearchSection(
             ) {
                 CircularProgressIndicator(color = colors.accent)
             }
+        }
+        return
+    }
+
+    results.forEachIndexed { shelfIdx, shelf ->
+        val isCarouselCategory = shelf.title.equals("Albums", ignoreCase = true) ||
+            shelf.title.equals("Artists", ignoreCase = true) ||
+            shelf.title.equals("Playlists", ignoreCase = true) ||
+            shelf.title.equals("Community playlists", ignoreCase = true)
+
+        if (isCarouselCategory) {
+            item(key = "tv_sr_carousel_${shelfIdx}_${shelf.id}") {
+                TvMusicCarouselShelf(
+                    shelf = shelf,
+                    downloadedIds = downloadedIds,
+                    onFocusedCard = onFocusedCard,
+                    onCardClick = { card -> onCardClick(card, shelf.items) }
+                )
+            }
         } else {
-            results.forEach { shelf ->
+            item(key = "tv_sr_hdr_${shelfIdx}_${shelf.id}") {
+                val colors = KestrelTheme.colors
                 Text(
                     text = shelf.title,
                     color = colors.textPrimary,
                     fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 36.dp)
                 )
-                shelf.items.forEach { item ->
-                    val vid = item.videoId
-                    val isDownloaded = vid != null && vid in downloadedIds
+            }
+            itemsIndexed(
+                items = shelf.items,
+                key = { idx, item -> "tv_sr_${shelfIdx}_${idx}_${item.id}" }
+            ) { _, item ->
+                val colors = KestrelTheme.colors
+                val vid = item.videoId
+                val isDownloaded = vid != null && vid in downloadedIds
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 36.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .weight(1f)
+                            .tvFocusable(
+                                shape = RoundedCornerShape(14.dp),
+                                focusedScale = 1.02f,
+                                focusedBorderColor = colors.accent,
+                                unfocusedBorderColor = colors.borderSubtle,
+                                focusedBackground = colors.surfaceHigh,
+                                unfocusedBackground = colors.surface,
+                                onFocused = { onFocusedCard(item) },
+                                onClick = { onCardClick(item, shelf.items) }
+                            )
+                            .padding(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Row(
+                        AsyncImage(
+                            model = rememberKestrelImageRequest(item.thumbnailUrl),
+                            contentDescription = item.title,
+                            contentScale = ContentScale.Crop,
                             modifier = Modifier
-                                .weight(1f)
+                                .size(50.dp)
+                                .clip(if (item.type == MusicItemType.ARTIST) CircleShape else RoundedCornerShape(10.dp))
+                                .background(colors.surfaceLow)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = item.title,
+                                color = colors.textPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = item.subtitle.ifBlank { item.type.name.lowercase().replaceFirstChar { it.uppercase() } },
+                                color = colors.textSecondary,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    if (vid != null) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
                                 .tvFocusable(
-                                    shape = RoundedCornerShape(14.dp),
-                                    focusedScale = 1.02f,
+                                    shape = CircleShape,
+                                    focusedScale = 1.08f,
                                     focusedBorderColor = colors.accent,
                                     unfocusedBorderColor = colors.borderSubtle,
                                     focusedBackground = colors.surfaceHigh,
                                     unfocusedBackground = colors.surface,
-                                    onClick = { onCardClick(item, shelf.items) }
-                                )
-                                .padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    onClick = {
+                                        if (!isDownloaded) item.toTrackOrNull()?.let(onDownloadTrack)
+                                    }
+                                ),
+                            contentAlignment = Alignment.Center
                         ) {
-                            AsyncImage(
-                                model = rememberKestrelImageRequest(item.thumbnailUrl),
-                                contentDescription = item.title,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(50.dp)
-                                    .clip(if (item.type == MusicItemType.ARTIST) CircleShape else RoundedCornerShape(10.dp))
-                                    .background(colors.surfaceLow)
+                            Icon(
+                                imageVector = if (isDownloaded) Icons.Outlined.CheckCircle else Icons.Outlined.Download,
+                                contentDescription = if (isDownloaded) "Downloaded" else "Download Hi-Res",
+                                tint = if (isDownloaded) colors.statusSuccess else colors.textPrimary,
+                                modifier = Modifier.size(18.dp)
                             )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = item.title,
-                                    color = colors.textPrimary,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = item.subtitle.ifBlank { item.type.name.lowercase().replaceFirstChar { it.uppercase() } },
-                                    color = colors.textSecondary,
-                                    fontSize = 12.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-
-                        if (vid != null) {
-                            Box(
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .tvFocusable(
-                                        shape = CircleShape,
-                                        focusedScale = 1.08f,
-                                        focusedBorderColor = colors.accent,
-                                        unfocusedBorderColor = colors.borderSubtle,
-                                        focusedBackground = colors.surfaceHigh,
-                                        unfocusedBackground = colors.surface,
-                                        onClick = {
-                                            if (!isDownloaded) item.toTrackOrNull()?.let(onDownloadTrack)
-                                        }
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = if (isDownloaded) Icons.Outlined.CheckCircle else Icons.Outlined.Download,
-                                    contentDescription = if (isDownloaded) "Downloaded" else "Download",
-                                    tint = if (isDownloaded) colors.statusSuccess else colors.textPrimary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
                         }
                     }
                 }

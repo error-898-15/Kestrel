@@ -5,6 +5,7 @@ import android.content.Context
 import com.kestrel.core.download.HighSpeedDownloadManager
 import com.kestrel.domain.model.DownloadStatus
 import com.kestrel.domain.model.DownloadTask
+import com.kestrel.feature.music.model.AudioQualityOption
 import com.kestrel.feature.music.model.LyricsState
 import com.kestrel.feature.music.model.MusicCollectionDetail
 import com.kestrel.feature.music.model.MusicSearchFilter
@@ -13,6 +14,7 @@ import com.kestrel.feature.music.model.MusicTrack
 import com.kestrel.feature.music.model.ResolvedMusicStreams
 import com.kestrel.feature.music.remote.LyricsClient
 import com.kestrel.feature.music.remote.MusicHomeResponse
+import com.kestrel.feature.music.remote.MusicSearchResponse
 import com.kestrel.feature.music.remote.MusicUpNextResult
 import com.kestrel.feature.music.remote.YouTubeMusicClient
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -39,6 +41,7 @@ private data class SavedTrackDto(
     val artist: String,
     val artistId: String? = null,
     val albumTitle: String? = null,
+    val albumId: String? = null,
     val thumbnailUrl: String = "",
     val durationSeconds: Int = 0
 ) {
@@ -48,6 +51,7 @@ private data class SavedTrackDto(
         artist = artist,
         artistId = artistId,
         albumTitle = albumTitle,
+        albumId = albumId,
         thumbnailUrl = thumbnailUrl,
         durationSeconds = durationSeconds
     )
@@ -86,8 +90,14 @@ class MusicRepository @Inject constructor(
     suspend fun fetchHome(browseId: String = "FEmusic_home", params: String? = null): Result<MusicHomeResponse> =
         youTubeMusicClient.fetchHome(browseId = browseId, params = params)
 
+    suspend fun fetchHomeContinuation(continuationToken: String, pageIndex: Int): Result<MusicHomeResponse> =
+        youTubeMusicClient.fetchHomeContinuation(continuationToken = continuationToken, pageIndex = pageIndex)
+
     suspend fun search(query: String, filter: MusicSearchFilter): Result<List<MusicShelf>> =
         youTubeMusicClient.search(query = query, filter = filter)
+
+    suspend fun searchPaged(query: String, filter: MusicSearchFilter): Result<MusicSearchResponse> =
+        youTubeMusicClient.searchPaged(query = query, filter = filter)
 
     suspend fun fetchCollection(browseId: String, params: String? = null): Result<MusicCollectionDetail> =
         youTubeMusicClient.fetchCollection(browseId = browseId, params = params)
@@ -95,8 +105,14 @@ class MusicRepository @Inject constructor(
     suspend fun fetchUpNextAndRelated(videoId: String, playlistId: String? = null): Result<MusicUpNextResult> =
         youTubeMusicClient.fetchUpNextAndRelated(videoId = videoId, playlistId = playlistId)
 
+    suspend fun fetchMixForTrack(videoId: String): Result<MusicUpNextResult> =
+        youTubeMusicClient.fetchUpNextAndRelated(videoId = videoId, playlistId = "RDAMVM$videoId")
+
     suspend fun resolveStreams(videoId: String): Result<ResolvedMusicStreams> =
         youTubeMusicClient.resolveStreams(videoId = videoId)
+
+    suspend fun resolveMusicVideoForTrack(track: MusicTrack): Result<ResolvedMusicStreams> =
+        youTubeMusicClient.resolveMusicVideoForTrack(track = track)
 
     suspend fun fetchLyrics(track: MusicTrack): LyricsState =
         lyricsClient.fetchLyrics(
@@ -119,13 +135,38 @@ class MusicRepository @Inject constructor(
         localSizeBytes = task.totalBytes.coerceAtLeast(task.downloadedBytes)
     )
 
-    suspend fun downloadTrack(track: MusicTrack): Result<DownloadTask> {
+    suspend fun downloadTrack(
+        track: MusicTrack,
+        preferredQuality: AudioQualityOption? = null
+    ): Result<DownloadTask> {
         highSpeedDownloadManager.findCompletedMusicDownload(track.videoId)?.let { existing ->
-            return Result.success(existing)
+            if (preferredQuality == null) {
+                return Result.success(existing)
+            } else {
+                highSpeedDownloadManager.deleteMusicDownloadByVideoId(track.videoId)
+            }
         }
         return youTubeMusicClient.resolveStreams(track.videoId).mapCatching { resolved ->
-            val audioUrl = resolved.audioUrl ?: error("No downloadable audio stream available")
-            val qualityLabel = if (resolved.audioBitrateKbps > 0) "${resolved.audioBitrateKbps} kbps" else "High Audio"
+            val selectedOpt = preferredQuality?.let { pref ->
+                resolved.audioQualityOptions.firstOrNull { it.itag == pref.itag && it.itag != 0 }
+                    ?: resolved.audioQualityOptions.firstOrNull {
+                        it.codec == pref.codec && it.bitrateKbps == pref.bitrateKbps
+                    }
+                    ?: pref
+            } ?: resolved.audioQualityOptions.firstOrNull()
+
+            val audioUrl = selectedOpt?.url ?: resolved.audioUrl
+                ?: error("No downloadable Hi-Res audio stream available")
+            val codec = selectedOpt?.codec ?: resolved.audioCodec
+            val kbps = selectedOpt?.bitrateKbps ?: resolved.audioBitrateKbps
+            val isHiRes = selectedOpt?.isHiRes ?: (kbps >= 145 || codec.equals("OPUS", true))
+            val qualityLabel = if (isHiRes) {
+                "Hi-Res • ${kbps} kbps $codec"
+            } else if (kbps > 0) {
+                "${kbps} kbps $codec"
+            } else {
+                "Hi-Res Audio"
+            }
             highSpeedDownloadManager.enqueueMusicDownload(
                 videoId = track.videoId,
                 title = track.title.ifBlank { resolved.title ?: "Unknown Track" },
@@ -134,7 +175,7 @@ class MusicRepository @Inject constructor(
                 streamUrl = audioUrl,
                 qualityLabel = qualityLabel,
                 headers = resolved.requestHeaders,
-                mimeType = resolved.audioMimeType
+                mimeType = selectedOpt?.mimeType ?: resolved.audioMimeType
             )
         }
     }
@@ -187,6 +228,7 @@ class MusicRepository @Inject constructor(
                     artist = it.artist,
                     artistId = it.artistId,
                     albumTitle = it.albumTitle,
+                    albumId = it.albumId,
                     thumbnailUrl = it.thumbnailUrl,
                     durationSeconds = it.durationSeconds
                 )
@@ -198,6 +240,7 @@ class MusicRepository @Inject constructor(
                     artist = it.artist,
                     artistId = it.artistId,
                     albumTitle = it.albumTitle,
+                    albumId = it.albumId,
                     thumbnailUrl = it.thumbnailUrl,
                     durationSeconds = it.durationSeconds
                 )

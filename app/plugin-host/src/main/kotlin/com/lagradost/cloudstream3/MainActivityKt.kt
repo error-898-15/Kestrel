@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-@file:JvmName("MainActivityKt")
+@file:JvmName("KestrelActivityShims")
+
 package com.lagradost.cloudstream3
 
 import android.app.Activity
@@ -11,12 +12,16 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.fragment.app.FragmentActivity
 
 /**
- * Compatibility shims matching CloudStream3's `MainActivityKt` static class expected by
- * compiled `.cs3` plugins (especially plugin settings sheets & companion helpers).
+ * Activity helpers for the plugin host.
+ *
+ * IMPORTANT: this file must NOT compile to `com.lagradost.cloudstream3.MainActivityKt`.
+ * The pinned CloudStream library (library-runtime.jar) already ships that exact class with the
+ * correct `getApp(): com.lagradost.nicehttp.Requests` that compiled `.cs3` plugins link against.
+ * Defining a second `MainActivityKt` here caused:
+ *   - R8: "Type com.lagradost.cloudstream3.MainActivityKt is defined multiple times" (release build failed)
+ *   - NoSuchMethodError in provider settings (our copy shadowed the library's getApp())
+ * So the JVM class name is `KestrelActivityShims`; Kotlin callers in the same package are unaffected.
  */
-val app: AppCompatActivity?
-    get() = findAppCompatActivity()
-
 fun getAppCompatActivity(): AppCompatActivity? = findAppCompatActivity()
 
 fun isCastApiAvailable(): Boolean = false

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.feature.player.iptv
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,26 +20,32 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ChildCare
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Newspaper
-import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
@@ -59,31 +67,43 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.WithoutPlatformOverscroll
+import com.kestrel.core.designsystem.kestrelNavClearance
 import com.kestrel.core.designsystem.rememberKestrelFling
 import com.kestrel.core.designsystem.rememberKestrelImageRequest
 import com.kestrel.domain.model.IptvChannel
 import com.kestrel.domain.model.IptvPlaylistSource
+import kotlinx.coroutines.flow.distinctUntilChanged
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+private const val IPTV_LIST_PAGE_SIZE = 40
+private const val IPTV_GRID_PAGE_SIZE = 45
 
 @Composable
 fun IptvScreen(
@@ -95,6 +115,70 @@ fun IptvScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showPlaylistsDialog by remember { mutableStateOf(false) }
+
+    // Dedicated Genre Channels Grid Page (opens when any Genre card is tapped — NO quality bar at top)
+    if (state.selectedGenreKey != null) {
+        BackHandler { viewModel.closeGenre() }
+        PhoneIptvGenrePage(
+            title = state.selectedGenreTitle,
+            channels = state.selectedGenreChannels,
+            searchQuery = state.genreSearchQuery,
+            onSearchQueryChange = viewModel::setGenreSearchQuery,
+            onBack = viewModel::closeGenre,
+            onOpenChannel = onOpenChannel
+        )
+        return
+    }
+
+    if (state.activeAction != IptvQuickAction.NONE) {
+        BackHandler { viewModel.clearQuickAction() }
+    }
+
+    val navClearance = kestrelNavClearance()
+    val listState = rememberLazyListState()
+
+    // Progressive infinite pagination limits so large playlists scroll smoothly without lag
+    var groupsVisibleCount by remember(state.groups.size) { mutableIntStateOf(IPTV_LIST_PAGE_SIZE) }
+    var filteredVisibleCount by remember(state.activeAction, state.searchQuery, state.filteredChannels.size) {
+        mutableIntStateOf(IPTV_LIST_PAGE_SIZE)
+    }
+    var guideVisibleCount by remember(state.activeAction, state.searchQuery, state.guideRows.size) {
+        mutableIntStateOf(IPTV_LIST_PAGE_SIZE)
+    }
+
+    LaunchedEffect(listState, state.activeAction, state.groups.size, state.filteredChannels.size, state.guideRows.size) {
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val total = info.totalItemsCount
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            total > 0 && lastVisible >= total - 6
+        }
+            .distinctUntilChanged()
+            .collect { nearBottom ->
+                if (nearBottom) {
+                    when (state.activeAction) {
+                        IptvQuickAction.NONE -> {
+                            if (groupsVisibleCount < state.groups.size) {
+                                groupsVisibleCount = (groupsVisibleCount + IPTV_LIST_PAGE_SIZE).coerceAtMost(state.groups.size)
+                            }
+                        }
+                        IptvQuickAction.SEARCH,
+                        IptvQuickAction.ON_DEMAND,
+                        IptvQuickAction.SPORTS -> {
+                            if (filteredVisibleCount < state.filteredChannels.size) {
+                                filteredVisibleCount = (filteredVisibleCount + IPTV_LIST_PAGE_SIZE).coerceAtMost(state.filteredChannels.size)
+                            }
+                        }
+                        IptvQuickAction.GUIDE,
+                        IptvQuickAction.CALENDAR -> {
+                            if (guideVisibleCount < state.guideRows.size) {
+                                guideVisibleCount = (guideVisibleCount + IPTV_LIST_PAGE_SIZE).coerceAtMost(state.guideRows.size)
+                            }
+                        }
+                    }
+                }
+            }
+    }
 
     Column(
         modifier = Modifier
@@ -111,10 +195,12 @@ fun IptvScreen(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = "Live TV",
+                text = buildAnnotatedString {
+                    withStyle(SpanStyle(color = Color.White)) { append("Live ") }
+                    withStyle(SpanStyle(color = colors.accent)) { append("TV") }
+                },
                 fontSize = 30.sp,
                 fontWeight = FontWeight.ExtraBold,
-                color = Color.White,
                 letterSpacing = (-0.5).sp
             )
 
@@ -142,39 +228,21 @@ fun IptvScreen(
                         containerColor = Color(0xFF1E2025)
                     ) {
                         DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = "Manage groups and channels",
-                                    color = Color.White,
-                                    fontSize = 15.sp
-                                )
-                            },
+                            text = { Text("Manage groups and channels", color = Color.White, fontSize = 15.sp) },
                             onClick = {
                                 showOverflowMenu = false
                                 onOpenManage()
                             }
                         )
                         DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = "Playlists & M3U links",
-                                    color = Color.White,
-                                    fontSize = 15.sp
-                                )
-                            },
+                            text = { Text("Playlists & M3U links", color = Color.White, fontSize = 15.sp) },
                             onClick = {
                                 showOverflowMenu = false
                                 showPlaylistsDialog = true
                             }
                         )
                         DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = "Update now",
-                                    color = Color.White,
-                                    fontSize = 15.sp
-                                )
-                            },
+                            text = { Text("Update now", color = Color.White, fontSize = 15.sp) },
                             onClick = {
                                 showOverflowMenu = false
                                 viewModel.refreshNow()
@@ -237,7 +305,7 @@ fun IptvScreen(
             )
         }
 
-        // Search input when Search action is active
+        // Search input when Search or Guide action is active
         if (state.activeAction == IptvQuickAction.SEARCH || state.activeAction == IptvQuickAction.GUIDE) {
             OutlinedTextField(
                 value = state.searchQuery,
@@ -245,73 +313,76 @@ fun IptvScreen(
                 singleLine = true,
                 placeholder = {
                     Text(
-                        text = if (state.activeAction == IptvQuickAction.GUIDE) "Filter TV Guide channels..." else "Search channel name, number or group...",
-                        color = Color.White.copy(alpha = 0.45f),
-                        fontSize = 14.sp
+                        text = if (state.activeAction == IptvQuickAction.GUIDE) "Filter TV guide..." else "Search channels or categories...",
+                        color = Color.White.copy(alpha = 0.45f)
                     )
                 },
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Outlined.Search,
                         contentDescription = null,
-                        tint = Color.White.copy(alpha = 0.65f)
+                        tint = Color.White.copy(alpha = 0.7f)
                     )
                 },
                 trailingIcon = {
-                    IconButton(
-                        onClick = {
-                            if (state.searchQuery.isNotEmpty()) viewModel.setSearchQuery("")
-                            else viewModel.clearQuickAction()
+                    if (state.searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { viewModel.setSearchQuery("") }) {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = "Clear",
+                                tint = Color.White.copy(alpha = 0.75f)
+                            )
                         }
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Close,
-                            contentDescription = "Clear",
-                            tint = Color.White.copy(alpha = 0.7f)
-                        )
                     }
                 },
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = Color.White.copy(alpha = 0.45f),
-                    unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
+                    focusedContainerColor = Color(0xFF17191E),
+                    unfocusedContainerColor = Color(0xFF15161B),
+                    focusedBorderColor = colors.accent,
+                    unfocusedBorderColor = Color.White.copy(alpha = 0.12f),
                     focusedTextColor = Color.White,
                     unfocusedTextColor = Color.White
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
             )
         }
 
-        if (state.errorMessage != null && state.totalChannelsCount == 0) {
-            Box(
+        // Error banner if refresh failed and cache is empty
+        state.errorMessage?.let { err ->
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xFF1A1517))
-                    .border(1.dp, Color(0x66FF5252), RoundedCornerShape(16.dp))
-                    .padding(16.dp)
+                    .padding(horizontal = 14.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFF2B1818))
+                    .border(1.dp, Color(0x55FF6B6B), RoundedCornerShape(14.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = state.errorMessage ?: "Unable to load IPTV channels",
-                        color = Color.White,
-                        fontSize = 14.sp
-                    )
-                    TextButton(onClick = { viewModel.refreshNow() }) {
-                        Text("Retry", color = colors.accent, fontWeight = FontWeight.Bold)
-                    }
+                Text(
+                    text = err,
+                    color = Color(0xFFFFB4B4),
+                    fontSize = 12.5.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(onClick = { viewModel.refreshNow() }) {
+                    Text("Retry", color = Color.White, fontWeight = FontWeight.Bold)
                 }
             }
         }
 
         WithoutPlatformOverscroll {
             LazyColumn(
+                state = listState,
                 modifier = Modifier.fillMaxSize(),
                 flingBehavior = rememberKestrelFling(),
-                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 112.dp),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = navClearance + 28.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 when (state.activeAction) {
@@ -319,12 +390,6 @@ fun IptvScreen(
                     IptvQuickAction.ON_DEMAND,
                     IptvQuickAction.SPORTS -> {
                         item(key = "filter_header") {
-                            val title = when (state.activeAction) {
-                                IptvQuickAction.SEARCH -> "Search results (${state.filteredChannels.size})"
-                                IptvQuickAction.ON_DEMAND -> "On Demand (${state.filteredChannels.size})"
-                                IptvQuickAction.SPORTS -> "Sports Channels (${state.filteredChannels.size})"
-                                else -> ""
-                            }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -332,14 +397,20 @@ fun IptvScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                val title = when (state.activeAction) {
+                                    IptvQuickAction.SEARCH -> "Search Results (${state.filteredChannels.size})"
+                                    IptvQuickAction.ON_DEMAND -> "On Demand (${state.filteredChannels.size})"
+                                    IptvQuickAction.SPORTS -> "Live Sports (${state.filteredChannels.size})"
+                                    else -> ""
+                                }
                                 Text(
                                     text = title,
-                                    color = Color.White.copy(alpha = 0.8f),
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold
+                                    color = Color.White.copy(alpha = 0.85f),
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "Show All Groups",
+                                    text = "Back to Genres",
                                     color = colors.accent,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold,
@@ -352,8 +423,9 @@ fun IptvScreen(
                                 IptvEmptyMessageCard("No matching channels found.")
                             }
                         } else {
+                            val pageItems = state.filteredChannels.take(filteredVisibleCount)
                             items(
-                                items = state.filteredChannels,
+                                items = pageItems,
                                 key = { ch -> "flt_${ch.id}" },
                                 contentType = { "channel_row" }
                             ) { ch ->
@@ -362,6 +434,11 @@ fun IptvScreen(
                                     groupDisplayName = ch.groupTitle,
                                     onClick = { onOpenChannel(ch.id) }
                                 )
+                            }
+                            if (pageItems.size < state.filteredChannels.size) {
+                                item(key = "flt_more_indicator") {
+                                    IptvPagingFooter(loaded = pageItems.size, total = state.filteredChannels.size)
+                                }
                             }
                         }
                     }
@@ -384,7 +461,7 @@ fun IptvScreen(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "Back to Groups",
+                                    text = "Back to Genres",
                                     color = colors.accent,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold,
@@ -392,8 +469,9 @@ fun IptvScreen(
                                 )
                             }
                         }
+                        val guidePage = state.guideRows.take(guideVisibleCount)
                         items(
-                            items = state.guideRows,
+                            items = guidePage,
                             key = { row -> "guide_${row.channel.id}" },
                             contentType = { "guide_row" }
                         ) { row ->
@@ -401,6 +479,11 @@ fun IptvScreen(
                                 row = row,
                                 onClick = { onOpenChannel(row.channel.id) }
                             )
+                        }
+                        if (guidePage.size < state.guideRows.size) {
+                            item(key = "guide_more_indicator") {
+                                IptvPagingFooter(loaded = guidePage.size, total = state.guideRows.size)
+                            }
                         }
                     }
 
@@ -427,58 +510,39 @@ fun IptvScreen(
                                 }
                             }
                         } else {
-                            // 1. Expandable "Recently watched" card (Screenshot 1 & 2)
+                            // 1. Recently Watched Card — opens dedicated grid page
                             if (state.recentlyWatched.isNotEmpty()) {
-                                val recentExpanded = RECENT_GROUP_KEY in state.expandedGroupKeys
                                 item(key = RECENT_GROUP_KEY, contentType = "recent_header") {
                                     RecentlyWatchedCard(
                                         channels = state.recentlyWatched,
-                                        expanded = recentExpanded,
-                                        onToggleExpand = { viewModel.toggleGroupExpanded(RECENT_GROUP_KEY) }
+                                        onClick = { viewModel.openGenre(RECENT_GROUP_KEY) }
                                     )
-                                }
-                                if (recentExpanded) {
-                                    items(
-                                        items = state.recentlyWatched,
-                                        key = { ch -> "recent_ch_${ch.id}" },
-                                        contentType = { "channel_row" }
-                                    ) { ch ->
-                                        IptvChannelCard(
-                                            channel = ch,
-                                            groupDisplayName = ch.groupTitle,
-                                            onClick = { onOpenChannel(ch.id) }
-                                        )
-                                    }
                                 }
                             }
 
-                            // 2. Virtualized expandable Group cards + inline expanded channel rows
-                            state.groups.forEach { group ->
-                                val expanded = group.originalName in state.expandedGroupKeys
-                                item(
-                                    key = "grp_${group.originalName}",
-                                    contentType = "group_header"
-                                ) {
-                                    IptvGroupCard(
-                                        group = group,
-                                        expanded = expanded,
-                                        onToggleExpand = { viewModel.toggleGroupExpanded(group.originalName) },
-                                        onToggleFavorite = { viewModel.toggleGroupFavorite(group.originalName) }
-                                    )
+                            // 2. Genre / Category Cards — tapping any genre opens its new full-screen 3-column grid page
+                            val visibleGroupsPage = state.groups.take(groupsVisibleCount)
+                            items(
+                                items = visibleGroupsPage,
+                                key = { grp -> "grp_${grp.originalName}" },
+                                contentType = { "group_header" }
+                            ) { group ->
+                                IptvGroupCard(
+                                    group = group,
+                                    onClick = { viewModel.openGenre(group.originalName) },
+                                    onToggleFavorite = { viewModel.toggleGroupFavorite(group.originalName) }
+                                )
+                            }
+
+                            if (visibleGroupsPage.size < state.groups.size) {
+                                item(key = "groups_more_indicator") {
+                                    IptvPagingFooter(loaded = visibleGroupsPage.size, total = state.groups.size)
                                 }
-                                if (expanded) {
-                                    val groupChannels = state.channelsByGroup[group.originalName].orEmpty()
-                                    items(
-                                        items = groupChannels,
-                                        key = { ch -> "grp_ch_${group.originalName}_${ch.id}" },
-                                        contentType = { "channel_row" }
-                                    ) { ch ->
-                                        IptvChannelCard(
-                                            channel = ch,
-                                            groupDisplayName = group.displayName,
-                                            onClick = { onOpenChannel(ch.id) }
-                                        )
-                                    }
+                            }
+
+                            if (state.groups.isEmpty() && !state.isLoading) {
+                                item(key = "no_groups") {
+                                    IptvEmptyMessageCard("No IPTV channels loaded yet. Tap Settings to add an M3U link or update.")
                                 }
                             }
                         }
@@ -505,6 +569,262 @@ fun IptvScreen(
     }
 }
 
+/**
+ * Dedicated Genre Channels Page (Phone):
+ * Top bar: Back arrow + Genre Name + Search toggle (NO quality filter chips at top).
+ * Body: 3-column logo grid with progressive infinite scroll so large genres stay smooth.
+ */
+@Composable
+private fun PhoneIptvGenrePage(
+    title: String,
+    channels: List<IptvChannel>,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    onBack: () -> Unit,
+    onOpenChannel: (String) -> Unit
+) {
+    val colors = KestrelTheme.colors
+    val navClearance = kestrelNavClearance()
+    var showSearchBar by remember { mutableStateOf(false) }
+    val gridState = rememberLazyGridState()
+    var visibleCount by remember(title, searchQuery, channels.size) {
+        mutableIntStateOf(IPTV_GRID_PAGE_SIZE)
+    }
+
+    LaunchedEffect(gridState, channels.size) {
+        snapshotFlow {
+            val info = gridState.layoutInfo
+            val total = info.totalItemsCount
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            total > 0 && lastVisible >= total - 9
+        }
+            .distinctUntilChanged()
+            .collect { nearBottom ->
+                if (nearBottom && visibleCount < channels.size) {
+                    visibleCount = (visibleCount + IPTV_GRID_PAGE_SIZE).coerceAtMost(channels.size)
+                }
+            }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF0A0B0D))
+            .statusBarsPadding()
+    ) {
+        // Clean Top Bar: ← <Genre Name> + Search icon (NO quality filter bar!)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                        contentDescription = "Back",
+                        tint = Color.White
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        color = Color.White,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${channels.size} channels",
+                        color = Color.White.copy(alpha = 0.55f),
+                        fontSize = 12.sp
+                    )
+                }
+            }
+
+            IconButton(
+                onClick = {
+                    if (showSearchBar) {
+                        onSearchQueryChange("")
+                        showSearchBar = false
+                    } else {
+                        showSearchBar = true
+                    }
+                }
+            ) {
+                Icon(
+                    imageVector = if (showSearchBar) Icons.Outlined.Close else Icons.Outlined.Search,
+                    contentDescription = "Search Genre",
+                    tint = Color.White
+                )
+            }
+        }
+
+        if (showSearchBar) {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = onSearchQueryChange,
+                singleLine = true,
+                placeholder = { Text("Search in $title...", color = Color.White.copy(alpha = 0.45f)) },
+                leadingIcon = {
+                    Icon(Icons.Outlined.Search, contentDescription = null, tint = Color.White.copy(alpha = 0.65f))
+                },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { onSearchQueryChange("") }) {
+                            Icon(Icons.Outlined.Close, contentDescription = "Clear", tint = Color.White.copy(alpha = 0.7f))
+                        }
+                    }
+                },
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = Color(0xFF17191E),
+                    unfocusedContainerColor = Color(0xFF14161A),
+                    focusedBorderColor = colors.accent,
+                    unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
+                    focusedTextColor = Color.White,
+                    unfocusedTextColor = Color.White
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 4.dp)
+            )
+        }
+
+        if (channels.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                IptvEmptyMessageCard("No channels found in $title.")
+            }
+        } else {
+            val pagedChannels = channels.take(visibleCount)
+            WithoutPlatformOverscroll {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(3),
+                    state = gridState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = navClearance + 28.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    items(
+                        items = pagedChannels,
+                        key = { ch -> "genre_grid_${ch.id}" },
+                        contentType = { "channel_grid_tile" }
+                    ) { channel ->
+                        IptvChannelGridTile(
+                            channel = channel,
+                            onClick = { onOpenChannel(channel.id) }
+                        )
+                    }
+
+                    if (pagedChannels.size < channels.size) {
+                        item(
+                            key = "genre_grid_paging",
+                            span = { GridItemSpan(maxLineSpan) }
+                        ) {
+                            IptvPagingFooter(loaded = pagedChannels.size, total = channels.size)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun IptvChannelGridTile(
+    channel: IptvChannel,
+    onClick: () -> Unit
+) {
+    val logoReq = rememberKestrelImageRequest(
+        url = channel.logoUrl,
+        headers = emptyMap(),
+        width = 200,
+        height = 140
+    )
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1.38f)
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color(0xFF14161B))
+                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            if (logoReq != null) {
+                AsyncImage(
+                    model = logoReq,
+                    contentDescription = channel.name,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(10.dp)
+                )
+            } else {
+                Text(
+                    text = channel.name.take(3).uppercase(),
+                    color = Color.White.copy(alpha = 0.72f),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.ExtraBold
+                )
+            }
+        }
+        Text(
+            text = channel.name,
+            color = Color.White.copy(alpha = 0.90f),
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            lineHeight = 14.sp,
+            modifier = Modifier.padding(horizontal = 2.dp)
+        )
+    }
+}
+
+@Composable
+private fun IptvPagingFooter(loaded: Int, total: Int) {
+    val colors = KestrelTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 12.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        CircularProgressIndicator(
+            modifier = Modifier.size(16.dp),
+            strokeWidth = 2.dp,
+            color = colors.accent
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = "Loading more ($loaded / $total)…",
+            color = Color.White.copy(alpha = 0.6f),
+            fontSize = 12.sp
+        )
+    }
+}
+
 @Composable
 private fun QuickActionButton(
     icon: ImageVector,
@@ -513,9 +833,10 @@ private fun QuickActionButton(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val colors = KestrelTheme.colors
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
             .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -523,23 +844,28 @@ private fun QuickActionButton(
     ) {
         Box(
             modifier = Modifier
-                .size(40.dp)
+                .size(46.dp)
                 .clip(CircleShape)
-                .background(if (active) Color.White else Color(0xFF17191D)),
+                .background(if (active) colors.accent.copy(alpha = 0.22f) else Color(0xFF17181C))
+                .border(
+                    width = 1.dp,
+                    color = if (active) colors.accent else Color.White.copy(alpha = 0.09f),
+                    shape = CircleShape
+                ),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = if (active) Color.Black else Color.White,
-                modifier = Modifier.size(20.dp)
+                tint = if (active) colors.accent else Color.White.copy(alpha = 0.88f),
+                modifier = Modifier.size(21.dp)
             )
         }
         Text(
             text = label,
             fontSize = 11.sp,
-            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-            color = if (active) Color.White else Color.White.copy(alpha = 0.78f),
+            fontWeight = FontWeight.Medium,
+            color = if (active) colors.accent else Color.White.copy(alpha = 0.72f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -549,101 +875,118 @@ private fun QuickActionButton(
 @Composable
 private fun RecentlyWatchedCard(
     channels: List<IptvChannel>,
-    expanded: Boolean,
-    onToggleExpand: () -> Unit
+    onClick: () -> Unit
 ) {
+    val colors = KestrelTheme.colors
+    val preview = channels.take(4)
+    val remaining = (channels.size - preview.size).coerceAtLeast(0)
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(Color(0xFF15161A))
-            .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(18.dp))
-            .clickable(onClick = onToggleExpand)
+            .clip(RoundedCornerShape(22.dp))
+            .background(Color(0xFF15161B))
+            .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(22.dp))
+            .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Box(
             modifier = Modifier
-                .size(48.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(Color(0xFF212328)),
+                .size(50.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(colors.accent.copy(alpha = 0.16f)),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = Icons.Outlined.History,
                 contentDescription = "Recently watched",
-                tint = Color.White,
-                modifier = Modifier.size(24.dp)
+                tint = colors.accent,
+                modifier = Modifier.size(25.dp)
             )
         }
 
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Text(
                 text = "Recently watched",
-                fontSize = 16.5.sp,
-                fontWeight = FontWeight.Bold,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold,
                 color = Color.White,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                channels.take(3).forEach { ch ->
-                    MiniChannelLogoBadge(logoUrl = ch.logoUrl)
+                preview.forEach { ch ->
+                    MiniChannelLogoBadge(logoUrl = ch.logoUrl, fallbackText = ch.name)
                 }
-                Text(
-                    text = if (channels.size == 1) "1 channel" else "${channels.size} channels",
-                    fontSize = 13.sp,
-                    color = Color.White.copy(alpha = 0.65f)
-                )
+                if (remaining > 0) {
+                    Text(
+                        text = "+$remaining more",
+                        fontSize = 12.sp,
+                        color = Color.White.copy(alpha = 0.56f),
+                        maxLines = 1
+                    )
+                }
             }
         }
 
-        Icon(
-            imageVector = if (expanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
-            contentDescription = if (expanded) "Collapse" else "Expand",
-            tint = Color.White.copy(alpha = 0.8f),
-            modifier = Modifier.size(24.dp)
-        )
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(CircleShape)
+                .background(Color(0xFF23252C)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                contentDescription = "Open Recently watched",
+                tint = Color.White.copy(alpha = 0.85f),
+                modifier = Modifier.size(20.dp)
+            )
+        }
     }
 }
 
 @Composable
 private fun IptvGroupCard(
     group: IptvGroupUi,
-    expanded: Boolean,
-    onToggleExpand: () -> Unit,
+    onClick: () -> Unit,
     onToggleFavorite: () -> Unit
 ) {
+    val colors = KestrelTheme.colors
+    val remaining = (group.channelCount - group.previewLogos.size).coerceAtLeast(0)
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(Color(0xFF15161A))
-            .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(18.dp))
-            .clickable(onClick = onToggleExpand)
+            .clip(RoundedCornerShape(22.dp))
+            .background(Color(0xFF15161B))
+            .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(22.dp))
+            .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Box(
             modifier = Modifier
-                .size(48.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(Color(0xFF212328)),
+                .size(50.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color(0xFF20222A))
+                .border(1.dp, colors.accent.copy(alpha = 0.25f), RoundedCornerShape(14.dp)),
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = groupCategoryIcon(group.originalName),
+                imageVector = groupCategoryIcon(group.displayName),
                 contentDescription = group.displayName,
-                tint = Color.White,
-                modifier = Modifier.size(23.dp)
+                tint = colors.accent,
+                modifier = Modifier.size(25.dp)
             )
         }
 
@@ -653,25 +996,24 @@ private fun IptvGroupCard(
         ) {
             Text(
                 text = group.displayName,
-                fontSize = 16.5.sp,
-                fontWeight = FontWeight.Bold,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold,
                 color = Color.White,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                group.previewLogos.forEach { logo ->
-                    MiniChannelLogoBadge(logoUrl = logo)
+                group.previewLogos.take(4).forEach { logo ->
+                    MiniChannelLogoBadge(logoUrl = logo, fallbackText = group.displayName)
                 }
-                Spacer(modifier = Modifier.width(2.dp))
                 Text(
-                    text = group.channelCount.toString(),
-                    fontSize = 13.5.sp,
-                    color = Color.White.copy(alpha = 0.68f),
-                    fontWeight = FontWeight.Medium
+                    text = if (remaining > 0) "+$remaining more" else "${group.channelCount} ch",
+                    fontSize = 12.sp,
+                    color = Color.White.copy(alpha = 0.56f),
+                    maxLines = 1
                 )
             }
         }
@@ -683,17 +1025,25 @@ private fun IptvGroupCard(
             Icon(
                 imageVector = if (group.isFavorite) Icons.Filled.Star else Icons.Outlined.StarBorder,
                 contentDescription = "Favorite group",
-                tint = if (group.isFavorite) Color(0xFFFFC107) else Color.White.copy(alpha = 0.72f),
+                tint = if (group.isFavorite) Color(0xFFFFC107) else Color.White.copy(alpha = 0.65f),
                 modifier = Modifier.size(22.dp)
             )
         }
 
-        Icon(
-            imageVector = if (expanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
-            contentDescription = if (expanded) "Collapse" else "Expand",
-            tint = Color.White.copy(alpha = 0.8f),
-            modifier = Modifier.size(24.dp)
-        )
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(CircleShape)
+                .background(Color(0xFF23252C)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                contentDescription = "Open ${group.displayName}",
+                tint = colors.accent,
+                modifier = Modifier.size(20.dp)
+            )
+        }
     }
 }
 
@@ -703,69 +1053,91 @@ private fun IptvChannelCard(
     groupDisplayName: String,
     onClick: () -> Unit
 ) {
-    val logoReq = rememberKestrelImageRequest(
+    val logoRequest = rememberKestrelImageRequest(
         url = channel.logoUrl,
         headers = emptyMap(),
-        width = 148,
-        height = 96
+        width = 160,
+        height = 160
     )
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 10.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color(0xFF141519))
-            .border(1.dp, Color.White.copy(alpha = 0.05f), RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(20.dp))
+            .background(Color(0xFF14161A))
+            .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(20.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Box(
             modifier = Modifier
-                .width(74.dp)
-                .height(48.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(Color(0xFF0A0B0E)),
+                .size(56.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color(0xFF0A0B0E))
+                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp)),
             contentAlignment = Alignment.Center
         ) {
-            if (logoReq != null) {
+            if (logoRequest != null) {
                 AsyncImage(
-                    model = logoReq,
+                    model = logoRequest,
                     contentDescription = channel.name,
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(4.dp)
+                        .padding(6.dp)
                 )
             } else {
                 Text(
-                    text = channel.name.trim().take(3).uppercase(),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White.copy(alpha = 0.65f)
+                    text = channel.name.take(3).uppercase(),
+                    color = Color.White.copy(alpha = 0.65f),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold
                 )
             }
         }
 
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Text(
-                text = "${channel.number}  ${channel.name}",
-                fontSize = 15.5.sp,
-                fontWeight = FontWeight.SemiBold,
+                text = channel.name,
                 color = Color.White,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Text(
-                text = groupDisplayName,
-                fontSize = 13.sp,
-                color = Color.White.copy(alpha = 0.56f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color(0xFF23252C))
+                    .padding(horizontal = 8.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    text = groupDisplayName,
+                    color = Color.White.copy(alpha = 0.68f),
+                    fontSize = 11.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .size(30.dp)
+                .clip(CircleShape)
+                .background(Color(0xFF23252C)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                contentDescription = "Play channel",
+                tint = Color.White.copy(alpha = 0.78f),
+                modifier = Modifier.size(18.dp)
             )
         }
     }
@@ -776,53 +1148,57 @@ private fun IptvGuideCard(
     row: IptvGuideRow,
     onClick: () -> Unit
 ) {
+    val colors = KestrelTheme.colors
     val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
-    val nowTime = remember(row.nowProgram.startTimeMs) {
-        "${timeFmt.format(Date(row.nowProgram.startTimeMs))} - ${timeFmt.format(Date(row.nowProgram.endTimeMs))}"
-    }
-    Row(
+    val nowRange = "${timeFmt.format(Date(row.nowProgram.startTimeMs))}–${timeFmt.format(Date(row.nowProgram.endTimeMs))}"
+    val nextRange = "${timeFmt.format(Date(row.nextProgram.startTimeMs))}–${timeFmt.format(Date(row.nextProgram.endTimeMs))}"
+
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color(0xFF15161A))
-            .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color(0xFF14161A))
+            .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(18.dp))
             .clickable(onClick = onClick)
-            .padding(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        MiniChannelLogoBadge(logoUrl = row.channel.logoUrl, widthDp = 62, heightDp = 42)
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            MiniChannelLogoBadge(logoUrl = row.channel.logoUrl, fallbackText = row.channel.name)
             Text(
-                text = "${row.channel.number} ${row.channel.name}",
+                text = row.channel.name,
                 color = Color.White,
-                fontWeight = FontWeight.Bold,
                 fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
-            Text(
-                text = "LIVE $nowTime • ${row.nowProgram.title}",
-                color = Color(0xFF2EE59D),
-                fontSize = 12.5.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = "Next: ${row.nextProgram.title}",
-                color = Color.White.copy(alpha = 0.56f),
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(colors.accent.copy(alpha = 0.2f))
+                    .padding(horizontal = 8.dp, vertical = 2.dp)
+            ) {
+                Text("LIVE", color = colors.accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            }
         }
-        Icon(
-            imageVector = Icons.Outlined.PlayArrow,
-            contentDescription = "Watch",
-            tint = Color.White.copy(alpha = 0.82f)
+        Text(
+            text = "Now ($nowRange): ${row.nowProgram.title}",
+            color = Color.White.copy(alpha = 0.9f),
+            fontSize = 13.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = "Next ($nextRange): ${row.nextProgram.title}",
+            color = Color.White.copy(alpha = 0.56f),
+            fontSize = 12.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -830,26 +1206,33 @@ private fun IptvGuideCard(
 @Composable
 private fun MiniChannelLogoBadge(
     logoUrl: String?,
-    widthDp: Int = 28,
-    heightDp: Int = 18
+    fallbackText: String
 ) {
-    val req = rememberKestrelImageRequest(url = logoUrl, headers = emptyMap(), width = 96, height = 64)
+    val req = rememberKestrelImageRequest(url = logoUrl, headers = emptyMap(), width = 72, height = 44)
     Box(
         modifier = Modifier
-            .width(widthDp.dp)
-            .height(heightDp.dp)
-            .clip(RoundedCornerShape(4.dp))
-            .background(Color(0xFF0A0B0E)),
+            .height(22.dp)
+            .width(34.dp)
+            .clip(RoundedCornerShape(5.dp))
+            .background(Color(0xFF0A0B0E))
+            .border(0.5.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(5.dp)),
         contentAlignment = Alignment.Center
     ) {
         if (req != null) {
             AsyncImage(
                 model = req,
-                contentDescription = null,
+                contentDescription = fallbackText,
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(1.5.dp)
+                    .padding(2.dp)
+            )
+        } else {
+            Text(
+                text = fallbackText.take(2).uppercase(),
+                color = Color.White.copy(alpha = 0.6f),
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold
             )
         }
     }
@@ -860,12 +1243,16 @@ private fun IptvEmptyMessageCard(message: String) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color(0xFF15161A))
-            .padding(20.dp),
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color(0xFF15161B))
+            .padding(24.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text(text = message, color = Color.White.copy(alpha = 0.65f), fontSize = 14.sp)
+        Text(
+            text = message,
+            color = Color.White.copy(alpha = 0.65f),
+            fontSize = 14.sp
+        )
     }
 }
 
@@ -874,7 +1261,7 @@ fun IptvPlaylistsDialog(
     playlists: List<IptvPlaylistSource>,
     isLoading: Boolean,
     onDismiss: () -> Unit,
-    onAddPlaylist: (String, String) -> Unit,
+    onAddPlaylist: (name: String, url: String) -> Unit,
     onRemovePlaylist: (String) -> Unit,
     onTogglePlaylist: (String, Boolean) -> Unit,
     onRefreshNow: () -> Unit,

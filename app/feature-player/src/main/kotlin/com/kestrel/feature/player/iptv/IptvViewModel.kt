@@ -67,6 +67,10 @@ data class IptvUiState(
     val hiddenChannelIds: Set<String> = emptySet(),
     val playlists: List<IptvPlaylistSource> = emptyList(),
     val expandedGroupKeys: Set<String> = emptySet(),
+    val selectedGenreKey: String? = null,
+    val selectedGenreTitle: String = "",
+    val selectedGenreChannels: List<IptvChannel> = emptyList(),
+    val genreSearchQuery: String = "",
     val activeAction: IptvQuickAction = IptvQuickAction.NONE,
     val searchQuery: String = "",
     val filteredChannels: List<IptvChannel> = emptyList(),
@@ -75,6 +79,8 @@ data class IptvUiState(
 
 private data class IptvLocalUiControl(
     val expandedGroupKeys: Set<String> = emptySet(),
+    val selectedGenreKey: String? = null,
+    val genreSearchQuery: String = "",
     val activeAction: IptvQuickAction = IptvQuickAction.NONE,
     val searchQuery: String = ""
 )
@@ -146,6 +152,28 @@ class IptvViewModel @Inject constructor(
         }
     }
 
+    fun openGenre(groupKey: String) {
+        localControl.update {
+            it.copy(
+                selectedGenreKey = groupKey,
+                genreSearchQuery = ""
+            )
+        }
+    }
+
+    fun closeGenre() {
+        localControl.update {
+            it.copy(
+                selectedGenreKey = null,
+                genreSearchQuery = ""
+            )
+        }
+    }
+
+    fun setGenreSearchQuery(query: String) {
+        localControl.update { it.copy(genreSearchQuery = query) }
+    }
+
     fun toggleGroupExpanded(groupKey: String) {
         localControl.update { current ->
             val next = if (groupKey in current.expandedGroupKeys) {
@@ -161,6 +189,8 @@ class IptvViewModel @Inject constructor(
         localControl.update { current ->
             val resolved = if (current.activeAction == action) IptvQuickAction.NONE else action
             current.copy(
+                selectedGenreKey = null,
+                genreSearchQuery = "",
                 activeAction = resolved,
                 searchQuery = if (resolved == IptvQuickAction.SEARCH) current.searchQuery else ""
             )
@@ -285,15 +315,38 @@ class IptvViewModel @Inject constructor(
             channelLookup[id]?.takeIf { it.id !in hiddenIds }
         }
 
+        // Dedicated Genre Page state
+        val selectedGenreKey = control.selectedGenreKey
+        val selectedGenreTitle = when {
+            selectedGenreKey == null -> ""
+            selectedGenreKey == RECENT_GROUP_KEY -> "Recently watched"
+            else -> visibleGroups.firstOrNull { it.originalName == selectedGenreKey }?.displayName
+                ?: selectedGenreKey
+        }
+        val rawGenreChannels = when {
+            selectedGenreKey == null -> emptyList()
+            selectedGenreKey == RECENT_GROUP_KEY -> recents
+            else -> visibleByGroup[selectedGenreKey].orEmpty()
+        }
+        val genreQ = control.genreSearchQuery.trim()
+        val selectedGenreChannels = if (genreQ.isBlank()) {
+            rawGenreChannels
+        } else {
+            rawGenreChannels.filter {
+                it.name.contains(genreQ, ignoreCase = true) ||
+                    it.number.toString() == genreQ
+            }
+        }
+
         val q = control.searchQuery.trim()
         val filtered = when (control.activeAction) {
             IptvQuickAction.SEARCH -> {
-                if (q.isEmpty()) visibleChannels.take(150)
+                if (q.isEmpty()) visibleChannels
                 else visibleChannels.filter {
                     it.name.contains(q, ignoreCase = true) ||
                         it.groupTitle.contains(q, ignoreCase = true) ||
                         it.number.toString() == q
-                }.take(250)
+                }
             }
             IptvQuickAction.SPORTS -> visibleChannels.filter { it.isSports }
             IptvQuickAction.ON_DEMAND -> visibleChannels.filter { it.isVod }
@@ -311,7 +364,7 @@ class IptvViewModel @Inject constructor(
                 val matching = if (q.isBlank()) base else base.filter {
                     it.name.contains(q, ignoreCase = true) || it.groupTitle.contains(q, ignoreCase = true)
                 }
-                buildGuideRows(matching.take(80))
+                buildGuideRows(matching)
             }
             else -> emptyList()
         }
@@ -330,6 +383,10 @@ class IptvViewModel @Inject constructor(
             hiddenChannelIds = hiddenIds,
             playlists = prefs.playlists,
             expandedGroupKeys = control.expandedGroupKeys,
+            selectedGenreKey = selectedGenreKey,
+            selectedGenreTitle = selectedGenreTitle,
+            selectedGenreChannels = selectedGenreChannels,
+            genreSearchQuery = control.genreSearchQuery,
             activeAction = control.activeAction,
             searchQuery = control.searchQuery,
             filteredChannels = filtered,

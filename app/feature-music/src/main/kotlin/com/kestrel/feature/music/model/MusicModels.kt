@@ -55,11 +55,23 @@ data class MusicCardItem(
 ) {
     fun toTrackOrNull(): MusicTrack? {
         val vid = videoId ?: return null
+        val parts = subtitle.split("•").map { it.trim() }.filter { it.isNotBlank() }
+        val artistPart = parts.firstOrNull {
+            !it.equals("Song", true) &&
+                !it.equals("Video", true) &&
+                !it.contains("views", true) &&
+                !it.contains("plays", true) &&
+                !it.contains(":")
+        } ?: parts.firstOrNull() ?: subtitle
+        val albumPart = parts.getOrNull(parts.indexOf(artistPart) + 1)?.takeIf {
+            !it.contains(":") && !it.contains("views", true) && !it.contains("plays", true)
+        }
         return MusicTrack(
             videoId = vid,
             title = title,
-            artist = subtitle.substringBefore("•").trim().ifBlank { subtitle },
+            artist = artistPart.ifBlank { "Unknown Artist" },
             artistId = artistId,
+            albumTitle = albumPart,
             albumId = browseId?.takeIf { type == MusicItemType.ALBUM },
             thumbnailUrl = thumbnailUrl,
             durationSeconds = durationSeconds,
@@ -112,13 +124,36 @@ enum class MusicSearchFilter(val label: String, val innerTubeParams: String?) {
 }
 
 @Immutable
+data class AudioQualityOption(
+    val itag: Int = 0,
+    val label: String,
+    val subtitle: String,
+    val codec: String,
+    val bitrateKbps: Int,
+    val sampleRateHz: Int = 48_000,
+    val channelCount: Int = 2,
+    val mimeType: String,
+    val url: String,
+    val contentLengthBytes: Long = 0L,
+    val isHiRes: Boolean = false
+)
+
+@Immutable
 data class ResolvedMusicStreams(
     val videoId: String,
     val audioUrl: String? = null,
     val audioMimeType: String? = null,
     val audioBitrateKbps: Int = 0,
+    val audioSampleRateHz: Int = 48_000,
+    val audioCodec: String = "OPUS",
+    val audioChannels: Int = 2,
+    val audioItag: Int = 0,
+    val audioContentLengthBytes: Long = 0L,
+    val audioQualityOptions: List<AudioQualityOption> = emptyList(),
     val videoUrl: String? = null,
+    val videoAdaptiveUrl: String? = null,
     val videoQualityLabel: String? = null,
+    val resolvedVideoId: String? = null,
     val requestHeaders: Map<String, String> = emptyMap(),
     val durationSeconds: Int = 0,
     val title: String? = null,
@@ -184,6 +219,7 @@ data class MusicPlayerUiState(
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
     val isResolvingStream: Boolean = false,
+    val isResolvingVideo: Boolean = false,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val shuffleEnabled: Boolean = false,
@@ -191,6 +227,12 @@ data class MusicPlayerUiState(
     val isVideoMode: Boolean = false,
     val hasVideoStream: Boolean = false,
     val videoQualityLabel: String? = null,
+    val audioCodecLabel: String = "Hi-Res OPUS",
+    val audioBitrateKbps: Int = 0,
+    val audioSampleRateHz: Int = 48_000,
+    val audioChannels: Int = 2,
+    val audioContentLengthBytes: Long = 0L,
+    val audioQualityOptions: List<AudioQualityOption> = emptyList(),
     val isCurrentLiked: Boolean = false,
     val volumeLevel: Float = 0.85f,
     val eqPreset: EqPreset = EqPreset.FLAT,
@@ -207,6 +249,7 @@ data class MusicPlayerUiState(
     val darkCinemaMode: Boolean = false,
     val relatedVideos: List<MusicCardItem> = emptyList(),
     val artistSummary: String = "",
+    val sourceLabel: String = "Playing from Queue",
     val playlistTitle: String = "",
     val statusNotice: String? = null,
     val errorMessage: String? = null

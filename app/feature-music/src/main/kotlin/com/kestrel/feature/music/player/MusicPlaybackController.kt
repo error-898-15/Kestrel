@@ -13,15 +13,19 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.session.MediaSession
 import com.kestrel.domain.model.DownloadTask
 import com.kestrel.feature.music.data.MusicRepository
+import com.kestrel.feature.music.model.AudioQualityOption
 import com.kestrel.feature.music.model.EqBandState
 import com.kestrel.feature.music.model.EqPreset
 import com.kestrel.feature.music.model.LyricsState
@@ -56,10 +60,10 @@ class MusicPlaybackController @Inject constructor(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    private val requestHeadersHolder = HashMap<String, String>()
     private val okHttpDataSourceFactory = OkHttpDataSource.Factory(okHttpClient)
         .setUserAgent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15")
     private val dataSourceFactory = DefaultDataSource.Factory(appContext, okHttpDataSourceFactory)
+    private val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
 
     private var _exoPlayer: ExoPlayer? = null
     private var _mediaSession: MediaSession? = null
@@ -82,18 +86,32 @@ class MusicPlaybackController @Inject constructor(
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var attachedAudioSessionId: Int = C.AUDIO_SESSION_ID_UNSET
 
-    private var resolvedCache = HashMap<String, ResolvedMusicStreams>()
+    private val resolvedCache = HashMap<String, ResolvedMusicStreams>()
+    private val resolvedVideoCache = HashMap<String, ResolvedMusicStreams>()
     private var loadJob: Job? = null
+    private var prefetchJob: Job? = null
     private var lyricsJob: Job? = null
     private var sleepTimerJob: Job? = null
 
     private fun ensurePlayerInitialized(): ExoPlayer {
         _exoPlayer?.let { return it }
-        val player = ExoPlayer.Builder(appContext)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+
+        // Enable Media3 FFmpeg/extension audio decoders + high-precision AudioTrack output for crisp Hi-Res audio
+        val renderersFactory = DefaultRenderersFactory(appContext)
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+            .setEnableAudioTrackPlaybackParams(true)
+
+        val player = ExoPlayer.Builder(appContext, renderersFactory)
+            .setMediaSourceFactory(mediaSourceFactory)
             .setLoadControl(
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(8_000, 45_000, 800, 1_500)
+                    .setBufferDurationsMs(
+                        /* minBufferMs = */ 15_000,
+                        /* maxBufferMs = */ 60_000,
+                        /* bufferForPlaybackMs = */ 600,
+                        /* bufferForPlaybackAfterRebufferMs = */ 1_200
+                    )
+                    .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
             )
             .setAudioAttributes(
@@ -122,16 +140,52 @@ class MusicPlaybackController @Inject constructor(
                             it.copy(
                                 isBuffering = false,
                                 isResolvingStream = false,
+                                isResolvingVideo = false,
                                 durationMs = player.duration.coerceAtLeast(0L),
                                 errorMessage = null
                             )
                         }
+                        prefetchNextTrackInQueue()
                     }
                     Player.STATE_ENDED -> {
                         onTrackEnded()
                     }
                     Player.STATE_IDLE -> {
                         _state.update { it.copy(isBuffering = false) }
+                    }
+                }
+            }
+
+            override fun onTracksChanged(tracks: Tracks) {
+                // Capture real decoded audio format details for Audio Details sheet
+                for (group in tracks.groups) {
+                    if (group.type == C.TRACK_TYPE_AUDIO && group.isSelected) {
+                        val fmt = group.getTrackFormat(0)
+                        val sampleRate = fmt.sampleRate.takeIf { it > 0 } ?: _state.value.audioSampleRateHz
+                        val channels = fmt.channelCount.takeIf { it > 0 } ?: _state.value.audioChannels
+                        val bitrateKbps = (fmt.bitrate / 1000).takeIf { it > 0 } ?: _state.value.audioBitrateKbps
+                        val mime = fmt.sampleMimeType.orEmpty().lowercase()
+                        val codec = when {
+                            "opus" in mime -> "OPUS"
+                            "flac" in mime -> "FLAC"
+                            "mp4a" in mime || "aac" in mime -> "AAC"
+                            "vorbis" in mime -> "VORBIS"
+                            else -> _state.value.audioCodecLabel.substringAfterLast(" ").ifBlank { "OPUS" }
+                        }
+                        val label = if (bitrateKbps >= 145 || codec == "OPUS" || codec == "FLAC") {
+                            "Hi-Res $codec"
+                        } else {
+                            codec
+                        }
+                        _state.update {
+                            it.copy(
+                                audioCodecLabel = label,
+                                audioBitrateKbps = bitrateKbps,
+                                audioSampleRateHz = sampleRate,
+                                audioChannels = channels
+                            )
+                        }
+                        break
                     }
                 }
             }
@@ -146,7 +200,8 @@ class MusicPlaybackController @Inject constructor(
                     _state.update {
                         it.copy(
                             isVideoMode = false,
-                            statusNotice = "Video unavailable — switched to audio"
+                            isResolvingVideo = false,
+                            statusNotice = "Video unavailable — switched to Hi-Res audio"
                         )
                     }
                     playResolvedTrack(track, preferVideo = false, resumeMs = player.currentPosition.coerceAtLeast(0L))
@@ -155,6 +210,7 @@ class MusicPlaybackController @Inject constructor(
                         it.copy(
                             isBuffering = false,
                             isResolvingStream = false,
+                            isResolvingVideo = false,
                             errorMessage = error.localizedMessage ?: "Audio playback failed"
                         )
                     }
@@ -184,7 +240,7 @@ class MusicPlaybackController @Inject constructor(
                         }
                     }
                 }
-                delay(if (player.isPlaying) 350L else 1_000L)
+                delay(if (player.isPlaying) 300L else 900L)
             }
         }
         return player
@@ -206,6 +262,8 @@ class MusicPlaybackController @Inject constructor(
         playTrack(
             track = offlineTrack,
             queue = allOffline,
+            sourceLabel = "Playing from Downloads",
+            playlistTitle = "Offline Library",
             openPlayer = true
         )
     }
@@ -215,16 +273,28 @@ class MusicPlaybackController @Inject constructor(
         queue: List<MusicTrack> = listOf(track),
         playlistId: String? = null,
         playlistTitle: String = "",
+        sourceLabel: String = "",
         preferVideo: Boolean = false,
         openPlayer: Boolean = false
     ) {
         val normalizedQueue = (queue.ifEmpty { listOf(track) }).distinctBy { it.videoId }
         val index = normalizedQueue.indexOfFirst { it.videoId == track.videoId }.coerceAtLeast(0)
-
         if (openPlayer) {
             _isPlayerSheetExpanded.value = true
         }
         musicRepository.recordPlayed(track)
+
+        val resolvedSourceLabel = sourceLabel.ifBlank {
+            when {
+                !track.albumTitle.isNullOrBlank() -> "Playing from Album"
+                playlistTitle.isNotBlank() -> "Playing from Playlist"
+                track.isDownloaded -> "Playing from Downloads"
+                else -> "Playing from Music"
+            }
+        }
+        val resolvedTitle = playlistTitle.ifBlank {
+            track.albumTitle?.takeIf { it.isNotBlank() } ?: track.artist.ifBlank { "Now Playing" }
+        }
 
         _state.update {
             it.copy(
@@ -233,16 +303,17 @@ class MusicPlaybackController @Inject constructor(
                 queueIndex = index,
                 isVideoMode = preferVideo,
                 isResolvingStream = true,
+                isResolvingVideo = preferVideo,
                 isBuffering = true,
                 positionMs = 0L,
                 durationMs = (track.durationSeconds * 1000L).coerceAtLeast(0L),
                 isCurrentLiked = musicRepository.isLiked(track.videoId),
-                playlistTitle = playlistTitle,
+                sourceLabel = resolvedSourceLabel,
+                playlistTitle = resolvedTitle,
                 errorMessage = null,
                 statusNotice = null
             )
         }
-
         playResolvedTrack(track, preferVideo = preferVideo, resumeMs = 0L)
         loadLyricsForTrack(track)
         loadUpNextAndRelated(track, playlistId)
@@ -257,9 +328,11 @@ class MusicPlaybackController @Inject constructor(
                 currentTrack = target,
                 queueIndex = index,
                 isResolvingStream = true,
+                isResolvingVideo = it.isVideoMode,
                 isBuffering = true,
                 positionMs = 0L,
                 isCurrentLiked = musicRepository.isLiked(target.videoId),
+                playlistTitle = target.albumTitle?.takeIf { a -> a.isNotBlank() } ?: it.playlistTitle,
                 errorMessage = null
             )
         }
@@ -268,23 +341,82 @@ class MusicPlaybackController @Inject constructor(
         loadLyricsForTrack(target)
     }
 
+    fun playNextInQueue(track: MusicTrack) {
+        _state.update { s ->
+            if (s.currentTrack == null) {
+                return@update s
+            }
+            val mutable = s.queue.filterNot { it.videoId == track.videoId && it.videoId != s.currentTrack.videoId }.toMutableList()
+            val insertAt = (s.queueIndex + 1).coerceIn(0, mutable.size)
+            mutable.add(insertAt, track)
+            s.copy(
+                queue = mutable,
+                statusNotice = ""${track.title}" will play next"
+            )
+        }
+        if (_state.value.currentTrack == null) {
+            playTrack(track = track, queue = listOf(track), openPlayer = false)
+        }
+    }
+
+    fun addToQueue(track: MusicTrack) {
+        if (_state.value.currentTrack == null) {
+            playTrack(track = track, queue = listOf(track), openPlayer = false)
+            return
+        }
+        _state.update { s ->
+            val updated = (s.queue + track).distinctBy { it.videoId }
+            s.copy(
+                queue = updated,
+                statusNotice = "Added "${track.title}" to queue"
+            )
+        }
+    }
+
+    fun startMixForTrack(track: MusicTrack) {
+        scope.launch {
+            _state.update { it.copy(statusNotice = "Building Hi-Res Mix for ${track.title}…") }
+            val mixRes = musicRepository.fetchMixForTrack(track.videoId).getOrNull()
+            val mixTracks = (listOf(track) + (mixRes?.queue.orEmpty())).distinctBy { it.videoId }
+            playTrack(
+                track = track,
+                queue = mixTracks,
+                playlistId = "RDAMVM${track.videoId}",
+                sourceLabel = "Playing from Mix",
+                playlistTitle = "${track.title} Radio",
+                preferVideo = false,
+                openPlayer = true
+            )
+        }
+    }
+
     private fun playResolvedTrack(track: MusicTrack, preferVideo: Boolean, resumeMs: Long) {
         loadJob?.cancel()
         loadJob = scope.launch {
             val localDownload = musicRepository.findCompletedDownload(track.videoId)
             val localPath = track.localFilePath ?: localDownload?.localFilePath
+
+            // 1. Offline Hi-Res audio mode
             if (!localPath.isNullOrBlank() && File(localPath).exists() && !preferVideo) {
-                val uri = Uri.fromFile(File(localPath))
-                val updatedTrack = track.copy(isDownloaded = true, localFilePath = localPath)
+                val file = File(localPath)
+                val uri = Uri.fromFile(file)
+                val updatedTrack = track.copy(
+                    isDownloaded = true,
+                    localFilePath = localPath,
+                    localSizeBytes = file.length()
+                )
                 _state.update {
                     it.copy(
                         currentTrack = updatedTrack,
-                        hasVideoStream = resolvedCache[track.videoId]?.videoUrl != null,
-                        isResolvingStream = false
+                        hasVideoStream = true,
+                        audioContentLengthBytes = file.length(),
+                        audioCodecLabel = localDownload?.qualityLabel?.ifBlank { "Offline Hi-Res" } ?: "Offline Hi-Res",
+                        isResolvingStream = false,
+                        isResolvingVideo = false
                     )
                 }
-                prepareMediaUri(uri = uri, track = updatedTrack, headers = emptyMap(), resumeMs = resumeMs)
-                // Background resolve only if user switches to video later
+                prepareSingleMediaUri(uri = uri, track = updatedTrack, headers = emptyMap(), resumeMs = resumeMs)
+                // Background resolve stream options for Audio Details / Video switch
                 launch {
                     val resolved = resolvedCache[track.videoId] ?: musicRepository.resolveStreams(track.videoId).getOrNull()
                     if (resolved != null) {
@@ -292,8 +424,9 @@ class MusicPlaybackController @Inject constructor(
                         _state.update { s ->
                             if (s.currentTrack?.videoId == track.videoId) {
                                 s.copy(
-                                    hasVideoStream = !resolved.videoUrl.isNullOrBlank(),
-                                    videoQualityLabel = resolved.videoQualityLabel
+                                    hasVideoStream = true,
+                                    videoQualityLabel = resolved.videoQualityLabel ?: "HD",
+                                    audioQualityOptions = resolved.audioQualityOptions
                                 )
                             } else s
                         }
@@ -302,104 +435,213 @@ class MusicPlaybackController @Inject constructor(
                 return@launch
             }
 
+            // 2. YouTube Music Video mode: resolve official YouTube music video in-app!
+            if (preferVideo) {
+                _state.update { it.copy(isResolvingVideo = true, isBuffering = true) }
+                val cachedVid = resolvedVideoCache[track.videoId]
+                val vidResult = if (cachedVid != null) {
+                    Result.success(cachedVid)
+                } else {
+                    musicRepository.resolveMusicVideoForTrack(track)
+                }
+                vidResult.onSuccess { resolved ->
+                    resolvedVideoCache[track.videoId] = resolved
+                    val adaptiveVideo = resolved.videoAdaptiveUrl
+                    val audioUrl = resolved.audioUrl
+                    val muxedVideo = resolved.videoUrl
+                    _state.update {
+                        it.copy(
+                            hasVideoStream = true,
+                            isVideoMode = true,
+                            videoQualityLabel = resolved.videoQualityLabel ?: "HD",
+                            audioCodecLabel = if (resolved.audioBitrateKbps >= 145 || resolved.audioCodec == "OPUS") {
+                                "Hi-Res ${resolved.audioCodec}"
+                            } else resolved.audioCodec,
+                            audioBitrateKbps = resolved.audioBitrateKbps,
+                            audioSampleRateHz = resolved.audioSampleRateHz,
+                            audioChannels = resolved.audioChannels,
+                            audioContentLengthBytes = resolved.audioContentLengthBytes,
+                            audioQualityOptions = resolved.audioQualityOptions.ifEmpty { it.audioQualityOptions },
+                            isResolvingStream = false,
+                            isResolvingVideo = false,
+                            errorMessage = null
+                        )
+                    }
+                    // Prefer MergingMediaSource(1080p/720p video + Hi-Res audio) for crisp video + audio!
+                    if (!adaptiveVideo.isNullOrBlank() && !audioUrl.isNullOrBlank()) {
+                        prepareMergedVideoAndAudio(
+                            videoUri = Uri.parse(adaptiveVideo),
+                            audioUri = Uri.parse(audioUrl),
+                            track = track,
+                            headers = resolved.requestHeaders,
+                            resumeMs = resumeMs
+                        )
+                    } else if (!muxedVideo.isNullOrBlank()) {
+                        prepareSingleMediaUri(
+                            uri = Uri.parse(muxedVideo),
+                            track = track,
+                            headers = resolved.requestHeaders,
+                            resumeMs = resumeMs
+                        )
+                    } else {
+                        _state.update {
+                            it.copy(
+                                isVideoMode = false,
+                                isResolvingVideo = false,
+                                statusNotice = "Video unavailable — playing Hi-Res audio"
+                            )
+                        }
+                        playResolvedTrack(track, preferVideo = false, resumeMs = resumeMs)
+                    }
+                }.onFailure {
+                    _state.update {
+                        it.copy(
+                            isVideoMode = false,
+                            isResolvingVideo = false,
+                            statusNotice = "YouTube video unavailable — switched to Hi-Res audio"
+                        )
+                    }
+                    playResolvedTrack(track, preferVideo = false, resumeMs = resumeMs)
+                }
+                return@launch
+            }
+
+            // 3. Crisp Hi-Res Audio streaming mode
             val cached = resolvedCache[track.videoId]
-            val resolved = cached ?: musicRepository.resolveStreams(track.videoId).getOrElse { err ->
-                if (!localPath.isNullOrBlank() && File(localPath).exists()) {
-                    prepareMediaUri(Uri.fromFile(File(localPath)), track, emptyMap(), resumeMs)
-                    return@launch
+            val result = if (cached != null) Result.success(cached) else musicRepository.resolveStreams(track.videoId)
+            result.onSuccess { resolved ->
+                resolvedCache[track.videoId] = resolved
+                val targetUrl = resolved.audioUrl ?: resolved.videoUrl
+                if (targetUrl.isNullOrBlank()) {
+                    _state.update {
+                        it.copy(
+                            isResolvingStream = false,
+                            isBuffering = false,
+                            errorMessage = "No playable Hi-Res stream found"
+                        )
+                    }
+                    return@onSuccess
                 }
-                _state.update {
-                    it.copy(
-                        isResolvingStream = false,
-                        isBuffering = false,
-                        errorMessage = err.message ?: "Failed to load track stream"
-                    )
-                }
-                return@launch
-            }
-            resolvedCache[track.videoId] = resolved
-
-            val chosenUrl = if (preferVideo && !resolved.videoUrl.isNullOrBlank()) {
-                resolved.videoUrl
-            } else {
-                resolved.audioUrl ?: resolved.videoUrl
-            }
-
-            if (chosenUrl.isNullOrBlank()) {
-                _state.update {
-                    it.copy(
-                        isResolvingStream = false,
-                        isBuffering = false,
-                        errorMessage = "No playable audio URL returned"
-                    )
-                }
-                return@launch
-            }
-
-            val enrichedTrack = track.copy(
-                title = track.title.ifBlank { resolved.title ?: "Unknown Track" },
-                artist = track.artist.ifBlank { resolved.author ?: "Unknown Artist" },
-                thumbnailUrl = track.thumbnailUrl.ifBlank { resolved.thumbnailUrl.orEmpty() },
-                durationSeconds = if (track.durationSeconds > 0) track.durationSeconds else resolved.durationSeconds,
-                isDownloaded = !localPath.isNullOrBlank() && File(localPath).exists()
-            )
-            _state.update {
-                it.copy(
-                    currentTrack = enrichedTrack,
-                    hasVideoStream = !resolved.videoUrl.isNullOrBlank(),
-                    videoQualityLabel = resolved.videoQualityLabel,
-                    isVideoMode = preferVideo && !resolved.videoUrl.isNullOrBlank(),
-                    isResolvingStream = false
+                val enrichedTrack = track.copy(
+                    title = track.title.ifBlank { resolved.title ?: "Unknown Track" },
+                    artist = track.artist.ifBlank { resolved.author ?: "Unknown Artist" },
+                    thumbnailUrl = track.thumbnailUrl.ifBlank { resolved.thumbnailUrl.orEmpty() },
+                    durationSeconds = if (track.durationSeconds > 0) track.durationSeconds else resolved.durationSeconds
                 )
+                val codecTag = if (resolved.audioBitrateKbps >= 145 || resolved.audioCodec == "OPUS") {
+                    "Hi-Res ${resolved.audioCodec}"
+                } else {
+                    resolved.audioCodec
+                }
+                _state.update {
+                    it.copy(
+                        currentTrack = enrichedTrack,
+                        hasVideoStream = true,
+                        isVideoMode = false,
+                        videoQualityLabel = resolved.videoQualityLabel ?: "HD",
+                        audioCodecLabel = codecTag,
+                        audioBitrateKbps = resolved.audioBitrateKbps,
+                        audioSampleRateHz = resolved.audioSampleRateHz,
+                        audioChannels = resolved.audioChannels,
+                        audioContentLengthBytes = resolved.audioContentLengthBytes,
+                        audioQualityOptions = resolved.audioQualityOptions,
+                        isResolvingStream = false,
+                        isResolvingVideo = false,
+                        errorMessage = null
+                    )
+                }
+                prepareSingleMediaUri(
+                    uri = Uri.parse(targetUrl),
+                    track = enrichedTrack,
+                    headers = resolved.requestHeaders,
+                    resumeMs = resumeMs
+                )
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(
+                        isResolvingStream = false,
+                        isResolvingVideo = false,
+                        isBuffering = false,
+                        errorMessage = err.message ?: "Unable to resolve stream"
+                    )
+                }
             }
-
-            prepareMediaUri(
-                uri = Uri.parse(chosenUrl),
-                track = enrichedTrack,
-                headers = resolved.requestHeaders,
-                resumeMs = resumeMs
-            )
         }
     }
 
-    private fun prepareMediaUri(
+    private fun prefetchNextTrackInQueue() {
+        val s = _state.value
+        val nextIdx = s.queueIndex + 1
+        val nextTrack = s.queue.getOrNull(nextIdx) ?: return
+        if (resolvedCache.containsKey(nextTrack.videoId)) return
+        prefetchJob?.cancel()
+        prefetchJob = scope.launch(Dispatchers.IO) {
+            musicRepository.resolveStreams(nextTrack.videoId).onSuccess { resolved ->
+                resolvedCache[nextTrack.videoId] = resolved
+            }
+        }
+    }
+
+    private fun buildMediaItem(uri: Uri, track: MusicTrack): MediaItem =
+        MediaItem.Builder()
+            .setMediaId(track.videoId)
+            .setUri(uri)
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(track.title)
+                    .setArtist(track.artist)
+                    .setAlbumTitle(track.albumTitle)
+                    .setArtworkUri(track.thumbnailUrl.takeIf { it.isNotBlank() }?.let(Uri::parse))
+                    .build()
+            )
+            .build()
+
+    private fun prepareSingleMediaUri(
         uri: Uri,
         track: MusicTrack,
         headers: Map<String, String>,
         resumeMs: Long
     ) {
-        requestHeadersHolder.clear()
-        requestHeadersHolder.putAll(headers)
-        okHttpDataSourceFactory.setDefaultRequestProperties(headers)
-        val ua = headers.entries.firstOrNull { it.key.equals("user-agent", true) }?.value
-            ?: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15"
-        okHttpDataSourceFactory.setUserAgent(ua)
-
-        val item = MediaItem.Builder()
-            .setUri(uri)
-            .setMediaId(track.videoId)
-            .setMediaMetadata(
-                MediaMetadata.Builder()
-                    .setTitle(track.title)
-                    .setArtist(track.artist)
-                    .build()
-            )
-            .build()
-
-        exoPlayer.volume = _state.value.volumeLevel.coerceIn(0f, 1f)
-        if (resumeMs > 0L) {
-            exoPlayer.setMediaItem(item, resumeMs)
-        } else {
-            exoPlayer.setMediaItem(item)
+        if (headers.isNotEmpty()) {
+            okHttpDataSourceFactory.setDefaultRequestProperties(headers)
         }
-        exoPlayer.prepare()
-        exoPlayer.playWhenReady = true
+        val player = exoPlayer
+        player.setMediaItem(buildMediaItem(uri, track))
+        player.prepare()
+        if (resumeMs > 0L) {
+            player.seekTo(resumeMs)
+        }
+        player.volume = _state.value.volumeLevel
+        player.playWhenReady = true
+    }
+
+    private fun prepareMergedVideoAndAudio(
+        videoUri: Uri,
+        audioUri: Uri,
+        track: MusicTrack,
+        headers: Map<String, String>,
+        resumeMs: Long
+    ) {
+        if (headers.isNotEmpty()) {
+            okHttpDataSourceFactory.setDefaultRequestProperties(headers)
+        }
+        val player = exoPlayer
+        val videoSource = mediaSourceFactory.createMediaSource(buildMediaItem(videoUri, track))
+        val audioSource = mediaSourceFactory.createMediaSource(buildMediaItem(audioUri, track))
+        val merged = MergingMediaSource(true, videoSource, audioSource)
+        player.setMediaSource(merged)
+        player.prepare()
+        if (resumeMs > 0L) {
+            player.seekTo(resumeMs)
+        }
+        player.volume = _state.value.volumeLevel
+        player.playWhenReady = true
     }
 
     private fun loadLyricsForTrack(track: MusicTrack) {
         lyricsJob?.cancel()
+        _lyrics.value = LyricsState(videoId = track.videoId, isLoading = true)
         lyricsJob = scope.launch {
-            _lyrics.value = LyricsState(videoId = track.videoId, isLoading = true)
             val result = musicRepository.fetchLyrics(track)
             if (_state.value.currentTrack?.videoId == track.videoId) {
                 _lyrics.value = result
@@ -409,43 +651,49 @@ class MusicPlaybackController @Inject constructor(
 
     private fun loadUpNextAndRelated(track: MusicTrack, playlistId: String?) {
         scope.launch {
-            val res = musicRepository.fetchUpNextAndRelated(track.videoId, playlistId).getOrNull()
-                ?: return@launch
-            _state.update { s ->
-                if (s.currentTrack?.videoId != track.videoId) return@update s
-                val mergedQueue = if (s.queue.size <= 1 && res.queue.isNotEmpty()) {
-                    (listOf(track) + res.queue.filterNot { it.videoId == track.videoId }).distinctBy { it.videoId }
-                } else {
-                    s.queue
+            musicRepository.fetchUpNextAndRelated(track.videoId, playlistId)
+                .onSuccess { res ->
+                    _state.update { s ->
+                        if (s.currentTrack?.videoId != track.videoId) return@update s
+                        val mergedQueue = if (s.queue.size <= 1 && res.queue.isNotEmpty()) {
+                            (listOf(track) + res.queue).distinctBy { it.videoId }
+                        } else {
+                            s.queue
+                        }
+                        val idx = mergedQueue.indexOfFirst { it.videoId == track.videoId }.coerceAtLeast(0)
+                        s.copy(
+                            queue = mergedQueue,
+                            queueIndex = idx,
+                            relatedVideos = res.relatedItems,
+                            artistSummary = res.artistSummary,
+                            playlistTitle = s.playlistTitle.ifBlank { res.playlistTitle }
+                        )
+                    }
                 }
-                val newIdx = mergedQueue.indexOfFirst { it.videoId == track.videoId }.coerceAtLeast(0)
-                s.copy(
-                    queue = mergedQueue,
-                    queueIndex = newIdx,
-                    relatedVideos = res.relatedItems,
-                    playlistTitle = s.playlistTitle.ifBlank { res.playlistTitle },
-                    artistSummary = res.artistSummary
-                )
-            }
         }
     }
 
     fun togglePlayPause() {
-        if (exoPlayer.isPlaying) {
-            exoPlayer.pause()
+        val player = exoPlayer
+        if (player.isPlaying) {
+            player.pause()
         } else {
-            if (exoPlayer.playbackState == Player.STATE_ENDED) {
-                exoPlayer.seekTo(0L)
+            if (player.playbackState == Player.STATE_ENDED) {
+                player.seekTo(0L)
             }
-            exoPlayer.playWhenReady = true
-            exoPlayer.play()
+            player.play()
         }
     }
 
     fun seekTo(positionMs: Long) {
-        val clamped = positionMs.coerceIn(0L, _state.value.durationMs.coerceAtLeast(1L))
+        val dur = _state.value.durationMs.coerceAtLeast(1L)
+        val clamped = positionMs.coerceIn(0L, dur)
         exoPlayer.seekTo(clamped)
         _state.update { it.copy(positionMs = clamped) }
+    }
+
+    fun seekBy(deltaMs: Long) {
+        seekTo(_state.value.positionMs + deltaMs)
     }
 
     fun skipNext() {
@@ -455,17 +703,18 @@ class MusicPlaybackController @Inject constructor(
         val nextIdx = if (s.shuffleEnabled && q.size > 1) {
             val candidates = q.indices.filter { it != s.queueIndex }
             candidates.random()
+        } else if (s.queueIndex + 1 < q.size) {
+            s.queueIndex + 1
+        } else if (s.repeatMode == MusicRepeatMode.ALL) {
+            0
         } else {
-            val next = s.queueIndex + 1
-            if (next < q.size) next else if (s.repeatMode == MusicRepeatMode.ALL) 0 else -1
+            return
         }
-        if (nextIdx in q.indices) {
-            playFromQueueIndex(nextIdx)
-        }
+        playFromQueueIndex(nextIdx)
     }
 
     fun skipPrevious() {
-        if (exoPlayer.currentPosition > 3_500L) {
+        if (_state.value.positionMs > 3_500L) {
             seekTo(0L)
             return
         }
@@ -515,18 +764,23 @@ class MusicPlaybackController @Inject constructor(
         }
     }
 
-    fun toggleVideoMode() {
+    fun setVideoMode(enableVideo: Boolean) {
         val s = _state.value
         val track = s.currentTrack ?: return
-        val targetVideo = !s.isVideoMode
+        if (s.isVideoMode == enableVideo) return
         val resume = exoPlayer.currentPosition.coerceAtLeast(0L)
         _state.update {
             it.copy(
-                isVideoMode = targetVideo,
-                statusNotice = if (targetVideo) "Switching to music video…" else "Switched to audio mode"
+                isVideoMode = enableVideo,
+                isResolvingVideo = enableVideo,
+                statusNotice = if (enableVideo) "Loading YouTube music video…" else "Switched to Hi-Res Audio"
             )
         }
-        playResolvedTrack(track, preferVideo = targetVideo, resumeMs = resume)
+        playResolvedTrack(track, preferVideo = enableVideo, resumeMs = resume)
+    }
+
+    fun toggleVideoMode() {
+        setVideoMode(!_state.value.isVideoMode)
     }
 
     fun toggleDarkCinemaMode() {
@@ -539,13 +793,20 @@ class MusicPlaybackController @Inject constructor(
         _state.update { it.copy(isCurrentLiked = liked) }
     }
 
-    fun downloadCurrentTrack() {
+    fun downloadCurrentTrack(preferredQuality: AudioQualityOption? = null) {
         val track = _state.value.currentTrack ?: return
+        downloadTrack(track, preferredQuality)
+    }
+
+    fun downloadTrack(track: MusicTrack, preferredQuality: AudioQualityOption? = null) {
         scope.launch {
-            _state.update { it.copy(statusNotice = "Starting download…") }
-            musicRepository.downloadTrack(track)
-                .onSuccess {
-                    _state.update { it.copy(statusNotice = "Downloading \"${track.title}\" for offline playback") }
+            val qualityDesc = preferredQuality?.label ?: "Hi-Res Audio"
+            _state.update { it.copy(statusNotice = "Starting $qualityDesc download…") }
+            musicRepository.downloadTrack(track, preferredQuality)
+                .onSuccess { task ->
+                    _state.update {
+                        it.copy(statusNotice = "Downloading "${track.title}" (${task.qualityLabel})")
+                    }
                 }
                 .onFailure { err ->
                     _state.update { it.copy(statusNotice = err.message ?: "Download failed") }
@@ -566,7 +827,7 @@ class MusicPlaybackController @Inject constructor(
             band.copy(levelDb = offset.coerceIn(band.minDb, band.maxDb))
         }
         _state.update { it.copy(eqPreset = preset, eqBands = updatedBands) }
-        applyEqualizerBands(updatedBands)
+        applyEqualizerBands(updatedBands, preset)
     }
 
     fun setEqBandLevel(bandIndex: Int, levelDb: Float) {
@@ -576,7 +837,7 @@ class MusicPlaybackController @Inject constructor(
             } else band
         }
         _state.update { it.copy(eqPreset = EqPreset.CUSTOM, eqBands = updated) }
-        applyEqualizerBands(updated)
+        applyEqualizerBands(updated, EqPreset.CUSTOM)
     }
 
     fun setBassBoost(strengthFraction: Float) {
@@ -649,8 +910,12 @@ class MusicPlaybackController @Inject constructor(
         attachedAudioSessionId = sessionId
         releaseAudioEffects()
 
+        // IMPORTANT FOR AUDIO CLARITY: Keep Equalizer bypassed on FLAT preset so Android's
+        // AudioEffect limiter does not compress dynamic range or degrade Hi-Res clarity.
+        val isFlat = _state.value.eqPreset == EqPreset.FLAT && _state.value.eqBands.all { kotlin.math.abs(it.levelDb) < 0.1f }
+
         runCatching {
-            val eq = Equalizer(0, sessionId).apply { enabled = true }
+            val eq = Equalizer(0, sessionId).apply { enabled = !isFlat }
             equalizer = eq
             val numBands = eq.numberOfBands.toInt().coerceAtLeast(1)
             val range = eq.bandLevelRange
@@ -669,7 +934,7 @@ class MusicPlaybackController @Inject constructor(
                 )
             }
             _state.update { it.copy(eqBands = realBands) }
-            applyEqualizerBands(realBands)
+            applyEqualizerBands(realBands, _state.value.eqPreset)
         }
 
         runCatching {
@@ -691,12 +956,16 @@ class MusicPlaybackController @Inject constructor(
         }
     }
 
-    private fun applyEqualizerBands(bands: List<EqBandState>) {
+    private fun applyEqualizerBands(bands: List<EqBandState>, preset: EqPreset) {
         val eq = equalizer ?: return
         runCatching {
-            bands.forEach { b ->
-                val mb = (b.levelDb * 100f).roundToInt().toShort()
-                eq.setBandLevel(b.index.toShort(), mb)
+            val active = preset != EqPreset.FLAT || bands.any { kotlin.math.abs(it.levelDb) >= 0.1f }
+            eq.enabled = active
+            if (active) {
+                bands.forEach { b ->
+                    val mb = (b.levelDb * 100f).roundToInt().toShort()
+                    eq.setBandLevel(b.index.toShort(), mb)
+                }
             }
         }
     }
@@ -712,6 +981,7 @@ class MusicPlaybackController @Inject constructor(
 
     fun release() {
         loadJob?.cancel()
+        prefetchJob?.cancel()
         lyricsJob?.cancel()
         sleepTimerJob?.cancel()
         tickerJob?.cancel()
