@@ -2,6 +2,12 @@ name: Android CI
 
 on:
   workflow_dispatch:
+    inputs:
+      variant:
+        description: 'Which APK to build (release = fastest, recommended)'
+        type: choice
+        options: [release, debug, both]
+        default: release
   push:
     branches: [ main, master ]
   pull_request:
@@ -20,6 +26,8 @@ jobs:
       contents: write   # needed to create the draft release with the APKs
     env:
       CLOUDSTREAM_COMMIT: a28e6468f54cfe420feebd205d3d21d08ed0cde8
+      # push / pull_request builds use the default: release only (about half the build time).
+      VARIANT: ${{ github.event.inputs.variant || 'release' }}
 
     steps:
       - name: Checkout
@@ -80,12 +88,24 @@ jobs:
             echo "No signing secrets found - using the fallback debug.keystore."
           fi
 
-      # ONE gradle run builds BOTH release and debug APKs on every run.
-      # --continue: if one variant fails, the other is still built so you still get an APK.
-      - name: Build Release + Debug APK
+      # FIX: building release + debug in ONE gradle JVM ran out of heap ("OutOfMemoryError: Java heap
+      # space" in :app:packageDebug, build took 19+ min). Now only the variant you need is built
+      # (default = release, ~10 min). "both" runs them one after the other in separate JVMs.
+      # Lint-vital is skipped here (it only re-checks things the "Tests and Lint" workflow covers).
+      - name: Build APK (${{ env.VARIANT }})
         shell: bash
         run: |
-          gradle assembleRelease assembleDebug --no-daemon --parallel --build-cache --continue --stacktrace 2>&1 | tee build.log
+          FLAGS="--no-daemon --parallel --build-cache --stacktrace"
+          SKIP_LINT="-x lintVitalRelease -x lintVitalAnalyzeRelease -x lintVitalReportRelease"
+          : > build.log
+          rc=0
+          if [ "$VARIANT" = "release" ] || [ "$VARIANT" = "both" ]; then
+            gradle assembleRelease $FLAGS $SKIP_LINT 2>&1 | tee -a build.log || rc=$?
+          fi
+          if [ "$VARIANT" = "debug" ] || [ "$VARIANT" = "both" ]; then
+            gradle assembleDebug $FLAGS 2>&1 | tee -a build.log || rc=$?
+          fi
+          exit $rc
 
       - name: Build error summary
         if: failure()
@@ -107,6 +127,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Upload RELEASE APK (armeabi-v7a / 32-bit) - recommended
+        if: env.VARIANT != 'debug'
         uses: actions/upload-artifact@v4
         with:
           name: kestrel-release-armeabi-v7a
@@ -114,6 +135,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload RELEASE APK (arm64-v8a / 64-bit) - recommended
+        if: env.VARIANT != 'debug'
         uses: actions/upload-artifact@v4
         with:
           name: kestrel-release-arm64-v8a
@@ -121,7 +143,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload DEBUG APK (armeabi-v7a / 32-bit)
-        if: always()
+        if: always() && env.VARIANT != 'release'
         uses: actions/upload-artifact@v4
         with:
           name: kestrel-debug-armeabi-v7a
@@ -129,7 +151,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Upload DEBUG APK (arm64-v8a / 64-bit)
-        if: always()
+        if: always() && env.VARIANT != 'release'
         uses: actions/upload-artifact@v4
         with:
           name: kestrel-debug-arm64-v8a
@@ -144,7 +166,7 @@ jobs:
       # Skipped on pull requests. If it fails, the normal APK artifacts above are still there.
       # ─────────────────────────────────────────────────────────────────────────────
       - name: Create DRAFT release with APKs (test first, publish later)
-        if: success() && github.event_name != 'pull_request'
+        if: success() && github.event_name != 'pull_request' && env.VARIANT != 'debug'
         continue-on-error: true
         shell: bash
         env:
