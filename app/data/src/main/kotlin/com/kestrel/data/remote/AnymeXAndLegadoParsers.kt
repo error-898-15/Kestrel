@@ -18,6 +18,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import java.security.MessageDigest
+import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -27,97 +28,191 @@ data class ParsedAnymeXVideoRepo(
 )
 
 /**
- * Auto-detecting parser for:
- * 1. AnymeX / Mangayomi JSON repositories (`anime_index.json`, `index.json`, `novel_index.json`)
- * 2. AnymeX / Sora JSON module repositories (`modules/<name>.json` files or module arrays)
- * 3. Legado 3.0 BookSource JSON repositories (single object or array of BookSource JSON definitions)
- *
- * Also supports ANY user-supplied GitHub repository URL by resolving common index paths automatically.
+ * Full-fidelity parser for:
+ * 1. AnymeX Model 1 — Sora Modules (`{"repo":..., "modules":[...]}` + standalone Sora JSONs)
+ * 2. AnymeX Model 2 — Mangayomi / Kegareta JS & Dart extension indexes (`anime_index.json`, `index.json`, `novel_index.json`)
+ * 3. Legado 3.0 BookSource JSON arrays/objects (`bookSourceUrl`, `bookSourceName`, `ruleSearch`, `ruleToc`, `ruleContent`)
  */
 @Singleton
 class AnymeXAndLegadoParsers @Inject constructor(
     private val json: Json
 ) {
-    fun isAnymeXPayload(rawJson: String, resolvedUrl: String = ""): Boolean {
-        val el = runCatching { json.parseToJsonElement(rawJson) }.getOrNull() ?: return false
-        val urlLower = resolvedUrl.lowercase()
-        val firstObj = when (el) {
-            is JsonArray -> el.firstOrNull() as? JsonObject
-            is JsonObject -> {
-                if ("sourceName" in el && ("scriptUrl" in el || "streamType" in el)) return true
-                (el["extensions"] as? JsonArray)?.firstOrNull() as? JsonObject
-                    ?: (el["sources"] as? JsonArray)?.firstOrNull() as? JsonObject
+    fun isSoraManifest(rawJson: String, resolvedUrl: String = ""): Boolean {
+        val root = runCatching { json.parseToJsonElement(rawJson) }.getOrNull() ?: return false
+        if (root is JsonObject) {
+            if (root["modules"] is JsonArray) return true
+            if (root.str("scriptUrl") != null && (root.str("sourceName") != null || root.str("searchBaseUrl") != null)) {
+                return true
             }
-            else -> null
-        } ?: return false
-
-        val hasMangayomiKeys = ("sourceCodeUrl" in firstObj || "pkgPath" in firstObj) &&
-            ("itemType" in firstObj || "baseUrl" in firstObj || "apiUrl" in firstObj)
-        val hasSoraKeys = "sourceName" in firstObj && ("scriptUrl" in firstObj || "streamType" in firstObj)
-        val urlHint = "anymex" in urlLower || "mangayomi" in urlLower || "anime_index.json" in urlLower || "novel_index.json" in urlLower
-        return hasMangayomiKeys || hasSoraKeys || (urlHint && "baseUrl" in firstObj)
+        }
+        if (root is JsonArray) {
+            val first = root.firstOrNull() as? JsonObject ?: return false
+            if (first.str("manifestUrl") != null && (first.str("category") != null || resolvedUrl.contains("sora", true))) {
+                return true
+            }
+            if (first.str("scriptUrl") != null && first.str("sourceName") != null) {
+                return true
+            }
+        }
+        return false
     }
 
-    fun isLegadoPayload(rawJson: String, resolvedUrl: String = ""): Boolean {
-        val el = runCatching { json.parseToJsonElement(rawJson) }.getOrNull() ?: return false
-        val firstObj = when (el) {
-            is JsonArray -> el.firstOrNull() as? JsonObject
-            is JsonObject -> el
-            else -> null
-        } ?: return false
-        return "bookSourceUrl" in firstObj && "bookSourceName" in firstObj
+    fun isAnymeXManifest(rawJson: String, resolvedUrl: String = ""): Boolean {
+        if (isSoraManifest(rawJson, resolvedUrl)) return true
+        val root = runCatching { json.parseToJsonElement(rawJson) }.getOrNull() ?: return false
+        val items = extractObjects(root)
+        val first = items.firstOrNull() ?: return false
+        return first.str("sourceCodeUrl") != null ||
+            first.str("sourceCodeLanguage") != null ||
+            first.int("sourceCodeLanguage") != null ||
+            (first.str("baseUrl") != null && first.int("itemType") != null) ||
+            (first.str("scriptUrl") != null && first.str("sourceName") != null)
     }
 
-    fun parseAnymeXAnimeRepo(
+    fun isLegadoManifest(rawJson: String): Boolean {
+        val root = runCatching { json.parseToJsonElement(rawJson) }.getOrNull() ?: return false
+        val first = when (root) {
+            is JsonArray -> root.firstOrNull() as? JsonObject
+            is JsonObject -> root
+            else -> null
+        } ?: return false
+        return first.str("bookSourceUrl") != null && first.str("bookSourceName") != null
+    }
+
+    fun parseAnymeXVideoRepo(
         rawInputUrl: String,
         resolvedUrl: String,
         rawJson: String,
         nowEpochMs: Long = System.currentTimeMillis()
     ): ParsedAnymeXVideoRepo {
-        val repoId = stableId("ANYMEX_VIDEO:$resolvedUrl")
         val root = json.parseToJsonElement(rawJson)
-        val items: List<JsonObject> = extractObjects(root)
-        val animePlugins = items.mapNotNull { obj ->
-            val itemType = obj.int("itemType") ?: inferItemType(obj, resolvedUrl)
-            val isSora = "sourceName" in obj && "scriptUrl" in obj
-            if (!isSora && itemType != 1) return@mapNotNull null
+        val isSora = isSoraManifest(rawJson, resolvedUrl)
+        val repoId = stableId("ANYMEX_VIDEO:$resolvedUrl")
 
-            val displayName = obj.str("sourceName") ?: obj.str("name") ?: return@mapNotNull null
-            val codeUrl = resolveRelativeUrl(
-                resolvedUrl,
-                obj.str("scriptUrl") ?: obj.str("sourceCodeUrl") ?: return@mapNotNull null
+        if (isSora) {
+            val repoBaseFromJson = (root as? JsonObject)?.str("repo")?.trimEnd('/')
+            val items: List<JsonObject> = when (root) {
+                is JsonObject -> (root["modules"] as? JsonArray)?.mapNotNull { it as? JsonObject }
+                    ?: listOf(root)
+                is JsonArray -> root.mapNotNull { it as? JsonObject }
+                else -> emptyList()
+            }
+            val plugins = items.mapNotNull { obj ->
+                val name = obj.str("name") ?: obj.str("sourceName") ?: return@mapNotNull null
+                val modId = obj.str("id") ?: name.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "_")
+                val manifestOrScript = obj.str("scriptUrl")
+                    ?: obj.str("manifestUrl")?.let { resolveRelativeUrl(resolvedUrl, it) }
+                    ?: repoBaseFromJson?.let { base ->
+                        val branch = obj.str("branch") ?: "main"
+                        "$base/$branch/$modId/$modId.json"
+                    }
+                    ?: return@mapNotNull null
+                val baseUrl = obj.str("baseUrl").orEmpty()
+                val lang = normalizeLang(obj.str("language") ?: obj.str("lang") ?: "en")
+                val category = obj.str("category") ?: obj.str("type") ?: "Anime"
+                val icon = obj.str("iconUrl")?.let { resolveRelativeUrl(resolvedUrl, it) }
+                val note = obj.str("description") ?: obj.str("note") ?: "Sora / AnymeX module ($category)"
+                val version = parseVersionInt(obj.str("version") ?: "1.0.0")
+                val tvTypes = buildList {
+                    add("Sora")
+                    when {
+                        category.contains("movie", true) -> add("Movie")
+                        category.contains("tv", true) || category.contains("series", true) -> add("TvSeries")
+                        category.contains("drama", true) -> add("AsianDrama")
+                        else -> add("Anime")
+                    }
+                }
+                PluginMetadata(
+                    id = stableId("$repoId:sora:$modId"),
+                    repoId = repoId,
+                    repoType = RepoType.ANYMEX,
+                    internalName = "SORA|$baseUrl|$modId",
+                    displayName = name,
+                    downloadUrl = manifestOrScript,
+                    version = version,
+                    apiVersion = 1,
+                    status = 1,
+                    language = lang,
+                    authors = listOf("Sora"),
+                    description = note.take(180),
+                    iconUrl = icon,
+                    tvTypes = tvTypes,
+                    repositoryUrl = rawInputUrl,
+                    installState = PluginInstallState.NOT_INSTALLED
+                )
+            }.distinctBy { it.id }
+
+            val repoName = deriveRepoTitle(resolvedUrl, isSora = true, isAnime = true)
+            val repo = RepoConfig(
+                id = repoId,
+                url = rawInputUrl,
+                resolvedUrl = resolvedUrl,
+                name = repoName,
+                description = "Sora / AnymeX Script Modules (${plugins.size} sources)",
+                type = RepoType.ANYMEX,
+                iconUrl = plugins.firstNotNullOfOrNull { it.iconUrl } ?: githubAvatarFor(resolvedUrl),
+                addedAtEpochMs = nowEpochMs,
+                lastCheckedEpochMs = nowEpochMs,
+                isHealthy = true
             )
-            val lang = obj.str("lang") ?: obj.str("language") ?: "en"
-            val idSeed = obj.str("id") ?: "${displayName}_${lang}"
-            val formatTag = if (isSora) "SORA" else "MANGAYOMI"
+            return ParsedAnymeXVideoRepo(repo = repo, animePlugins = plugins)
+        }
+
+        // Model 2: AnymeX / Mangayomi / Kegareta index JSON
+        val items = extractObjects(root)
+        val animePlugins = items.mapNotNull { obj ->
+            val name = obj.str("name") ?: obj.str("sourceName") ?: return@mapNotNull null
+            val itemType = obj.int("itemType") ?: inferItemType(obj, resolvedUrl)
+            // Keep anime/video (itemType == 1) and also allow fallback when index only has itemType == 0 if user explicitly added it to Installs
+            val codeUrl = obj.str("sourceCodeUrl") ?: obj.str("scriptUrl") ?: return@mapNotNull null
+            val resolvedCodeUrl = resolveRelativeUrl(resolvedUrl, codeUrl)
+            // Skip Dart-only sources that cannot run in JS engine unless JS URL exists
+            val isDartOnly = resolvedCodeUrl.endsWith(".dart", ignoreCase = true) ||
+                obj.int("sourceCodeLanguage") == 0 && !resolvedCodeUrl.endsWith(".js", ignoreCase = true)
+            if (isDartOnly) return@mapNotNull null
+            if (itemType == 2 && !resolvedUrl.contains("anime", true)) return@mapNotNull null
+
+            val lang = normalizeLang(obj.str("lang") ?: obj.str("language") ?: "en")
+            val baseUrl = obj.str("baseUrl").orEmpty()
+            val icon = obj.str("iconUrl")?.let { resolveRelativeUrl(resolvedUrl, it) }
+                ?: baseUrl.takeIf { it.startsWith("http") }?.let {
+                    val host = it.removePrefix("https://").removePrefix("http://").substringBefore('/')
+                    "https://www.google.com/s2/favicons?sz=128&domain=$host"
+                }
+            val versionStr = obj.str("version") ?: "1.0.0"
+            val sourceId = obj.str("id") ?: obj.int("id")?.toString()
+                ?: stableId("$name:$baseUrl")
+
             PluginMetadata(
-                id = stableId("$repoId:$idSeed"),
+                id = stableId("$repoId:anymex:$sourceId:$name"),
                 repoId = repoId,
                 repoType = RepoType.ANYMEX,
-                internalName = "$formatTag|${obj.str("baseUrl").orEmpty()}|$idSeed",
-                displayName = displayName,
-                downloadUrl = codeUrl,
-                version = parseVersionInt(obj.str("version") ?: "1.0"),
+                internalName = "MANGAYOMI|$baseUrl|$sourceId",
+                displayName = name,
+                downloadUrl = resolvedCodeUrl,
+                version = parseVersionInt(versionStr),
                 apiVersion = 1,
                 status = 1,
                 language = lang,
-                authors = listOfNotNull(obj.str("author") ?: "AnymeX Community"),
-                description = obj.str("description") ?: "AnymeX ($formatTag) Anime Provider",
-                iconUrl = obj.str("iconUrl")?.let { resolveRelativeUrl(resolvedUrl, it) },
-                tvTypes = listOf("Anime", "OVA"),
+                authors = listOf("AnymeX"),
+                description = obj.str("description")?.ifBlank { null }
+                    ?: "AnymeX JS Extension • ${baseUrl.ifBlank { "Multi-server" }}",
+                iconUrl = icon,
+                tvTypes = listOf("AnymeX", if (itemType == 0) "Manga" else "Anime"),
                 repositoryUrl = rawInputUrl,
                 installState = PluginInstallState.NOT_INSTALLED
             )
-        }
+        }.distinctBy { it.id }
 
-        val repoName = deriveAnymeXRepoName(resolvedUrl, isAnime = true)
+        val repoName = deriveRepoTitle(resolvedUrl, isSora = false, isAnime = true)
         val repo = RepoConfig(
             id = repoId,
             url = rawInputUrl,
             resolvedUrl = resolvedUrl,
             name = repoName,
-            description = "AnymeX Anime & Video Extension Repository (${animePlugins.size} providers)",
+            description = "AnymeX / Kegareta JS Repository (${animePlugins.size} providers)",
             type = RepoType.ANYMEX,
+            iconUrl = githubAvatarFor(resolvedUrl) ?: animePlugins.firstNotNullOfOrNull { it.iconUrl },
             addedAtEpochMs = nowEpochMs,
             lastCheckedEpochMs = nowEpochMs,
             isHealthy = true
@@ -136,21 +231,25 @@ class AnymeXAndLegadoParsers @Inject constructor(
         val items = extractObjects(root)
         val extensions = items.mapNotNull { obj ->
             val itemType = obj.int("itemType") ?: inferItemType(obj, resolvedUrl)
-            if (itemType == 1) return@mapNotNull null // Anime handled by video repo pipeline
-
+            if (itemType == 1 && !resolvedUrl.contains("manga", true) && !resolvedUrl.contains("novel", true)) {
+                return@mapNotNull null
+            }
             val name = obj.str("name") ?: obj.str("sourceName") ?: return@mapNotNull null
-            val codeUrl = resolveRelativeUrl(
-                resolvedUrl,
-                obj.str("sourceCodeUrl") ?: obj.str("scriptUrl") ?: return@mapNotNull null
-            )
-            val lang = (obj.str("lang") ?: "en").lowercase()
-            val isNovel = itemType == 2
+            val rawCodeUrl = obj.str("sourceCodeUrl") ?: obj.str("scriptUrl") ?: return@mapNotNull null
+            val codeUrl = resolveRelativeUrl(resolvedUrl, rawCodeUrl)
+            val lang = normalizeLang(obj.str("lang") ?: "en")
+            val isNovel = itemType == 2 || resolvedUrl.contains("novel", ignoreCase = true)
             val prefix = if (isNovel) "anymex.novel" else "anymex.manga"
             val scheme = if (isNovel) "anymex-novel://" else "anymex-manga://"
-            val slug = name.lowercase().replace(Regex("[^a-z0-9]+"), "_")
-            val pkg = "$prefix.$lang.$slug"
+            val slug = name.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "_").trim('_').ifBlank { "src" }
+            val uniqueSuffix = stableId("$name:$codeUrl").take(6)
+            val pkg = "$prefix.$lang.${slug}_$uniqueSuffix"
             val baseUrl = obj.str("baseUrl").orEmpty()
             val icon = obj.str("iconUrl")?.let { resolveRelativeUrl(resolvedUrl, it) }
+                ?: baseUrl.takeIf { it.startsWith("http") }?.let {
+                    val host = it.removePrefix("https://").removePrefix("http://").substringBefore('/')
+                    "https://www.google.com/s2/favicons?sz=128&domain=$host"
+                }
 
             MangaExtensionMetadata(
                 id = stableId("$repoId:$pkg"),
@@ -161,7 +260,7 @@ class AnymeXAndLegadoParsers @Inject constructor(
                 iconUrl = icon,
                 versionName = obj.str("version") ?: "1.0.0",
                 versionCode = parseVersionInt(obj.str("version") ?: "1.0.0"),
-                lang = lang.uppercase(),
+                lang = lang.uppercase(Locale.US),
                 isNsfw = obj.bool("isNsfw") ?: false,
                 sources = listOf(
                     MangaSourceDescriptor(
@@ -174,16 +273,16 @@ class AnymeXAndLegadoParsers @Inject constructor(
                 ),
                 installState = MangaExtensionInstallState.NOT_INSTALLED
             )
-        }
+        }.distinctBy { it.id }
 
         val hasNovels = extensions.any { it.isNovelExtension }
-        val badge = if (hasNovels) "AnymeX Novels" else "AnymeX Manga"
+        val badge = if (hasNovels) "AnymeX Novel" else "AnymeX Manga"
         val repo = MangaRepoConfig(
             id = repoId,
             url = rawInputUrl,
             resolvedUrl = resolvedUrl,
-            name = deriveAnymeXRepoName(resolvedUrl, isAnime = false),
-            description = "AnymeX / Mangayomi ${if (hasNovels) "Novel" else "Manga"} Repo (${extensions.size} sources)",
+            name = deriveRepoTitle(resolvedUrl, isSora = false, isAnime = false),
+            description = "AnymeX / Kegareta ${if (hasNovels) "Novel" else "Manga"} Repo (${extensions.size} sources)",
             badgeLabel = badge,
             addedAtEpochMs = nowEpochMs,
             lastCheckedEpochMs = nowEpochMs,
@@ -200,49 +299,59 @@ class AnymeXAndLegadoParsers @Inject constructor(
     ): ParsedAniyomiRepo {
         val repoId = stableId("LEGADO:$resolvedUrl")
         val root = json.parseToJsonElement(rawJson)
-        val entries: List<JsonObject> = when (root) {
+        val items: List<JsonObject> = when (root) {
             is JsonArray -> root.mapNotNull { it as? JsonObject }
             is JsonObject -> listOf(root)
             else -> emptyList()
         }
-
-        val extensions = entries.mapNotNull { obj ->
-            val srcName = obj.str("bookSourceName")?.trim().orEmpty()
-            val srcUrl = obj.str("bookSourceUrl")?.trim().orEmpty()
-            if (srcName.isBlank() || srcUrl.isBlank()) return@mapNotNull null
+        val extensions = items.mapNotNull { obj ->
+            val sourceUrl = obj.str("bookSourceUrl")?.trim()?.takeIf { it.isNotBlank() }
+                ?: return@mapNotNull null
+            val sourceName = obj.str("bookSourceName")?.trim()?.takeIf { it.isNotBlank() }
+                ?: sourceUrl.removePrefix("https://").removePrefix("http://").substringBefore('/')
             val group = obj.str("bookSourceGroup").orEmpty()
-            val slug = stableId(srcUrl).take(10)
+            val bookType = obj.int("bookSourceType") ?: 0 // 0 = Text Novel, 2 = Image/Manga
+            val enabled = obj.bool("enabled") ?: true
+            if (!enabled) return@mapNotNull null
+            val slug = stableId(sourceUrl)
             val pkg = "legado.novel.$slug"
-            val host = srcUrl.removePrefix("https://").removePrefix("http://").substringBefore('/')
-            val favicon = host.takeIf { it.contains('.') }?.let {
-                "https://www.google.com/s2/favicons?sz=128&domain=$it"
+            val host = sourceUrl.removePrefix("https://").removePrefix("http://").substringBefore('/')
+            val iconUrl = obj.str("customOrder")?.takeIf { it.startsWith("http") }
+                ?: host.takeIf { it.contains('.') }?.let { "https://www.google.com/s2/favicons?sz=128&domain=$it" }
+            val displayName = if (group.isNotBlank() && !sourceName.contains(group, true)) {
+                "$sourceName ($group)"
+            } else {
+                sourceName
+            }
+            val lang = when {
+                group.contains("english", true) || group.contains("en", true) || sourceName.all { it.code < 128 } -> "EN"
+                else -> "ZH"
             }
 
-            // Store the full Legado JSON definition in jarUrl so installing is instant & offline-ready
             MangaExtensionMetadata(
                 id = stableId("$repoId:$pkg"),
                 repoId = repoId,
-                name = if (group.isNotBlank()) "$srcName · $group" else srcName,
+                name = displayName,
                 packageName = pkg,
-                apkUrl = "legado://$srcUrl",
+                apkUrl = "legado://$sourceUrl",
                 jarUrl = obj.toString(),
-                iconUrl = favicon,
-                versionName = "3.0",
-                versionCode = 300,
-                lang = inferLegadoLang(srcName, group, srcUrl),
-                isNsfw = group.contains("18", true) || group.contains("nsfw", true),
+                iconUrl = iconUrl,
+                versionName = if (bookType == 2) "3.0 Manga" else "3.0 Novel",
+                versionCode = 3,
+                lang = lang,
+                isNsfw = group.contains("18", true) || group.contains("nsfw", true) || group.contains("R18", true),
                 sources = listOf(
                     MangaSourceDescriptor(
-                        id = stableId("legado_src:$srcUrl"),
-                        name = srcName,
-                        lang = inferLegadoLang(srcName, group, srcUrl).lowercase(),
-                        baseUrl = srcUrl,
+                        id = stableId("legado_src:$sourceUrl"),
+                        name = sourceName,
+                        lang = lang.lowercase(Locale.US),
+                        baseUrl = sourceUrl,
                         isVideo = false
                     )
                 ),
                 installState = MangaExtensionInstallState.NOT_INSTALLED
             )
-        }
+        }.distinctBy { it.id }
 
         val repoName = deriveLegadoRepoName(resolvedUrl)
         val repo = MangaRepoConfig(
@@ -250,7 +359,7 @@ class AnymeXAndLegadoParsers @Inject constructor(
             url = rawInputUrl,
             resolvedUrl = resolvedUrl,
             name = repoName,
-            description = "Legado 3.0 Novel BookSource Repository (${extensions.size} novel sources)",
+            description = "Legado 3.0 BookSource Collection (${extensions.size} novel sources)",
             badgeLabel = "Legado",
             addedAtEpochMs = nowEpochMs,
             lastCheckedEpochMs = nowEpochMs,
@@ -259,85 +368,83 @@ class AnymeXAndLegadoParsers @Inject constructor(
         return ParsedAniyomiRepo(repo = repo, extensions = extensions)
     }
 
-    /**
-     * Expands any user-pasted GitHub repository URL (e.g. `https://github.com/owner/repo`)
-     * into candidate raw JSON manifest URLs for AnymeX & Legado so users can add any repo effortlessly.
-     */
-    fun candidateManifestUrlsForGitHubRepo(inputUrl: String): List<String> {
-        val clean = inputUrl.trim().trimEnd('/')
-        val ghRegex = Regex("""^https?://github\.com/([^/]+)/([^/]+)(?:/tree/([^/]+))?$""")
-        val m = ghRegex.matchEntire(clean) ?: return listOf(clean)
-        val owner = m.groupValues[1]
-        val repo = m.groupValues[2].removeSuffix(".git")
-        val branch = m.groupValues[3].ifBlank { "main" }
-        val branches = listOf(branch, "main", "master", "repo", "builds").distinct()
-        val files = listOf(
-            "anime_index.json",
-            "index.json",
-            "novel_index.json",
-            "bookSource.json",
-            "bookSources.json",
-            "legado.json",
-            "sources.json",
-            "repo.json",
-            "manifest.json"
-        )
-        return buildList {
-            for (b in branches) {
-                for (f in files) {
-                    add("https://raw.githubusercontent.com/$owner/$repo/$b/$f")
-                }
-            }
-        }
-    }
-
     private fun extractObjects(root: JsonElement): List<JsonObject> = when (root) {
         is JsonArray -> root.mapNotNull { it as? JsonObject }
         is JsonObject -> {
             val nested = (root["extensions"] as? JsonArray)
                 ?: (root["sources"] as? JsonArray)
                 ?: (root["modules"] as? JsonArray)
+                ?: (root["plugins"] as? JsonArray)
             nested?.mapNotNull { it as? JsonObject } ?: listOf(root)
         }
         else -> emptyList()
     }
 
-    private fun inferItemType(obj: JsonObject, url: String): Int {
-        val lowerUrl = url.lowercase()
-        val typeStr = (obj.str("type") ?: obj.str("mediaType")).orEmpty().lowercase()
-        return when {
-            "novel" in lowerUrl || "novel" in typeStr -> 2
-            "anime" in lowerUrl || "anime" in typeStr || "video" in typeStr -> 1
-            else -> 0
-        }
+    private fun inferItemType(obj: JsonObject, url: String): Int = when {
+        url.contains("novel", ignoreCase = true) -> 2
+        url.contains("anime", ignoreCase = true) -> 1
+        obj.str("type")?.equals("novel", ignoreCase = true) == true -> 2
+        obj.str("type")?.equals("anime", ignoreCase = true) == true -> 1
+        obj.str("type")?.equals("manga", ignoreCase = true) == true -> 0
+        else -> 0
     }
 
-    private fun deriveAnymeXRepoName(url: String, isAnime: Boolean): String {
-        val ownerRepo = Regex("""githubusercontent\.com/([^/]+)/([^/]+)/""").find(url)
-        val label = ownerRepo?.let { "${it.groupValues[1]}/${it.groupValues[2]}" }
-            ?: url.substringAfter("://").substringBefore('/')
-        return if (isAnime) "AnymeX · $label" else "AnymeX Read · $label"
+    private fun deriveRepoTitle(url: String, isSora: Boolean, isAnime: Boolean): String {
+        val lower = url.lowercase(Locale.US)
+        return when {
+            isSora && "xdfkenny" in lower -> "Sora Modules (Community)"
+            isSora -> "Sora Modules (${extractOwnerRepo(url)})"
+            "kegareta" in lower -> if (isAnime) "Kegareta Anime (AnymeX)" else "Kegareta Manga (AnymeX)"
+            "mallyd11" in lower -> "AnymeX · Mally Anime"
+            "swakshan" in lower -> if (isAnime) "AnymeX · Swak Anime" else "AnymeX · Swak Manga"
+            else -> "AnymeX (${extractOwnerRepo(url)})"
+        }
     }
 
     private fun deriveLegadoRepoName(url: String): String {
-        val ownerRepo = Regex("""githubusercontent\.com/([^/]+)/([^/]+)/""").find(url)
-        return ownerRepo?.let { "Legado · ${it.groupValues[1]}/${it.groupValues[2]}" }
-            ?: "Legado BookSources"
-    }
-
-    private fun inferLegadoLang(name: String, group: String, url: String): String {
-        val sample = "$name $group $url"
+        val lower = url.lowercase(Locale.US)
         return when {
-            sample.any { it in '\u4E00'..'\u9FFF' } -> "ZH"
-            "en" in group.lowercase() || ".com" in url -> "EN"
-            else -> "MULTI"
+            "rektpartyaftermath" in lower -> "Legado · English Web Novels"
+            "xiu2/yuedu" in lower -> "Legado · XIU2 Curated Novels"
+            else -> "Legado · ${extractOwnerRepo(url)}"
         }
     }
 
+    private fun extractOwnerRepo(url: String): String {
+        val raw = Regex("raw\.githubusercontent\.com/([^/]+)/([^/]+)").find(url)
+        if (raw != null) return "${raw.groupValues[1]}/${raw.groupValues[2]}"
+        val gh = Regex("github\.com/([^/]+)/([^/]+)").find(url)
+        if (gh != null) return "${gh.groupValues[1]}/${gh.groupValues[2]}"
+        return url.removePrefix("https://").removePrefix("http://").substringBefore('/')
+    }
+
+    private fun githubAvatarFor(url: String): String? {
+        val owner = Regex("(?:raw\.githubusercontent\.com|github\.com)/([^/]+)/").find(url)?.groupValues?.get(1)
+            ?: return null
+        return "https://github.com/$owner.png?size=128"
+    }
+
     private fun resolveRelativeUrl(baseManifestUrl: String, target: String): String {
-        if (target.startsWith("http://") || target.startsWith("https://")) return target
+        val clean = target.trim()
+        if (clean.startsWith("http://") || clean.startsWith("https://")) return clean
         val dir = baseManifestUrl.substringBeforeLast('/')
-        return "$dir/${target.trimStart('/')}"
+        return "$dir/${clean.trimStart('/')}"
+    }
+
+    private fun normalizeLang(raw: String): String {
+        val t = raw.trim().lowercase(Locale.US)
+        return when {
+            t.startsWith("english") || t == "en" -> "en"
+            t.startsWith("spanish") || t == "es" -> "es"
+            t.startsWith("french") || t == "fr" -> "fr"
+            t.startsWith("german") || t == "de" -> "de"
+            t.startsWith("hindi") || t == "hi" -> "hi"
+            t.startsWith("arabic") || t == "ar" -> "ar"
+            t.startsWith("japanese") || t == "ja" || t == "jp" -> "ja"
+            t.startsWith("chinese") || t == "zh" -> "zh"
+            t.length in 2..4 -> t
+            else -> "multi"
+        }
     }
 
     private fun parseVersionInt(v: String): Int {
@@ -353,6 +460,7 @@ class AnymeXAndLegadoParsers @Inject constructor(
     private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
     private fun JsonObject.int(key: String): Int? = (this[key] as? JsonPrimitive)?.intOrNull
     private fun JsonObject.bool(key: String): Boolean? = (this[key] as? JsonPrimitive)?.booleanOrNull
+
     private fun stableId(seed: String): String =
         MessageDigest.getInstance("SHA-256").digest(seed.toByteArray())
             .take(12).joinToString("") { "%02x".format(it) }

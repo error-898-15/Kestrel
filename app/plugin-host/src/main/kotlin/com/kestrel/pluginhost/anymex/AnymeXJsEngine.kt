@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.pluginhost.anymex
 
+import android.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -91,10 +92,10 @@ data class AnymeXPageItem(
 )
 
 /**
- * Unified AnymeX Extension Runtime Bridge for Kestrel (:plugin-host).
- * Executes both Mangayomi-style JS extensions (`MProvider` / `Document` / `Client`)
- * and Sora-style JS modules (`searchResults`, `extractDetails`, `extractEpisodes`, `extractStreamUrl`)
- * inside a sandboxed Rhino ES6 engine backed by Kestrel's OkHttpClient & Jsoup.
+ * Dual-model AnymeX Extension Runtime Engine for Kestrel (:plugin-host).
+ * - Model 1 (Sora): executes Sora JS modules (`searchResults`, `extractDetails`, `extractEpisodes`,
+ *   `extractStreamUrl`) with full `fetchv2`, `soraFetch`, `fetch`, `btoa`, `atob`, and sync Promise shims.
+ * - Model 2 (AnymeX / Mangayomi / Kegareta): executes `MProvider` JS extensions with `Client` & `Document` (Jsoup).
  */
 @Singleton
 class AnymeXJsEngine @Inject constructor(
@@ -104,7 +105,12 @@ class AnymeXJsEngine @Inject constructor(
     suspend fun getPopular(descriptor: AnymeXSourceDescriptor, scriptCode: String, page: Int): List<AnymeXMediaItem> =
         withContext(Dispatchers.IO) {
             if (descriptor.format.equals("SORA", ignoreCase = true)) {
-                return@withContext search(descriptor, scriptCode, "a", page)
+                val queries = listOf("a", "one", "love", "2025")
+                for (q in queries) {
+                    val items = runCatching { search(descriptor, scriptCode, q, page) }.getOrDefault(emptyList())
+                    if (items.isNotEmpty()) return@withContext items
+                }
+                return@withContext emptyList()
             }
             val raw = invokeMangayomiMethod(descriptor, scriptCode, "getPopular", arrayOf(page))
             parseMediaList(raw)
@@ -113,7 +119,8 @@ class AnymeXJsEngine @Inject constructor(
     suspend fun getLatest(descriptor: AnymeXSourceDescriptor, scriptCode: String, page: Int): List<AnymeXMediaItem> =
         withContext(Dispatchers.IO) {
             if (descriptor.format.equals("SORA", ignoreCase = true)) {
-                return@withContext search(descriptor, scriptCode, "new", page)
+                return@withContext runCatching { search(descriptor, scriptCode, "new", page) }
+                    .getOrDefault(emptyList())
             }
             val raw = invokeMangayomiMethod(descriptor, scriptCode, "getLatestUpdates", arrayOf(page))
             parseMediaList(raw)
@@ -132,19 +139,19 @@ class AnymeXJsEngine @Inject constructor(
     suspend fun getDetail(descriptor: AnymeXSourceDescriptor, scriptCode: String, url: String): AnymeXDetailResult =
         withContext(Dispatchers.IO) {
             if (descriptor.format.equals("SORA", ignoreCase = true)) {
-                val detailRaw = invokeSoraMethod(descriptor, scriptCode, "extractDetails", arrayOf(url))
-                val episodesRaw = invokeSoraMethod(descriptor, scriptCode, "extractEpisodes", arrayOf(url))
-                return@withContext parseSoraDetail(detailRaw, episodesRaw, url)
+                val detailRaw = runCatching { invokeSoraMethod(descriptor, scriptCode, "extractDetails", arrayOf(url)) }.getOrNull()
+                val epsRaw = runCatching { invokeSoraMethod(descriptor, scriptCode, "extractEpisodes", arrayOf(url)) }.getOrNull()
+                return@withContext parseSoraDetail(url, detailRaw, epsRaw)
             }
             val raw = invokeMangayomiMethod(descriptor, scriptCode, "getDetail", arrayOf(url))
-            parseMangayomiDetail(raw)
+            parseDetail(raw)
         }
 
     suspend fun getVideoList(descriptor: AnymeXSourceDescriptor, scriptCode: String, episodeUrl: String): List<AnymeXVideoItem> =
         withContext(Dispatchers.IO) {
             if (descriptor.format.equals("SORA", ignoreCase = true)) {
                 val raw = invokeSoraMethod(descriptor, scriptCode, "extractStreamUrl", arrayOf(episodeUrl))
-                return@withContext parseSoraStreams(raw)
+                return@withContext parseSoraStreams(raw, descriptor.baseUrl)
             }
             val raw = invokeMangayomiMethod(descriptor, scriptCode, "getVideoList", arrayOf(episodeUrl))
             parseVideoList(raw)
@@ -156,13 +163,14 @@ class AnymeXJsEngine @Inject constructor(
             parsePageList(raw)
         }
 
-    suspend fun getHtmlContent(descriptor: AnymeXSourceDescriptor, scriptCode: String, name: String, chapterUrl: String): String =
+    suspend fun getHtmlContent(descriptor: AnymeXSourceDescriptor, scriptCode: String, name: String, url: String): String =
         withContext(Dispatchers.IO) {
-            val raw = invokeMangayomiMethod(descriptor, scriptCode, "getHtmlContent", arrayOf(name, chapterUrl))
-            when (raw) {
-                is String -> raw
-                else -> raw?.toString().orEmpty()
+            val raw = runCatching {
+                invokeMangayomiMethod(descriptor, scriptCode, "getHtmlContent", arrayOf(name, url))
+            }.getOrElse {
+                httpRequest("GET", url, emptyMap(), null).body
             }
+            raw?.toString().orEmpty()
         }
 
     private fun invokeMangayomiMethod(
@@ -171,41 +179,40 @@ class AnymeXJsEngine @Inject constructor(
         methodName: String,
         args: Array<Any>
     ): String {
-        val cx = Context.enter()
+        val ctx = Context.enter()
         return try {
-            cx.optimizationLevel = -1
-            cx.languageVersion = Context.VERSION_ES6
-            val scope = cx.initStandardObjects()
-            installBridges(scope, descriptor)
+            ctx.optimizationLevel = -1
+            ctx.languageVersion = Context.VERSION_ES6
+            val scope = ctx.initStandardObjects()
+            installPolyfills(scope, descriptor)
+            val cleanedScript = sanitizeScriptForRhino(scriptCode)
+            ctx.evaluateString(scope, cleanedScript, descriptor.name, 1, null)
 
-            val sanitizedScript = stripEsModuleSyntax(scriptCode)
-            cx.evaluateString(scope, MANGAYOMI_SHIM_JS, "mangayomi_shim.js", 1, null)
-            cx.evaluateString(scope, sanitizedScript, "${descriptor.id}.js", 1, null)
-
-            val argsJson = encodeArgsToJsArray(args)
             val runner = """
                 (function() {
-                    var sourceObj = {
-                        id: ${jsonQuote(descriptor.id)},
-                        name: ${jsonQuote(descriptor.name)},
-                        lang: ${jsonQuote(descriptor.lang)},
-                        baseUrl: ${jsonQuote(descriptor.baseUrl)},
-                        apiUrl: ${jsonQuote(descriptor.apiUrl)},
-                        itemType: ${descriptor.itemType}
-                    };
-                    var provider = (typeof DefaultExtension !== 'undefined')
-                        ? new DefaultExtension(sourceObj)
-                        : (typeof MProvider !== 'undefined' && typeof _exportedProvider !== 'undefined')
-                            ? new _exportedProvider(sourceObj)
-                            : null;
-                    if (!provider || typeof provider.$methodName !== 'function') {
-                        return JSON.stringify(null);
+                    var inst = (typeof DefaultExtension !== 'undefined') ? new DefaultExtension()
+                             : (typeof Extension !== 'undefined') ? new Extension()
+                             : null;
+                    if (!inst) {
+                        for (var k in this) {
+                            try {
+                                if (typeof this[k] === 'function' && this[k].prototype && typeof this[k].prototype.getPopular === 'function') {
+                                    inst = new this[k]();
+                                    break;
+                                }
+                            } catch (e) {}
+                        }
                     }
-                    var res = provider.$methodName.apply(provider, $argsJson);
-                    return JSON.stringify(__unwrapSync(res));
+                    if (!inst) throw new Error('No MProvider extension class found');
+                    inst.source = __kestrelSource;
+                    var res = inst["$methodName"].apply(inst, __kestrelArgs);
+                    if (res && typeof res.then === 'function' && res.__value !== undefined) res = res.__value;
+                    return (typeof res === 'string') ? res : JSON.stringify(res || {});
                 })();
             """.trimIndent()
-            cx.evaluateString(scope, runner, "runner.js", 1, null)?.toString() ?: "null"
+            ScriptableObject.putProperty(scope, "__kestrelArgs", Context.javaToJS(args, scope))
+            val out = ctx.evaluateString(scope, runner, "kestrel_anymex_runner", 1, null)
+            Context.toString(out)
         } finally {
             Context.exit()
         }
@@ -217,109 +224,185 @@ class AnymeXJsEngine @Inject constructor(
         fnName: String,
         args: Array<Any>
     ): String {
-        val cx = Context.enter()
+        val ctx = Context.enter()
         return try {
-            cx.optimizationLevel = -1
-            cx.languageVersion = Context.VERSION_ES6
-            val scope = cx.initStandardObjects()
-            installBridges(scope, descriptor)
-            cx.evaluateString(scope, SORA_SHIM_JS, "sora_shim.js", 1, null)
-            cx.evaluateString(scope, stripEsModuleSyntax(scriptCode), "${descriptor.id}_sora.js", 1, null)
-            val argsJson = encodeArgsToJsArray(args)
+            ctx.optimizationLevel = -1
+            ctx.languageVersion = Context.VERSION_ES6
+            val scope = ctx.initStandardObjects()
+            installPolyfills(scope, descriptor)
+            val cleanedScript = sanitizeScriptForRhino(scriptCode)
+            ctx.evaluateString(scope, cleanedScript, descriptor.name, 1, null)
+            ScriptableObject.putProperty(scope, "__kestrelArgs", Context.javaToJS(args, scope))
             val runner = """
                 (function() {
-                    if (typeof $fnName !== 'function') return "[]";
-                    var res = $fnName.apply(null, $argsJson);
-                    var unwrapped = __unwrapSync(res);
-                    return typeof unwrapped === 'string' ? unwrapped : JSON.stringify(unwrapped);
+                    var fn = this["$fnName"];
+                    if (typeof fn !== 'function') return "[]";
+                    var res = fn.apply(this, __kestrelArgs);
+                    if (res && typeof res.then === 'function' && res.__value !== undefined) res = res.__value;
+                    return (typeof res === 'string') ? res : JSON.stringify(res || []);
                 })();
             """.trimIndent()
-            cx.evaluateString(scope, runner, "sora_runner.js", 1, null)?.toString() ?: "[]"
+            val out = ctx.evaluateString(scope, runner, "kestrel_sora_runner", 1, null)
+            Context.toString(out)
         } finally {
             Context.exit()
         }
     }
 
-    private fun installBridges(scope: ScriptableObject, descriptor: AnymeXSourceDescriptor) {
-        ScriptableObject.putProperty(scope, "__kestrelHttp", HttpHostBridge(okHttpClient))
-        ScriptableObject.putProperty(scope, "__kestrelHtml", HtmlHostBridge())
-        ScriptableObject.putProperty(scope, "__kestrelBaseUrl", descriptor.baseUrl)
-    }
+    /**
+     * Converts ES2017 async/await syntax to synchronous Rhino ES6 execution backed by sync HTTP bridges.
+     */
+    private fun sanitizeScriptForRhino(raw: String): String = raw
+        .replace(Regex("""export\s+default\s+"""), "")
+        .replace(Regex("""export\s+(?=class|function|const|let|var)"""), "")
+        .replace(Regex("""async\s+function"""), "function")
+        .replace(Regex("""async\s+([A-Za-z_$][\w$]*)\s*\("""), "$1(")
+        .replace(Regex("""async\s*\("""), "(")
+        .replace(Regex("""await\s+"""), "")
 
-    private fun stripEsModuleSyntax(code: String): String {
-        return code
-            .replace(Regex("""export\s+default\s+class\s+(\w+)"""), "class $1; var _exportedProvider = $1; class __unused_$1")
-            .replace(Regex("""export\s+default\s+class\s+extends"""), "class DefaultExtension extends")
-            .replace(Regex("""export\s+class\s+"""), "class ")
-            .replace(Regex("""export\s+function\s+"""), "function ")
-            .replace(Regex("""export\s+const\s+"""), "const ")
-            .replace(Regex("""export\s+async\s+function\s+"""), "function ")
-            .replace(Regex("""async\s+function\s+"""), "function ")
-            .replace(Regex("""\basync\s+(\w+\s*\()"""), "$1")
-            .replace(Regex("""\bawait\s+"""), "")
-    }
+    private fun installPolyfills(scope: ScriptableObject, descriptor: AnymeXSourceDescriptor) {
+        val bridge = JsHostBridge(okHttpClient)
+        ScriptableObject.putProperty(scope, "__kestrelBridge", Context.javaToJS(bridge, scope))
+        val sourceJson = """{"id":${json.encodeToString(JsonPrimitive.serializer(), JsonPrimitive(descriptor.id))},"name":${json.encodeToString(JsonPrimitive.serializer(), JsonPrimitive(descriptor.name))},"lang":${json.encodeToString(JsonPrimitive.serializer(), JsonPrimitive(descriptor.lang))},"baseUrl":${json.encodeToString(JsonPrimitive.serializer(), JsonPrimitive(descriptor.baseUrl))},"apiUrl":${json.encodeToString(JsonPrimitive.serializer(), JsonPrimitive(descriptor.apiUrl))}}"""
 
-    private fun encodeArgsToJsArray(args: Array<Any>): String {
-        val parts = args.map { arg ->
-            when (arg) {
-                is Number, is Boolean -> arg.toString()
-                is String -> jsonQuote(arg)
-                else -> "[]"
+        val polyfillJs = """
+            var __kestrelSource = $sourceJson;
+            var console = { log: function(){}, warn: function(){}, error: function(){}, debug: function(){} };
+            function btoa(s) { return String(__kestrelBridge.base64Encode(String(s || ''))); }
+            function atob(s) { return String(__kestrelBridge.base64Decode(String(s || ''))); }
+
+            function __SyncPromise(val) {
+                this.__value = val;
+                this.then = function(fn) {
+                    try { return new __SyncPromise(typeof fn === 'function' ? fn(this.__value) : this.__value); }
+                    catch (e) { return new __SyncPromise(null); }
+                };
+                this.catch = function() { return this; };
+                this.finally = function(fn) { if (typeof fn === 'function') fn(); return this; };
             }
-        }
-        return "[${parts.joinToString(",")}]"
-    }
+            if (typeof Promise === 'undefined') {
+                var Promise = function(executor) {
+                    var resolved = null;
+                    try { executor(function(v){ resolved = v; }, function(){}); } catch (e) {}
+                    return new __SyncPromise(resolved);
+                };
+                Promise.resolve = function(v) { return new __SyncPromise(v); };
+                Promise.reject = function() { return new __SyncPromise(null); };
+                Promise.all = function(arr) {
+                    var out = [];
+                    for (var i = 0; i < (arr || []).length; i++) {
+                        var item = arr[i];
+                        out.push(item && item.__value !== undefined ? item.__value : item);
+                    }
+                    return new __SyncPromise(out);
+                };
+            }
 
-    private fun jsonQuote(value: String): String =
-        json.encodeToString(kotlinx.serialization.serializer(), value)
+            function __wrapResponse(raw) {
+                var bodyStr = String(raw.body || '');
+                var statusCode = Number(raw.statusCode || 200);
+                var headersMap = {};
+                try { headersMap = JSON.parse(String(raw.headersJson || '{}')); } catch (e) {}
+                return {
+                    statusCode: statusCode,
+                    status: statusCode,
+                    ok: statusCode >= 200 && statusCode < 300,
+                    body: bodyStr,
+                    headers: headersMap,
+                    text: function() { return bodyStr; },
+                    json: function() { try { return JSON.parse(bodyStr); } catch (e) { return {}; } }
+                };
+            }
+
+            function fetchv2(url, headers, method, body) {
+                var m = String(method || 'GET').toUpperCase();
+                var h = headers ? JSON.stringify(headers) : '{}';
+                var b = (body === undefined || body === null) ? null : (typeof body === 'string' ? body : JSON.stringify(body));
+                return __wrapResponse(__kestrelBridge.request(m, String(url), h, b));
+            }
+            function soraFetch(url, options) {
+                options = options || {};
+                return fetchv2(url, options.headers || {}, options.method || 'GET', options.body || null);
+            }
+            function fetch(url, options) { return soraFetch(url, options); }
+
+            function Client() {}
+            Client.prototype.get = function(url, headers) { return fetchv2(url, headers || {}, 'GET', null); };
+            Client.prototype.post = function(url, headers, body) { return fetchv2(url, headers || {}, 'POST', body || null); };
+
+            function __wrapElement(el) {
+                if (!el) return null;
+                return {
+                    text: String(el.text || ''),
+                    outerHtml: String(el.outerHtml || ''),
+                    innerHtml: String(el.innerHtml || ''),
+                    getHref: String(el.href || ''),
+                    getSrc: String(el.src || ''),
+                    attr: function(name) { return String(__kestrelBridge.elAttr(el.outerHtml, String(name))); },
+                    select: function(sel) {
+                        var list = JSON.parse(String(__kestrelBridge.selectHtml(el.outerHtml, String(sel))));
+                        return list.map(__wrapElement);
+                    },
+                    selectFirst: function(sel) {
+                        var list = JSON.parse(String(__kestrelBridge.selectHtml(el.outerHtml, String(sel))));
+                        return list.length > 0 ? __wrapElement(list[0]) : null;
+                    }
+                };
+            }
+
+            function Document(html) {
+                this._html = String(html || '');
+            }
+            Document.prototype.select = function(sel) {
+                var list = JSON.parse(String(__kestrelBridge.selectHtml(this._html, String(sel))));
+                return list.map(__wrapElement);
+            };
+            Document.prototype.selectFirst = function(sel) {
+                var list = JSON.parse(String(__kestrelBridge.selectHtml(this._html, String(sel))));
+                return list.length > 0 ? __wrapElement(list[0]) : null;
+            };
+
+            function MProvider() { this.source = __kestrelSource; }
+            MProvider.prototype.getHeaders = function() { return {}; };
+            MProvider.prototype.getPreference = function() { return null; };
+            function SharedPreferences() {}
+            SharedPreferences.prototype.get = function() { return ''; };
+        """.trimIndent()
+        Context.getCurrentContext().evaluateString(scope, polyfillJs, "kestrel_polyfills", 1, null)
+    }
 
     private fun parseMediaList(rawJson: String): List<AnymeXMediaItem> {
         val el = runCatching { json.parseToJsonElement(rawJson) }.getOrNull() ?: return emptyList()
-        val arr: JsonArray = when (el) {
-            is JsonArray -> el
-            is JsonObject -> (el["list"] as? JsonArray) ?: (el["items"] as? JsonArray) ?: JsonArray(emptyList())
-            else -> JsonArray(emptyList())
+        val arr: List<JsonObject> = when (el) {
+            is JsonArray -> el.mapNotNull { it as? JsonObject }
+            is JsonObject -> (el["list"] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
+            else -> emptyList()
         }
-        return arr.mapNotNull { item ->
-            val obj = item as? JsonObject ?: return@mapNotNull null
-            val name = obj.str("name") ?: obj.str("title") ?: return@mapNotNull null
-            val link = obj.str("link") ?: obj.str("url") ?: obj.str("href") ?: return@mapNotNull null
-            AnymeXMediaItem(
-                name = name,
-                link = link,
-                imageUrl = obj.str("imageUrl") ?: obj.str("image") ?: obj.str("poster")
-            )
+        return arr.mapNotNull { o ->
+            val name = o.str("name") ?: o.str("title") ?: return@mapNotNull null
+            val link = o.str("link") ?: o.str("href") ?: o.str("url") ?: return@mapNotNull null
+            AnymeXMediaItem(name = name, link = link, imageUrl = o.str("imageUrl") ?: o.str("image") ?: o.str("poster"))
         }
     }
 
-    private fun parseSoraSearch(raw: String): List<AnymeXMediaItem> {
-        val el = runCatching { json.parseToJsonElement(raw) }.getOrNull() ?: return emptyList()
-        val arr = el as? JsonArray ?: return emptyList()
-        return arr.mapNotNull { entry ->
-            val obj = entry as? JsonObject ?: return@mapNotNull null
-            val title = obj.str("title") ?: obj.str("name") ?: return@mapNotNull null
-            val href = obj.str("href") ?: obj.str("url") ?: obj.str("link") ?: return@mapNotNull null
-            AnymeXMediaItem(name = title, link = href, imageUrl = obj.str("image") ?: obj.str("imageUrl"))
-        }
-    }
+    private fun parseSoraSearch(rawJson: String): List<AnymeXMediaItem> = parseMediaList(rawJson)
 
-    private fun parseMangayomiDetail(rawJson: String): AnymeXDetailResult {
+    private fun parseDetail(rawJson: String): AnymeXDetailResult {
         val obj = runCatching { json.parseToJsonElement(rawJson).jsonObject }.getOrNull()
             ?: return AnymeXDetailResult(name = "Unknown")
-        val chaptersArr = (obj["chapters"] as? JsonArray) ?: (obj["episodes"] as? JsonArray) ?: JsonArray(emptyList())
-        val chapters = chaptersArr.mapNotNull { item ->
-            val c = item as? JsonObject ?: return@mapNotNull null
-            val url = c.str("url") ?: c.str("link") ?: c.str("href") ?: return@mapNotNull null
+        val chapters = (obj["chapters"] as? JsonArray).orEmpty().mapNotNull { c ->
+            val co = c as? JsonObject ?: return@mapNotNull null
+            val url = co.str("url") ?: co.str("href") ?: return@mapNotNull null
             AnymeXChapterItem(
-                name = c.str("name") ?: c.str("title") ?: "Episode",
+                name = co.str("name") ?: co.str("title") ?: "Episode",
                 url = url,
-                dateUpload = c.str("dateUpload"),
-                scanlator = c.str("scanlator")
+                dateUpload = co.str("dateUpload"),
+                scanlator = co.str("scanlator")
             )
         }
-        val genres = (obj["genre"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull } ?: emptyList()
+        val genres = (obj["genre"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
         return AnymeXDetailResult(
-            name = obj.str("name") ?: obj.str("title") ?: "Unknown",
+            name = obj.str("name") ?: obj.str("title") ?: "Untitled",
             imageUrl = obj.str("imageUrl") ?: obj.str("image"),
             description = obj.str("description"),
             author = obj.str("author"),
@@ -329,25 +412,25 @@ class AnymeXJsEngine @Inject constructor(
         )
     }
 
-    private fun parseSoraDetail(detailRaw: String, episodesRaw: String, fallbackUrl: String): AnymeXDetailResult {
-        val detailEl = runCatching { json.parseToJsonElement(detailRaw) }.getOrNull()
-        val detailObj = when (detailEl) {
-            is JsonArray -> detailEl.firstOrNull() as? JsonObject
-            is JsonObject -> detailEl
-            else -> null
+    private fun parseSoraDetail(url: String, detailRaw: String?, epsRaw: String?): AnymeXDetailResult {
+        val detailObj = detailRaw?.let {
+            runCatching {
+                val el = json.parseToJsonElement(it)
+                if (el is JsonArray) el.firstOrNull() as? JsonObject else el as? JsonObject
+            }.getOrNull()
         }
-        val epArr = runCatching { json.parseToJsonElement(episodesRaw).jsonArray }.getOrNull() ?: JsonArray(emptyList())
-        val chapters = epArr.mapIndexedNotNull { idx, item ->
-            val obj = item as? JsonObject ?: return@mapIndexedNotNull null
-            val href = obj.str("href") ?: obj.str("url") ?: return@mapIndexedNotNull null
-            val num = obj.str("number") ?: "${idx + 1}"
-            AnymeXChapterItem(
-                name = obj.str("title") ?: "Episode $num",
-                url = href
-            )
-        }
+        val chapters = epsRaw?.let {
+            runCatching {
+                json.parseToJsonElement(it).jsonArray.mapIndexedNotNull { idx, el ->
+                    val o = el as? JsonObject ?: return@mapIndexedNotNull null
+                    val href = o.str("href") ?: o.str("url") ?: return@mapIndexedNotNull null
+                    val num = o.str("number") ?: "${idx + 1}"
+                    AnymeXChapterItem(name = o.str("title") ?: "Episode $num", url = href)
+                }
+            }.getOrDefault(emptyList())
+        }.orEmpty()
         return AnymeXDetailResult(
-            name = detailObj?.str("title") ?: detailObj?.str("name") ?: fallbackUrl.substringAfterLast('/'),
+            name = detailObj?.str("title") ?: detailObj?.str("name") ?: url.substringAfterLast('/'),
             imageUrl = detailObj?.str("image") ?: detailObj?.str("imageUrl"),
             description = detailObj?.str("description"),
             chapters = chapters
@@ -356,203 +439,163 @@ class AnymeXJsEngine @Inject constructor(
 
     private fun parseVideoList(rawJson: String): List<AnymeXVideoItem> {
         val arr = runCatching { json.parseToJsonElement(rawJson).jsonArray }.getOrNull() ?: return emptyList()
-        return arr.mapNotNull { item ->
-            val obj = item as? JsonObject ?: return@mapNotNull null
-            val url = obj.str("url") ?: obj.str("originalUrl") ?: return@mapNotNull null
-            val headers = (obj["headers"] as? JsonObject)?.entries?.mapNotNull { (k, v) ->
+        return arr.mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val url = o.str("url") ?: o.str("originalUrl") ?: return@mapNotNull null
+            val headers = (o["headers"] as? JsonObject)?.mapNotNull { (k, v) ->
                 (v as? JsonPrimitive)?.contentOrNull?.let { k to it }
             }?.toMap().orEmpty()
-            val subs = (obj["subtitles"] as? JsonArray)?.mapNotNull { s ->
+            val subs = (o["subtitles"] as? JsonArray).orEmpty().mapNotNull { s ->
                 val so = s as? JsonObject ?: return@mapNotNull null
-                val file = so.str("file") ?: so.str("url") ?: return@mapNotNull null
-                AnymeXSubtitleItem(file = file, label = so.str("label") ?: so.str("lang") ?: "Sub")
-            }.orEmpty()
+                val f = so.str("file") ?: so.str("url") ?: return@mapNotNull null
+                AnymeXSubtitleItem(file = f, label = so.str("label") ?: "Subtitle")
+            }
             AnymeXVideoItem(
                 url = url,
-                originalUrl = obj.str("originalUrl") ?: url,
-                quality = obj.str("quality") ?: "Auto",
+                originalUrl = o.str("originalUrl") ?: url,
+                quality = o.str("quality") ?: "Auto",
                 headers = headers,
                 subtitles = subs
             )
         }
     }
 
-    private fun parseSoraStreams(raw: String): List<AnymeXVideoItem> {
+    private fun parseSoraStreams(raw: String, baseUrl: String): List<AnymeXVideoItem> {
         val trimmed = raw.trim()
         if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
-            return listOf(AnymeXVideoItem(url = trimmed, quality = "Auto"))
+            return listOf(AnymeXVideoItem(url = trimmed, quality = "Auto", headers = mapOf("Referer" to baseUrl)))
         }
-        val el = runCatching { json.parseToJsonElement(trimmed) }.getOrNull() ?: return emptyList()
-        return when (el) {
-            is JsonPrimitive -> el.contentOrNull?.takeIf { it.startsWith("http") }?.let {
-                listOf(AnymeXVideoItem(url = it, quality = "Auto"))
+        val parsed = runCatching { json.parseToJsonElement(trimmed) }.getOrNull() ?: return emptyList()
+        return when (parsed) {
+            is JsonPrimitive -> parsed.contentOrNull?.takeIf { it.startsWith("http") }?.let {
+                listOf(AnymeXVideoItem(url = it, quality = "Auto", headers = mapOf("Referer" to baseUrl)))
             }.orEmpty()
             is JsonObject -> {
-                val streamUrl = el.str("stream") ?: el.str("url") ?: el.str("streams")
-                val subs = el.str("subtitles")?.takeIf { it.startsWith("http") }?.let {
-                    listOf(AnymeXSubtitleItem(file = it, label = "Subtitle"))
-                }.orEmpty()
-                if (!streamUrl.isNullOrBlank()) {
-                    listOf(AnymeXVideoItem(url = streamUrl, quality = "Auto", subtitles = subs))
+                val streamsArr = parsed["streams"] as? JsonArray
+                val subtitles = (parsed["subtitles"] as? JsonArray).orEmpty().mapNotNull { s ->
+                    when (s) {
+                        is JsonPrimitive -> s.contentOrNull?.let { AnymeXSubtitleItem(it, "Subtitle") }
+                        is JsonObject -> (s.str("url") ?: s.str("file"))?.let {
+                            AnymeXSubtitleItem(it, s.str("label") ?: s.str("lang") ?: "Subtitle")
+                        }
+                        else -> null
+                    }
+                }
+                if (streamsArr != null) {
+                    streamsArr.mapNotNull { s ->
+                        val so = s as? JsonObject ?: return@mapNotNull null
+                        val u = so.str("streamUrl") ?: so.str("url") ?: return@mapNotNull null
+                        AnymeXVideoItem(
+                            url = u,
+                            quality = so.str("title") ?: so.str("quality") ?: "Auto",
+                            headers = mapOf("Referer" to baseUrl),
+                            subtitles = subtitles
+                        )
+                    }
                 } else {
-                    (el["streams"] as? JsonArray)?.let { parseVideoList(it.toString()) }.orEmpty()
+                    val u = parsed.str("stream") ?: parsed.str("streamUrl") ?: parsed.str("url")
+                    if (!u.isNullOrBlank()) {
+                        listOf(AnymeXVideoItem(url = u, quality = "Auto", headers = mapOf("Referer" to baseUrl), subtitles = subtitles))
+                    } else emptyList()
                 }
             }
-            is JsonArray -> parseVideoList(trimmed)
-            else -> emptyList()
+            is JsonArray -> parsed.mapNotNull { el ->
+                when (el) {
+                    is JsonPrimitive -> el.contentOrNull?.takeIf { it.startsWith("http") }?.let {
+                        AnymeXVideoItem(url = it, quality = "Auto", headers = mapOf("Referer" to baseUrl))
+                    }
+                    is JsonObject -> (el.str("streamUrl") ?: el.str("url"))?.let {
+                        AnymeXVideoItem(url = it, quality = el.str("title") ?: el.str("quality") ?: "Auto", headers = mapOf("Referer" to baseUrl))
+                    }
+                    else -> null
+                }
+            }
         }
     }
 
     private fun parsePageList(rawJson: String): List<AnymeXPageItem> {
         val arr = runCatching { json.parseToJsonElement(rawJson).jsonArray }.getOrNull() ?: return emptyList()
-        return arr.mapNotNull { item ->
-            when (item) {
-                is JsonPrimitive -> item.contentOrNull?.takeIf { it.isNotBlank() }?.let { AnymeXPageItem(url = it) }
+        return arr.mapNotNull { el ->
+            when (el) {
+                is JsonPrimitive -> el.contentOrNull?.takeIf { it.startsWith("http") }?.let { AnymeXPageItem(it) }
                 is JsonObject -> {
-                    val url = item.str("url") ?: item.str("imageUrl") ?: return@mapNotNull null
-                    val headers = (item["headers"] as? JsonObject)?.entries?.mapNotNull { (k, v) ->
+                    val u = el.str("url") ?: el.str("imageUrl") ?: return@mapNotNull null
+                    val headers = (el["headers"] as? JsonObject)?.mapNotNull { (k, v) ->
                         (v as? JsonPrimitive)?.contentOrNull?.let { k to it }
                     }?.toMap().orEmpty()
-                    AnymeXPageItem(url = url, headers = headers)
+                    AnymeXPageItem(url = u, headers = headers)
                 }
                 else -> null
             }
         }
     }
 
-    private fun JsonObject.str(key: String): String? =
-        (this[key] as? JsonPrimitive)?.contentOrNull
-
-    class HttpHostBridge(private val client: OkHttpClient) {
-        fun request(method: String, url: String, headersJson: String?, body: String?): String {
-            val headersMap = mutableMapOf<String, String>()
-            if (!headersJson.isNullOrBlank() && headersJson != "null" && headersJson != "undefined") {
-                runCatching {
-                    val obj = Json.parseToJsonElement(headersJson).jsonObject
-                    obj.forEach { (k, v) ->
-                        (v as? JsonPrimitive)?.contentOrNull?.let { headersMap[k] = it }
-                    }
-                }
-            }
-            val reqBuilder = Request.Builder()
-                .url(url)
-                .headers(headersMap.toHeaders())
-            val upper = method.uppercase()
-            if (upper == "POST" || upper == "PUT" || upper == "PATCH") {
-                val contentType = headersMap.entries.firstOrNull { it.key.equals("content-type", true) }?.value
-                    ?: "application/x-www-form-urlencoded"
-                reqBuilder.method(upper, (body ?: "").toRequestBody(contentType.toMediaTypeOrNull()))
-            } else {
-                reqBuilder.get()
-            }
-            return client.newCall(reqBuilder.build()).execute().use { resp ->
-                val text = resp.body?.string().orEmpty()
-                val respHeaders = resp.headers.toMultimap().mapValues { it.value.joinToString(", ") }
-                JsonObject(
-                    mapOf(
-                        "statusCode" to JsonPrimitive(resp.code),
-                        "body" to JsonPrimitive(text),
-                        "headers" to JsonObject(respHeaders.mapValues { JsonPrimitive(it.value) })
-                    )
-                ).toString()
-            }
+    private fun httpRequest(method: String, url: String, headers: Map<String, String>, body: String?): HostHttpResponse {
+        val builder = Request.Builder()
+            .url(url)
+            .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36")
+        headers.forEach { (k, v) -> builder.header(k, v) }
+        if (method.equals("POST", true)) {
+            val contentType = headers.entries.firstOrNull { it.key.equals("Content-Type", true) }?.value
+                ?: "application/x-www-form-urlencoded"
+            builder.post((body ?: "").toRequestBody(contentType.toMediaTypeOrNull()))
+        } else {
+            builder.get()
         }
-    }
-
-    class HtmlHostBridge {
-        fun selectAll(html: String, css: String): String {
-            val doc = Jsoup.parse(html)
-            val elements = doc.select(css)
-            val arr = elements.map { el ->
-                JsonObject(
-                    mapOf(
-                        "text" to JsonPrimitive(el.text()),
-                        "outerHtml" to JsonPrimitive(el.outerHtml()),
-                        "innerHtml" to JsonPrimitive(el.html()),
-                        "href" to JsonPrimitive(el.attr("href")),
-                        "src" to JsonPrimitive(el.attr("src")),
-                        "attrs" to JsonObject(el.attributes().associate { it.key to JsonPrimitive(it.value) })
-                    )
+        return okHttpClient.newCall(builder.build()).execute().use { resp ->
+            val respHeaders = resp.headers.toMultimap().mapValues { it.value.joinToString(", ") }
+            HostHttpResponse(
+                statusCode = resp.code,
+                body = resp.body?.string().orEmpty(),
+                headersJson = json.encodeToString(
+                    kotlinx.serialization.builtins.MapSerializer(
+                        kotlinx.serialization.builtins.serializer<String>(),
+                        kotlinx.serialization.builtins.serializer<String>()
+                    ),
+                    respHeaders
                 )
-            }
-            return JsonArray(arr).toString()
+            )
         }
     }
 
-    private companion object {
-        val MANGAYOMI_SHIM_JS = """
-            function __unwrapSync(val) {
-                if (val && typeof val.then === 'function' && val.__resolvedValue !== undefined) {
-                    return val.__resolvedValue;
-                }
-                return val;
-            }
-            function Client() {}
-            Client.prototype.get = function(url, headers) {
-                var raw = String(__kestrelHttp.request("GET", String(url), headers ? JSON.stringify(headers) : null, null));
-                return JSON.parse(raw);
-            };
-            Client.prototype.post = function(url, headers, body) {
-                var payload = (typeof body === 'string') ? body : (body ? JSON.stringify(body) : "");
-                var raw = String(__kestrelHttp.request("POST", String(url), headers ? JSON.stringify(headers) : null, payload));
-                return JSON.parse(raw);
-            };
-            function ElementWrapper(data) {
-                this._data = data || {};
-                this.text = this._data.text || "";
-                this.outerHtml = this._data.outerHtml || "";
-                this.innerHtml = this._data.innerHtml || "";
-                this.getHref = this._data.href || "";
-                this.getSrc = this._data.src || "";
-            }
-            ElementWrapper.prototype.attr = function(name) {
-                if (this._data.attrs && this._data.attrs[name] !== undefined) return this._data.attrs[name];
-                return "";
-            };
-            ElementWrapper.prototype.select = function(css) {
-                var raw = String(__kestrelHtml.selectAll(this.outerHtml, String(css)));
-                return JSON.parse(raw).map(function(d) { return new ElementWrapper(d); });
-            };
-            ElementWrapper.prototype.selectFirst = function(css) {
-                var list = this.select(css);
-                return list.length > 0 ? list[0] : null;
-            };
-            function Document(html) {
-                this._html = String(html || "");
-            }
-            Document.prototype.select = function(css) {
-                var raw = String(__kestrelHtml.selectAll(this._html, String(css)));
-                return JSON.parse(raw).map(function(d) { return new ElementWrapper(d); });
-            };
-            Document.prototype.selectFirst = function(css) {
-                var list = this.select(css);
-                return list.length > 0 ? list[0] : null;
-            };
-            function MProvider(source) {
-                this.source = source || {};
-            }
-            function SharedPreferences() { this._store = {}; }
-            SharedPreferences.prototype.get = function(k) { return this._store[k] || ""; };
-            function unpackJs(packed) { return String(packed || ""); }
-        """.trimIndent()
+    data class HostHttpResponse(val statusCode: Int, val body: String, val headersJson: String)
 
-        val SORA_SHIM_JS = """
-            function __unwrapSync(val) { return val; }
-            function fetchv2(url, headers, method, body) {
-                var raw = String(__kestrelHttp.request(method || "GET", String(url), headers ? JSON.stringify(headers) : null, body || null));
-                var parsed = JSON.parse(raw);
-                return {
-                    status: parsed.statusCode,
-                    headers: parsed.headers,
-                    text: function() { return parsed.body; },
-                    json: function() { return JSON.parse(parsed.body); }
-                };
-            }
-            function fetch(url, options) {
-                var opts = options || {};
-                return fetchv2(url, opts.headers || null, opts.method || "GET", opts.body || null);
-            }
-            function soraFetch(url, options) { return fetch(url, options); }
-        """.trimIndent()
+    inner class JsHostBridge(private val client: OkHttpClient) {
+        fun request(method: String, url: String, headersJson: String, body: String?): HostHttpResponse {
+            val headersMap = runCatching {
+                json.parseToJsonElement(headersJson).jsonObject.mapNotNull { (k, v) ->
+                    (v as? JsonPrimitive)?.contentOrNull?.let { k to it }
+                }.toMap()
+            }.getOrDefault(emptyMap())
+            return runCatching { httpRequest(method, url, headersMap, body) }
+                .getOrElse { HostHttpResponse(500, "", "{}") }
+        }
+
+        fun base64Encode(input: String): String =
+            Base64.encodeToString(input.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+
+        fun base64Decode(input: String): String =
+            runCatching { String(Base64.decode(input, Base64.DEFAULT), Charsets.UTF_8) }.getOrDefault("")
+
+        fun selectHtml(html: String, selector: String): String {
+            val doc = Jsoup.parse(html)
+            val arr = JsonArray(doc.select(selector).map { el ->
+                JsonObject(mapOf(
+                    "text" to JsonPrimitive(el.text()),
+                    "outerHtml" to JsonPrimitive(el.outerHtml()),
+                    "innerHtml" to JsonPrimitive(el.html()),
+                    "href" to JsonPrimitive(el.attr("href")),
+                    "src" to JsonPrimitive(el.attr("src").ifBlank { el.attr("data-src") })
+                ))
+            })
+            return arr.toString()
+        }
+
+        fun elAttr(outerHtml: String, attrName: String): String {
+            val el = Jsoup.parseBodyFragment(outerHtml).body().children().firstOrNull() ?: return ""
+            return el.attr(attrName)
+        }
     }
+
+    private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
 }

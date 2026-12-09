@@ -10,6 +10,7 @@ import com.kestrel.domain.model.DiscoveredLanServer
 import com.kestrel.domain.model.HomeServerConfig
 import com.kestrel.domain.model.HomeServerLibrary
 import com.kestrel.domain.model.HomeServerType
+import com.kestrel.domain.model.MediaSummary
 import com.kestrel.domain.model.QuickConnectChallenge
 import com.kestrel.domain.repository.HomeServerRepository
 import com.kestrel.pluginhost.AdapterRegistry
@@ -318,6 +319,21 @@ class HomeServerRepositoryImpl @Inject constructor(
             updated
         }
     }
+
+    override suspend fun browseServerItems(serverId: String, libraryId: String?): Result<List<MediaSummary>> =
+        withContext(ioDispatcher) {
+            runCatching {
+                val cfg = servers.first().firstOrNull { it.id == serverId }
+                    ?: error("Home server not found")
+                val provider = HomeServerSourceProvider(cfg, okHttpClient, json)
+                val rows = provider.getCatalog(1).getOrThrow()
+                if (libraryId.isNullOrBlank()) {
+                    rows.flatMap { it.items }
+                } else {
+                    rows.firstOrNull { it.id.contains(libraryId) }?.items ?: rows.flatMap { it.items }
+                }
+            }
+        }
 
     override suspend fun toggleServerEnabled(serverId: String, enabled: Boolean) {
         saveServerList { list -> list.map { if (it.id == serverId) it.copy(isEnabled = enabled) else it } }

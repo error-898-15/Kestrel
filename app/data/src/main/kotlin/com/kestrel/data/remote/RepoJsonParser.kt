@@ -110,13 +110,25 @@ sealed interface ParsedRepoPayload {
         override val repo: RepoConfig,
         val plugins: List<PluginMetadata>
     ) : ParsedRepoPayload
+
+    data class AnymeX(
+        override val repo: RepoConfig,
+        val plugins: List<PluginMetadata>
+    ) : ParsedRepoPayload
 }
 
 @Singleton
 class RepoJsonParser @Inject constructor(
-    private val json: Json
+    private val json: Json,
+    private val anymeXAndLegadoParsers: AnymeXAndLegadoParsers
 ) {
+    constructor(json: Json) : this(json, AnymeXAndLegadoParsers(json))
     fun detectType(rawJson: String, resolvedUrl: String = ""): RepoType {
+        if (anymeXAndLegadoParsers.isSoraManifest(rawJson, resolvedUrl) ||
+            anymeXAndLegadoParsers.isAnymeXManifest(rawJson, resolvedUrl)
+        ) {
+            return RepoType.ANYMEX
+        }
         val root = json.parseToJsonElement(rawJson)
         if (root is JsonArray) {
             val objects = root.mapNotNull { it as? JsonObject }
@@ -314,7 +326,18 @@ class RepoJsonParser @Inject constructor(
                 nowEpochMs = nowEpochMs
             )
 
-            RepoType.ANYMEX,
+            RepoType.ANYMEX -> {
+                val parsedAnymeX = anymeXAndLegadoParsers.parseAnymeXVideoRepo(
+                    rawInputUrl = rawInputUrl,
+                    resolvedUrl = resolvedUrl,
+                    rawJson = rawJson,
+                    nowEpochMs = nowEpochMs
+                )
+                ParsedRepoPayload.AnymeX(
+                    repo = parsedAnymeX.repo,
+                    plugins = parsedAnymeX.animePlugins
+                )
+            }
             RepoType.LEGADO,
             RepoType.HOME_SERVER -> throw IllegalArgumentException(
                 "${type.name} repositories are not parsed by RepoJsonParser"

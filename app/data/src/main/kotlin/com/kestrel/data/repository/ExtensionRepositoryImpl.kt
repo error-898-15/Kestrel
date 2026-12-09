@@ -74,6 +74,16 @@ class ExtensionRepositoryImpl @Inject constructor(
 
     override suspend fun ensureDefaultRepositoriesSeeded(): Unit = withContext(ioDispatcher) {
         seedMutex.withLock {
+            // Clean up any legacy 404 repos or misclassified 0-plugin Kegareta/AnymeX repos from older versions
+            val currentRepos = repoDao.observeAll().first()
+            currentRepos.forEach { entity ->
+                if (entity.url in DefaultRepositories.DEPRECATED_DEAD_URLS ||
+                    entity.resolvedUrl in DefaultRepositories.DEPRECATED_DEAD_URLS
+                ) {
+                    pluginDao.deleteByRepo(entity.id)
+                    repoDao.deleteById(entity.id)
+                }
+            }
             val alreadySeeded = appPreferences.getSeededDefaultRepoUrls()
             val pending = DefaultRepositories.ALL.filterNot { it in alreadySeeded }
             if (pending.isEmpty()) return@withContext
@@ -535,6 +545,7 @@ class ExtensionRepositoryImpl @Inject constructor(
             is ParsedRepoPayload.Vega -> parsed.plugins.map { it.copy(repoId = targetRepoId) }
             is ParsedRepoPayload.Zangetsu -> parsed.plugins.map { it.copy(repoId = targetRepoId) }
             is ParsedRepoPayload.Hikari -> parsed.plugins.map { it.copy(repoId = targetRepoId) }
+            is ParsedRepoPayload.AnymeX -> parsed.plugins.map { it.copy(repoId = targetRepoId) }
             is ParsedRepoPayload.Nuvio -> parsed.plugins.map { it.copy(repoId = targetRepoId) }
 
             is ParsedRepoPayload.CloudStreamMega -> emptyList()

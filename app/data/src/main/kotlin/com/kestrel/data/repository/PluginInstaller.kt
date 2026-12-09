@@ -66,6 +66,10 @@ class PluginInstaller @Inject constructor(
 
         if (plugin.repoType == RepoType.VEGA) {
             downloadVegaBundle(plugin, tmpFile)
+        } else if (plugin.repoType == RepoType.ANYMEX &&
+            plugin.downloadUrl.trim().substringBefore('?').endsWith(".json", ignoreCase = true)
+        ) {
+            downloadSoraModuleScript(plugin, tmpFile)
         } else {
             val candidates = buildDownloadCandidates(plugin)
             var lastError: Throwable? = null
@@ -119,6 +123,25 @@ class PluginInstaller @Inject constructor(
         }
 
         return destFile
+    }
+
+    private fun downloadSoraModuleScript(plugin: PluginMetadata, outFile: File) {
+        val manifestBody = fetchModuleWithMirrors(plugin.downloadUrl.trim(), required = true)
+            ?: error("Failed to fetch Sora module manifest for ${plugin.displayName}")
+        val obj = json.parseToJsonElement(manifestBody).jsonObject
+        val rawScriptUrl = (obj["scriptUrl"] as? JsonPrimitive)?.contentOrNull
+            ?: (obj["sourceCodeUrl"] as? JsonPrimitive)?.contentOrNull
+            ?: error("Sora manifest missing scriptUrl for ${plugin.displayName}")
+        val resolvedScriptUrl = if (rawScriptUrl.startsWith("http://") || rawScriptUrl.startsWith("https://")) {
+            rawScriptUrl
+        } else {
+            val baseDir = plugin.downloadUrl.substringBeforeLast('/')
+            "$baseDir/${rawScriptUrl.trimStart('/')}"
+        }
+        val scriptBody = fetchModuleWithMirrors(resolvedScriptUrl, required = true)
+            ?: error("Failed to download Sora JS script for ${plugin.displayName}")
+        outFile.writeText(scriptBody)
+        verifyJsScript(outFile, "Sora")
     }
 
     private fun downloadVegaBundle(plugin: PluginMetadata, outFile: File) {

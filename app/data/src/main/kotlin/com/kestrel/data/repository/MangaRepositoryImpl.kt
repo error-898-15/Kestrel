@@ -35,6 +35,9 @@ import com.kestrel.domain.provider.MangaSourceProvider
 import com.kestrel.domain.repository.MangaRepository
 import com.kestrel.pluginhost.aniyomi.AniyomiExtensionLoader
 import com.kestrel.pluginhost.aniyomi.LnReaderAndKotatsuRuntime
+import com.kestrel.pluginhost.anymex.AnymeXAndLegadoRuntimeBridge
+import com.kestrel.pluginhost.anymex.AnymeXMangaNovelAdapter
+import com.kestrel.pluginhost.legado.LegadoNovelProvider
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.async
@@ -68,6 +71,7 @@ class MangaRepositoryImpl @Inject constructor(
     private val repoParser: AniyomiRepoParser,
     private val extensionLoader: AniyomiExtensionLoader,
     private val lnKotatsuRuntime: LnReaderAndKotatsuRuntime,
+    private val anymeXAndLegadoRuntimeBridge: AnymeXAndLegadoRuntimeBridge,
     private val appPreferences: AppPreferences,
     private val okHttpClient: OkHttpClient,
     private val json: Json,
@@ -77,6 +81,8 @@ class MangaRepositoryImpl @Inject constructor(
     private val seedMutex = Mutex()
     private val loadMutex = Mutex()
     private val summaryCache = ConcurrentHashMap<String, MangaSummary>()
+    private val anymeXMangaProviders = ConcurrentHashMap<String, MangaSourceProvider>()
+    private val scriptNovelProviders = ConcurrentHashMap<String, MangaSourceProvider>()
 
     override val repositories: Flow<List<MangaRepoConfig>> =
         mangaRepoDao.observeAll().map { list -> list.map { it.toDomain() } }
@@ -117,6 +123,15 @@ class MangaRepositoryImpl @Inject constructor(
 
     override suspend fun ensureDefaultMangaRepositoriesSeeded() = withContext(ioDispatcher) {
         seedMutex.withLock {
+            val existingBefore = mangaRepoDao.observeAll().first()
+            existingBefore.forEach { entity ->
+                if (entity.url in DefaultMangaRepositories.DEPRECATED_DEAD_URLS ||
+                    entity.resolvedUrl in DefaultMangaRepositories.DEPRECATED_DEAD_URLS
+                ) {
+                    mangaExtensionDao.deleteByRepo(entity.id)
+                    mangaRepoDao.deleteById(entity.id)
+                }
+            }
             val alreadySeeded = appPreferences.getSeededMangaRepoUrls()
             val pending = DefaultMangaRepositories.ALL.filterNot { it in alreadySeeded }
             val existingRepos = mangaRepoDao.observeAll().first()
@@ -273,6 +288,8 @@ class MangaRepositoryImpl @Inject constructor(
         exts.forEach {
             extensionLoader.unloadExtension(it.id)
             lnKotatsuRuntime.unload(it.id)
+            anymeXMangaProviders.remove(it.id)
+            scriptNovelProviders.remove(it.id)
         }
         File(context.filesDir, "manga_extensions/$repoId").deleteRecursively()
         File(context.filesDir, "novel_plugins/$repoId").deleteRecursively()
@@ -343,22 +360,57 @@ class MangaRepositoryImpl @Inject constructor(
      * embedded BookSource JSON), so installing only marks the extension as installed.
      */
     private suspend fun installScriptBasedExtension(current: MangaExtensionMetadata): MangaExtensionMetadata {
-        if (current.pluginKind == MangaPluginKind.LEGADO) {
-            require(!current.jarUrl.isNullOrBlank() || !current.localApkPath.isNullOrBlank()) {
-                "Missing Legado BookSource JSON for ${current.name}"
-            }
+        val outFile = if (current.pluginKind == MangaPluginKind.LEGADO) {
+            val rawJson = current.jarUrl?.takeIf { it.isNotBlank() }
+                ?: current.localApkPath?.let { File(it).takeIf(File::exists)?.readText() }
+                ?: error("Missing Legado BookSource JSON for ${current.name}")
+            val dir = File(context.filesDir, "legado_sources/${current.repoId}").apply { mkdirs() }
+            File(dir, "${safeHash(current.packageName)}.json").apply { writeText(rawJson) }
         } else {
-            require(current.apkUrl.isNotBlank() || !current.localApkPath.isNullOrBlank()) {
-                "No script URL for ${current.name}"
+            val remoteUrl = current.apkUrl
+                .removePrefix("anymex-novel://")
+                .removePrefix("anymex-manga://")
+            require(remoteUrl.startsWith("http://") || remoteUrl.startsWith("https://")) {
+                "Invalid AnymeX script URL for ${current.name}"
             }
+            val dir = File(context.filesDir, "anymex_sources/${current.repoId}").apply { mkdirs() }
+            val file = File(dir, "${safeHash(current.packageName)}.js")
+            val req = Request.Builder()
+                .url(remoteUrl)
+                .header("User-Agent", RepoUrlResolver.BROWSER_USER_AGENT)
+                .build()
+            okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) error("HTTP ${resp.code} downloading ${current.name}")
+                val body = resp.body?.string().orEmpty()
+                require(body.isNotBlank()) { "Empty AnymeX script for ${current.name}" }
+                file.writeText(body)
+            }
+            file
         }
         val installed = current.copy(
+            localApkPath = outFile.absolutePath,
             isEnabled = true,
             installState = MangaExtensionInstallState.INSTALLED,
             lastError = null
         )
-        mangaExtensionDao.upsert(installed.toEntity(json))
-        return installed
+        val provider = anymeXAndLegadoRuntimeBridge.loadMangaOrNovelExtension(installed).getOrThrow()
+        if (installed.isNovelExtension) {
+            scriptNovelProviders[installed.id] = provider
+        } else {
+            anymeXMangaProviders[installed.id] = provider
+        }
+        val syncedSources = listOf(
+            MangaSourceDescriptor(
+                id = provider.sourceId,
+                name = provider.name,
+                lang = provider.lang,
+                baseUrl = provider.baseUrl,
+                isVideo = false
+            )
+        )
+        val finalExt = installed.copy(sources = syncedSources)
+        mangaExtensionDao.upsert(finalExt.toEntity(json))
+        return finalExt
     }
 
     private suspend fun installKotatsuParser(current: MangaExtensionMetadata): MangaExtensionMetadata {
@@ -468,6 +520,8 @@ class MangaRepositoryImpl @Inject constructor(
         val current = mangaExtensionDao.getById(extensionId)?.toDomain(json) ?: return@withContext
         extensionLoader.unloadExtension(extensionId)
         lnKotatsuRuntime.unload(extensionId)
+        anymeXMangaProviders.remove(extensionId)
+        scriptNovelProviders.remove(extensionId)
         current.localApkPath?.let { path ->
             File(path).apply {
                 setWritable(true, false)
@@ -534,12 +588,18 @@ class MangaRepositoryImpl @Inject constructor(
         }
 
     private fun allLoadedMangaProviders(): List<MangaSourceProvider> =
-        (extensionLoader.getAllProviders() + lnKotatsuRuntime.getAllKotatsuProviders())
+        (extensionLoader.getAllProviders() + lnKotatsuRuntime.getAllKotatsuProviders() + anymeXMangaProviders.values)
             .distinctBy { it.sourceId }
 
     private fun findMangaProvider(extensionId: String, sourceId: String): MangaSourceProvider? =
         extensionLoader.findProvider(extensionId, sourceId)
             ?: lnKotatsuRuntime.findKotatsuProvider(extensionId, sourceId)
+            ?: anymeXMangaProviders[extensionId]
+            ?: anymeXMangaProviders.values.firstOrNull { it.sourceId == sourceId || it.extensionId == extensionId }
+
+    private fun findScriptNovelProvider(extensionId: String, sourceId: String): MangaSourceProvider? =
+        scriptNovelProviders[extensionId]
+            ?: scriptNovelProviders.values.firstOrNull { it.sourceId == sourceId || it.extensionId == extensionId }
 
     override suspend fun browsePopular(sourceId: String?, page: Int): Result<MangaCatalogPage> =
         browseMode(sourceId, page, MangaBrowseMode.POPULAR)
@@ -706,39 +766,67 @@ class MangaRepositoryImpl @Inject constructor(
         return provider.getPages(chapter)
     }
 
-    // ==================== NOVELS (LNREADER) ====================
+    // ==================== NOVELS (LNREADER + LEGADO + ANYMEX) ====================
 
     override suspend fun browseNovelsPopular(sourceId: String?, page: Int): Result<MangaCatalogPage> {
         ensureInstalledExtensionsLoadedInternal()
-        val sources = lnKotatsuRuntime.getAllNovelSources()
-        if (sources.isEmpty()) return Result.success(MangaCatalogPage(emptyList(), false))
+        val lnSources = lnKotatsuRuntime.getAllNovelSources()
+        val scriptSources = scriptNovelProviders.values.toList()
+        if (lnSources.isEmpty() && scriptSources.isEmpty()) {
+            return Result.success(MangaCatalogPage(emptyList(), false))
+        }
         if (sourceId != null) {
-            val target = sources.firstOrNull { it.sourceId == sourceId || it.extensionId == sourceId }
-                ?: return Result.failure(IllegalStateException("Novel plugin is not loaded"))
-            return target.getPopular(page)
+            lnSources.firstOrNull { it.sourceId == sourceId || it.extensionId == sourceId }?.let {
+                val res = it.getPopular(page)
+                res.onSuccess { p -> cacheSummaries(p.items) }
+                return res
+            }
+            scriptSources.firstOrNull { it.sourceId == sourceId || it.extensionId == sourceId }?.let {
+                val res = it.getPopular(page)
+                res.onSuccess { p -> cacheSummaries(p.items) }
+                return res
+            }
+            return Result.failure(IllegalStateException("Novel plugin is not loaded"))
         }
         val semaphore = Semaphore(3)
         val results = coroutineScope {
-            sources.map { src -> async { semaphore.withPermit { src.getPopular(page) } } }.awaitAll()
+            val lnTasks = lnSources.map { src -> async { semaphore.withPermit { src.getPopular(page) } } }
+            val scriptTasks = scriptSources.map { src -> async { semaphore.withPermit { src.getPopular(page) } } }
+            (lnTasks + scriptTasks).awaitAll()
         }
         val combined = interleaveSuccessful(results)
+        cacheSummaries(combined)
         return Result.success(MangaCatalogPage(combined, results.any { it.getOrNull()?.hasNextPage == true }))
     }
 
     override suspend fun searchNovels(query: String, sourceId: String?, page: Int): Result<MangaCatalogPage> {
         ensureInstalledExtensionsLoadedInternal()
-        val sources = lnKotatsuRuntime.getAllNovelSources()
-        if (sources.isEmpty()) return Result.success(MangaCatalogPage(emptyList(), false))
+        val lnSources = lnKotatsuRuntime.getAllNovelSources()
+        val scriptSources = scriptNovelProviders.values.toList()
+        if (lnSources.isEmpty() && scriptSources.isEmpty()) {
+            return Result.success(MangaCatalogPage(emptyList(), false))
+        }
         if (sourceId != null) {
-            val target = sources.firstOrNull { it.sourceId == sourceId || it.extensionId == sourceId }
-                ?: return Result.failure(IllegalStateException("Novel plugin is not loaded"))
-            return target.search(query, page)
+            lnSources.firstOrNull { it.sourceId == sourceId || it.extensionId == sourceId }?.let {
+                val res = it.search(query, page)
+                res.onSuccess { p -> cacheSummaries(p.items) }
+                return res
+            }
+            scriptSources.firstOrNull { it.sourceId == sourceId || it.extensionId == sourceId }?.let {
+                val res = it.search(query, page)
+                res.onSuccess { p -> cacheSummaries(p.items) }
+                return res
+            }
+            return Result.failure(IllegalStateException("Novel plugin is not loaded"))
         }
         val semaphore = Semaphore(3)
         val results = coroutineScope {
-            sources.map { src -> async { semaphore.withPermit { src.search(query, page) } } }.awaitAll()
+            val lnTasks = lnSources.map { src -> async { semaphore.withPermit { src.search(query, page) } } }
+            val scriptTasks = scriptSources.map { src -> async { semaphore.withPermit { src.search(query, page) } } }
+            (lnTasks + scriptTasks).awaitAll()
         }
         val combined = interleaveSuccessful(results)
+        cacheSummaries(combined)
         return Result.success(MangaCatalogPage(combined, results.any { it.getOrNull()?.hasNextPage == true }))
     }
 
@@ -748,9 +836,24 @@ class MangaRepositoryImpl @Inject constructor(
         novelUrl: String
     ): Result<MangaDetails> {
         ensureInstalledExtensionsLoadedInternal()
-        val source = lnKotatsuRuntime.findNovelSource(extensionId, sourceId)
+        val lnSource = lnKotatsuRuntime.findNovelSource(extensionId, sourceId)
+        if (lnSource != null) {
+            return lnSource.loadDetails(novelUrl).map { details ->
+                val saved = mangaLibraryDao.getById(details.summary.id)
+                details.copy(isFavorite = saved?.isFavorite == true)
+            }
+        }
+        val scriptSource = findScriptNovelProvider(extensionId, sourceId)
             ?: return Result.failure(IllegalStateException("Novel source is not loaded"))
-        return source.loadDetails(novelUrl).map { details ->
+        val cached = summaryCache[novelUrl] ?: MangaSummary(
+            id = "${scriptSource.sourceId}:${novelUrl.hashCode()}",
+            extensionId = extensionId,
+            sourceId = scriptSource.sourceId,
+            sourceName = scriptSource.name,
+            title = novelUrl.substringAfterLast('/').ifBlank { scriptSource.name },
+            url = novelUrl
+        )
+        return scriptSource.getDetails(cached).map { details ->
             val saved = mangaLibraryDao.getById(details.summary.id)
             details.copy(isFavorite = saved?.isFavorite == true)
         }
@@ -762,9 +865,17 @@ class MangaRepositoryImpl @Inject constructor(
         chapter: MangaChapter
     ): Result<NovelChapterContent> {
         ensureInstalledExtensionsLoadedInternal()
-        val source = lnKotatsuRuntime.findNovelSource(extensionId, sourceId)
+        val lnSource = lnKotatsuRuntime.findNovelSource(extensionId, sourceId)
+        if (lnSource != null) {
+            return lnSource.loadChapterContent(chapter)
+        }
+        val scriptSource = findScriptNovelProvider(extensionId, sourceId)
             ?: return Result.failure(IllegalStateException("Novel source is not loaded"))
-        return source.loadChapterContent(chapter)
+        return when (scriptSource) {
+            is LegadoNovelProvider -> scriptSource.loadNovelChapter(chapter)
+            is AnymeXMangaNovelAdapter -> scriptSource.getNovelChapterContent(chapter)
+            else -> Result.failure(IllegalStateException("Unsupported novel provider ${scriptSource.name}"))
+        }
     }
 
     // ==================== DOWNLOADS & LIBRARY ====================
@@ -965,10 +1076,21 @@ class MangaRepositoryImpl @Inject constructor(
                                 .onFailure { lastError = it }
                         }
                     }
-                    // Loaded on demand through AnymeXAndLegadoRuntimeBridge; nothing to preload here.
-                    MangaPluginKind.ANYMEX_MANGA,
+                    MangaPluginKind.ANYMEX_MANGA -> {
+                        if (!anymeXMangaProviders.containsKey(ext.id)) {
+                            anymeXAndLegadoRuntimeBridge.loadMangaOrNovelExtension(ext)
+                                .onSuccess { anymeXMangaProviders[ext.id] = it }
+                                .onFailure { lastError = it }
+                        }
+                    }
                     MangaPluginKind.ANYMEX_NOVEL,
-                    MangaPluginKind.LEGADO -> Unit
+                    MangaPluginKind.LEGADO -> {
+                        if (!scriptNovelProviders.containsKey(ext.id)) {
+                            anymeXAndLegadoRuntimeBridge.loadMangaOrNovelExtension(ext)
+                                .onSuccess { scriptNovelProviders[ext.id] = it }
+                                .onFailure { lastError = it }
+                        }
+                    }
                 }
             }
             lastError?.let { Result.failure(it) }

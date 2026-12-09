@@ -28,8 +28,10 @@ data class ParsedAniyomiRepo(
 
 @Singleton
 class AniyomiRepoParser @Inject constructor(
-    private val json: Json
+    private val json: Json,
+    private val anymeXAndLegadoParsers: AnymeXAndLegadoParsers
 ) {
+    constructor(json: Json) : this(json, AnymeXAndLegadoParsers(json))
     /**
      * Parses raw bytes from any supported Novels & Manga repository:
      * - LNReader v3 plugins JSON (`plugins.min.json`)
@@ -203,6 +205,22 @@ class AniyomiRepoParser @Inject constructor(
         rawJson: String,
         nowEpochMs: Long = System.currentTimeMillis()
     ): ParsedAniyomiRepo {
+        if (anymeXAndLegadoParsers.isLegadoManifest(rawJson)) {
+            return anymeXAndLegadoParsers.parseLegadoRepo(
+                rawInputUrl = rawInputUrl,
+                resolvedUrl = resolvedUrl,
+                rawJson = rawJson,
+                nowEpochMs = nowEpochMs
+            )
+        }
+        if (anymeXAndLegadoParsers.isAnymeXManifest(rawJson, resolvedUrl)) {
+            return anymeXAndLegadoParsers.parseAnymeXMangaNovelRepo(
+                rawInputUrl = rawInputUrl,
+                resolvedUrl = resolvedUrl,
+                rawJson = rawJson,
+                nowEpochMs = nowEpochMs
+            )
+        }
         val repoId = stableId("MANGA:$resolvedUrl")
         val repoBase = resolvedUrl.substringBeforeLast('/')
         val root = json.parseToJsonElement(rawJson)

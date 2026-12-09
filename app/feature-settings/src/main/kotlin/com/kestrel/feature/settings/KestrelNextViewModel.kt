@@ -16,10 +16,15 @@ import com.kestrel.domain.model.DiscoveredProviderPreview
 import com.kestrel.domain.model.HomeServerConfig
 import com.kestrel.domain.model.HomeServerType
 import com.kestrel.domain.model.IntegrationAccount
+import com.kestrel.domain.model.IntegrationCatalogItem
+import com.kestrel.domain.model.IntegrationLibraryStatus
 import com.kestrel.domain.model.IntegrationService
 import com.kestrel.domain.model.KestrelDeviceAuthSession
+import com.kestrel.domain.model.MediaDetails
+import com.kestrel.domain.model.MediaSummary
 import com.kestrel.domain.model.QuickConnectChallenge
 import com.kestrel.domain.model.RepoEcosystemCategory
+import com.kestrel.domain.model.UserMediaRating
 import com.kestrel.domain.repository.AiCuratorRepository
 import com.kestrel.domain.repository.GitHubRepoBrowserRepository
 import com.kestrel.domain.repository.HomeServerRepository
@@ -35,38 +40,43 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
-enum class RepoStatusFilter(val label: String) {
-    ALL("All"),
-    NOT_ADDED("Not Added"),
-    ADDED("Added")
-}
+enum class RepoFilterMode { ALL, NOT_ADDED, ADDED }
 
 data class BrowseRepoUiState(
-    val isLoading: Boolean = false,
     val selectedEcosystem: RepoEcosystemCategory = RepoEcosystemCategory.ALL,
-    val statusFilter: RepoStatusFilter = RepoStatusFilter.ALL,
+    val filterMode: RepoFilterMode = RepoFilterMode.ALL,
     val searchQuery: String = "",
+    val isLoading: Boolean = false,
     val repos: List<DiscoveredGitHubRepo> = emptyList(),
-    val activeRepo: DiscoveredGitHubRepo? = null,
-    val isInspectingProviders: Boolean = false,
+    val inspectingRepo: DiscoveredGitHubRepo? = null,
     val inspectedProviders: List<DiscoveredProviderPreview> = emptyList(),
-    val busyIds: Set<String> = emptySet(),
+    val isInspecting: Boolean = false,
+    val installingProviderIds: Set<String> = emptySet(),
+    val addingRepoIds: Set<String> = emptySet(),
     val notice: String? = null,
     val error: String? = null
 )
 
-data class HomeServersUiState(
+data class HomeServerUiState(
     val isScanningLan: Boolean = false,
     val discoveredLan: List<DiscoveredLanServer> = emptyList(),
     val isConnecting: Boolean = false,
     val activeQuickConnect: QuickConnectChallenge? = null,
+    val browsingServer: HomeServerConfig? = null,
+    val serverItems: List<MediaSummary> = emptyList(),
+    val isBrowsingServer: Boolean = false,
     val notice: String? = null,
     val error: String? = null
 )
 
 data class IntegrationsUiState(
-    val activeDeviceAuth: KestrelDeviceAuthSession? = null,
     val isBusy: Boolean = false,
+    val activeDeviceAuth: KestrelDeviceAuthSession? = null,
+    val pendingOAuthUrl: String? = null,
+    val browsingService: IntegrationService? = null,
+    val selectedLibraryStatus: IntegrationLibraryStatus = IntegrationLibraryStatus.WATCHING,
+    val catalogItems: List<IntegrationCatalogItem> = emptyList(),
+    val isLoadingCatalog: Boolean = false,
     val notice: String? = null,
     val error: String? = null
 )
@@ -81,10 +91,10 @@ data class AiCuratorUiState(
 @HiltViewModel
 class KestrelNextViewModel @Inject constructor(
     @ApplicationContext private val appContext: Context,
-    private val repoBrowserRepository: GitHubRepoBrowserRepository,
     private val homeServerRepository: HomeServerRepository,
     private val integrationRepository: IntegrationRepository,
-    private val aiCuratorRepository: AiCuratorRepository
+    private val aiCuratorRepository: AiCuratorRepository,
+    private val repoBrowserRepository: GitHubRepoBrowserRepository
 ) : ViewModel() {
 
     val homeServers: StateFlow<List<HomeServerConfig>> = homeServerRepository.servers
@@ -93,20 +103,23 @@ class KestrelNextViewModel @Inject constructor(
     val integrationAccounts: StateFlow<List<IntegrationAccount>> = integrationRepository.accounts
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val userRatings: StateFlow<List<UserMediaRating>> = integrationRepository.ratings
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val aiPreferences: StateFlow<AiCuratorPreferences> = aiCuratorRepository.preferences
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AiCuratorPreferences())
 
     val aiChatMessages: StateFlow<List<AiChatMessage>> = aiCuratorRepository.chatMessages
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val aiLatestRecommendations: StateFlow<List<AiRecommendedPick>> = aiCuratorRepository.latestRecommendations
+    val aiLatestPicks: StateFlow<List<AiRecommendedPick>> = aiCuratorRepository.latestRecommendations
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    private val _browseState = MutableStateFlow(BrowseRepoUiState())
-    val browseState: StateFlow<BrowseRepoUiState> = _browseState.asStateFlow()
+    private val _browseUi = MutableStateFlow(BrowseRepoUiState())
+    val browseUi: StateFlow<BrowseRepoUiState> = _browseUi.asStateFlow()
 
-    private val _homeServerUi = MutableStateFlow(HomeServersUiState())
-    val homeServerUi: StateFlow<HomeServersUiState> = _homeServerUi.asStateFlow()
+    private val _homeServerUi = MutableStateFlow(HomeServerUiState())
+    val homeServerUi: StateFlow<HomeServerUiState> = _homeServerUi.asStateFlow()
 
     private val _integrationsUi = MutableStateFlow(IntegrationsUiState())
     val integrationsUi: StateFlow<IntegrationsUiState> = _integrationsUi.asStateFlow()
@@ -116,124 +129,129 @@ class KestrelNextViewModel @Inject constructor(
 
     init {
         viewModelScope.launch { homeServerRepository.registerEnabledServersInRuntime() }
-        loadDiscoveredRepos(forceRefresh = false)
     }
 
-    // ── Browse Repository (GitHub Auto-Discovery) ─────────────────────────────
-
-    fun setEcosystemFilter(ecosystem: RepoEcosystemCategory) {
-        _browseState.update { it.copy(selectedEcosystem = ecosystem) }
-        loadDiscoveredRepos(forceRefresh = false)
+    // ── Browse Repository (GitHub + Community Market) ─────────────────────────
+    fun loadDiscoveredRepos(
+        ecosystem: RepoEcosystemCategory = _browseUi.value.selectedEcosystem,
+        query: String = _browseUi.value.searchQuery,
+        forceRefresh: Boolean = false
+    ) {
+        _browseUi.update {
+            it.copy(
+                selectedEcosystem = ecosystem,
+                searchQuery = query,
+                isLoading = true,
+                error = null
+            )
+        }
+        viewModelScope.launch {
+            repoBrowserRepository.discoverRepositories(ecosystem, query, forceRefresh)
+                .onSuccess { repos ->
+                    _browseUi.update { it.copy(isLoading = false, repos = repos) }
+                }
+                .onFailure { err ->
+                    _browseUi.update { it.copy(isLoading = false, error = err.message ?: "Discovery failed") }
+                }
+        }
     }
 
-    fun setStatusFilter(filter: RepoStatusFilter) {
-        _browseState.update { it.copy(statusFilter = filter) }
+    fun setRepoFilterMode(mode: RepoFilterMode) {
+        _browseUi.update { it.copy(filterMode = mode) }
     }
 
     fun setRepoSearchQuery(query: String) {
-        _browseState.update { it.copy(searchQuery = query) }
+        _browseUi.update { it.copy(searchQuery = query) }
     }
 
-    fun loadDiscoveredRepos(forceRefresh: Boolean = true) {
-        val current = _browseState.value
+    fun addRepoDirectly(repo: DiscoveredGitHubRepo) {
         viewModelScope.launch {
-            _browseState.update { it.copy(isLoading = true, error = null) }
-            repoBrowserRepository.discoverRepositories(
-                ecosystem = current.selectedEcosystem,
-                query = current.searchQuery,
-                forceRefresh = forceRefresh
-            ).onSuccess { list ->
-                _browseState.update { it.copy(isLoading = false, repos = list) }
-            }.onFailure { err ->
-                _browseState.update { it.copy(isLoading = false, error = err.message ?: "GitHub discovery failed") }
-            }
-        }
-    }
-
-    fun addDiscoveredRepo(repo: DiscoveredGitHubRepo) {
-        viewModelScope.launch {
-            _browseState.update { it.copy(busyIds = it.busyIds + repo.id, error = null, notice = null) }
+            _browseUi.update { it.copy(addingRepoIds = it.addingRepoIds + repo.id, error = null, notice = null) }
             repoBrowserRepository.addDiscoveredRepo(repo)
                 .onSuccess {
-                    _browseState.update {
-                        it.copy(
-                            busyIds = it.busyIds - repo.id,
+                    _browseUi.update { st ->
+                        st.copy(
+                            addingRepoIds = st.addingRepoIds - repo.id,
+                            repos = st.repos.map { if (it.id == repo.id) it.copy(isAdded = true) else it },
                             notice = "Added ${repo.displayName} to Kestrel"
                         )
                     }
-                    loadDiscoveredRepos(forceRefresh = false)
                 }
                 .onFailure { err ->
-                    _browseState.update {
-                        it.copy(busyIds = it.busyIds - repo.id, error = err.message ?: "Failed to add repository")
-                    }
-                }
-        }
-    }
-
-    fun openRepoInBrowser(repo: DiscoveredGitHubRepo) {
-        viewModelScope.launch {
-            _browseState.update {
-                it.copy(
-                    activeRepo = repo,
-                    isInspectingProviders = true,
-                    inspectedProviders = emptyList(),
-                    error = null
-                )
-            }
-            repoBrowserRepository.inspectRepoProviders(repo)
-                .onSuccess { providers ->
-                    _browseState.update {
-                        it.copy(isInspectingProviders = false, inspectedProviders = providers)
-                    }
-                }
-                .onFailure { err ->
-                    _browseState.update {
-                        it.copy(isInspectingProviders = false, error = err.message ?: "Unable to read repo manifest")
-                    }
-                }
-        }
-    }
-
-    fun closeInspectedRepo() {
-        _browseState.update { it.copy(activeRepo = null, inspectedProviders = emptyList()) }
-    }
-
-    fun installProvider(repo: DiscoveredGitHubRepo, provider: DiscoveredProviderPreview) {
-        viewModelScope.launch {
-            _browseState.update { it.copy(busyIds = it.busyIds + provider.id, error = null) }
-            repoBrowserRepository.installProviderFromBrowser(repo, provider)
-                .onSuccess {
-                    _browseState.update { state ->
-                        state.copy(
-                            busyIds = state.busyIds - provider.id,
-                            notice = "Installed & enabled ${provider.name}",
-                            inspectedProviders = state.inspectedProviders.map {
-                                if (it.id == provider.id) it.copy(isInstalled = true) else it
-                            }
+                    _browseUi.update {
+                        it.copy(
+                            addingRepoIds = it.addingRepoIds - repo.id,
+                            error = err.message ?: "Failed to add repository"
                         )
                     }
-                    loadDiscoveredRepos(forceRefresh = false)
+                }
+        }
+    }
+
+    fun openRepoPreview(repo: DiscoveredGitHubRepo) {
+        _browseUi.update {
+            it.copy(inspectingRepo = repo, inspectedProviders = emptyList(), isInspecting = true, error = null)
+        }
+        viewModelScope.launch {
+            repoBrowserRepository.inspectRepoProviders(repo)
+                .onSuccess { providers ->
+                    _browseUi.update { it.copy(isInspecting = false, inspectedProviders = providers) }
                 }
                 .onFailure { err ->
-                    _browseState.update {
-                        it.copy(busyIds = it.busyIds - provider.id, error = err.message ?: "Install failed")
+                    _browseUi.update {
+                        it.copy(isInspecting = false, error = err.message ?: "Failed to inspect repo manifest")
                     }
                 }
         }
+    }
+
+    fun closeRepoPreview() {
+        _browseUi.update { it.copy(inspectingRepo = null, inspectedProviders = emptyList(), isInspecting = false) }
+    }
+
+    fun downloadProviderFromBrowser(repo: DiscoveredGitHubRepo, provider: DiscoveredProviderPreview) {
+        viewModelScope.launch {
+            _browseUi.update {
+                it.copy(installingProviderIds = it.installingProviderIds + provider.id, error = null, notice = null)
+            }
+            repoBrowserRepository.installProviderFromBrowser(repo, provider)
+                .onSuccess {
+                    _browseUi.update { st ->
+                        st.copy(
+                            installingProviderIds = st.installingProviderIds - provider.id,
+                            inspectedProviders = st.inspectedProviders.map {
+                                if (it.id == provider.id) it.copy(isInstalled = true) else it
+                            },
+                            repos = st.repos.map { if (it.id == repo.id) it.copy(isAdded = true) else it },
+                            notice = "Installed ${provider.name} — ready to use!"
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _browseUi.update {
+                        it.copy(
+                            installingProviderIds = it.installingProviderIds - provider.id,
+                            error = err.message ?: "Download failed"
+                        )
+                    }
+                }
+        }
+    }
+
+    fun clearBrowseBanner() {
+        _browseUi.update { it.copy(notice = null, error = null) }
     }
 
     // ── Home Servers ──────────────────────────────────────────────────────────
-
-    fun scanLanServers() {
+    fun scanLanHomeServers() {
         viewModelScope.launch {
-            _homeServerUi.update { it.copy(isScanningLan = true, error = null) }
+            _homeServerUi.update { it.copy(isScanningLan = true, error = null, notice = null) }
             val found = homeServerRepository.discoverLanServers()
             _homeServerUi.update {
                 it.copy(
                     isScanningLan = false,
                     discoveredLan = found,
-                    notice = if (found.isEmpty()) "No Jellyfin/Emby servers responded on LAN broadcast" else "Found ${found.size} local server(s)"
+                    notice = if (found.isEmpty()) "No Jellyfin/Emby servers responded on LAN. Check the Setup Guide below to add by IP." else "Found ${found.size} local server(s)"
                 )
             }
         }
@@ -295,6 +313,25 @@ class KestrelNextViewModel @Inject constructor(
         }
     }
 
+    fun openHomeServerLibrary(server: HomeServerConfig, libraryId: String? = null) {
+        _homeServerUi.update {
+            it.copy(browsingServer = server, isBrowsingServer = true, serverItems = emptyList(), error = null)
+        }
+        viewModelScope.launch {
+            homeServerRepository.browseServerItems(server.id, libraryId)
+                .onSuccess { items ->
+                    _homeServerUi.update { it.copy(isBrowsingServer = false, serverItems = items) }
+                }
+                .onFailure { err ->
+                    _homeServerUi.update { it.copy(isBrowsingServer = false, error = err.message ?: "Failed to load server library") }
+                }
+        }
+    }
+
+    fun closeHomeServerLibrary() {
+        _homeServerUi.update { it.copy(browsingServer = null, serverItems = emptyList(), isBrowsingServer = false) }
+    }
+
     fun toggleServer(serverId: String, enabled: Boolean) = viewModelScope.launch {
         homeServerRepository.toggleServerEnabled(serverId, enabled)
     }
@@ -311,19 +348,41 @@ class KestrelNextViewModel @Inject constructor(
         homeServerRepository.removeServer(serverId)
     }
 
-    // ── Integrations & Kestrel Auth ───────────────────────────────────────────
+    fun clearHomeServerBanner() {
+        _homeServerUi.update { it.copy(notice = null, error = null) }
+    }
 
+    // ── Integrations & Kestrel Auth ───────────────────────────────────────────
     fun saveIntegrationCredentials(service: IntegrationService, apiKey: String, accessToken: String, username: String) {
         viewModelScope.launch {
             _integrationsUi.update { it.copy(isBusy = true, error = null, notice = null) }
             integrationRepository.saveApiKeyOrToken(service, apiKey, accessToken, username)
-                .onSuccess {
-                    _integrationsUi.update { it.copy(isBusy = false, notice = "${service.displayName} connected via Kestrel Auth") }
+                .onSuccess { acc ->
+                    _integrationsUi.update {
+                        it.copy(isBusy = false, notice = "${service.displayName} connected (${acc.username})")
+                    }
                 }
                 .onFailure { err ->
                     _integrationsUi.update { it.copy(isBusy = false, error = err.message) }
                 }
         }
+    }
+
+    fun launchBrowserOAuth(service: IntegrationService, clientIdInput: String) {
+        viewModelScope.launch {
+            _integrationsUi.update { it.copy(isBusy = true, error = null, notice = null) }
+            integrationRepository.buildBrowserOAuthUrl(service, clientIdInput)
+                .onSuccess { url ->
+                    _integrationsUi.update { it.copy(isBusy = false, pendingOAuthUrl = url) }
+                }
+                .onFailure { err ->
+                    _integrationsUi.update { it.copy(isBusy = false, error = err.message) }
+                }
+        }
+    }
+
+    fun consumePendingOAuthUrl() {
+        _integrationsUi.update { it.copy(pendingOAuthUrl = null) }
     }
 
     fun startIntegrationDeviceAuth(service: IntegrationService) {
@@ -346,7 +405,63 @@ class KestrelNextViewModel @Inject constructor(
             integrationRepository.pollDeviceAuth(session)
                 .onSuccess { acc ->
                     _integrationsUi.update {
-                        it.copy(isBusy = false, activeDeviceAuth = null, notice = "${acc.service.displayName} authorized")
+                        it.copy(isBusy = false, activeDeviceAuth = null, notice = "${acc.service.displayName} authorized!")
+                    }
+                }
+                .onFailure { err ->
+                    _integrationsUi.update { it.copy(isBusy = false, error = err.message) }
+                }
+        }
+    }
+
+    fun openIntegrationCatalog(
+        service: IntegrationService,
+        status: IntegrationLibraryStatus = IntegrationLibraryStatus.WATCHING
+    ) {
+        _integrationsUi.update {
+            it.copy(
+                browsingService = service,
+                selectedLibraryStatus = status,
+                isLoadingCatalog = true,
+                catalogItems = emptyList(),
+                error = null
+            )
+        }
+        viewModelScope.launch {
+            integrationRepository.fetchConnectedCatalog(service, status)
+                .onSuccess { items ->
+                    _integrationsUi.update { it.copy(isLoadingCatalog = false, catalogItems = items) }
+                }
+                .onFailure { err ->
+                    _integrationsUi.update { it.copy(isLoadingCatalog = false, error = err.message ?: "Failed to load catalog") }
+                }
+        }
+    }
+
+    fun closeIntegrationCatalog() {
+        _integrationsUi.update { it.copy(browsingService = null, catalogItems = emptyList(), isLoadingCatalog = false) }
+    }
+
+    fun rateCatalogItemAndSync(item: IntegrationCatalogItem, scoreOutOf10: Float) {
+        viewModelScope.launch {
+            _integrationsUi.update { it.copy(isBusy = true, error = null, notice = null) }
+            val details = MediaDetails(
+                id = item.id,
+                providerId = item.service.name,
+                providerName = item.service.displayName,
+                title = item.title,
+                url = item.id,
+                type = item.mediaType,
+                year = item.year,
+                posterUrl = item.posterUrl,
+                backdropUrl = item.backdropUrl,
+                plot = item.overview
+            )
+            integrationRepository.rateAndSyncMedia(details, scoreOutOf10)
+                .onSuccess { res ->
+                    val summary = res.syncedResults.entries.joinToString(" · ") { "${it.key}: ${it.value}" }
+                    _integrationsUi.update {
+                        it.copy(isBusy = false, notice = "Rated ${item.title} ($scoreOutOf10/10) — $summary")
                     }
                 }
                 .onFailure { err ->
@@ -357,6 +472,7 @@ class KestrelNextViewModel @Inject constructor(
 
     fun disconnectIntegration(service: IntegrationService) = viewModelScope.launch {
         integrationRepository.disconnect(service)
+        _integrationsUi.update { it.copy(notice = "Disconnected ${service.displayName}") }
     }
 
     fun updateIntegrationToggles(
@@ -371,8 +487,11 @@ class KestrelNextViewModel @Inject constructor(
         )
     }
 
-    // ── Multi-AI Curator ──────────────────────────────────────────────────────
+    fun clearIntegrationsBanner() {
+        _integrationsUi.update { it.copy(notice = null, error = null) }
+    }
 
+    // ── Multi-AI Curator ──────────────────────────────────────────────────────
     fun selectAiProvider(provider: AiProviderType) = viewModelScope.launch {
         aiCuratorRepository.updatePreferences { it.copy(activeProvider = provider) }
     }
@@ -382,7 +501,7 @@ class KestrelNextViewModel @Inject constructor(
             val updatedList = prefs.providers.map { if (it.provider == config.provider) config else it }
             prefs.copy(activeProvider = config.provider, providers = updatedList)
         }
-        _aiUi.update { it.copy(notice = "Saved ${config.provider.displayName} settings") }
+        _aiUi.update { it.copy(notice = "Connected ${config.provider.displayName} (${config.model})") }
     }
 
     fun setProactiveNotifications(enabled: Boolean, intervalHours: Int) = viewModelScope.launch {
@@ -426,5 +545,9 @@ class KestrelNextViewModel @Inject constructor(
 
     fun clearAiChat() = viewModelScope.launch {
         aiCuratorRepository.clearChat()
+    }
+
+    fun clearAiBanner() {
+        _aiUi.update { it.copy(notice = null, error = null) }
     }
 }

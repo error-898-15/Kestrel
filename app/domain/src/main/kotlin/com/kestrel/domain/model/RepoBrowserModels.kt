@@ -9,13 +9,21 @@ enum class RepoEcosystemCategory(val label: String, val badge: String) {
     CLOUDSTREAM("CloudStream (CS3)", "CS3"),
     NUVIO("Nuvio", "NUVIO"),
     STREMIO("Stremio", "STREMIO"),
-    ANYMEX("AnymeX", "ANYMEX"),
+    SORA("Sora (AnymeX)", "SORA"),
+    ANYMEX("AnymeX / Kegareta", "ANYMEX"),
     LEGADO("Legado Novels", "LEGADO"),
     VEGA("Vega", "VEGA"),
     ZANGETSU("Zangetsu", "ZANGETSU"),
     SKYSTREAM("SkyStream", "SKY"),
     HIKARI("Hikari", "HIKARI"),
     MANGA_ANIYOMI("Aniyomi / Manga", "MANGA")
+}
+
+@Serializable
+enum class RepoDiscoveryOrigin(val label: String) {
+    CURATED("Curated"),
+    COMMUNITY("Community"),
+    DISCOVERED("Discovered")
 }
 
 @Serializable
@@ -35,7 +43,9 @@ data class DiscoveredGitHubRepo(
     val isAdded: Boolean = false,
     val addedRepoId: String? = null,
     val isCurated: Boolean = false,
-    val estimatedProviderCount: Int? = null
+    val estimatedProviderCount: Int? = null,
+    val iconUrl: String? = null,
+    val origin: RepoDiscoveryOrigin = if (isCurated) RepoDiscoveryOrigin.CURATED else RepoDiscoveryOrigin.DISCOVERED
 )
 
 @Serializable
@@ -49,5 +59,6 @@ data class DiscoveredProviderPreview(
     val types: List<String> = emptyList(),
     val isInstalled: Boolean = false,
     val pluginId: String? = null,
-    val isMangaOrNovel: Boolean = false
+    val isMangaOrNovel: Boolean = false,
+    val downloadUrl: String = ""
 )

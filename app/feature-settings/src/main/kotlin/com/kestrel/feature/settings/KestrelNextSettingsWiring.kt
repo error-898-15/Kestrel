@@ -10,14 +10,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.vector.ImageVector
 
 /**
- * Unified destination router for the 4 new Kestrel Settings Folders on BOTH Phone and Android TV:
- * 1. Browse Repository (Auto GitHub discovery across CS3, Nuvio, Stremio, AnymeX, Legado, etc.)
- * 2. Home Servers (Jellyfin, Emby, Plex, Komga/Kavita, WebDAV)
- * 3. Integrations & Kestrel Auth (TMDB, AniList, Trakt, MAL, Simkl, OMDb, TVDB, Fanart.tv)
- * 4. AI Curator (Multi-AI Chat + Proactive Recommendations)
- *
- * Wired into `SettingsDestination` (phone hub section "Discover & Integrations" and settings search)
- * and the TV "Content" category; both render through `KestrelNextSettingsHost`.
+ * Unified destination router for the 4 Kestrel Settings Folders on BOTH Phone and Android TV:
+ * 1. Browse Repository (Auto-discovered CS3, Nuvio, Stremio, Sora, AnymeX, Legado & community repos)
+ * 2. Home Servers (Jellyfin, Emby, Plex, Komga/Kavita & WebDAV with LAN scan, Quick Connect & Guide)
+ * 3. Integrations & Auth (AniList, TMDB, Trakt, MAL, Simkl, OMDb, TVDB, Fanart.tv, MDBList + Live Catalogs)
+ * 4. AI Curator (Multi-AI Chat + Proactive "Maybe you'll like" Recommendations)
  */
 enum class KestrelNextSettingsFolder(
     val title: String,
@@ -26,27 +23,26 @@ enum class KestrelNextSettingsFolder(
 ) {
     BROWSE_REPOSITORY(
         title = "Browse Repository",
-        subtitle = "Auto-find & download CS3, Nuvio, Stremio, AnymeX & Legado repos from GitHub",
+        subtitle = "Auto-find & download CS3, Nuvio, Stremio, Sora, AnymeX & Legado repos",
         icon = Icons.Outlined.Explore
     ),
     HOME_SERVERS(
         title = "Home Servers",
-        subtitle = "Jellyfin, Emby, Plex, Komga/Kavita & WebDAV with LAN scan and TV Quick Connect",
+        subtitle = "Jellyfin, Emby, Plex, Komga/Kavita & WebDAV with LAN scan & setup guide",
         icon = Icons.Outlined.Dns
     ),
     INTEGRATIONS_AUTH(
         title = "Integrations & Auth",
-        subtitle = "TMDB, AniList, Trakt, MAL, Simkl, OMDb & Fanart.tv metadata, trailers & rating sync",
+        subtitle = "AniList, TMDB, Trakt, MAL, Simkl & OMDb browser OAuth, catalogs & rating sync",
         icon = Icons.Outlined.Sync
     ),
     AI_CURATOR(
         title = "AI Curator",
-        subtitle = "Multi-AI chat for latest releases & proactive 'Maybe you'll like' notifications",
+        subtitle = "Multi-AI chat for latest releases & proactive 'Maybe you'll like' picks",
         icon = Icons.Outlined.AutoAwesome
     )
 }
 
-/** Settings back-stack destination that opens this folder. */
 val KestrelNextSettingsFolder.destination: SettingsDestination
     get() = when (this) {
         KestrelNextSettingsFolder.BROWSE_REPOSITORY -> SettingsDestination.BROWSE_REPOSITORY
@@ -55,7 +51,6 @@ val KestrelNextSettingsFolder.destination: SettingsDestination
         KestrelNextSettingsFolder.AI_CURATOR -> SettingsDestination.AI_CURATOR
     }
 
-/** Folder rendered for a settings destination, or null when the destination is not one of these folders. */
 fun SettingsDestination.toKestrelNextFolder(): KestrelNextSettingsFolder? =
     KestrelNextSettingsFolder.entries.firstOrNull { it.destination == this }
 
@@ -70,9 +65,9 @@ fun KestrelNextSettingsHost(
         KestrelNextSettingsFolder.BROWSE_REPOSITORY ->
             BrowseRepositoryPage(isTv = isTv, onBack = onBack)
         KestrelNextSettingsFolder.HOME_SERVERS ->
-            HomeServersPage(isTv = isTv, onBack = onBack)
+            HomeServersPage(isTv = isTv, onBack = onBack, onOpenSearchForPick = onOpenSearchForPick)
         KestrelNextSettingsFolder.INTEGRATIONS_AUTH ->
-            IntegrationsAndAuthPage(isTv = isTv, onBack = onBack)
+            IntegrationsAndAuthPage(isTv = isTv, onBack = onBack, onOpenSearchForPick = onOpenSearchForPick)
         KestrelNextSettingsFolder.AI_CURATOR ->
             AiCuratorPage(isTv = isTv, onBack = onBack, onOpenSearchForPick = onOpenSearchForPick)
     }

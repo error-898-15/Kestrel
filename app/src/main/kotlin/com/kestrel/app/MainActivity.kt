@@ -43,6 +43,8 @@ import com.kestrel.core.designsystem.rememberIsTvLayout
 import com.kestrel.data.notifications.KestrelNotificationHelper
 import com.kestrel.data.preferences.AppPreferences
 import com.kestrel.domain.model.KestrelPlugState
+import android.widget.Toast
+import com.kestrel.domain.repository.IntegrationRepository
 import com.kestrel.domain.repository.SmartNotificationRepository
 import com.lagradost.cloudstream3.CommonActivity
 import dagger.Lazy
@@ -59,6 +61,9 @@ class MainActivity : com.hikari.app.MainActivity() {
 
     @Inject
     lateinit var smartNotificationRepository: Lazy<SmartNotificationRepository>
+
+    @Inject
+    lateinit var integrationRepository: Lazy<IntegrationRepository>
 
     private var deepLinkTargetState = mutableStateOf<String?>(null)
 
@@ -87,6 +92,7 @@ class MainActivity : com.hikari.app.MainActivity() {
         val initialAppearance = appPreferences.getCachedAppearanceSettings()
         val initialCustomize = appPreferences.getCachedCustomizeSettings()
         deepLinkTargetState.value = intent?.getStringExtra(KestrelNotificationHelper.EXTRA_NAV_TARGET)
+        handleAuthDeepLink(intent)
 
         setContent {
             val appearance by appPreferences.appAppearanceSettings.collectAsState(
@@ -192,6 +198,32 @@ class MainActivity : com.hikari.app.MainActivity() {
         setIntent(intent)
         intent.getStringExtra(KestrelNotificationHelper.EXTRA_NAV_TARGET)?.let { target ->
             deepLinkTargetState.value = target
+        }
+        handleAuthDeepLink(intent)
+    }
+
+    private fun handleAuthDeepLink(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (data.scheme.equals("kestrel", ignoreCase = true) && data.host.equals("auth", ignoreCase = true)) {
+            lifecycleScope.launch(Dispatchers.IO) {
+                val res = integrationRepository.get().handleOAuthCallback(data.toString())
+                launch(Dispatchers.Main) {
+                    res.onSuccess { acc ->
+                        val label = acc.username.takeIf { it.isNotBlank() }?.let { " as $it" }.orEmpty()
+                        Toast.makeText(
+                            this@MainActivity,
+                            "${acc.service.displayName} authenticated$label",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }.onFailure { err ->
+                        Toast.makeText(
+                            this@MainActivity,
+                            err.message ?: "OAuth sign-in failed",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            }
         }
     }
 

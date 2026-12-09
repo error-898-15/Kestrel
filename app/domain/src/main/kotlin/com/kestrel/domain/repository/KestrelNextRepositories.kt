@@ -11,9 +11,12 @@ import com.kestrel.domain.model.EnrichedMediaMetadata
 import com.kestrel.domain.model.HomeServerConfig
 import com.kestrel.domain.model.HomeServerType
 import com.kestrel.domain.model.IntegrationAccount
+import com.kestrel.domain.model.IntegrationCatalogItem
+import com.kestrel.domain.model.IntegrationLibraryStatus
 import com.kestrel.domain.model.IntegrationService
 import com.kestrel.domain.model.KestrelDeviceAuthSession
 import com.kestrel.domain.model.MediaDetails
+import com.kestrel.domain.model.MediaSummary
 import com.kestrel.domain.model.QuickConnectChallenge
 import com.kestrel.domain.model.RepoEcosystemCategory
 import com.kestrel.domain.model.UserMediaRating
@@ -39,6 +42,7 @@ interface HomeServerRepository {
         challenge: QuickConnectChallenge
     ): Result<HomeServerConfig>
     suspend fun refreshServer(serverId: String): Result<HomeServerConfig>
+    suspend fun browseServerItems(serverId: String, libraryId: String? = null): Result<List<MediaSummary>>
     suspend fun toggleServerEnabled(serverId: String, enabled: Boolean)
     suspend fun toggleLibraryEnabled(serverId: String, libraryId: String, enabled: Boolean)
     suspend fun updatePlaybackOptions(serverId: String, preferDirectPlay: Boolean, maxBitrateMbps: Int)
@@ -54,6 +58,11 @@ interface IntegrationRepository {
         accessToken: String = "",
         username: String = ""
     ): Result<IntegrationAccount>
+    suspend fun buildBrowserOAuthUrl(
+        service: IntegrationService,
+        clientIdOverride: String = ""
+    ): Result<String>
+    suspend fun handleOAuthCallback(callbackUri: String): Result<IntegrationAccount>
     suspend fun startDeviceAuth(service: IntegrationService): Result<KestrelDeviceAuthSession>
     suspend fun pollDeviceAuth(session: KestrelDeviceAuthSession): Result<IntegrationAccount>
     suspend fun disconnect(service: IntegrationService)
@@ -64,6 +73,10 @@ interface IntegrationRepository {
         useForMetadata: Boolean,
         useForTrailers: Boolean
     )
+    suspend fun fetchConnectedCatalog(
+        service: IntegrationService,
+        status: IntegrationLibraryStatus = IntegrationLibraryStatus.WATCHING
+    ): Result<List<IntegrationCatalogItem>>
     suspend fun enrichMediaDetails(details: MediaDetails): EnrichedMediaMetadata
     suspend fun rateAndSyncMedia(
         details: MediaDetails,

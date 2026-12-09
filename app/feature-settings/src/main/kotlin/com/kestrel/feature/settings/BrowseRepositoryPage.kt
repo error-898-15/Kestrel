@@ -19,238 +19,249 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Star
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import coil3.compose.AsyncImage
 import com.kestrel.core.designsystem.KestrelTheme
-import com.kestrel.core.designsystem.tvFocusable
+import com.kestrel.core.designsystem.WithoutPlatformOverscroll
+import com.kestrel.core.designsystem.kestrelNavClearance
+import com.kestrel.core.designsystem.kestrelSettingsGlass
+import com.kestrel.core.designsystem.rememberKestrelFling
+import com.kestrel.core.designsystem.rememberKestrelImageRequest
 import com.kestrel.domain.model.DiscoveredGitHubRepo
 import com.kestrel.domain.model.DiscoveredProviderPreview
+import com.kestrel.domain.model.RepoDiscoveryOrigin
 import com.kestrel.domain.model.RepoEcosystemCategory
+import java.util.Locale
 
-/**
- * Settings -> Browse Repository folder for BOTH Phone and Android TV.
- * Automatically discovers repositories from GitHub across CS3, Nuvio, Stremio, AnymeX,
- * Legado, Vega, Zangetsu, SkyStream, Hikari & Aniyomi, displays Added vs. Not Added status,
- * opens repositories inline, and downloads/installs providers directly.
- */
 @Composable
 fun BrowseRepositoryPage(
-    isTv: Boolean = false,
+    isTv: Boolean,
     onBack: () -> Unit,
     viewModel: KestrelNextViewModel = hiltViewModel()
-) {
-    val state by viewModel.browseState.collectAsState()
+) = RepoThemeScopeHost { headerTextColor, headerSubtextColor ->
+    val ui by viewModel.browseUi.collectAsState()
     val colors = KestrelTheme.colors
+    val liquid = KestrelTheme.liquidGlass
+    val navClearance = kestrelNavClearance()
 
-    val filteredRepos = state.repos.filter { repo ->
-        when (state.statusFilter) {
-            RepoStatusFilter.ALL -> true
-            RepoStatusFilter.ADDED -> repo.isAdded
-            RepoStatusFilter.NOT_ADDED -> !repo.isAdded
+    LaunchedEffect(Unit) {
+        if (ui.repos.isEmpty()) {
+            viewModel.loadDiscoveredRepos(RepoEcosystemCategory.ALL)
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.canvas)
-            .padding(horizontal = if (isTv) 32.dp else 16.dp, vertical = if (isTv) 22.dp else 12.dp)
-    ) {
-        // Header bar
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(
-                    onClick = {
-                        if (state.activeRepo != null) viewModel.closeInspectedRepo() else onBack()
-                    },
-                    modifier = if (isTv) Modifier.tvFocusable() else Modifier
-                ) {
-                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back", tint = colors.textPrimary)
-                }
-                Spacer(Modifier.width(8.dp))
-                Column {
-                    Text(
-                        text = state.activeRepo?.displayName ?: "Browse Repository",
-                        color = colors.textPrimary,
-                        fontSize = if (isTv) 24.sp else 20.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = if (state.activeRepo != null) {
-                            "Open repo · Install providers directly"
-                        } else {
-                            "Auto-discovered GitHub repos (CS3, Nuvio, Stremio, AnymeX, Legado & more)"
-                        },
-                        color = colors.textSecondary,
-                        fontSize = 12.sp
-                    )
-                }
-            }
-            if (state.activeRepo == null) {
-                OutlinedButton(
-                    onClick = { viewModel.loadDiscoveredRepos(forceRefresh = true) },
-                    modifier = if (isTv) Modifier.tvFocusable() else Modifier
-                ) {
-                    Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Scan GitHub")
-                }
-            }
-        }
-
-        state.notice?.let { msg ->
-            Spacer(Modifier.height(8.dp))
-            Text(msg, color = Color(0xFF4ADE80), fontSize = 13.sp, fontWeight = FontWeight.Medium)
-        }
-        state.error?.let { err ->
-            Spacer(Modifier.height(8.dp))
-            Text(err, color = Color(0xFFF87171), fontSize = 13.sp)
-        }
-
-        Spacer(Modifier.height(12.dp))
-
-        val activeRepo = state.activeRepo
-        if (activeRepo != null) {
-            // Provider Inspection & Download View
-            RepoProviderInspectorContent(
-                repo = activeRepo,
-                providers = state.inspectedProviders,
-                isLoading = state.isInspectingProviders,
-                busyIds = state.busyIds,
-                isTv = isTv,
-                onInstall = { viewModel.installProvider(activeRepo, it) }
-            )
-            return
-        }
-
-        // Search input
-        OutlinedTextField(
-            value = state.searchQuery,
-            onValueChange = { viewModel.setRepoSearchQuery(it) },
-            placeholder = { Text("Search GitHub repos (e.g. cloudstream, anymex, legado, nuvio)...") },
-            singleLine = true,
-            leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-            trailingIcon = {
-                Text(
-                    text = "Go",
-                    color = colors.accent,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier
-                        .clickable { viewModel.loadDiscoveredRepos(forceRefresh = true) }
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                )
-            },
-            modifier = Modifier.fillMaxWidth()
+    val inspectingRepo = ui.inspectingRepo
+    if (inspectingRepo != null) {
+        RepoProvidersInspectView(
+            repo = inspectingRepo,
+            providers = ui.inspectedProviders,
+            isLoading = ui.isInspecting,
+            installingIds = ui.installingProviderIds,
+            notice = ui.notice,
+            error = ui.error,
+            headerTextColor = headerTextColor,
+            headerSubtextColor = headerSubtextColor,
+            onDismissBanner = viewModel::clearBrowseBanner,
+            onBack = viewModel::closeRepoPreview,
+            onAddFullRepo = { viewModel.addRepoDirectly(inspectingRepo) },
+            onDownload = { prov -> viewModel.downloadProviderFromBrowser(inspectingRepo, prov) }
         )
+        return@RepoThemeScopeHost
+    }
 
-        Spacer(Modifier.height(10.dp))
+    val q = ui.searchQuery.trim().lowercase(Locale.US)
+    val searchedRepos = remember(ui.repos, q) {
+        if (q.isEmpty()) ui.repos
+        else ui.repos.filter { r ->
+            r.displayName.lowercase(Locale.US).contains(q) ||
+                r.fullName.lowercase(Locale.US).contains(q) ||
+                r.owner.lowercase(Locale.US).contains(q) ||
+                r.description.lowercase(Locale.US).contains(q) ||
+                r.ecosystem.label.lowercase(Locale.US).contains(q)
+        }
+    }
 
-        // Ecosystem filter tabs
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(vertical = 4.dp)
+    val addedCount = remember(searchedRepos) { searchedRepos.count { it.isAdded } }
+    val notAddedCount = remember(searchedRepos) { searchedRepos.count { !it.isAdded } }
+
+    val filteredRepos = remember(searchedRepos, ui.filterMode) {
+        when (ui.filterMode) {
+            RepoFilterMode.ALL -> searchedRepos
+            RepoFilterMode.NOT_ADDED -> searchedRepos.filterNot { it.isAdded }
+            RepoFilterMode.ADDED -> searchedRepos.filter { it.isAdded }
+        }
+    }
+
+    WithoutPlatformOverscroll {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            flingBehavior = rememberKestrelFling(),
+            contentPadding = PaddingValues(
+                start = if (isTv) 32.dp else 16.dp,
+                end = if (isTv) 32.dp else 16.dp,
+                bottom = navClearance + 28.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            items(RepoEcosystemCategory.entries) { eco ->
-                val selected = state.selectedEcosystem == eco
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (selected) colors.accent else colors.surface)
-                        .border(1.dp, if (selected) colors.accent else colors.borderSubtle, RoundedCornerShape(8.dp))
-                        .then(if (isTv) Modifier.tvFocusable() else Modifier)
-                        .clickable { viewModel.setEcosystemFilter(eco) }
-                        .padding(horizontal = 12.dp, vertical = 7.dp)
+            item(key = "browse_header") {
+                KestrelSubPageHeader(
+                    title = "Browse Repository",
+                    subtitle = "Auto-discovered CS3, Nuvio, Stremio, Sora, AnymeX, Legado & community repos",
+                    headerTextColor = headerTextColor,
+                    headerSubtextColor = headerSubtextColor,
+                    onBack = onBack,
+                    trailingActions = {
+                        KestrelOrbIconButton(
+                            icon = Icons.Outlined.Refresh,
+                            contentDescription = "Refresh Repositories",
+                            onClick = { viewModel.loadDiscoveredRepos(ui.selectedEcosystem, ui.searchQuery, forceRefresh = true) }
+                        )
+                    }
+                )
+            }
+
+            item(key = "browse_stats") {
+                KestrelStatsSplitCard(
+                    leftIcon = Icons.Outlined.FolderOpen,
+                    leftValue = searchedRepos.size.toString(),
+                    leftLabel = "Discovered Repos",
+                    leftTint = colors.accent,
+                    rightIcon = Icons.Outlined.Extension,
+                    rightValue = addedCount.toString(),
+                    rightLabel = "Added in Kestrel",
+                    rightTint = Color(0xFF4ADE80)
+                )
+            }
+
+            item(key = "browse_search") {
+                KestrelGlassSearchInput(
+                    value = ui.searchQuery,
+                    onValueChange = { viewModel.setRepoSearchQuery(it) },
+                    placeholder = "Search repos (megix, phisher, sora, anymex, legado, nuvio)...",
+                    onSearchAction = { viewModel.loadDiscoveredRepos(ui.selectedEcosystem, ui.searchQuery, forceRefresh = true) }
+                )
+            }
+
+            // Segmented All / Not Added / Added row (matching Yumeiro + Kestrel Installs glass pills)
+            item(key = "browse_filter_tabs") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = eco.label,
-                        color = if (selected) Color.White else colors.textPrimary,
-                        fontSize = 12.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                    KestrelGlassChip(
+                        label = "All (${searchedRepos.size})",
+                        selected = ui.filterMode == RepoFilterMode.ALL,
+                        onClick = { viewModel.setRepoFilterMode(RepoFilterMode.ALL) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    KestrelGlassChip(
+                        label = "Not Added ($notAddedCount)",
+                        selected = ui.filterMode == RepoFilterMode.NOT_ADDED,
+                        onClick = { viewModel.setRepoFilterMode(RepoFilterMode.NOT_ADDED) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    KestrelGlassChip(
+                        label = "Added ($addedCount)",
+                        selected = ui.filterMode == RepoFilterMode.ADDED,
+                        onClick = { viewModel.setRepoFilterMode(RepoFilterMode.ADDED) },
+                        modifier = Modifier.weight(1f)
                     )
                 }
             }
-        }
 
-        Spacer(Modifier.height(8.dp))
-
-        // Added / Not Added segmented filter
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            RepoStatusFilter.entries.forEach { filter ->
-                val selected = state.statusFilter == filter
-                val count = when (filter) {
-                    RepoStatusFilter.ALL -> state.repos.size
-                    RepoStatusFilter.ADDED -> state.repos.count { it.isAdded }
-                    RepoStatusFilter.NOT_ADDED -> state.repos.count { !it.isAdded }
-                }
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (selected) colors.surfaceHigh else colors.surfaceLow)
-                        .border(1.dp, if (selected) colors.accent else colors.borderSubtle, RoundedCornerShape(8.dp))
-                        .then(if (isTv) Modifier.tvFocusable() else Modifier)
-                        .clickable { viewModel.setStatusFilter(filter) }
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Text(
-                        text = "${filter.label} ($count)",
-                        color = colors.textPrimary,
-                        fontSize = 12.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-                    )
+            // Ecosystem chips (guaranteed high-contrast visible text on every Kestrel theme!)
+            item(key = "browse_ecosystems") {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(RepoEcosystemCategory.entries, key = { it.name }) { cat ->
+                        KestrelGlassChip(
+                            label = cat.label,
+                            selected = ui.selectedEcosystem == cat,
+                            onClick = { viewModel.loadDiscoveredRepos(cat, ui.searchQuery) }
+                        )
+                    }
                 }
             }
-        }
 
-        Spacer(Modifier.height(12.dp))
-
-        if (state.isLoading) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = colors.accent)
+            if (!ui.notice.isNullOrBlank()) {
+                item(key = "browse_notice") {
+                    KestrelBannerAlert(ui.notice!!, isError = false, onDismiss = viewModel::clearBrowseBanner)
+                }
             }
-        } else {
-            LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(bottom = 32.dp)
-            ) {
-                items(filteredRepos, key = { it.id }) { repo ->
-                    DiscoveredRepoCard(
+            if (!ui.error.isNullOrBlank()) {
+                item(key = "browse_error") {
+                    KestrelBannerAlert(ui.error!!, isError = true, onDismiss = viewModel::clearBrowseBanner)
+                }
+            }
+
+            if (ui.isLoading && filteredRepos.isEmpty()) {
+                item(key = "browse_loading") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 44.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            CircularProgressIndicator(color = colors.accent, strokeWidth = 2.5.dp)
+                            Text("Discovering repositories from community lists & GitHub...", fontSize = 13.sp, color = colors.textSecondary)
+                        }
+                    }
+                }
+            } else if (filteredRepos.isEmpty()) {
+                item(key = "browse_empty") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(20.dp))
+                            .kestrelSettingsGlass(tokens = liquid, cornerRadius = 20.dp)
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text("No repositories matched "${ui.searchQuery}"", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
+                        Text("Tap Search GitHub below to query live GitHub repositories for this keyword.", fontSize = 12.5.sp, color = colors.textSecondary)
+                        KestrelGlassPillButton(
+                            label = "Search Live on GitHub",
+                            icon = Icons.Outlined.Refresh,
+                            filled = true,
+                            onClick = { viewModel.loadDiscoveredRepos(ui.selectedEcosystem, ui.searchQuery, forceRefresh = true) }
+                        )
+                    }
+                }
+            } else {
+                items(filteredRepos, key = { "repo_${it.id}" }) { repo ->
+                    DiscoveredRepoGlassCard(
                         repo = repo,
-                        isBusy = repo.id in state.busyIds,
-                        isTv = isTv,
-                        onAdd = { viewModel.addDiscoveredRepo(repo) },
-                        onOpen = { viewModel.openRepoInBrowser(repo) }
+                        isAdding = repo.id in ui.addingRepoIds,
+                        onOpen = { viewModel.openRepoPreview(repo) },
+                        onAdd = { viewModel.addRepoDirectly(repo) }
                     )
                 }
             }
@@ -259,156 +270,284 @@ fun BrowseRepositoryPage(
 }
 
 @Composable
-private fun DiscoveredRepoCard(
+private fun DiscoveredRepoGlassCard(
     repo: DiscoveredGitHubRepo,
-    isBusy: Boolean,
-    isTv: Boolean,
-    onAdd: () -> Unit,
-    onOpen: () -> Unit
+    isAdding: Boolean,
+    onOpen: () -> Unit,
+    onAdd: () -> Unit
 ) {
     val colors = KestrelTheme.colors
+    val liquid = KestrelTheme.liquidGlass
+    val originColor = when (repo.origin) {
+        RepoDiscoveryOrigin.CURATED -> Color(0xFF4ADE80)
+        RepoDiscoveryOrigin.COMMUNITY -> Color(0xFF38BDF8)
+        RepoDiscoveryOrigin.DISCOVERED -> Color(0xFFF59E0B)
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(colors.surfaceLow)
-            .border(1.dp, colors.borderSubtle, RoundedCornerShape(12.dp))
-            .padding(14.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .kestrelSettingsGlass(tokens = liquid, cornerRadius = 20.dp, elevated = true)
+            .clickable(onClick = onOpen)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            EcosystemRepoLogoBadge(
+                name = repo.displayName,
+                ecosystem = repo.ecosystem,
+                iconUrl = repo.iconUrl
+            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = repo.displayName,
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(originColor.copy(alpha = 0.16f))
+                            .border(1.dp, originColor.copy(alpha = 0.4f), CircleShape)
+                            .padding(horizontal = 7.dp, vertical = 2.dp)
+                    ) {
+                        Text(repo.origin.label, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = originColor)
+                    }
+                }
                 Text(
-                    text = repo.displayName,
-                    color = colors.textPrimary,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    text = buildString {
+                        append(repo.ecosystem.badge)
+                        append(" • ")
+                        append(repo.fullName.substringBefore('#'))
+                        repo.estimatedProviderCount?.let { append(" • $it plugins") }
+                    },
+                    fontSize = 12.sp,
+                    color = colors.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text(
-                    text = "${repo.ecosystem.badge} · ${repo.fullName} · ★ ${repo.stars}",
-                    color = colors.textSecondary,
-                    fontSize = 12.sp
-                )
             }
-            Text(
-                text = if (repo.isAdded) "Added" else "Not Added",
-                color = if (repo.isAdded) Color(0xFF4ADE80) else colors.textSecondary,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold
-            )
+            if (repo.stars > 0) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Icon(Icons.Outlined.Star, contentDescription = null, tint = Color(0xFFFBBF24), modifier = Modifier.size(14.dp))
+                    Text("${repo.stars}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colors.textSecondary)
+                }
+            }
         }
+
         if (repo.description.isNotBlank()) {
-            Spacer(Modifier.height(6.dp))
             Text(
                 text = repo.description,
+                fontSize = 12.5.sp,
                 color = colors.textSecondary,
-                fontSize = 13.sp,
                 maxLines = 2,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                lineHeight = 17.sp
             )
         }
-        Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button(
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            KestrelGlassPillButton(
+                label = "Open & Download",
+                icon = Icons.Outlined.FolderOpen,
+                filled = true,
                 onClick = onOpen,
-                colors = ButtonDefaults.buttonColors(containerColor = colors.accent),
-                modifier = if (isTv) Modifier.tvFocusable() else Modifier
-            ) {
-                Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Open & Download")
-            }
-            if (!repo.isAdded) {
-                OutlinedButton(
-                    onClick = onAdd,
-                    enabled = !isBusy,
-                    modifier = if (isTv) Modifier.tvFocusable() else Modifier
-                ) {
-                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (isBusy) "Adding..." else "Add Repo")
-                }
+                modifier = Modifier.weight(1f)
+            )
+            if (repo.isAdded) {
+                KestrelGlassPillButton(
+                    label = "Added",
+                    icon = Icons.Outlined.Check,
+                    accentTint = Color(0xFF4ADE80),
+                    onClick = onOpen
+                )
+            } else {
+                KestrelGlassPillButton(
+                    label = if (isAdding) "Adding" else "Add Repo",
+                    icon = Icons.Outlined.Add,
+                    busy = isAdding,
+                    onClick = onAdd
+                )
             }
         }
     }
 }
 
 @Composable
-private fun RepoProviderInspectorContent(
+private fun RepoProvidersInspectView(
     repo: DiscoveredGitHubRepo,
     providers: List<DiscoveredProviderPreview>,
     isLoading: Boolean,
-    busyIds: Set<String>,
-    isTv: Boolean,
-    onInstall: (DiscoveredProviderPreview) -> Unit
+    installingIds: Set<String>,
+    notice: String?,
+    error: String?,
+    headerTextColor: Color,
+    headerSubtextColor: Color,
+    onDismissBanner: () -> Unit,
+    onBack: () -> Unit,
+    onAddFullRepo: () -> Unit,
+    onDownload: (DiscoveredProviderPreview) -> Unit
 ) {
     val colors = KestrelTheme.colors
-    if (isLoading) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                CircularProgressIndicator(color = colors.accent)
-                Spacer(Modifier.height(10.dp))
-                Text("Fetching manifest for ${repo.fullName}...", color = colors.textSecondary, fontSize = 13.sp)
-            }
-        }
-        return
-    }
-    if (providers.isEmpty()) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("No compatible providers found in ${repo.manifestUrl}", color = colors.textSecondary)
-        }
-        return
-    }
-    LazyColumn(
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-        contentPadding = PaddingValues(bottom = 32.dp)
-    ) {
-        items(providers, key = { it.id }) { provider ->
-            val busy = provider.id in busyIds
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(colors.surfaceLow)
-                    .border(1.dp, colors.borderSubtle, RoundedCornerShape(10.dp))
-                    .padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = provider.name,
-                        color = colors.textPrimary,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = "${provider.language.uppercase()} · ${provider.version} · ${provider.types.joinToString(", ")}",
-                        color = colors.textSecondary,
-                        fontSize = 12.sp
-                    )
-                }
-                if (provider.isInstalled) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = Color(0xFF4ADE80), modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Installed", color = Color(0xFF4ADE80), fontSize = 13.sp)
+    val liquid = KestrelTheme.liquidGlass
+    val navClearance = kestrelNavClearance()
+
+    WithoutPlatformOverscroll {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            flingBehavior = rememberKestrelFling(),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                bottom = navClearance + 28.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            item(key = "inspect_header") {
+                KestrelSubPageHeader(
+                    title = repo.displayName,
+                    subtitle = "${repo.ecosystem.label} • ${providers.size} provider(s) ready to install",
+                    headerTextColor = headerTextColor,
+                    headerSubtextColor = headerSubtextColor,
+                    onBack = onBack,
+                    trailingActions = {
+                        KestrelGlassPillButton(
+                            label = if (repo.isAdded) "Added" else "+ Add Repo",
+                            accentTint = if (repo.isAdded) Color(0xFF4ADE80) else colors.accent,
+                            onClick = onAddFullRepo
+                        )
                     }
-                } else {
-                    Button(
-                        onClick = { onInstall(provider) },
-                        enabled = !busy,
-                        colors = ButtonDefaults.buttonColors(containerColor = colors.accent),
-                        modifier = if (isTv) Modifier.tvFocusable() else Modifier
+                )
+            }
+
+            if (!notice.isNullOrBlank()) {
+                item(key = "inspect_notice") { KestrelBannerAlert(notice, isError = false, onDismiss = onDismissBanner) }
+            }
+            if (!error.isNullOrBlank()) {
+                item(key = "inspect_error") { KestrelBannerAlert(error, isError = true, onDismiss = onDismissBanner) }
+            }
+
+            if (isLoading) {
+                item(key = "inspect_loading") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 48.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (busy) "Installing..." else "Download")
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            CircularProgressIndicator(color = colors.accent, strokeWidth = 2.5.dp)
+                            Text("Loading providers from repository...", fontSize = 13.sp, color = colors.textSecondary)
+                        }
+                    }
+                }
+            } else if (providers.isEmpty()) {
+                item(key = "inspect_empty") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(20.dp))
+                            .kestrelSettingsGlass(tokens = liquid, cornerRadius = 20.dp)
+                            .padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("No providers parsed yet", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
+                        Text(
+                            "Source URL: ${repo.manifestUrl}",
+                            fontSize = 12.sp,
+                            color = colors.textSecondary
+                        )
+                    }
+                }
+            } else {
+                items(providers, key = { "prov_${it.id}" }) { prov ->
+                    val busy = prov.id in installingIds
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .kestrelSettingsGlass(tokens = liquid, cornerRadius = 18.dp, elevated = true)
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(colors.surfaceHigh)
+                                .border(1.dp, colors.borderSubtle, RoundedCornerShape(12.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            val req = rememberKestrelImageRequest(prov.iconUrl, emptyMap(), 88, 88)
+                            if (req != null) {
+                                AsyncImage(
+                                    model = req,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Text(
+                                    text = prov.name.take(1).uppercase(Locale.US),
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colors.accent
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = prov.name,
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${prov.language} • ${prov.version} • ${prov.types.take(3).joinToString(", ")}",
+                                fontSize = 11.5.sp,
+                                color = colors.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (prov.isInstalled) {
+                            KestrelGlassPillButton(
+                                label = "Installed",
+                                icon = Icons.Outlined.Check,
+                                accentTint = Color(0xFF4ADE80),
+                                onClick = {}
+                            )
+                        } else {
+                            KestrelGlassPillButton(
+                                label = if (busy) "..." else "Install",
+                                icon = Icons.Outlined.Download,
+                                busy = busy,
+                                filled = true,
+                                onClick = { onDownload(prov) }
+                            )
+                        }
                     }
                 }
             }
