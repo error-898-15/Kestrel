@@ -1023,9 +1023,9 @@ class IntegrationRepositoryImpl @Inject constructor(
         if (acc.accessToken.isBlank()) return "Authorize Trakt first"
         val bucket = if (type == MediaType.MOVIE) "movies" else "shows"
         val idJson = buildList {
-            ids.imdbId?.let { add(""imdb":"$it"") }
-            ids.tmdbId?.let { add(""tmdb":$it") }
-            ids.traktId?.let { add(""trakt":$it") }
+            ids.imdbId?.let { add("\"imdb\":\"$it\"") }
+            ids.tmdbId?.let { add("\"tmdb\":$it") }
+            ids.traktId?.let { add("\"trakt\":$it") }
         }.joinToString(",")
         if (idJson.isBlank()) return "Skipped (no Trakt/TMDB ID)"
         val req = Request.Builder()
@@ -1057,9 +1057,9 @@ class IntegrationRepositoryImpl @Inject constructor(
             else -> "shows"
         }
         val idJson = buildList {
-            ids.imdbId?.let { add(""imdb":"$it"") }
-            ids.tmdbId?.let { add(""tmdb":$it") }
-            ids.malId?.let { add(""mal":$it") }
+            ids.imdbId?.let { add("\"imdb\":\"$it\"") }
+            ids.tmdbId?.let { add("\"tmdb\":$it") }
+            ids.malId?.let { add("\"mal\":$it") }
         }.joinToString(",")
         if (idJson.isBlank()) return "Skipped (no Simkl ID)"
         val req = Request.Builder()

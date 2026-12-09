@@ -603,7 +603,7 @@ class GitHubRepoDiscoveryService @Inject constructor(
     }
 
     private fun extractOwnerAndRepo(url: String): Pair<String, String> {
-        val gh = Regex("raw\.githubusercontent\.com/([^/]+)/([^/]+)").find(url)
+        val gh = Regex("raw\\.githubusercontent\\.com/([^/]+)/([^/]+)").find(url)
         if (gh != null) return gh.groupValues[1] to gh.groupValues[2]
         val host = url.removePrefix("https://").removePrefix("http://").substringBefore('/')
         val seg = url.substringAfter(host).trim('/').split('/')

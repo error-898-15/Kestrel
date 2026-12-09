@@ -411,15 +411,15 @@ class AnymeXAndLegadoParsers @Inject constructor(
     }
 
     private fun extractOwnerRepo(url: String): String {
-        val raw = Regex("raw\.githubusercontent\.com/([^/]+)/([^/]+)").find(url)
+        val raw = Regex("raw\\.githubusercontent\\.com/([^/]+)/([^/]+)").find(url)
         if (raw != null) return "${raw.groupValues[1]}/${raw.groupValues[2]}"
-        val gh = Regex("github\.com/([^/]+)/([^/]+)").find(url)
+        val gh = Regex("github\\.com/([^/]+)/([^/]+)").find(url)
         if (gh != null) return "${gh.groupValues[1]}/${gh.groupValues[2]}"
         return url.removePrefix("https://").removePrefix("http://").substringBefore('/')
     }
 
     private fun githubAvatarFor(url: String): String? {
-        val owner = Regex("(?:raw\.githubusercontent\.com|github\.com)/([^/]+)/").find(url)?.groupValues?.get(1)
+        val owner = Regex("(?:raw\\.githubusercontent\\.com|github\\.com)/([^/]+)/").find(url)?.groupValues?.get(1)
             ?: return null
         return "https://github.com/$owner.png?size=128"
     }
