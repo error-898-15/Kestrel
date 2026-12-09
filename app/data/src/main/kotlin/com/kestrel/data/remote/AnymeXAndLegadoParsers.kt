@@ -314,7 +314,7 @@ class AnymeXAndLegadoParsers @Inject constructor(
                 isNsfw = obj.bool("isNsfw") ?: false,
                 sources = listOf(
                     MangaSourceDescriptor(
-                        id = stableId("anymex_src:$pkg:$baseUrl"),
+                        id = "anymex:$sourceId:${lang.lowercase(Locale.US)}",
                         name = name,
                         lang = lang,
                         baseUrl = baseUrl,

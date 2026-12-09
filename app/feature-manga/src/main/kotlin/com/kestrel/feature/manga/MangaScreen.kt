@@ -262,7 +262,8 @@ fun MangaScreen(
                                     sectionRows = state.sectionRows,
                                     bottomPadding = navClearance + 22.dp,
                                     onOpenManga = onOpenManga,
-                                    onSeeAll = viewModel::openSeeAll
+                                    onSeeAll = viewModel::openSeeAll,
+                                    onRetry = viewModel::loadCatalog
                                 )
                             }
                         }
@@ -374,7 +375,8 @@ private fun MangaOverviewFeed(
     sectionRows: List<MangaSectionRow>,
     bottomPadding: androidx.compose.ui.unit.Dp,
     onOpenManga: (MangaSummary) -> Unit,
-    onSeeAll: (MangaSectionRow) -> Unit
+    onSeeAll: (MangaSectionRow) -> Unit,
+    onRetry: () -> Unit
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -423,6 +425,18 @@ private fun MangaOverviewFeed(
                         }
                     }
                 }
+            }
+        }
+
+        if (sectionRows.isEmpty() && heroItems.isEmpty()) {
+            item(key = "catalog_empty_retry") {
+                EmptyStateView(
+                    icon = Icons.Outlined.AutoStories,
+                    title = "No catalog rows loaded",
+                    description = "Tap Retry to reload your installed manga sources.",
+                    actionLabel = "Retry",
+                    onAction = onRetry
+                )
             }
         }
 

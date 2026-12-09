@@ -23,6 +23,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import org.jsoup.Jsoup
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Video `SourceProvider` backed by AnymeX JS extensions (Sora Model 1 & Mangayomi Anime/Movie/TV Model 2).
@@ -74,8 +75,36 @@ class AnymeXAnimeAdapter(
         }
     }
 
+    // Preserves real titles and posters from catalog/search when a Sora module's extractDetails omits them.
+    private val recentItems = ConcurrentHashMap<String, AnymeXMediaItem>()
+
     override suspend fun getCatalog(page: Int): Result<List<CatalogRow>> = runCatching {
         if (!hasCatalog) return@runCatching emptyList()
+
+        if (descriptor.format.equals("SORA", ignoreCase = true)) {
+            val sections = engine.getSoraCatalogRows(descriptor, scriptCode, page)
+            return@runCatching sections.mapIndexedNotNull { idx, section ->
+                if (section.items.isEmpty()) return@mapIndexedNotNull null
+                section.items.forEach { recentItems[it.link] = it }
+                val typeOverride = when (section.mediaTypeHint) {
+                    "movie" -> MediaType.MOVIE
+                    "tv" -> MediaType.TV_SERIES
+                    else -> null
+                }
+                val slug = section.title.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')
+                CatalogRow(
+                    id = "$providerId:sora:${slug.ifBlank { idx.toString() }}",
+                    providerId = providerId,
+                    providerName = name,
+                    title = "$name · ${section.title}",
+                    items = section.items.map {
+                        it.toMediaSummary(extraGenre = section.extraGenre, mediaTypeOverride = typeOverride)
+                    },
+                    hasNextPage = false
+                )
+            }
+        }
+
         val (popular, latest, declaredGenres) = coroutineScope {
             val popTask = async { runCatching { engine.getPopular(descriptor, scriptCode, page) } }
             val latestTask = async { runCatching { engine.getLatest(descriptor, scriptCode, page) }.getOrDefault(emptyList()) }
@@ -87,6 +116,8 @@ class AnymeXAnimeAdapter(
         }
 
         val popularItems = popular.getOrNull().orEmpty()
+        popularItems.forEach { recentItems[it.link] = it }
+        latest.forEach { recentItems[it.link] = it }
         if (popularItems.isEmpty() && latest.isEmpty()) {
             popular.exceptionOrNull()?.let { throw it }
         }
@@ -99,6 +130,7 @@ class AnymeXAnimeAdapter(
                             engine.search(descriptor, scriptCode, query = "", page = 1, genreFilter = genreName)
                         }.getOrDefault(emptyList())
                         if (items.isNotEmpty()) {
+                            items.forEach { recentItems[it.link] = it }
                             CatalogRow(
                                 id = "$providerId:genre:${genreName.lowercase()}",
                                 providerId = providerId,
@@ -152,11 +184,13 @@ class AnymeXAnimeAdapter(
         } else {
             engine.search(descriptor, scriptCode, query = trimmed, page = page)
         }
+        items.forEach { recentItems[it.link] = it }
         items.map { it.toMediaSummary() }
     }
 
     override suspend fun load(url: String): Result<MediaDetails> = runCatching {
         val detail = engine.getDetail(descriptor, scriptCode, url)
+        val cached = recentItems[url]
         val rawChapters = detail.chapters
         val orderedChapters = if (rawChapters.size >= 2) {
             val firstNum = extractEpisodeNumber(rawChapters.first().name)
@@ -178,18 +212,27 @@ class AnymeXAnimeAdapter(
                 dataUrl = ch.url
             )
         }
+        val resolvedTitle = detail.name.takeIf { it.isNotBlank() }
+            ?: cached?.name?.takeIf { it.isNotBlank() }
+            ?: deriveTitleFromUrl(url)
+        val resolvedPoster = detail.imageUrl?.takeIf { it.isNotBlank() } ?: cached?.imageUrl
+        val resolvedType = when {
+            url.contains("/movie/", ignoreCase = true) -> MediaType.MOVIE
+            url.contains("/tv/", ignoreCase = true) -> MediaType.TV_SERIES
+            else -> primaryMediaType
+        }
         MediaDetails(
             id = "$providerId:${url.hashCode()}",
             providerId = providerId,
             providerName = name,
-            title = detail.name,
+            title = resolvedTitle,
             url = url,
-            type = primaryMediaType,
+            type = resolvedType,
             plot = detail.description,
-            posterUrl = detail.imageUrl,
+            posterUrl = resolvedPoster,
             posterHeaders = requestHeaders,
             director = detail.author,
-            tags = detail.genre,
+            tags = detail.genre.ifEmpty { cached?.genres.orEmpty() },
             episodes = episodes,
             playDataUrl = episodes.firstOrNull()?.dataUrl
         )
@@ -227,12 +270,20 @@ class AnymeXAnimeAdapter(
         ResolvedLinks(streams = streams.distinctBy { it.url }, subtitles = allSubtitles.distinctBy { it.url })
     }
 
-    private fun AnymeXMediaItem.toMediaSummary(extraGenre: String? = null): MediaSummary {
+    private fun AnymeXMediaItem.toMediaSummary(
+        extraGenre: String? = null,
+        mediaTypeOverride: MediaType? = null
+    ): MediaSummary {
         val mergedGenres = buildList {
             addAll(genres)
             if (!extraGenre.isNullOrBlank() && none { it.equals(extraGenre, ignoreCase = true) }) {
                 add(extraGenre)
             }
+        }
+        val inferredType = mediaTypeOverride ?: when {
+            link.contains("/movie/", ignoreCase = true) -> MediaType.MOVIE
+            link.contains("/tv/", ignoreCase = true) -> MediaType.TV_SERIES
+            else -> primaryMediaType
         }
         return MediaSummary(
             id = "$providerId:${link.hashCode()}",
@@ -240,11 +291,21 @@ class AnymeXAnimeAdapter(
             providerName = name,
             title = this.name,
             url = link,
-            type = primaryMediaType,
+            type = inferredType,
             posterUrl = imageUrl,
             posterHeaders = requestHeaders,
             genres = mergedGenres
         )
+    }
+
+    private fun deriveTitleFromUrl(url: String): String {
+        val cleaned = url.substringBefore('?').substringBefore('#').trimEnd('/')
+        val segment = cleaned.substringAfterLast('/').ifBlank { name }
+        return segment
+            .replace(Regex("[-_]+"), " ")
+            .trim()
+            .replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+            .ifBlank { name }
     }
 
     private fun extractEpisodeNumber(label: String): Float? =
@@ -281,7 +342,7 @@ class AnymeXMangaNovelAdapter(
     private val engine: AnymeXJsEngine
 ) : MangaSourceProvider {
 
-    override val sourceId: String = "anymex:${descriptor.id}"
+    override val sourceId: String = "anymex:${descriptor.id}:${descriptor.lang.lowercase()}"
     override val name: String = descriptor.name
     override val lang: String = descriptor.lang
     override val baseUrl: String = descriptor.baseUrl

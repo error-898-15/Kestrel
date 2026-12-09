@@ -4,6 +4,11 @@ package com.kestrel.pluginhost.anymex
 import com.kestrel.pluginhost.nuvio.JsExecutionLane
 import com.kestrel.pluginhost.nuvio.NuvioJsEngine
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -84,6 +89,14 @@ data class AnymeXPageItem(
     val headers: Map<String, String> = emptyMap()
 )
 
+@Serializable
+data class AnymeXCatalogSection(
+    val title: String,
+    val items: List<AnymeXMediaItem>,
+    val extraGenre: String? = null,
+    val mediaTypeHint: String? = null
+)
+
 /**
  * Dual-model AnymeX Extension Runtime Engine for Kestrel (:plugin-host) running on QuickJS.
  * - Model 1 (Sora): executes ES2022 async Sora JS modules (`searchResults`, `extractDetails`,
@@ -140,13 +153,167 @@ class AnymeXJsEngine @Inject constructor(
     }
 
     /**
-     * Returns true ONLY if a Sora script actually exports a native catalog/home listing function.
-     * Standard Sora modules only implement search/details/episodes/streams and must NOT fabricate fake catalogs.
+     * Returns true if a Sora script exports a native catalog/home listing function.
      */
     fun hasNativeSoraCatalog(scriptCode: String): Boolean {
         return Regex(
             """\b(?:function|async\s+function|const|let|var)\s+(?:getHome|getCatalog|fetchPopular|fetchLatest|getPopular)\b"""
         ).containsMatchIn(scriptCode)
+    }
+
+    /**
+     * Returns true if a TMDB-backed Sora module (e.g. AirFlix, 111movies, VidLink, RGShows)
+     * implements built-in bang-command catalogs (`!trending`, `!popular-movie`, `!popular-tv`, etc.).
+     */
+    fun hasSoraBangCommands(scriptCode: String): Boolean {
+        return scriptCode.contains("!trending", ignoreCase = true) ||
+            scriptCode.contains("!popular-movie", ignoreCase = true) ||
+            scriptCode.contains("!popular-tv", ignoreCase = true) ||
+            scriptCode.contains("!top-rated-movie", ignoreCase = true)
+    }
+
+    /**
+     * Builds real multi-section catalog rows for Sora modules:
+     * 1. Native Sora catalog functions (`getHome`/`getCatalog`/`fetchPopular`/`fetchLatest`) if exported.
+     * 2. Built-in Sora bang commands (`!trending`, `!popular-movie`, `!popular-tv`, `!top-rated-movie`,
+     *    `!top-rated-tv`) for TMDB-backed movie/series modules like AirFlix, 111movies, VidLink, RGShows.
+     * 3. Diverse real homepage/category rows (`Popular`, `Latest Releases`, `Movies`, `Series`, `Action`,
+     *    `Romance`) for anime/video Sora modules like Anikoto and AllAnime (never using single-show sampleQuery).
+     */
+    suspend fun getSoraCatalogRows(
+        descriptor: AnymeXSourceDescriptor,
+        scriptCode: String,
+        page: Int
+    ): List<AnymeXCatalogSection> = withContext(Dispatchers.IO) {
+        val hydrated = hydrateDescriptorFromScript(descriptor, scriptCode)
+
+        suspend fun runSoraQuery(q: String): List<AnymeXMediaItem> {
+            val res = runCatching {
+                invokeSoraMethod(hydrated, scriptCode, "searchResults", JSONArray().put(q).toString())
+            }.getOrNull() ?: return emptyList()
+            return parseSoraSearch(res.opt("data"), hydrated.baseUrl)
+        }
+
+        // Path 1: Native Sora catalog functions
+        if (hasNativeSoraCatalog(scriptCode)) {
+            val (popItems, latItems) = coroutineScope {
+                val pTask = async {
+                    for (fn in listOf("getHome", "getCatalog", "fetchPopular", "getPopular")) {
+                        if (!Regex("""\b$fn\b""").containsMatchIn(scriptCode)) continue
+                        val res = runCatching {
+                            invokeSoraMethod(hydrated, scriptCode, fn, JSONArray().put(page).toString())
+                        }.getOrNull() ?: continue
+                        val items = parseSoraSearch(res.opt("data"), hydrated.baseUrl)
+                        if (items.isNotEmpty()) return@async items
+                    }
+                    emptyList()
+                }
+                val lTask = async {
+                    for (fn in listOf("fetchLatest", "getLatestUpdates", "getLatest")) {
+                        if (!Regex("""\b$fn\b""").containsMatchIn(scriptCode)) continue
+                        val res = runCatching {
+                            invokeSoraMethod(hydrated, scriptCode, fn, JSONArray().put(page).toString())
+                        }.getOrNull() ?: continue
+                        val items = parseSoraSearch(res.opt("data"), hydrated.baseUrl)
+                        if (items.isNotEmpty()) return@async items
+                    }
+                    emptyList()
+                }
+                pTask.await() to lTask.await()
+            }
+            val nativeSections = buildList {
+                if (popItems.isNotEmpty()) add(AnymeXCatalogSection("Popular", popItems))
+                if (latItems.isNotEmpty()) add(AnymeXCatalogSection("Latest Releases", latItems))
+            }
+            if (nativeSections.isNotEmpty()) return@withContext nativeSections
+        }
+
+        if (page > 1) return@withContext emptyList()
+
+        // Path 2: TMDB-backed Sora bang-command catalogs (AirFlix, 111movies, VidLink, RGShows, etc.)
+        if (hasSoraBangCommands(scriptCode)) {
+            val bangSpecs = listOf(
+                Triple("Trending", listOf("!trending", "!hot"), Pair<String?, String?>(null, null)),
+                Triple("Popular Movies", listOf("!popular-movie", "!popmovie"), Pair<String?, String?>("Movies", "movie")),
+                Triple("Popular Series", listOf("!popular-tv", "!poptv"), Pair<String?, String?>("Series", "tv")),
+                Triple("Top Rated Movies", listOf("!top-rated-movie", "!topmovie"), Pair<String?, String?>("Movies", "movie")),
+                Triple("Top Rated Series", listOf("!top-rated-tv", "!toptv"), Pair<String?, String?>("Series", "tv"))
+            )
+            val sem = Semaphore(3)
+            val rows = coroutineScope {
+                bangSpecs.map { (sectionTitle, cmds, hints) ->
+                    async {
+                        sem.withPermit {
+                            for (cmd in cmds) {
+                                val items = runSoraQuery(cmd).take(30)
+                                if (items.isNotEmpty()) {
+                                    return@withPermit AnymeXCatalogSection(
+                                        title = sectionTitle,
+                                        items = items,
+                                        extraGenre = hints.first,
+                                        mediaTypeHint = hints.second
+                                    )
+                                }
+                            }
+                            null
+                        }
+                    }
+                }.awaitAll().filterNotNull()
+            }
+            if (rows.isNotEmpty()) return@withContext rows
+        }
+
+        // Path 3: Standard anime/video Sora modules (Anikoto, AllAnime, AllManga, etc.)
+        // Never use single-show sampleQuery (like "frieren" or "one piece") for Popular.
+        var popularItems: List<AnymeXMediaItem> = emptyList()
+        for (q in listOf("", "a", "e", "the")) {
+            val found = runSoraQuery(q)
+            if (found.isNotEmpty()) {
+                popularItems = found
+                break
+            }
+        }
+        val popularLinks = popularItems.map { it.link }.toSet()
+
+        val categorySpecs = listOf(
+            Triple("Latest Releases", listOf("2026", "2025"), Pair<String?, String?>(null, null)),
+            Triple("Movies", listOf("movie"), Pair<String?, String?>("Movies", "movie")),
+            Triple("Series", listOf("season", "tv"), Pair<String?, String?>("Series", "tv")),
+            Triple("Action", listOf("action"), Pair<String?, String?>("Action", null)),
+            Triple("Romance", listOf("romance"), Pair<String?, String?>("Romance", null))
+        )
+        val sem = Semaphore(3)
+        val extraSections = coroutineScope {
+            categorySpecs.map { (sectionTitle, queries, hints) ->
+                async {
+                    sem.withPermit {
+                        for (q in queries) {
+                            val items = runSoraQuery(q)
+                            if (items.isEmpty()) continue
+                            // Drop rows that simply repeat the Popular listing (>80% overlap)
+                            if (popularLinks.isNotEmpty()) {
+                                val overlap = items.count { it.link in popularLinks }
+                                if (overlap * 100 / items.size >= 80) continue
+                            }
+                            return@withPermit AnymeXCatalogSection(
+                                title = sectionTitle,
+                                items = items,
+                                extraGenre = hints.first,
+                                mediaTypeHint = hints.second
+                            )
+                        }
+                        null
+                    }
+                }
+            }.awaitAll().filterNotNull()
+        }
+
+        buildList {
+            if (popularItems.isNotEmpty()) {
+                add(AnymeXCatalogSection("Popular", popularItems))
+            }
+            addAll(extraSections)
+        }
     }
 
     suspend fun getPopular(
@@ -167,19 +334,11 @@ class AnymeXJsEngine @Inject constructor(
                 }
             }
             if (page > 1) return@withContext emptyList()
-            // Standard Sora modules expose searchResults(keyword) as their sole listing entrypoint.
-            // Try empty query first (returns real homepage listing on sites like Anikoto), then
-            // the module's declared sampleQuery (stored in descriptor.apiUrl), then broad live queries.
-            val sampleQuery = hydrated.apiUrl.trim()
-                .takeIf { it.isNotEmpty() && !it.startsWith("http", ignoreCase = true) }
-            val probeQueries = buildList {
-                add("")
-                if (!sampleQuery.isNullOrBlank()) add(sampleQuery)
-                add("a")
-                add("one")
-                add("the")
-                add("2025")
-            }.distinct()
+            val probeQueries = if (hasSoraBangCommands(scriptCode)) {
+                listOf("!trending", "!popular-movie", "!hot")
+            } else {
+                listOf("", "a", "e", "the")
+            }
             for (q in probeQueries) {
                 val res = runCatching {
                     invokeSoraMethod(hydrated, scriptCode, "searchResults", JSONArray().put(q).toString())
@@ -218,7 +377,12 @@ class AnymeXJsEngine @Inject constructor(
                 }
             }
             if (page > 1) return@withContext emptyList()
-            for (q in listOf("2026", "2025", "new")) {
+            val probeQueries = if (hasSoraBangCommands(scriptCode)) {
+                listOf("!popular-tv", "!top-rated-movie")
+            } else {
+                listOf("2026", "2025", "new")
+            }
+            for (q in probeQueries) {
                 val res = runCatching {
                     invokeSoraMethod(hydrated, scriptCode, "searchResults", JSONArray().put(q).toString())
                 }.getOrNull() ?: continue
@@ -492,12 +656,19 @@ class AnymeXJsEngine @Inject constructor(
     ): AnymeXDetailResult = withContext(Dispatchers.IO) {
         val hydrated = hydrateDescriptorFromScript(descriptor, scriptCode)
         if (hydrated.format.equals("SORA", ignoreCase = true)) {
-            val detailRes = runCatching {
-                invokeSoraMethod(hydrated, scriptCode, "extractDetails", JSONArray().put(url).toString())
-            }.getOrNull()
-            val epsRes = runCatching {
-                invokeSoraMethod(hydrated, scriptCode, "extractEpisodes", JSONArray().put(url).toString())
-            }.getOrNull()
+            val (detailRes, epsRes) = coroutineScope {
+                val dTask = async {
+                    runCatching {
+                        invokeSoraMethod(hydrated, scriptCode, "extractDetails", JSONArray().put(url).toString())
+                    }.getOrNull()
+                }
+                val eTask = async {
+                    runCatching {
+                        invokeSoraMethod(hydrated, scriptCode, "extractEpisodes", JSONArray().put(url).toString())
+                    }.getOrNull()
+                }
+                dTask.await() to eTask.await()
+            }
             return@withContext parseSoraDetail(url, detailRes?.opt("data"), epsRes?.opt("data"), hydrated.baseUrl)
         }
         val res = invokeMangayomiMethod(
@@ -956,6 +1127,46 @@ class AnymeXJsEngine @Inject constructor(
                 var bodyStr = '';
                 try { bodyStr = resp ? await resp.text() : ''; } catch (_te) { bodyStr = ''; }
 
+                // MangaDex API returns 403 "Bot challenge not passed" for Chrome UAs, but accepts Android Dalvik UA directly.
+                if (status === 403 && opts.method === 'GET' && bodyStr && bodyStr.indexOf('Bot challenge not passed') !== -1) {
+                  try {
+                    var dalvikHeaders = Object.assign({}, reqHeaders);
+                    for (var dk in dalvikHeaders) {
+                      if (dk.toLowerCase() === 'user-agent') delete dalvikHeaders[dk];
+                    }
+                    dalvikHeaders['User-Agent'] = 'Dalvik/2.1.0 (Linux; U; Android 14; Pixel 8 Build/AP1A.240305.019.A1)';
+                    var dResp = await global.fetch(targetUrl, Object.assign({}, opts, { headers: dalvikHeaders }));
+                    var dBody = dResp ? await dResp.text() : '';
+                    if (dResp && Number(dResp.status || 0) >= 200 && Number(dResp.status || 0) < 300 && dBody) {
+                      resp = dResp;
+                      status = Number(dResp.status);
+                      bodyStr = dBody;
+                    }
+                  } catch (_dErr) {}
+                }
+
+                // Some scripts hardcode "User-Agent": "MangaYomi" which Cloudflare rejects with 403; retry with real browser UA first.
+                var curUa = '';
+                for (var uk in reqHeaders) {
+                  if (uk.toLowerCase() === 'user-agent') curUa = String(reqHeaders[uk] || '');
+                }
+                if (status === 403 && opts.method === 'GET' && curUa && curUa.toLowerCase().indexOf('mozilla/') === -1 && curUa.toLowerCase().indexOf('dalvik/') === -1) {
+                  try {
+                    var browserHeaders = Object.assign({}, reqHeaders);
+                    for (var bk2 in browserHeaders) {
+                      if (bk2.toLowerCase() === 'user-agent') delete browserHeaders[bk2];
+                    }
+                    browserHeaders['User-Agent'] = ${JSONObject.quote(DEFAULT_UA)};
+                    var bResp = await global.fetch(targetUrl, Object.assign({}, opts, { headers: browserHeaders }));
+                    var bBody = bResp ? await bResp.text() : '';
+                    if (bResp && Number(bResp.status || 0) >= 200 && Number(bResp.status || 0) < 300 && bBody) {
+                      resp = bResp;
+                      status = Number(bResp.status);
+                      bodyStr = bBody;
+                    }
+                  } catch (_bErr) {}
+                }
+
                 var looksCf = (status === 403 || status === 503 || status === 429) ||
                   (bodyStr && (bodyStr.indexOf('Just a moment...') !== -1 || bodyStr.indexOf('cf-browser-verification') !== -1));
                 if (looksCf && opts.method === 'GET') {
@@ -1365,20 +1576,30 @@ class AnymeXJsEngine @Inject constructor(
         }
         return arr.mapNotNull { el ->
             val obj = el as? JsonObject ?: return@mapNotNull null
-            val name = (obj.str("name") ?: obj.str("title"))?.trim()?.takeIf { it.isNotBlank() }
+            val name = (obj.str("name") ?: obj.str("title"))
+                ?.let(::decodeHtmlEntities)
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
                 ?: return@mapNotNull null
+            // Preserve raw link verbatim: Mangayomi/AnymeX extensions return relative paths or raw IDs
+            // (e.g. MangaDex "/manga/uuid", Mangafire "lxx3", Mangapill "/manga/123") and expect
+            // that exact value back in getDetail(url).
             val rawLink = (obj.str("link") ?: obj.str("url") ?: obj.str("path"))?.trim()?.takeIf { it.isNotBlank() }
                 ?: return@mapNotNull null
             val rawImg = (obj.str("imageUrl") ?: obj.str("cover") ?: obj.str("poster") ?: obj.str("image"))
                 ?.trim()?.takeIf { it.isNotBlank() }
             val genres = when (val g = obj["genre"] ?: obj["genres"]) {
-                is JsonArray -> g.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf(String::isNotBlank) }
-                is JsonPrimitive -> g.contentOrNull.orEmpty().split(',').map { it.trim() }.filter { it.isNotBlank() }
+                is JsonArray -> g.mapNotNull {
+                    (it as? JsonPrimitive)?.contentOrNull?.let(::decodeHtmlEntities)?.trim()?.takeIf(String::isNotBlank)
+                }
+                is JsonPrimitive -> g.contentOrNull.orEmpty().split(',')
+                    .map { decodeHtmlEntities(it).trim() }
+                    .filter { it.isNotBlank() }
                 else -> emptyList()
             }
             AnymeXMediaItem(
                 name = name,
-                link = resolveUrl(baseUrl, rawLink),
+                link = rawLink,
                 imageUrl = rawImg?.let { resolveUrl(baseUrl, it) },
                 genres = genres
             )
@@ -1395,51 +1616,67 @@ class AnymeXJsEngine @Inject constructor(
         }
         return arr.mapNotNull { el ->
             val obj = el as? JsonObject ?: return@mapNotNull null
-            val title = (obj.str("title") ?: obj.str("name"))?.trim()?.takeIf { it.isNotBlank() }
+            val title = (obj.str("title") ?: obj.str("name"))
+                ?.let(::decodeHtmlEntities)
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
                 ?: return@mapNotNull null
-            if (title.equals("Error", ignoreCase = true) || title.equals("No results", ignoreCase = true)) {
+            if (title.equals("Error", ignoreCase = true) ||
+                title.equals("No results", ignoreCase = true) ||
+                title.equals("No results found", ignoreCase = true)
+            ) {
                 return@mapNotNull null
             }
+            // Preserve raw href verbatim so Sora modules like AirFlix ("/movie/123") and Anikoto
+            // ("anime/slug?showId=123") receive the exact identifier expected by extractDetails/extractEpisodes.
             val href = (obj.str("href") ?: obj.str("url") ?: obj.str("link"))?.trim()?.takeIf { it.isNotBlank() }
                 ?: return@mapNotNull null
             val img = (obj.str("image") ?: obj.str("poster") ?: obj.str("imageUrl"))
                 ?.trim()?.takeIf { it.isNotBlank() }
                 ?.let { resolveUrl(baseUrl, it) }
-            AnymeXMediaItem(name = title, link = resolveUrl(baseUrl, href), imageUrl = img)
+            AnymeXMediaItem(name = title, link = href, imageUrl = img)
         }
     }
 
     private fun parseDetail(dataAny: Any?, fallbackUrl: String, baseUrl: String): AnymeXDetailResult {
-        if (dataAny == null || dataAny == JSONObject.NULL) return AnymeXDetailResult(name = fallbackUrl)
+        if (dataAny == null || dataAny == JSONObject.NULL) return AnymeXDetailResult(name = "")
         val obj = runCatching { json.parseToJsonElement(dataAny.toString()) as? JsonObject }.getOrNull()
-            ?: return AnymeXDetailResult(name = fallbackUrl)
+            ?: return AnymeXDetailResult(name = "")
         val chaptersArr = (obj["chapters"] as? JsonArray)
             ?: (obj["episodes"] as? JsonArray)
             ?: (obj["list"] as? JsonArray)
             ?: JsonArray(emptyList())
         val chapters = chaptersArr.mapNotNull { chEl ->
             val cObj = chEl as? JsonObject ?: return@mapNotNull null
+            // Preserve chapter/episode URL verbatim: extensions pass raw UUIDs (MangaDex), chapter IDs
+            // (Weeb Central), relative paths (Mangapill, Mangafire, JMComic), pipe tokens (AniKoto),
+            // or JSON strings (SubsPlease) directly into getPageList/getVideoList/getHtmlContent.
             val cUrl = (cObj.str("url") ?: cObj.str("link") ?: cObj.str("href"))?.trim()?.takeIf { it.isNotBlank() }
                 ?: return@mapNotNull null
             AnymeXChapterItem(
-                name = (cObj.str("name") ?: cObj.str("title") ?: "Chapter").trim(),
-                url = resolveUrl(baseUrl, cUrl),
+                name = decodeHtmlEntities(cObj.str("name") ?: cObj.str("title") ?: "Chapter").trim(),
+                url = cUrl,
                 dateUpload = cObj.str("dateUpload") ?: (cObj["dateUpload"] as? JsonPrimitive)?.contentOrNull,
-                scanlator = cObj.str("scanlator")
+                scanlator = cObj.str("scanlator")?.let(::decodeHtmlEntities)?.trim()?.takeIf { it.isNotBlank() }
             )
         }
         val genreList = when (val g = obj["genre"] ?: obj["genres"]) {
-            is JsonArray -> g.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf(String::isNotBlank) }
-            is JsonPrimitive -> g.contentOrNull.orEmpty().split(',').map { it.trim() }.filter { it.isNotBlank() }
+            is JsonArray -> g.mapNotNull {
+                (it as? JsonPrimitive)?.contentOrNull?.let(::decodeHtmlEntities)?.trim()?.takeIf(String::isNotBlank)
+            }
+            is JsonPrimitive -> g.contentOrNull.orEmpty().split(',')
+                .map { decodeHtmlEntities(it).trim() }
+                .filter { it.isNotBlank() }
             else -> emptyList()
         }
         val rawImg = (obj.str("imageUrl") ?: obj.str("cover") ?: obj.str("poster"))?.trim()?.takeIf { it.isNotBlank() }
+        val decodedName = (obj.str("name") ?: obj.str("title"))?.let(::decodeHtmlEntities)?.trim().orEmpty()
         return AnymeXDetailResult(
-            name = (obj.str("name") ?: obj.str("title") ?: "Unknown").trim(),
+            name = decodedName,
             imageUrl = rawImg?.let { resolveUrl(baseUrl, it) },
-            description = obj.str("description") ?: obj.str("synopsis"),
-            author = obj.str("author"),
-            artist = obj.str("artist"),
+            description = (obj.str("description") ?: obj.str("synopsis"))?.let(::decodeHtmlEntities)?.trim(),
+            author = obj.str("author")?.let(::decodeHtmlEntities)?.trim(),
+            artist = obj.str("artist")?.let(::decodeHtmlEntities)?.trim(),
             status = (obj["status"] as? JsonPrimitive)?.intOrNull ?: 0,
             genre = genreList,
             chapters = chapters
@@ -1470,18 +1707,53 @@ class AnymeXJsEngine @Inject constructor(
         }
         val chapters = epsArr.mapIndexedNotNull { index, epEl ->
             val eo = epEl as? JsonObject ?: return@mapIndexedNotNull null
-            val epHref = (eo.str("href") ?: eo.str("url") ?: eo.str("link"))?.trim() ?: return@mapIndexedNotNull null
+            // Preserve episode href verbatim (e.g. AirFlix "/movie/123" or "/tv/123/1/1", Anikoto "anime/...?ids=...").
+            val epHref = (eo.str("href") ?: eo.str("url") ?: eo.str("link"))?.trim()?.takeIf { it.isNotBlank() }
+                ?: return@mapIndexedNotNull null
             val num = (eo["number"] as? JsonPrimitive)?.contentOrNull ?: (index + 1).toString()
-            val title = eo.str("title")?.takeIf { it.isNotBlank() } ?: "Episode $num"
-            AnymeXChapterItem(name = title, url = resolveUrl(baseUrl, epHref))
+            val title = eo.str("title")?.let(::decodeHtmlEntities)?.trim()?.takeIf { it.isNotBlank() }
+                ?: "Episode $num"
+            AnymeXChapterItem(name = title, url = epHref)
         }
         val rawImg = dObj?.let { it.str("image") ?: it.str("poster") ?: it.str("imageUrl") }
+        val decodedTitle = dObj?.let { it.str("title") ?: it.str("name") }?.let(::decodeHtmlEntities)?.trim().orEmpty()
         return AnymeXDetailResult(
-            name = dObj?.str("title") ?: dObj?.str("name") ?: "Anime",
+            name = decodedTitle,
             imageUrl = rawImg?.let { resolveUrl(baseUrl, it) },
-            description = dObj?.str("description") ?: dObj?.str("synopsis"),
+            description = (dObj?.str("description") ?: dObj?.str("synopsis"))?.let(::decodeHtmlEntities)?.trim(),
             chapters = chapters
         )
+    }
+
+    private fun decodeHtmlEntities(raw: String): String {
+        if ('&' !in raw) return raw
+        var out = raw
+            .replace("&amp;", "&")
+            .replace("&quot;", "\"")
+            .replace("&apos;", "'")
+            .replace("&#039;", "'")
+            .replace("&#39;", "'")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&nbsp;", " ")
+            .replace("&ndash;", "–")
+            .replace("&mdash;", "—")
+            .replace("&lsquo;", "‘")
+            .replace("&rsquo;", "’")
+            .replace("&ldquo;", "“")
+            .replace("&rdquo;", "”")
+            .replace("&hellip;", "…")
+        if ("&#" in out) {
+            out = NUMERIC_DEC_ENTITY_REGEX.replace(out) { m ->
+                val cp = m.groupValues[1].toIntOrNull()
+                if (cp != null && Character.isValidCodePoint(cp)) String(Character.toChars(cp)) else m.value
+            }
+            out = NUMERIC_HEX_ENTITY_REGEX.replace(out) { m ->
+                val cp = m.groupValues[1].toIntOrNull(16)
+                if (cp != null && Character.isValidCodePoint(cp)) String(Character.toChars(cp)) else m.value
+            }
+        }
+        return out
     }
 
     private fun parseVideoList(dataAny: Any?, baseUrl: String): List<AnymeXVideoItem> {
@@ -1644,5 +1916,7 @@ class AnymeXJsEngine @Inject constructor(
     private companion object {
         const val DEFAULT_UA =
             "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+        val NUMERIC_DEC_ENTITY_REGEX = Regex("&#(\\d+);")
+        val NUMERIC_HEX_ENTITY_REGEX = Regex("&#[xX]([0-9a-fA-F]+);")
     }
 }

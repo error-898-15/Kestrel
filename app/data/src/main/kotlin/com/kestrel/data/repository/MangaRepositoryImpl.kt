@@ -231,12 +231,12 @@ class MangaRepositoryImpl @Inject constructor(
         mangaRepoDao.upsert(parsed.repo.toEntity())
         val existingEntities = mangaExtensionDao.getByRepo(parsed.repo.id)
         val existingById = existingEntities.associateBy { it.id }
-        val existingByName = existingEntities.associateBy {
-            it.name.lowercase().replace(Regex("[^a-z0-9]"), "")
+        val existingByNameAndLang = existingEntities.associateBy {
+            "${it.name.lowercase().replace(Regex("[^a-z0-9]"), "")}:${it.lang.lowercase()}"
         }
         val merged = parsed.extensions.map { ext ->
             val old = existingById[ext.id]
-                ?: existingByName[ext.name.lowercase().replace(Regex("[^a-z0-9]"), "")]
+                ?: existingByNameAndLang["${ext.name.lowercase().replace(Regex("[^a-z0-9]"), "")}:${ext.lang.lowercase()}"]
             if (old != null) {
                 ext.copy(
                     localApkPath = old.localApkPath,
@@ -748,6 +748,14 @@ class MangaRepositoryImpl @Inject constructor(
                 )
             }
         }
+        if (rows.isEmpty()) {
+            val firstFailure = providerResults.firstNotNullOfOrNull { (_, pop, lat) ->
+                pop.exceptionOrNull() ?: lat?.exceptionOrNull()
+            } ?: loadError?.exceptionOrNull()
+            if (firstFailure != null) {
+                return Result.failure(firstFailure)
+            }
+        }
         return Result.success(rows)
     }
 
@@ -1183,7 +1191,13 @@ class MangaRepositoryImpl @Inject constructor(
                     MangaPluginKind.LEGADO_MANGA -> {
                         if (!anymeXMangaProviders.containsKey(ext.id)) {
                             anymeXAndLegadoRuntimeBridge.loadMangaOrNovelExtension(ext)
-                                .onSuccess { anymeXMangaProviders[ext.id] = it }
+                                .onSuccess { loaded ->
+                                    anymeXMangaProviders[ext.id] = loaded
+                                    val synced = providersToDescriptors(listOf(loaded), ext.sources)
+                                    if (synced != ext.sources) {
+                                        mangaExtensionDao.upsert(ext.copy(sources = synced).toEntity(json))
+                                    }
+                                }
                                 .onFailure { lastError = it }
                         }
                     }
@@ -1191,7 +1205,13 @@ class MangaRepositoryImpl @Inject constructor(
                     MangaPluginKind.LEGADO -> {
                         if (!scriptNovelProviders.containsKey(ext.id)) {
                             anymeXAndLegadoRuntimeBridge.loadMangaOrNovelExtension(ext)
-                                .onSuccess { scriptNovelProviders[ext.id] = it }
+                                .onSuccess { loaded ->
+                                    scriptNovelProviders[ext.id] = loaded
+                                    val synced = providersToDescriptors(listOf(loaded), ext.sources)
+                                    if (synced != ext.sources) {
+                                        mangaExtensionDao.upsert(ext.copy(sources = synced).toEntity(json))
+                                    }
+                                }
                                 .onFailure { lastError = it }
                         }
                     }
