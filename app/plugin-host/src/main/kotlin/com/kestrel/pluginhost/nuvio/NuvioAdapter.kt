@@ -23,9 +23,11 @@ import java.security.MessageDigest
 
 /**
  * Adapts a user-enabled Nuvio JS scraper into Kizaku's [SourceProvider].
- * Runs script-exported getCatalog/search/getItemDetails when provided, and otherwise
- * falls back to niche-matched per-provider catalogs & metadata via [CinemetaCatalogClient],
- * resolving numeric TMDB IDs for getStreams() playback.
+ *
+ * Real Nuvio plugins are stream-server providers driven by numeric TMDB IDs (catalogs and
+ * metadata come from TMDB). Therefore [hasCatalog] is ONLY `true` when the installed JS script
+ * explicitly exports `getCatalog()` or `getHome()`. Fake Cinemeta/AniList fallback catalogs
+ * are never fabricated for Nuvio plugins.
  */
 class NuvioAdapter(
     private val plugin: PluginMetadata,
@@ -49,24 +51,6 @@ class NuvioAdapter(
             else -> MediaType.OTHER
         }
     }.toSet().ifEmpty { setOf(MediaType.MOVIE, MediaType.TV_SERIES) }
-
-    override val hasCatalog: Boolean = true
-
-    private fun buildProfile(): NuvioCatalogProfile {
-        val values = settingsStore?.getValues(pluginId).orEmpty()
-        val tmdbKey = values["tmdbApiKey"]
-            ?: values["tmdb_api_key"]
-            ?: values["TMDB_API_KEY"]
-        return NuvioCatalogProfile(
-            providerId = providerId,
-            internalName = plugin.internalName,
-            displayName = plugin.displayName,
-            description = plugin.description,
-            language = plugin.language,
-            supportedTypes = supportedTypes,
-            customTmdbApiKey = tmdbKey?.trim()?.takeIf { it.isNotEmpty() }
-        )
-    }
 
     @Volatile
     private var cachedScriptLastMod: Long = -1L
@@ -92,44 +76,33 @@ class NuvioAdapter(
         return text
     }
 
+    private fun scriptExportsCatalog(): Boolean {
+        val code = readScriptCached() ?: return false
+        return CATALOG_EXPORT_REGEX.containsMatchIn(code)
+    }
+
+    override val hasCatalog: Boolean
+        get() = scriptExportsCatalog()
+
     override suspend fun getCatalog(page: Int): Result<List<CatalogRow>> =
         sandbox.execute(pluginId) {
             val safePage = page.coerceAtLeast(1)
-
-            // 1. Check if the JS scraper itself exports getCatalog() / getHome()
-            val scriptCode = readScriptCached()
-            if (scriptCode != null && (
-                    scriptCode.contains("getCatalog") ||
-                    scriptCode.contains("getHome")
-                )
-            ) {
-                val customOut = runCatching {
-                    engine.executeGetCatalog(
-                        pluginId = pluginId,
-                        scraperId = plugin.internalName,
-                        scriptCode = scriptCode,
-                        page = safePage
-                    )
-                }.getOrNull()
-                if (customOut != null && customOut.optBoolean("hasCustomCatalog", false)) {
-                    val customRows = parseCustomCatalogSections(customOut.optJSONArray("sections"))
-                    if (customRows.isNotEmpty()) {
-                        return@execute customRows
-                    }
-                }
+            val scriptCode = readScriptCached() ?: return@execute emptyList()
+            if (!CATALOG_EXPORT_REGEX.containsMatchIn(scriptCode)) {
+                return@execute emptyList()
             }
-
-            // 2. Otherwise use per-provider niche-matched & rotated catalogs
-            if (safePage > 5) return@execute emptyList()
-            catalogClient.fetchCatalogsForProvider(buildProfile(), safePage).map { section ->
-                CatalogRow(
-                    id = stableId("$providerId:${section.id}:$safePage"),
-                    providerId = providerId,
-                    providerName = name,
-                    title = section.title,
-                    items = section.items.map { mapCatalogItem(it) },
-                    hasNextPage = section.items.size >= 10 && safePage < 5
+            val customOut = runCatching {
+                engine.executeGetCatalog(
+                    pluginId = pluginId,
+                    scraperId = plugin.internalName,
+                    scriptCode = scriptCode,
+                    page = safePage
                 )
+            }.getOrNull() ?: return@execute emptyList()
+            if (customOut.optBoolean("hasCustomCatalog", false)) {
+                parseCustomCatalogSections(customOut.optJSONArray("sections"))
+            } else {
+                emptyList()
             }
         }
 
@@ -138,45 +111,43 @@ class NuvioAdapter(
             val trimmed = query.trim()
             if (trimmed.isBlank()) return@execute emptyList()
             val safePage = page.coerceAtLeast(1)
-
-            val scriptCode = readScriptCached()
-            if (scriptCode != null && Regex("\\bsearch\\b").containsMatchIn(scriptCode)) {
-                val customOut = runCatching {
-                    engine.executeSearch(
-                        pluginId = pluginId,
-                        scraperId = plugin.internalName,
-                        scriptCode = scriptCode,
-                        query = trimmed,
-                        page = safePage
-                    )
-                }.getOrNull()
-                if (customOut != null && customOut.optBoolean("hasCustomSearch", false)) {
-                    val items = parseCustomSummaryArray(customOut.optJSONArray("items"))
-                    if (items.isNotEmpty()) return@execute items
-                }
+            val scriptCode = readScriptCached() ?: return@execute emptyList()
+            if (!SEARCH_EXPORT_REGEX.containsMatchIn(scriptCode)) {
+                return@execute emptyList()
             }
-
-            catalogClient.searchForProvider(trimmed, buildProfile(), safePage)
-                .map { mapCatalogItem(it) }
+            val customOut = runCatching {
+                engine.executeSearch(
+                    pluginId = pluginId,
+                    scraperId = plugin.internalName,
+                    scriptCode = scriptCode,
+                    query = trimmed,
+                    page = safePage
+                )
+            }.getOrNull() ?: return@execute emptyList()
+            if (customOut.optBoolean("hasCustomSearch", false)) {
+                parseCustomSummaryArray(customOut.optJSONArray("items"))
+            } else {
+                emptyList()
+            }
         }
 
     override suspend fun load(url: String): Result<MediaDetails> =
         sandbox.execute(pluginId) {
             when {
                 url.startsWith("nuvio:") -> loadCustomNuvioDetails(url)
-                url.startsWith("anilist:") -> loadAniListToken(url)
-                url.startsWith("kitsu:") -> loadKitsuToken(url)
-                url.startsWith("tmdbmeta:") -> loadTmdbMetaToken(url)
-                url.startsWith("cinemeta:") -> loadCinemetaToken(url)
-                else -> MediaDetails(
-                    id = stableId("$providerId:$url"),
-                    providerId = providerId,
-                    providerName = name,
-                    title = url,
-                    url = url,
-                    type = MediaType.MOVIE,
-                    playDataUrl = url
-                )
+                else -> {
+                    val target = parseTarget(url)
+                    val kind = if (target.mediaType.equals("movie", ignoreCase = true)) MediaType.MOVIE else MediaType.TV_SERIES
+                    MediaDetails(
+                        id = stableId("$providerId:$url"),
+                        providerId = providerId,
+                        providerName = name,
+                        title = url,
+                        url = url,
+                        type = kind,
+                        playDataUrl = buildToken(target)
+                    )
+                }
             }
         }
 
@@ -239,7 +210,7 @@ class NuvioAdapter(
                 providerName = name,
                 title = title,
                 url = url,
-                type = mapCinemetaType(rawType),
+                type = mapMediaType(rawType),
                 plot = detailsObj.optString("description").ifBlank { detailsObj.optString("plot") }.takeIf { it.isNotBlank() },
                 posterUrl = detailsObj.optString("poster").ifBlank { detailsObj.optString("posterUrl") }.takeIf { it.isNotBlank() },
                 backdropUrl = detailsObj.optString("backdrop").ifBlank { detailsObj.optString("background") }.takeIf { it.isNotBlank() },
@@ -261,148 +232,18 @@ class NuvioAdapter(
         )
     }
 
-    private suspend fun loadAniListToken(url: String): MediaDetails {
-        val parts = url.removePrefix("anilist:").split(":")
-        val type = parts.getOrNull(0).orEmpty().ifBlank { "series" }
-        val aniId = parts.getOrNull(1).orEmpty().ifBlank { url }
-        val hintTmdb = parts.getOrNull(2)?.takeIf { it.isNotBlank() }
-
-        val meta = catalogClient.fetchAniListMeta(type, aniId)
-            ?: error("$name returned no details for AniList $aniId")
-        val resolvedTmdb = meta.moviedbId
-            ?: hintTmdb
-            ?: catalogClient.resolveArmIds("anilist", aniId).first
-        return buildDetailsFromMeta(meta = meta, rawUrl = url, tmdbOrFallback = resolvedTmdb ?: meta.id)
-    }
-
-    private suspend fun loadKitsuToken(url: String): MediaDetails {
-        val parts = url.removePrefix("kitsu:").split(":")
-        val type = parts.getOrNull(0).orEmpty().ifBlank { "series" }
-        val rawKitsuId = parts.getOrNull(1).orEmpty().ifBlank { url }
-        val hintTmdb = parts.getOrNull(2)?.takeIf { it.isNotBlank() }
-
-        val meta = catalogClient.fetchKitsuMeta(type, rawKitsuId)
-            ?: catalogClient.fetchMeta(type, rawKitsuId)
-            ?: error("$name returned no details for $rawKitsuId")
-        val numericKitsu = rawKitsuId.removePrefix("kitsu:")
-        val resolvedTmdb = meta.moviedbId
-            ?: hintTmdb
-            ?: catalogClient.resolveArmIds("kitsu", numericKitsu).first
-        return buildDetailsFromMeta(meta = meta, rawUrl = url, tmdbOrFallback = resolvedTmdb ?: meta.id)
-    }
-
-    private suspend fun loadTmdbMetaToken(url: String): MediaDetails {
-        val parts = url.removePrefix("tmdbmeta:").split(":")
-        val type = parts.getOrNull(0).orEmpty().ifBlank { "movie" }
-        val tmdbId = parts.getOrNull(1).orEmpty().ifBlank { url }
-        val tmdbKey = buildProfile().customTmdbApiKey
-        val meta = if (!tmdbKey.isNullOrBlank()) {
-            catalogClient.fetchTmdbMeta(type, tmdbId, tmdbKey)
-        } else {
-            null
-        } ?: error("$name returned no TMDB details for $tmdbId")
-        return buildDetailsFromMeta(meta = meta, rawUrl = url, tmdbOrFallback = tmdbId)
-    }
-
-    private suspend fun loadCinemetaToken(url: String): MediaDetails {
-        val parts = url.removePrefix("cinemeta:").split(":")
-        val type = parts.getOrNull(0).orEmpty().ifBlank { "movie" }
-        val id = parts.getOrNull(1).orEmpty().ifBlank { url }
-        val hintTmdb = parts.getOrNull(2)?.takeIf { it.isNotBlank() }
-
-        val tmdbApiKey = buildProfile().customTmdbApiKey
-        val meta = catalogClient.fetchMeta(type, id)
-        if (meta != null) {
-            val resolvedTmdb = meta.moviedbId
-                ?: hintTmdb
-                ?: catalogClient.resolveExternalIds(
-                    title = meta.name,
-                    year = meta.releaseInfo?.take(4)?.toIntOrNull(),
-                    mediaType = mapCinemetaType(meta.type),
-                    rawMediaUrl = url,
-                    originDataUrl = meta.id,
-                    tmdbApiKey = tmdbApiKey
-                ).tmdbId
-            return buildDetailsFromMeta(meta = meta, rawUrl = url, tmdbOrFallback = resolvedTmdb ?: meta.id)
-        }
-
-        // Handle IndiaStreams items that may use numeric TMDB IDs or unindexed IMDb IDs
-        val cleanId = id.removePrefix("tmdb:").removePrefix("tmdb_")
-        val resolvedTmdb = hintTmdb ?: when {
-            cleanId.all(Char::isDigit) -> cleanId
-            id.startsWith("tt", ignoreCase = true) -> catalogClient.resolveExternalIds(
-                title = "",
-                mediaType = mapCinemetaType(type),
-                rawMediaUrl = url,
-                originDataUrl = id,
-                tmdbApiKey = tmdbApiKey
-            ).tmdbId
-            else -> null
-        } ?: cleanId
-        val mediaKind = if (type.equals("movie", ignoreCase = true)) "movie" else "tv"
-        return MediaDetails(
-            id = stableId("$providerId:$id"),
-            providerId = providerId,
-            providerName = name,
-            title = id,
-            url = url,
-            type = mapCinemetaType(type),
-            playDataUrl = "tmdb:$resolvedTmdb:$mediaKind"
-        )
-    }
-
-    private fun buildDetailsFromMeta(
-        meta: CinemetaMetaDetail,
-        rawUrl: String,
-        tmdbOrFallback: String
-    ): MediaDetails {
-        val mediaKind = if (meta.type.equals("movie", ignoreCase = true)) "movie" else "tv"
-        val episodes = meta.videos
-            .sortedWith(compareBy<CinemetaVideoItem>({ it.season ?: 0 }, { it.episode ?: 0 }))
-            .mapIndexed { idx, v ->
-                val s = v.season ?: 1
-                val e = v.episode ?: (idx + 1)
-                Episode(
-                    id = stableId("$providerId:${v.id}:$s:$e"),
-                    name = v.title ?: "Episode $e",
-                    season = s,
-                    episodeNumber = e,
-                    dataUrl = "tmdb:$tmdbOrFallback:$mediaKind:$s:$e",
-                    posterUrl = v.thumbnail,
-                    description = v.overview
-                )
-            }
-
-        return MediaDetails(
-            id = stableId("$providerId:${meta.id}"),
-            providerId = providerId,
-            providerName = name,
-            title = meta.name,
-            url = rawUrl,
-            type = mapCinemetaType(meta.type),
-            plot = meta.description,
-            posterUrl = meta.poster,
-            backdropUrl = meta.background ?: meta.poster,
-            logoUrl = meta.logo,
-            year = meta.releaseInfo?.take(4)?.toIntOrNull(),
-            durationMinutes = meta.runtime?.filter(Char::isDigit)?.toIntOrNull(),
-            rating = meta.imdbRating?.toDoubleOrNull(),
-            tags = meta.genres,
-            actors = meta.cast.map { ActorCredit(name = it) },
-            episodes = episodes,
-            playDataUrl = if (episodes.isEmpty()) "tmdb:$tmdbOrFallback:$mediaKind" else episodes.first().dataUrl
-        )
-    }
-
     override suspend fun getLinks(data: String): Result<ResolvedLinks> =
         getLinks(data = data, timeoutMs = 30_000L)
 
     override suspend fun getLinks(data: String, timeoutMs: Long): Result<ResolvedLinks> =
         sandbox.execute(pluginId, timeoutMs = timeoutMs.coerceAtLeast(5_000L)) {
             val scriptCode = readScriptCached() ?: error("Nuvio scraper file is not installed")
-            val target = parseTarget(data)
+            val rawTarget = parseTarget(data)
+            val resolvedTmdbId = resolveNumericTmdbIdIfNeeded(rawTarget)
+            val target = rawTarget.copy(tmdbId = resolvedTmdbId)
 
-            val output = engine.executeGetStreams(
+            val firstTimeout = (timeoutMs - 1_500L).coerceAtLeast(4_000L)
+            val primaryOutput = engine.executeGetStreams(
                 pluginId = pluginId,
                 scraperId = plugin.internalName,
                 scriptCode = scriptCode,
@@ -410,149 +251,202 @@ class NuvioAdapter(
                 mediaType = target.mediaType,
                 season = target.season,
                 episode = target.episode,
-                timeoutMs = (timeoutMs - 1_500L).coerceAtLeast(4_000L)
+                timeoutMs = firstTimeout
             )
-            if (output.has("error") && !output.has("streams")) {
-                error(output.optString("error"))
+            val primaryParsed = parseStreamsOutput(primaryOutput)
+            if (primaryParsed.streams.isNotEmpty()) {
+                return@execute primaryParsed
             }
 
-            val streamsArr = output.optJSONArray("streams")
-            val streams = mutableListOf<StreamSource>()
-            val subtitles = mutableListOf<SubtitleTrack>()
-
-            if (streamsArr != null) {
-                for (i in 0 until streamsArr.length()) {
-                    val obj = streamsArr.optJSONObject(i) ?: continue
-                    val streamUrl = listOf("url", "streamUrl", "stream", "proxy_url", "file", "link", "src", "videoUrl")
-                        .firstNotNullOfOrNull { key ->
-                            if (!obj.isNull(key)) obj.optString(key).trim().takeIf { it.isNotBlank() } else null
-                        }
-                        ?: continue
-
-                    if (!streamUrl.startsWith("http://", ignoreCase = true) &&
-                        !streamUrl.startsWith("https://", ignoreCase = true)
-                    ) {
-                        continue
-                    }
-
-                    val mergedHeaders = LinkedHashMap<String, String>()
-                    obj.optJSONObject("headers")?.toStringMap()?.let { mergedHeaders.putAll(it) }
-                    val hints = obj.optJSONObject("behaviorHints")
-                    hints?.optJSONObject("headers")?.toStringMap()?.let { mergedHeaders.putAll(it) }
-                    hints?.optJSONObject("proxyHeaders")?.optJSONObject("request")?.toStringMap()?.let {
-                        mergedHeaders.putAll(it)
-                    }
-                    listOf("referer", "Referer", "referrer").forEach { rk ->
-                        if (!obj.isNull(rk)) {
-                            val rv = obj.optString(rk).trim()
-                            if (rv.isNotBlank() && mergedHeaders.keys.none { it.equals("referer", ignoreCase = true) }) {
-                                mergedHeaders["Referer"] = rv
-                            }
-                        }
-                    }
-                    if (!obj.isNull("origin")) {
-                        val ov = obj.optString("origin").trim()
-                        if (ov.isNotBlank() && mergedHeaders.keys.none { it.equals("origin", ignoreCase = true) }) {
-                            mergedHeaders["Origin"] = ov
-                        }
-                    }
-                    listOf("userAgent", "user-agent", "User-Agent").forEach { uk ->
-                        if (!obj.isNull(uk)) {
-                            val uv = obj.optString(uk).trim()
-                            if (uv.isNotBlank() && mergedHeaders.keys.none { it.equals("user-agent", ignoreCase = true) }) {
-                                mergedHeaders["User-Agent"] = uv
-                            }
-                        }
-                    }
-
-                    val rawQuality = listOf("quality", "resolution", "label", "title", "name")
-                        .firstNotNullOfOrNull { k ->
-                            if (!obj.isNull(k)) obj.optString(k).trim().takeIf { it.isNotBlank() } else null
-                        }.orEmpty()
-
-                    val combinedSearchText = listOfNotNull(
-                        rawQuality,
-                        obj.optString("title").takeIf { !obj.isNull("title") },
-                        obj.optString("name").takeIf { !obj.isNull("name") },
-                        obj.optString("description").takeIf { !obj.isNull("description") }
-                    ).joinToString(" ")
-
-                    val qualityScore = when {
-                        combinedSearchText.contains("4K", ignoreCase = true) ||
-                            combinedSearchText.contains("2160", ignoreCase = true) -> 2160
-                        else -> Regex("(\\d{3,4})p", RegexOption.IGNORE_CASE)
-                            .find(combinedSearchText)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-                    }
-                    val qualityLabel = when {
-                        !obj.isNull("quality") && obj.optString("quality").isNotBlank() -> obj.optString("quality").trim()
-                        qualityScore >= 2160 -> "2160p"
-                        qualityScore > 0 -> "${qualityScore}p"
-                        else -> "Auto"
-                    }
-
-                    val lowerUrl = streamUrl.lowercase()
-                    val declaredType = listOf("type", "format")
-                        .firstNotNullOfOrNull { k -> if (!obj.isNull(k)) obj.optString(k).lowercase() else null }
-                        .orEmpty()
-                    val format = when {
-                        ".m3u8" in lowerUrl || "m3u8" in declaredType || declaredType == "hls" -> StreamFormat.HLS
-                        ".mpd" in lowerUrl || "mpd" in declaredType || declaredType == "dash" -> StreamFormat.DASH
-                        ".mp4" in lowerUrl || ".mkv" in lowerUrl || ".webm" in lowerUrl || declaredType == "mp4" -> StreamFormat.MP4
-                        else -> StreamFormat.OTHER
-                    }
-
-                    val itemSubsList = mutableListOf<SubtitleTrack>()
-                    listOf("subtitles", "captions", "tracks").forEach { subKey ->
-                        val itemSubs = obj.optJSONArray(subKey)
-                        if (itemSubs != null) {
-                            for (s in 0 until itemSubs.length()) {
-                                val subObj = itemSubs.optJSONObject(s) ?: continue
-                                val subUrl = listOf("url", "file", "src")
-                                    .firstNotNullOfOrNull { k ->
-                                        if (!subObj.isNull(k)) subObj.optString(k).trim().takeIf { it.isNotBlank() } else null
-                                    } ?: continue
-                                val lang = listOf("lang", "language", "srclang")
-                                    .firstNotNullOfOrNull { k ->
-                                        if (!subObj.isNull(k)) subObj.optString(k).trim().takeIf { it.isNotBlank() } else null
-                                    } ?: "und"
-                                val label = if (!subObj.isNull("label")) subObj.optString("label").ifBlank { lang } else lang
-                                val track = SubtitleTrack(url = subUrl, language = lang, label = label)
-                                itemSubsList.add(track)
-                                subtitles.add(track)
-                            }
-                        }
-                    }
-
-                    val rawTitle = if (!obj.isNull("title")) obj.optString("title").trim() else ""
-                    val rawName = if (!obj.isNull("name")) obj.optString("name").trim() else ""
-                    val rawServer = if (!obj.isNull("server")) obj.optString("server").trim() else ""
-                    val extractorLabel = listOf(rawTitle, rawName, rawServer)
-                        .firstOrNull { it.isNotBlank() && !it.equals(name, ignoreCase = true) }
-                        ?: rawName.ifBlank { rawServer }.ifBlank { name }
-
-                    streams.add(
-                        StreamSource(
-                            id = stableId("$providerId:$streamUrl:$i"),
-                            providerId = providerId,
-                            providerName = name,
-                            extractorName = extractorLabel,
-                            url = streamUrl,
-                            qualityLabel = qualityLabel,
-                            qualityScore = qualityScore,
-                            format = format,
-                            headers = mergedHeaders,
-                            referer = mergedHeaders["Referer"] ?: mergedHeaders["referer"],
-                            subtitles = itemSubsList
-                        )
+            // Nuvio scrapers vary between checking mediaType === "tv" and mediaType === "series".
+            val altMediaType = when (target.mediaType.lowercase()) {
+                "tv" -> "series"
+                "series" -> "tv"
+                else -> null
+            }
+            if (altMediaType != null) {
+                val altOutput = runCatching {
+                    engine.executeGetStreams(
+                        pluginId = pluginId,
+                        scraperId = plugin.internalName,
+                        scriptCode = scriptCode,
+                        tmdbId = target.tmdbId,
+                        mediaType = altMediaType,
+                        season = target.season,
+                        episode = target.episode,
+                        timeoutMs = (firstTimeout / 2L).coerceAtLeast(4_000L)
                     )
+                }.getOrNull()
+                if (altOutput != null) {
+                    val altParsed = parseStreamsOutput(altOutput)
+                    if (altParsed.streams.isNotEmpty()) {
+                        return@execute altParsed
+                    }
                 }
             }
 
-            ResolvedLinks(
-                streams = streams.distinctBy { it.url }.sortedByDescending { it.qualityScore },
-                subtitles = subtitles.distinctBy { it.url }
-            )
+            if (primaryOutput.has("error") && !primaryOutput.has("streams")) {
+                error(primaryOutput.optString("error"))
+            }
+            primaryParsed
         }
+
+    private suspend fun resolveNumericTmdbIdIfNeeded(target: NuvioTarget): String {
+        val id = target.tmdbId.trim()
+        if (id.all(Char::isDigit) && id.isNotEmpty()) return id
+        val values = settingsStore?.getValues(pluginId).orEmpty()
+        val tmdbKey = values["tmdbApiKey"] ?: values["tmdb_api_key"] ?: values["TMDB_API_KEY"]
+        val mediaType = if (target.mediaType.equals("movie", ignoreCase = true)) MediaType.MOVIE else MediaType.TV_SERIES
+        val resolved = runCatching {
+            catalogClient.resolveExternalIds(
+                title = "",
+                mediaType = mediaType,
+                rawMediaUrl = id,
+                originDataUrl = id,
+                tmdbApiKey = tmdbKey
+            )
+        }.getOrNull()
+        return resolved?.tmdbId?.takeIf { it.isNotBlank() } ?: id
+    }
+
+    private fun parseStreamsOutput(output: JSONObject): ResolvedLinks {
+        val streamsArr = output.optJSONArray("streams")
+        val streams = mutableListOf<StreamSource>()
+        val subtitles = mutableListOf<SubtitleTrack>()
+
+        if (streamsArr != null) {
+            for (i in 0 until streamsArr.length()) {
+                val obj = streamsArr.optJSONObject(i) ?: continue
+                val streamUrl = listOf("url", "streamUrl", "stream", "proxy_url", "file", "link", "src", "videoUrl")
+                    .firstNotNullOfOrNull { key ->
+                        if (!obj.isNull(key)) obj.optString(key).trim().takeIf { it.isNotBlank() } else null
+                    }
+                    ?: continue
+
+                if (!streamUrl.startsWith("http://", ignoreCase = true) &&
+                    !streamUrl.startsWith("https://", ignoreCase = true)
+                ) {
+                    continue
+                }
+
+                val mergedHeaders = LinkedHashMap<String, String>()
+                obj.optJSONObject("headers")?.toStringMap()?.let { mergedHeaders.putAll(it) }
+                val hints = obj.optJSONObject("behaviorHints")
+                hints?.optJSONObject("headers")?.toStringMap()?.let { mergedHeaders.putAll(it) }
+                hints?.optJSONObject("proxyHeaders")?.optJSONObject("request")?.toStringMap()?.let {
+                    mergedHeaders.putAll(it)
+                }
+                listOf("referer", "Referer", "referrer").forEach { rk ->
+                    if (!obj.isNull(rk)) {
+                        val rv = obj.optString(rk).trim()
+                        if (rv.isNotBlank() && mergedHeaders.keys.none { it.equals("referer", ignoreCase = true) }) {
+                            mergedHeaders["Referer"] = rv
+                        }
+                    }
+                }
+                if (!obj.isNull("origin")) {
+                    val ov = obj.optString("origin").trim()
+                    if (ov.isNotBlank() && mergedHeaders.keys.none { it.equals("origin", ignoreCase = true) }) {
+                        mergedHeaders["Origin"] = ov
+                    }
+                }
+                listOf("userAgent", "user-agent", "User-Agent").forEach { uk ->
+                    if (!obj.isNull(uk)) {
+                        val uv = obj.optString(uk).trim()
+                        if (uv.isNotBlank() && mergedHeaders.keys.none { it.equals("user-agent", ignoreCase = true) }) {
+                            mergedHeaders["User-Agent"] = uv
+                        }
+                    }
+                }
+
+                val rawQuality = listOf("quality", "resolution", "label", "title", "name")
+                    .firstNotNullOfOrNull { k ->
+                        if (!obj.isNull(k)) obj.optString(k).trim().takeIf { it.isNotBlank() } else null
+                    }.orEmpty()
+
+                val combinedSearchText = listOfNotNull(
+                    rawQuality,
+                    obj.optString("title").takeIf { !obj.isNull("title") },
+                    obj.optString("name").takeIf { !obj.isNull("name") },
+                    obj.optString("description").takeIf { !obj.isNull("description") }
+                ).joinToString(" ")
+
+                val qualityScore = when {
+                    combinedSearchText.contains("4K", ignoreCase = true) ||
+                        combinedSearchText.contains("2160", ignoreCase = true) -> 2160
+                    else -> Regex("(\\d{3,4})p", RegexOption.IGNORE_CASE)
+                        .find(combinedSearchText)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                }
+                val qualityLabel = when {
+                    !obj.isNull("quality") && obj.optString("quality").isNotBlank() -> obj.optString("quality").trim()
+                    qualityScore >= 2160 -> "2160p"
+                    qualityScore > 0 -> "${qualityScore}p"
+                    else -> "Auto"
+                }
+
+                val lowerUrl = streamUrl.lowercase()
+                val declaredType = listOf("type", "format")
+                    .firstNotNullOfOrNull { k -> if (!obj.isNull(k)) obj.optString(k).lowercase() else null }
+                    .orEmpty()
+                val format = when {
+                    ".m3u8" in lowerUrl || "m3u8" in declaredType || declaredType == "hls" -> StreamFormat.HLS
+                    ".mpd" in lowerUrl || "mpd" in declaredType || declaredType == "dash" -> StreamFormat.DASH
+                    ".mp4" in lowerUrl || ".mkv" in lowerUrl || ".webm" in lowerUrl || declaredType == "mp4" -> StreamFormat.MP4
+                    else -> StreamFormat.OTHER
+                }
+
+                val itemSubsList = mutableListOf<SubtitleTrack>()
+                listOf("subtitles", "captions", "tracks").forEach { subKey ->
+                    val itemSubs = obj.optJSONArray(subKey)
+                    if (itemSubs != null) {
+                        for (s in 0 until itemSubs.length()) {
+                            val subObj = itemSubs.optJSONObject(s) ?: continue
+                            val subUrl = listOf("url", "file", "src")
+                                .firstNotNullOfOrNull { k ->
+                                    if (!subObj.isNull(k)) subObj.optString(k).trim().takeIf { it.isNotBlank() } else null
+                                } ?: continue
+                            val lang = listOf("lang", "language", "srclang")
+                                .firstNotNullOfOrNull { k ->
+                                    if (!subObj.isNull(k)) subObj.optString(k).trim().takeIf { it.isNotBlank() } else null
+                                } ?: "und"
+                            val label = if (!subObj.isNull("label")) subObj.optString("label").ifBlank { lang } else lang
+                            val track = SubtitleTrack(url = subUrl, language = lang, label = label)
+                            itemSubsList.add(track)
+                            subtitles.add(track)
+                        }
+                    }
+                }
+
+                val rawTitle = if (!obj.isNull("title")) obj.optString("title").trim() else ""
+                val rawName = if (!obj.isNull("name")) obj.optString("name").trim() else ""
+                val rawServer = if (!obj.isNull("server")) obj.optString("server").trim() else ""
+                val extractorLabel = listOf(rawTitle, rawName, rawServer)
+                    .firstOrNull { it.isNotBlank() && !it.equals(name, ignoreCase = true) }
+                    ?: rawName.ifBlank { rawServer }.ifBlank { name }
+
+                streams.add(
+                    StreamSource(
+                        id = stableId("$providerId:$streamUrl:$i"),
+                        providerId = providerId,
+                        providerName = name,
+                        extractorName = extractorLabel,
+                        url = streamUrl,
+                        qualityLabel = qualityLabel,
+                        qualityScore = qualityScore,
+                        format = format,
+                        headers = mergedHeaders,
+                        referer = mergedHeaders["Referer"] ?: mergedHeaders["referer"],
+                        subtitles = itemSubsList
+                    )
+                )
+            }
+        }
+
+        return ResolvedLinks(
+            streams = streams.distinctBy { it.url }.sortedByDescending { it.qualityScore },
+            subtitles = subtitles.distinctBy { it.url }
+        )
+    }
 
     private fun parseCustomCatalogSections(sectionsArr: JSONArray?): List<CatalogRow> {
         if (sectionsArr == null) return emptyList()
@@ -591,14 +485,7 @@ class NuvioAdapter(
             if (itemUrl.isBlank()) continue
 
             val rawType = obj.optString("type", "movie")
-            val token = when {
-                itemUrl.startsWith("cinemeta:") ||
-                    itemUrl.startsWith("anilist:") ||
-                    itemUrl.startsWith("kitsu:") ||
-                    itemUrl.startsWith("tmdbmeta:") ||
-                    itemUrl.startsWith("nuvio:") -> itemUrl
-                else -> "nuvio:$itemUrl"
-            }
+            val token = if (itemUrl.startsWith("nuvio:") || itemUrl.startsWith("tmdb:")) itemUrl else "nuvio:$itemUrl"
             list.add(
                 MediaSummary(
                     id = stableId("$providerId:$token:$i"),
@@ -606,7 +493,7 @@ class NuvioAdapter(
                     providerName = name,
                     title = title,
                     url = token,
-                    type = mapCinemetaType(rawType),
+                    type = mapMediaType(rawType),
                     posterUrl = obj.optString("poster").ifBlank { obj.optString("posterUrl") }.takeIf { it.isNotBlank() },
                     year = obj.optString("year").ifBlank { obj.optString("releaseInfo") }.take(4).toIntOrNull(),
                     rating = obj.optString("rating").ifBlank { obj.optString("imdbRating") }.toDoubleOrNull()
@@ -616,54 +503,7 @@ class NuvioAdapter(
         return list
     }
 
-    private fun mapCatalogItem(item: CinemetaCatalogItem): MediaSummary {
-        val token = when (item.sourceKind) {
-            "anilist" -> buildString {
-                append("anilist:")
-                append(item.type)
-                append(":")
-                append(item.id)
-                if (!item.moviedbId.isNullOrBlank()) {
-                    append(":")
-                    append(item.moviedbId)
-                }
-            }
-            "kitsu" -> buildString {
-                append("kitsu:")
-                append(item.type)
-                append(":")
-                append(item.id)
-                if (!item.moviedbId.isNullOrBlank()) {
-                    append(":")
-                    append(item.moviedbId)
-                }
-            }
-            "tmdb" -> "tmdbmeta:${item.type}:${item.id}"
-            else -> buildString {
-                append("cinemeta:")
-                append(item.type)
-                append(":")
-                append(item.id)
-                if (!item.moviedbId.isNullOrBlank()) {
-                    append(":")
-                    append(item.moviedbId)
-                }
-            }
-        }
-        return MediaSummary(
-            id = stableId("$providerId:${item.sourceKind}:${item.type}:${item.id}"),
-            providerId = providerId,
-            providerName = name,
-            title = item.name,
-            url = token,
-            type = mapCinemetaType(item.type),
-            posterUrl = item.poster,
-            year = item.releaseInfo?.take(4)?.toIntOrNull(),
-            rating = item.imdbRating?.toDoubleOrNull()
-        )
-    }
-
-    private fun mapCinemetaType(type: String): MediaType = when (type.lowercase()) {
+    private fun mapMediaType(type: String): MediaType = when (type.lowercase()) {
         "movie" -> MediaType.MOVIE
         "series", "tv" -> MediaType.TV_SERIES
         "anime" -> MediaType.ANIME
@@ -677,22 +517,58 @@ class NuvioAdapter(
         val episode: Int?
     )
 
+    private fun buildToken(t: NuvioTarget): String =
+        if (t.season != null && t.episode != null) {
+            "tmdb:${t.tmdbId}:${t.mediaType}:${t.season}:${t.episode}"
+        } else {
+            "tmdb:${t.tmdbId}:${t.mediaType}"
+        }
+
     private fun parseTarget(data: String): NuvioTarget {
-        val parts = data.removePrefix("tmdb:").split(":")
+        val trimmed = data.trim()
+        // Handle TMDB catalog tokens like "movie::tmdb:movie:603", "series::tmdb:tv:1399:1:2", "movie::tmdb:603"
+        val stremioStyle = Regex("""(?i)^(movie|series|tv|anime)::tmdb:(?:(movie|series|tv):)?(\d{1,9})(?::(\d+):(\d+))?$""")
+            .matchEntire(trimmed)
+        if (stremioStyle != null) {
+            val rawKind = stremioStyle.groupValues[2].ifBlank { stremioStyle.groupValues[1] }.lowercase()
+            val kind = if (rawKind == "movie") "movie" else "tv"
+            return NuvioTarget(
+                tmdbId = stremioStyle.groupValues[3],
+                mediaType = kind,
+                season = stremioStyle.groupValues[4].toIntOrNull(),
+                episode = stremioStyle.groupValues[5].toIntOrNull()
+            )
+        }
+
+        // Handle "tmdb:movie:603" / "tmdb:tv:1399:1:2"
+        val typedTmdb = Regex("""(?i)^tmdb:(movie|series|tv):(\d{1,9})(?::(\d+):(\d+))?$""")
+            .matchEntire(trimmed)
+        if (typedTmdb != null) {
+            val kind = if (typedTmdb.groupValues[1].equals("movie", ignoreCase = true)) "movie" else "tv"
+            return NuvioTarget(
+                tmdbId = typedTmdb.groupValues[2],
+                mediaType = kind,
+                season = typedTmdb.groupValues[3].toIntOrNull(),
+                episode = typedTmdb.groupValues[4].toIntOrNull()
+            )
+        }
+
+        // Standard Kestrel Nuvio token: "tmdb:<id>:<movie|tv>[:<season>:<episode>]"
+        val parts = trimmed.removePrefix("tmdb:").split(":")
         return when {
             parts.size >= 4 -> NuvioTarget(
                 tmdbId = parts[0],
-                mediaType = parts[1],
+                mediaType = parts[1].ifBlank { "tv" },
                 season = parts[2].toIntOrNull(),
                 episode = parts[3].toIntOrNull()
             )
             parts.size >= 2 -> NuvioTarget(
                 tmdbId = parts[0],
-                mediaType = parts[1],
+                mediaType = parts[1].ifBlank { "movie" },
                 season = null,
                 episode = null
             )
-            else -> NuvioTarget(tmdbId = data, mediaType = "movie", season = null, episode = null)
+            else -> NuvioTarget(tmdbId = trimmed.removePrefix("tmdb:"), mediaType = "movie", season = null, episode = null)
         }
     }
 
@@ -710,5 +586,14 @@ class NuvioAdapter(
     private fun stableId(seed: String): String {
         val bytes = MessageDigest.getInstance("SHA-256").digest(seed.toByteArray())
         return bytes.take(12).joinToString("") { "%02x".format(it) }
+    }
+
+    private companion object {
+        val CATALOG_EXPORT_REGEX = Regex(
+            """(?m)(?:module\.exports\s*=[\s\S]{0,200}\b(?:getCatalog|getHome)\b|exports\.(?:getCatalog|getHome)\b|export\s+(?:async\s+)?function\s+(?:getCatalog|getHome)\b)"""
+        )
+        val SEARCH_EXPORT_REGEX = Regex(
+            """(?m)(?:module\.exports\s*=[\s\S]{0,200}\bsearch\b|exports\.search\b|export\s+(?:async\s+)?function\s+search\b)"""
+        )
     }
 }

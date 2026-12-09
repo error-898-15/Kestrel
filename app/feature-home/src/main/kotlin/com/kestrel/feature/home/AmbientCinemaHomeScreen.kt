@@ -1025,7 +1025,7 @@ private fun itemMatchesGenre(
 
 @Immutable
 private data class AmbientDerivedData(
-    val availableGenres: List<String> = listOf(GENRE_ANIME, GENRE_FOR_YOU, "Action", "Comedy"),
+    val availableGenres: List<String> = listOf(GENRE_FOR_YOU),
     val filteredRows: List<CatalogRow> = emptyList(),
     val allGenreItems: List<MediaSummary> = emptyList(),
     val heroItems: List<MediaSummary> = emptyList(),
@@ -1042,10 +1042,13 @@ private fun computeAmbientDerivedData(
     providersById: Map<String, ProviderOption>,
     selectedGenre: String
 ): AmbientDerivedData {
-    val coreOrder = listOf(GENRE_ANIME, GENRE_FOR_YOU, "Action", "Comedy")
     val discovered = LinkedHashSet<String>()
+    var hasAnimeContent = false
     rows.forEach { row ->
         row.items.forEach { item ->
+            if (item.type == MediaType.ANIME || providersById[item.providerId]?.isAnimeSource == true) {
+                hasAnimeContent = true
+            }
             item.genres.forEach { g ->
                 val clean = normalizeGenreLabel(g)
                 if (clean.isNotBlank()) discovered.add(clean)
@@ -1057,13 +1060,10 @@ private fun computeAmbientDerivedData(
         }
         extractGenreFromRowTitle(row.title)?.let { discovered.add(it) }
     }
-    val extraDefaults = listOf("Drama", "Sci-Fi", "Thriller", "Romance", "Horror", "Fantasy", "Adventure", "Crime")
     val availableGenres = buildList {
-        addAll(coreOrder)
+        add(GENRE_FOR_YOU)
+        if (hasAnimeContent) add(GENRE_ANIME)
         discovered.forEach { g ->
-            if (none { it.equals(g, ignoreCase = true) }) add(g)
-        }
-        extraDefaults.forEach { g ->
             if (none { it.equals(g, ignoreCase = true) }) add(g)
         }
     }.take(14)

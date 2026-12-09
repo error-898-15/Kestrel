@@ -26,14 +26,15 @@ import com.kestrel.domain.model.TrailerInfo
 import com.kestrel.domain.provider.SourceProvider
 import com.kestrel.domain.repository.CatalogRepository
 import com.kestrel.domain.repository.PluginRuntimeLoader
-import com.kestrel.domain.repository.UniversalScraperRepository
 import com.kestrel.domain.repository.ProviderCatalogResult
 import com.kestrel.domain.repository.ProviderSearchResult
+import com.kestrel.domain.repository.UniversalScraperRepository
+import com.kestrel.pluginhost.metaaddons.MetaAddonConfig
 import com.kestrel.pluginhost.metaaddons.MetaAddonHub
 import com.kestrel.pluginhost.nuvio.CinemetaCatalogClient
-import com.kestrel.pluginhost.nuvio.NuvioNiche
 import com.kestrel.pluginhost.nuvio.ResolvedExternalIds
 import com.kestrel.pluginhost.settings.ProviderSettingsStore
+import com.kestrel.pluginhost.stremio.StremioAdapter
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -41,6 +42,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
@@ -83,6 +85,7 @@ class CatalogRepositoryImpl @Inject constructor(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedEntry<MediaDetails>>?): Boolean =
             size > MAX_DETAILS_CACHE
     }
+
     private val linksCache = object : LinkedHashMap<String, CachedEntry<ResolvedLinks>>(48, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedEntry<ResolvedLinks>>?): Boolean =
             size > MAX_LINKS_CACHE
@@ -98,7 +101,6 @@ class CatalogRepositoryImpl @Inject constructor(
             val allPlugins = pluginDao.observeAll().first().map { it.toDomain(json) }
             val activeIds = runtimeLoader.activeProviders.first().mapTo(HashSet()) { it.pluginId }
             val toLoad = mutableListOf<com.kestrel.domain.model.PluginMetadata>()
-
             allPlugins.forEach { plugin ->
                 if (plugin.repoType != RepoType.STREMIO &&
                     (plugin.installState == PluginInstallState.INSTALLED ||
@@ -122,7 +124,6 @@ class CatalogRepositoryImpl @Inject constructor(
                     toLoad.add(plugin)
                 }
             }
-
             if (toLoad.isNotEmpty()) {
                 val loadSemaphore = Semaphore(MAX_CONCURRENT_PLUGIN_LOADS)
                 supervisorScope {
@@ -153,29 +154,9 @@ class CatalogRepositoryImpl @Inject constructor(
         page: Int
     ): Flow<ProviderCatalogResult> = channelFlow {
         syncEnabledPlugins(force = false)
-        val matching = runtimeLoader.activeProviders.first()
+        val providers = runtimeLoader.activeProviders.first()
             .filter { it.hasCatalog }
             .filter { providerFilterId == null || it.providerId == providerFilterId }
-
-        val providers = if (providerFilterId == null) {
-            val seenNuvioNiches = HashSet<NuvioNiche>()
-            matching.filter { provider ->
-                if (provider.repoType == RepoType.NUVIO) {
-                    val niche = cinemetaCatalogClient.classifyNiche(
-                        internalName = provider.providerId,
-                        displayName = provider.name,
-                        description = "",
-                        language = provider.language,
-                        supportedTypes = provider.supportedTypes
-                    )
-                    seenNuvioNiches.add(niche)
-                } else {
-                    true
-                }
-            }
-        } else {
-            matching
-        }
 
         val semaphore = Semaphore(MAX_CONCURRENT_PROVIDERS)
         supervisorScope {
@@ -223,7 +204,6 @@ class CatalogRepositoryImpl @Inject constructor(
             allProviders
         }
         val semaphore = Semaphore(MAX_CONCURRENT_PROVIDERS)
-
         supervisorScope {
             providers.map { provider ->
                 async {
@@ -269,24 +249,34 @@ class CatalogRepositoryImpl @Inject constructor(
 
     override suspend fun enrichDetails(details: MediaDetails): MediaDetails =
         withContext(ioDispatcher) {
-            try {
+            val fromHub = try {
                 metaAddonHub.enrich(details)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 details
             }
+            enrichWithStremioAddons(fromHub)
         }
 
-    override fun enrichDetailsProgressive(details: MediaDetails): Flow<MediaDetails> =
+    override fun enrichDetailsProgressive(details: MediaDetails): Flow<MediaDetails> = flow {
+        var latest = details
         metaAddonHub.enrichProgressive(details)
             .catch { }
-            .flowOn(ioDispatcher)
+            .collect { updated ->
+                latest = updated
+                emit(updated)
+            }
+        val withStremio = runCatching { enrichWithStremioAddons(latest) }.getOrDefault(latest)
+        if (withStremio != latest) {
+            emit(withStremio)
+        }
+    }.flowOn(ioDispatcher)
 
     override suspend fun heroTrailer(item: MediaSummary): TrailerInfo? =
         withContext(ioDispatcher) {
             if (item.type == MediaType.LIVE) return@withContext null
-            try {
+            val fromHub = try {
                 metaAddonHub.heroTrailer(
                     title = item.title,
                     year = item.year,
@@ -295,27 +285,50 @@ class CatalogRepositoryImpl @Inject constructor(
                 )
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 null
             }
+            fromHub ?: fetchStremioTrailers(
+                title = item.title,
+                year = item.year,
+                mediaType = item.type,
+                rawUrl = item.url
+            ).firstOrNull()
         }
 
     override suspend fun heroTrailers(item: MediaSummary): List<TrailerInfo> =
         withContext(ioDispatcher) {
             if (item.type == MediaType.LIVE) return@withContext emptyList()
-            try {
-                metaAddonHub.heroTrailers(
-                    title = item.title,
-                    year = item.year,
-                    isMovie = item.type == MediaType.MOVIE,
-                    url = item.url,
-                    mediaId = item.id,
-                    mediaType = item.type
-                )
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                emptyList()
+            supervisorScope {
+                val hubDeferred = async {
+                    try {
+                        metaAddonHub.heroTrailers(
+                            title = item.title,
+                            year = item.year,
+                            isMovie = item.type == MediaType.MOVIE,
+                            url = item.url,
+                            mediaId = item.id,
+                            mediaType = item.type
+                        )
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                }
+                val stremioDeferred = async {
+                    runCatching {
+                        fetchStremioTrailers(
+                            title = item.title,
+                            year = item.year,
+                            mediaType = item.type,
+                            rawUrl = item.url
+                        )
+                    }.getOrDefault(emptyList())
+                }
+                val stremioTrailers = stremioDeferred.await()
+                val hubTrailers = hubDeferred.await()
+                (stremioTrailers + hubTrailers).distinctBy { it.url }
             }
         }
 
@@ -325,7 +338,7 @@ class CatalogRepositoryImpl @Inject constructor(
                 metaAddonHub.serviceRows(service)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 emptyList()
             }
         }
@@ -336,7 +349,7 @@ class CatalogRepositoryImpl @Inject constructor(
                 metaAddonHub.servicePage(service, page)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 ServicePage(emptyList(), hasMore = true, failed = true)
             }
         }
@@ -347,7 +360,7 @@ class CatalogRepositoryImpl @Inject constructor(
                 metaAddonHub.searchDiscovery(service)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 emptyList()
             }
         }
@@ -360,7 +373,7 @@ class CatalogRepositoryImpl @Inject constructor(
             metaAddonHub.searchSuggestions(query, service)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             emptyList()
         }
     }
@@ -373,7 +386,7 @@ class CatalogRepositoryImpl @Inject constructor(
             metaAddonHub.searchSuggestionsByCategory(query, category)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             emptyList()
         }
     }
@@ -387,7 +400,7 @@ class CatalogRepositoryImpl @Inject constructor(
             metaAddonHub.discoverByGenre(genreId, category, page)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             ServicePage(emptyList(), hasMore = true, failed = true)
         }
     }
@@ -399,7 +412,7 @@ class CatalogRepositoryImpl @Inject constructor(
             metaAddonHub.fetchGenreArtwork(category)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             emptyMap()
         }
     }
@@ -410,7 +423,7 @@ class CatalogRepositoryImpl @Inject constructor(
                 metaAddonHub.fetchVerifiedNewReleases()
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 emptyList()
             }
         }
@@ -424,7 +437,7 @@ class CatalogRepositoryImpl @Inject constructor(
     }
 
     private fun putCachedLinks(providerId: String, dataUrl: String, resolved: ResolvedLinks) {
-        if (resolved.streams.isEmpty()) return
+        if (resolved.streams.isEmpty() && resolved.subtitles.isEmpty()) return
         val key = "$providerId|$dataUrl"
         synchronized(linksCache) {
             linksCache[key] = CachedEntry(System.currentTimeMillis(), resolved)
@@ -439,9 +452,18 @@ class CatalogRepositoryImpl @Inject constructor(
             }
             val provider = runtimeLoader.getProvider(providerId)
                 ?: return@withContext Result.failure(IllegalStateException("Provider unavailable"))
-            provider.getLinks(dataUrl).also { res ->
-                res.getOrNull()?.let { putCachedLinks(providerId, dataUrl, it) }
+            val baseResult = provider.getLinks(dataUrl)
+            val baseLinks = baseResult.getOrNull() ?: return@withContext baseResult
+
+            // Also merge subtitles from any active Stremio subtitle addons when we have a Stremio-compatible ID.
+            val extraSubs = fetchExtraStremioSubtitlesFromDataUrl(dataUrl, excludeProviderId = providerId)
+            val merged = if (extraSubs.isEmpty()) {
+                baseLinks
+            } else {
+                baseLinks.copy(subtitles = (baseLinks.subtitles + extraSubs).distinctBy { it.url })
             }
+            putCachedLinks(providerId, dataUrl, merged)
+            Result.success(merged)
         }
 
     override fun resolveLinksMultiServer(
@@ -454,8 +476,20 @@ class CatalogRepositoryImpl @Inject constructor(
         val originProvider = allActive.firstOrNull { it.providerId == target.originProviderId }
             ?: runtimeLoader.getProvider(target.originProviderId)
 
+        val stremioSubtitleAddons = allActive.filter { provider ->
+            provider is StremioAdapter && provider.supportsSubtitles()
+        }
+
         val candidates = if (onlyOriginProvider && originProvider != null) {
-            listOfNotNull(originProvider)
+            val selected = LinkedHashMap<String, SourceProvider>()
+            selected[originProvider.providerId] = originProvider
+            // Always query active Stremio subtitle addons so external subtitles load for every video
+            stremioSubtitleAddons.forEach { subAddon ->
+                if (subAddon.providerId !in selected) {
+                    selected[subAddon.providerId] = subAddon
+                }
+            }
+            selected.values.toList()
         } else {
             val selected = LinkedHashMap<String, SourceProvider>()
             if (originProvider != null) {
@@ -463,7 +497,8 @@ class CatalogRepositoryImpl @Inject constructor(
             }
             for (provider in allActive) {
                 if (provider.providerId in selected) continue
-                val include = if (settings.searchAllInstalled) {
+                val isStremioSubtitleAddon = provider is StremioAdapter && provider.supportsSubtitles()
+                val include = if (settings.searchAllInstalled || isStremioSubtitleAddon) {
                     true
                 } else {
                     when (provider.repoType) {
@@ -488,8 +523,6 @@ class CatalogRepositoryImpl @Inject constructor(
                         RepoType.HIKARI -> settings.searchEveryHikari ||
                             provider.providerId in settings.selectedHikariIds ||
                             provider.pluginId in settings.selectedHikariIds
-                        // No per-family selection exists for these yet: installed AnymeX and
-                        // configured Home Server providers are always searched; Legado is novel-only.
                         RepoType.ANYMEX, RepoType.HOME_SERVER -> true
                         RepoType.LEGADO -> false
                     }
@@ -569,7 +602,6 @@ class CatalogRepositoryImpl @Inject constructor(
         val needsIdResolution = candidates.any {
             it.repoType == RepoType.NUVIO || it.repoType == RepoType.STREMIO
         }
-
         var completedCount = 0
         val semaphore = Semaphore(MAX_CONCURRENT_SERVER_SEARCH)
 
@@ -687,19 +719,32 @@ class CatalogRepositoryImpl @Inject constructor(
             }
 
             RepoType.STREMIO -> {
-                val imdbId = externalIds.imdbId?.takeIf { it.isNotBlank() }
-                    ?: return Result.success(ResolvedLinks())
-                val stremioType = if (target.mediaType == MediaType.MOVIE) "movie" else "series"
-                val stremioId = if (
-                    stremioType != "movie" &&
-                    target.season != null &&
-                    target.episode != null
-                ) {
-                    "$imdbId:${target.season}:${target.episode}"
-                } else {
-                    imdbId
+                val stremioAdapter = provider as? StremioAdapter
+                if (stremioAdapter != null && !stremioAdapter.supportsStream() && !stremioAdapter.supportsSubtitles()) {
+                    return Result.success(ResolvedLinks())
                 }
-                val token = "$stremioType::$stremioId"
+                val stremioType = when {
+                    target.mediaType == MediaType.MOVIE -> "movie"
+                    target.mediaType == MediaType.ANIME && stremioAdapter?.supportsType("anime") == true -> "anime"
+                    else -> "series"
+                }
+                val candidateIds = buildStremioCandidateIds(
+                    target = target,
+                    externalIds = externalIds,
+                    isMovie = stremioType == "movie"
+                )
+                if (candidateIds.isEmpty()) return Result.success(ResolvedLinks())
+
+                val chosenId = if (stremioAdapter != null) {
+                    candidateIds.firstOrNull { id ->
+                        (stremioAdapter.supportsStream() && stremioAdapter.acceptsId(id, "stream")) ||
+                            (stremioAdapter.supportsSubtitles() && stremioAdapter.acceptsId(id, "subtitles"))
+                    }
+                } else {
+                    candidateIds.firstOrNull()
+                } ?: return Result.success(ResolvedLinks())
+
+                val token = "$stremioType::$chosenId"
                 getCachedLinks(provider.providerId, token)?.let { return Result.success(it) }
                 provider.getLinks(token, timeoutMs).also { res ->
                     res.getOrNull()?.let { putCachedLinks(provider.providerId, token, it) }
@@ -718,14 +763,11 @@ class CatalogRepositoryImpl @Inject constructor(
                     .replace(Regex("\\s+"), " ")
                     .trim()
                 if (query.isBlank()) return Result.success(ResolvedLinks())
-
                 val searchResults = provider.search(query, 1).getOrDefault(emptyList())
                 val bestMatch = pickBestSummaryMatch(searchResults, query, target.year, target.mediaType)
                     ?: return Result.success(ResolvedLinks())
-
                 val loaded = loadDetails(provider.providerId, bestMatch.url).getOrNull()
                     ?: return Result.success(ResolvedLinks())
-
                 val linkData = if (loaded.episodes.isNotEmpty()) {
                     val s = target.season ?: 1
                     val e = target.episode ?: 1
@@ -734,13 +776,11 @@ class CatalogRepositoryImpl @Inject constructor(
                     } ?: if (target.season == null && target.episode == null) {
                         loaded.episodes.firstOrNull()
                     } else {
-                        // Never silently play Episode 1 of another season or wrong content when a specific episode was requested
                         loaded.episodes.firstOrNull { ep -> ep.season == s && ep.episodeNumber == e }
                     }
                     matchedEp?.dataUrl ?: return Result.success(ResolvedLinks())
                 } else {
                     if (target.mediaType != MediaType.MOVIE && (target.season != null || target.episode != null)) {
-                        // Series target matched a movie-only entry with no episodes — skip to avoid wrong content
                         if (loaded.type == MediaType.MOVIE) return Result.success(ResolvedLinks())
                     }
                     loaded.playDataUrl ?: loaded.url
@@ -756,6 +796,201 @@ class CatalogRepositoryImpl @Inject constructor(
         }
     }
 
+    /**
+     * Enriches [details] using any user-installed Stremio metadata/trailer addons so installed
+     * Stremio meta addons supply plots, logos, genres, directors, cast, and trailers.
+     */
+    private suspend fun enrichWithStremioAddons(details: MediaDetails): MediaDetails {
+        val stremioAddons = runtimeLoader.activeProviders.first()
+            .filterIsInstance<StremioAdapter>()
+            .filter { it.providerId != details.providerId && (it.supportsMeta() || it.supportsTrailers()) }
+        if (stremioAddons.isEmpty()) return details
+
+        val externalIds = runCatching {
+            cinemetaCatalogClient.resolveExternalIds(
+                title = details.title,
+                year = details.year,
+                mediaType = details.type,
+                rawMediaUrl = details.url,
+                originDataUrl = details.playDataUrl,
+                tmdbApiKey = findConfiguredTmdbKey(runtimeLoader.activeProviders.first())
+            )
+        }.getOrDefault(ResolvedExternalIds())
+
+        val stremioType = when (details.type) {
+            MediaType.MOVIE -> "movie"
+            MediaType.ANIME -> "anime"
+            else -> "series"
+        }
+        val baseIds = buildList {
+            externalIds.imdbId?.takeIf { it.isNotBlank() }?.let { add(it) }
+            externalIds.tmdbId?.takeIf { it.isNotBlank() }?.let { add("tmdb:$it") }
+            extractPrefixedId(details.url)?.let { add(it) }
+        }.distinct()
+        if (baseIds.isEmpty()) return details
+
+        val addonResults = supervisorScope {
+            stremioAddons.take(4).map { addon ->
+                async {
+                    val effectiveType = if (stremioType == "anime" && !addon.supportsType("anime")) "series" else stremioType
+                    val metaId = baseIds.firstOrNull { addon.acceptsId(it, "meta") }
+                    val meta = if (metaId != null && addon.supportsMeta()) {
+                        withTimeoutOrNull(6_000L) { addon.fetchMetaForId(effectiveType, metaId, 6_000L) }
+                    } else {
+                        null
+                    }
+                    val trailers = if (addon.supportsTrailers()) {
+                        val trId = baseIds.firstOrNull { addon.acceptsId(it, "meta") || addon.acceptsId(it, "stream") }
+                        if (trId != null) {
+                            withTimeoutOrNull(5_000L) { addon.fetchTrailersForId(effectiveType, trId, 5_000L) }
+                                .orEmpty()
+                        } else {
+                            emptyList()
+                        }
+                    } else {
+                        emptyList()
+                    }
+                    meta to trailers
+                }
+            }.awaitAll()
+        }
+
+        var merged = details
+        for ((meta, extraTrailers) in addonResults) {
+            if (meta != null) {
+                merged = merged.copy(
+                    plot = merged.plot?.takeIf { it.isNotBlank() } ?: meta.plot,
+                    posterUrl = merged.posterUrl?.takeIf { it.isNotBlank() } ?: meta.posterUrl,
+                    backdropUrl = merged.backdropUrl?.takeIf { it.isNotBlank() } ?: meta.backdropUrl,
+                    logoUrl = merged.logoUrl?.takeIf { it.isNotBlank() } ?: meta.logoUrl,
+                    year = merged.year ?: meta.year,
+                    durationMinutes = merged.durationMinutes ?: meta.durationMinutes,
+                    rating = merged.rating ?: meta.rating,
+                    director = merged.director?.takeIf { it.isNotBlank() } ?: meta.director,
+                    tags = (merged.tags + meta.tags).distinctBy { it.lowercase(Locale.US) },
+                    actors = if (merged.actors.isNotEmpty()) merged.actors else meta.actors,
+                    trailers = (merged.trailers + meta.trailers).distinctBy { it.url }
+                )
+            }
+            if (extraTrailers.isNotEmpty()) {
+                merged = merged.copy(
+                    trailers = (merged.trailers + extraTrailers).distinctBy { it.url }
+                )
+            }
+        }
+        return merged
+    }
+
+    private suspend fun fetchStremioTrailers(
+        title: String,
+        year: Int?,
+        mediaType: MediaType,
+        rawUrl: String
+    ): List<TrailerInfo> {
+        val stremioAddons = runtimeLoader.activeProviders.first()
+            .filterIsInstance<StremioAdapter>()
+            .filter { it.supportsTrailers() }
+        if (stremioAddons.isEmpty()) return emptyList()
+
+        val externalIds = runCatching {
+            cinemetaCatalogClient.resolveExternalIds(
+                title = title,
+                year = year,
+                mediaType = mediaType,
+                rawMediaUrl = rawUrl,
+                originDataUrl = rawUrl,
+                tmdbApiKey = findConfiguredTmdbKey(runtimeLoader.activeProviders.first())
+            )
+        }.getOrDefault(ResolvedExternalIds())
+
+        val stremioType = if (mediaType == MediaType.MOVIE) "movie" else "series"
+        val ids = buildList {
+            externalIds.imdbId?.takeIf { it.isNotBlank() }?.let { add(it) }
+            externalIds.tmdbId?.takeIf { it.isNotBlank() }?.let { add("tmdb:$it") }
+            extractPrefixedId(rawUrl)?.let { add(it) }
+        }.distinct()
+        if (ids.isEmpty()) return emptyList()
+
+        return supervisorScope {
+            stremioAddons.take(4).map { addon ->
+                async {
+                    val chosenId = ids.firstOrNull { addon.acceptsId(it, "meta") || addon.acceptsId(it, "stream") }
+                        ?: return@async emptyList()
+                    withTimeoutOrNull(5_000L) {
+                        addon.fetchTrailersForId(stremioType, chosenId, 5_000L)
+                    }.orEmpty()
+                }
+            }.awaitAll().flatten().distinctBy { it.url }
+        }
+    }
+
+    private suspend fun fetchExtraStremioSubtitlesFromDataUrl(
+        dataUrl: String,
+        excludeProviderId: String
+    ): List<SubtitleTrack> {
+        val subAddons = runtimeLoader.activeProviders.first()
+            .filterIsInstance<StremioAdapter>()
+            .filter { it.providerId != excludeProviderId && it.supportsSubtitles() }
+        if (subAddons.isEmpty()) return emptyList()
+
+        val imdbMatch = Regex("""(tt\d{6,9}(?::\d+:\d+)?)""", RegexOption.IGNORE_CASE).find(dataUrl)?.groupValues?.get(1)
+        val tmdbMatch = Regex("""tmdb:(?:(?:movie|tv|series):)?(\d{1,9}(?::\d+:\d+)?)""", RegexOption.IGNORE_CASE)
+            .find(dataUrl)?.groupValues?.get(1)?.let { "tmdb:$it" }
+        val candidateIds = listOfNotNull(imdbMatch, tmdbMatch).distinct()
+        if (candidateIds.isEmpty()) return emptyList()
+
+        val type = if (candidateIds.first().count { it == ':' } >= 2 || dataUrl.contains("series", ignoreCase = true)) {
+            "series"
+        } else {
+            "movie"
+        }
+
+        return supervisorScope {
+            subAddons.take(4).map { addon ->
+                async {
+                    val chosen = candidateIds.firstOrNull { addon.acceptsId(it, "subtitles") }
+                        ?: return@async emptyList()
+                    withTimeoutOrNull(8_000L) {
+                        addon.fetchSubtitlesForId(type, chosen, 8_000L)
+                    }.orEmpty()
+                }
+            }.awaitAll().flatten().distinctBy { it.url }
+        }
+    }
+
+    private fun buildStremioCandidateIds(
+        target: ServerSearchTarget,
+        externalIds: ResolvedExternalIds,
+        isMovie: Boolean
+    ): List<String> {
+        val suffix = if (!isMovie && target.season != null && target.episode != null) {
+            ":${target.season}:${target.episode}"
+        } else {
+            ""
+        }
+        return buildList {
+            externalIds.imdbId?.takeIf { it.isNotBlank() }?.let { add("$it$suffix") }
+            externalIds.tmdbId?.takeIf { it.isNotBlank() }?.let { add("tmdb:$it$suffix") }
+            extractPrefixedId(target.originDataUrl)?.let { raw ->
+                add(if (raw.contains(":") && raw.count { it == ':' } >= 2) raw else "$raw$suffix")
+            }
+            extractPrefixedId(target.rawMediaUrl)?.let { raw ->
+                add(if (raw.contains(":") && raw.count { it == ':' } >= 2) raw else "$raw$suffix")
+            }
+        }.distinct()
+    }
+
+    private fun extractPrefixedId(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        val token = raw.substringAfter("::", raw).trim()
+        return when {
+            token.startsWith("kitsu:", ignoreCase = true) ||
+                token.startsWith("mal:", ignoreCase = true) ||
+                token.startsWith("anilist:", ignoreCase = true) -> token
+            else -> null
+        }
+    }
+
     private fun buildNuvioDataToken(id: String, target: ServerSearchTarget): String {
         val mediaKind = if (target.mediaType == MediaType.MOVIE) "movie" else "tv"
         return if (mediaKind == "tv" && target.season != null && target.episode != null) {
@@ -766,30 +1001,24 @@ class CatalogRepositoryImpl @Inject constructor(
     }
 
     private fun pickBestSummaryMatch(
-        results: List<com.kestrel.domain.model.MediaSummary>,
+        results: List<MediaSummary>,
         title: String,
         year: Int?,
         mediaType: MediaType
-    ): com.kestrel.domain.model.MediaSummary? {
+    ): MediaSummary? {
         if (results.isEmpty()) return null
         val normTarget = normalizeTitle(title)
         if (normTarget.length < 2) return null
         val targetTokens = tokenizeTitle(title)
         val targetSeasonNum = extractTrailingSeasonOrPart(title)
-
-        var best: com.kestrel.domain.model.MediaSummary? = null
+        var best: MediaSummary? = null
         var bestScore = 0
         for (item in results) {
             val normItem = normalizeTitle(item.title)
             if (normItem.isBlank()) continue
-
-            // Reject glaring year mismatches (> 2 years apart) so remakes / unrelated titles don't collide
             if (year != null && item.year != null && abs(year - item.year!!) > 2) continue
-
-            // Reject mismatched season/part numbers (e.g. target has Season 2, candidate has Season 1 or 3)
             val itemSeasonNum = extractTrailingSeasonOrPart(item.title)
             if (targetSeasonNum != null && itemSeasonNum != null && targetSeasonNum != itemSeasonNum) continue
-
             val itemTokens = tokenizeTitle(item.title)
             var score = 0
             if (normItem == normTarget) {
@@ -800,13 +1029,9 @@ class CatalogRepositoryImpl @Inject constructor(
                 val jaccard = intersection.toDouble() / union.coerceAtLeast(1)
                 val targetCoverage = intersection.toDouble() / targetTokens.size
                 val itemCoverage = intersection.toDouble() / itemTokens.size
-
                 when {
-                    // All meaningful words match cleanly (ignoring language/quality tags stripped by tokenizeTitle)
                     targetCoverage >= 0.99 && itemCoverage >= 0.70 -> score += 95
                     jaccard >= 0.72 -> score += (80 * jaccard).toInt()
-                    // Allow strict prefix containment ONLY when target is sufficiently specific (>= 2 tokens or >= 6 chars)
-                    // and the candidate does not add a completely different franchise subtitle
                     (targetTokens.size >= 2 || normTarget.length >= 6) &&
                         targetCoverage >= 0.85 && itemCoverage >= 0.55 -> score += 62
                     else -> continue
@@ -814,7 +1039,6 @@ class CatalogRepositoryImpl @Inject constructor(
             } else {
                 continue
             }
-
             if (item.type == mediaType) score += 20
             if (year != null && item.year != null) {
                 val diff = abs(year - item.year!!)
@@ -865,7 +1089,7 @@ class CatalogRepositoryImpl @Inject constructor(
                 if (!key.isNullOrBlank()) return key.trim()
             }
         }
-        return null
+        return MetaAddonConfig.TMDB_API_KEYS.firstOrNull()
     }
 
     companion object {
@@ -879,4 +1103,3 @@ class CatalogRepositoryImpl @Inject constructor(
         private const val LINKS_CACHE_TTL_MS = 3L * 60L * 1000L
     }
 }
-

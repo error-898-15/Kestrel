@@ -14,6 +14,10 @@ import com.kestrel.pluginhost.legado.LegadoRuleEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -44,18 +48,21 @@ class AnymeXAndLegadoRuntimeBridge @Inject constructor(
                 val format = parts.getOrNull(0)?.ifBlank { "MANGAYOMI" } ?: "MANGAYOMI"
                 val baseUrl = parts.getOrNull(1).orEmpty()
                 val sourceId = parts.getOrNull(2)?.ifBlank { plugin.id } ?: plugin.id
+                val apiUrl = parts.getOrNull(3).orEmpty()
                 val scriptCode = readLocalOrRemoteScript(plugin.localFilePath, plugin.downloadUrl)
-                val descriptor = AnymeXSourceDescriptor(
+                val baseDescriptor = AnymeXSourceDescriptor(
                     id = sourceId,
                     name = plugin.displayName,
                     lang = plugin.language,
                     baseUrl = baseUrl,
+                    apiUrl = apiUrl,
                     iconUrl = plugin.iconUrl,
                     version = plugin.version.toString(),
                     itemType = 1,
                     format = format,
                     sourceCodeUrl = plugin.downloadUrl
                 )
+                val descriptor = anymeXJsEngine.hydrateDescriptorFromScript(baseDescriptor, scriptCode)
                 val adapter = AnymeXAnimeAdapter(
                     pluginId = plugin.id,
                     descriptor = descriptor,
@@ -92,17 +99,23 @@ class AnymeXAndLegadoRuntimeBridge @Inject constructor(
                             .removePrefix("anymex-novel://")
                             .removePrefix("anymex-manga://")
                         val scriptCode = readLocalOrRemoteScript(ext.localApkPath, remoteUrl)
-                        val descriptor = AnymeXSourceDescriptor(
-                            id = ext.id,
+                        val meta = parseStoredMeta(ext.jarUrl)
+                        val baseDescriptor = AnymeXSourceDescriptor(
+                            id = meta.sourceId.ifBlank { ext.id },
                             name = ext.name,
                             lang = ext.lang.lowercase(),
-                            baseUrl = ext.sources.firstOrNull()?.baseUrl.orEmpty(),
+                            baseUrl = meta.baseUrl.ifBlank { ext.sources.firstOrNull()?.baseUrl.orEmpty() },
+                            apiUrl = meta.apiUrl,
                             iconUrl = ext.iconUrl,
                             version = ext.versionName,
-                            itemType = if (ext.pluginKind == MangaPluginKind.ANYMEX_NOVEL) 2 else 0,
+                            itemType = meta.itemType ?: if (ext.pluginKind == MangaPluginKind.ANYMEX_NOVEL) 2 else 0,
                             format = "MANGAYOMI",
-                            sourceCodeUrl = remoteUrl
+                            sourceCodeUrl = remoteUrl,
+                            dateFormat = meta.dateFormat,
+                            dateFormatLocale = meta.dateFormatLocale,
+                            additionalParams = meta.additionalParams
                         )
+                        val descriptor = anymeXJsEngine.hydrateDescriptorFromScript(baseDescriptor, scriptCode)
                         AnymeXMangaNovelAdapter(
                             extensionId = ext.id,
                             descriptor = descriptor,
@@ -115,10 +128,44 @@ class AnymeXAndLegadoRuntimeBridge @Inject constructor(
             }
         }
 
+    private data class StoredAnymeXMeta(
+        val sourceId: String = "",
+        val baseUrl: String = "",
+        val apiUrl: String = "",
+        val itemType: Int? = null,
+        val dateFormat: String = "",
+        val dateFormatLocale: String = "",
+        val additionalParams: String = ""
+    )
+
+    private fun parseStoredMeta(raw: String?): StoredAnymeXMeta {
+        val text = raw?.trim().orEmpty()
+        if (!text.startsWith("{")) return StoredAnymeXMeta()
+        val obj = runCatching { json.parseToJsonElement(text) as? JsonObject }.getOrNull()
+            ?: return StoredAnymeXMeta()
+        return StoredAnymeXMeta(
+            sourceId = (obj["id"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
+            baseUrl = (obj["baseUrl"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
+            apiUrl = (obj["apiUrl"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
+            itemType = (obj["itemType"] as? JsonPrimitive)?.intOrNull,
+            dateFormat = (obj["dateFormat"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
+            dateFormatLocale = (obj["dateFormatLocale"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
+            additionalParams = (obj["additionalParams"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+        )
+    }
+
     private fun readLocalOrRemoteScript(localPath: String?, remoteUrl: String): String {
-        if (!localPath.isNullOrBlank()) {
-            val f = File(localPath)
-            if (f.exists() && f.length() > 0L) return f.readText()
+        val localFile = localPath?.takeIf { it.isNotBlank() }?.let(::File)
+        if (localFile != null && localFile.exists() && localFile.length() > 0L) {
+            val cached = localFile.readText()
+            if (!looksLikeHtmlDocument(cached)) {
+                return cached
+            }
+            // Corrupt HTML page was previously saved as .js — re-download cleanly.
+            runCatching { localFile.delete() }
+        }
+        require(remoteUrl.startsWith("http://", ignoreCase = true) || remoteUrl.startsWith("https://", ignoreCase = true)) {
+            "Invalid AnymeX extension script URL: $remoteUrl"
         }
         val req = Request.Builder()
             .url(remoteUrl)
@@ -128,9 +175,26 @@ class AnymeXAndLegadoRuntimeBridge @Inject constructor(
             )
             .get()
             .build()
-        return okHttpClient.newCall(req).execute().use { resp ->
+        val downloaded = okHttpClient.newCall(req).execute().use { resp ->
             require(resp.isSuccessful) { "Failed to download extension script (HTTP ${resp.code})" }
             resp.body?.string().orEmpty()
         }
+        require(downloaded.isNotBlank() && !looksLikeHtmlDocument(downloaded)) {
+            "Extension script URL returned HTML instead of JavaScript: $remoteUrl"
+        }
+        if (localFile != null) {
+            runCatching {
+                localFile.parentFile?.mkdirs()
+                localFile.writeText(downloaded)
+            }
+        }
+        return downloaded
+    }
+
+    private fun looksLikeHtmlDocument(text: String): Boolean {
+        val trimmed = text.trimStart()
+        return trimmed.startsWith("<!DOCTYPE", ignoreCase = true) ||
+            trimmed.startsWith("<html", ignoreCase = true) ||
+            trimmed.startsWith("<?xml", ignoreCase = true)
     }
 }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.pluginhost.nuvio
 
+import com.kestrel.pluginhost.metaaddons.MetaAddonConfig
+
 import com.kestrel.domain.model.MediaType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -554,20 +556,19 @@ class CinemetaCatalogClient @Inject constructor(
         }
         var tmdbId: String? = null
 
+        val effectiveTmdbKey = tmdbApiKey?.trim()?.takeIf { it.isNotBlank() }
+            ?: MetaAddonConfig.TMDB_API_KEYS.firstOrNull()
+
+        val tmdbInlineRegex = Regex("""(?i)tmdb(?:meta)?:(?:(?:movie|series|tv|anime):)?(\d{1,9})""")
         for (s in hints) {
+            if (tmdbId == null) {
+                tmdbInlineRegex.find(s)?.groupValues?.getOrNull(1)?.let { tmdbId = it }
+            }
             when {
-                s.startsWith("tmdb:", ignoreCase = true) -> {
-                    val seg = s.removePrefix("tmdb:").substringBefore(":").trim()
-                    if (seg.all(Char::isDigit) && seg.isNotEmpty()) tmdbId = seg
-                }
-                s.startsWith("tmdbmeta:", ignoreCase = true) -> {
-                    val seg = s.split(":").getOrNull(2)?.trim()
-                    if (!seg.isNullOrBlank() && seg.all(Char::isDigit)) tmdbId = seg
-                }
                 s.startsWith("cinemeta:", ignoreCase = true) -> {
                     val parts = s.split(":")
                     val seg = parts.getOrNull(2)?.trim()
-                    if (!seg.isNullOrBlank() && seg.all(Char::isDigit)) tmdbId = seg
+                    if (!seg.isNullOrBlank() && seg.all(Char::isDigit) && tmdbId == null) tmdbId = seg
                 }
                 s.startsWith("anilist:", ignoreCase = true) -> {
                     val parts = s.split(":")
@@ -628,14 +629,14 @@ class CinemetaCatalogClient @Inject constructor(
                 title = cleanTitle,
                 year = year,
                 isMovie = isMovie,
-                tmdbApiKey = tmdbApiKey
+                tmdbApiKey = effectiveTmdbKey
             )
         }
 
         // 3. Fallback: direct TMDB search by title (+ year) without requiring an IMDb ID
         if (tmdbId == null && cleanTitle.isNotBlank()) {
-            tmdbId = if (!tmdbApiKey.isNullOrBlank()) {
-                searchTmdbApiByTitle(cleanTitle, year, isMovie, tmdbApiKey)
+            tmdbId = if (!effectiveTmdbKey.isNullOrBlank()) {
+                searchTmdbApiByTitle(cleanTitle, year, isMovie, effectiveTmdbKey)
             } else {
                 null
             } ?: searchTmdbWebByTitle(cleanTitle, year, isMovie)
@@ -648,7 +649,7 @@ class CinemetaCatalogClient @Inject constructor(
                 title = cleanTitle,
                 year = year,
                 isMovie = isMovie,
-                tmdbApiKey = tmdbApiKey
+                tmdbApiKey = effectiveTmdbKey
             )
         }
 

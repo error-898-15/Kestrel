@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.pluginhost.nuvio
 
+import com.kestrel.pluginhost.metaaddons.MetaAddonConfig
+
 import android.util.Base64
 import android.util.Log
 import com.dokar.quickjs.binding.AsyncFunctionBinding
@@ -1096,9 +1098,10 @@ class NuvioJsEngine @Inject constructor(
             if (url.contains("api.themoviedb.org/3/", ignoreCase = true) &&
                 !url.contains("api_key=", ignoreCase = true)
             ) {
-                val tmdbKey = savedSettings["tmdbApiKey"]
-                    ?: savedSettings["tmdb_api_key"]
-                    ?: savedSettings["TMDB_API_KEY"]
+                val tmdbKey = savedSettings["tmdbApiKey"]?.takeIf { it.isNotBlank() }
+                    ?: savedSettings["tmdb_api_key"]?.takeIf { it.isNotBlank() }
+                    ?: savedSettings["TMDB_API_KEY"]?.takeIf { it.isNotBlank() }
+                    ?: MetaAddonConfig.TMDB_API_KEYS.firstOrNull()
                 if (!tmdbKey.isNullOrBlank()) {
                     val sep = if ('?' in url) "&" else "?"
                     url = "${url}${sep}api_key=${URLEncoder.encode(tmdbKey.trim(), "UTF-8")}"
@@ -1258,6 +1261,8 @@ class NuvioJsEngine @Inject constructor(
             .replace(EXPORT_DEFAULT_REGEX, "module.exports = ")
             .replace(EXPORT_DECL_REGEX, "$1 ")
             .replace(EXPORT_LIST_REGEX, "")
+            .replace(IMPORT_STAR_REGEX, "const $1 = require('$2');")
+            .replace(IMPORT_NAMED_REGEX, "const { $1 } = require('$2');")
             .replace(IMPORT_DEFAULT_REGEX, "const $1 = require('$2');")
         val bridgeTail = """
             ;try { if (typeof getStreams === 'function' && !globalThis.getStreams) globalThis.getStreams = getStreams; } catch (_) {}
@@ -1291,6 +1296,8 @@ class NuvioJsEngine @Inject constructor(
         private val EXPORT_DEFAULT_REGEX = Regex("(?m)^\\s*export\\s+default\\s+")
         private val EXPORT_DECL_REGEX = Regex("(?m)^\\s*export\\s+(async\\s+function|function|const|let|var)\\s+")
         private val EXPORT_LIST_REGEX = Regex("(?m)^\\s*export\\s*\\{[^}]*\\};?\\s*$")
+        private val IMPORT_STAR_REGEX = Regex("(?m)^\\s*import\\s+\\*\\s+as\\s+(\\w+)\\s+from\\s+['\"]([^'\"]+)['\"];?\\s*$")
+        private val IMPORT_NAMED_REGEX = Regex("(?m)^\\s*import\\s+\\{([^}]+)\\}\\s+from\\s+['\"]([^'\"]+)['\"];?\\s*$")
         private val IMPORT_DEFAULT_REGEX = Regex("(?m)^\\s*import\\s+(\\w+)\\s+from\\s+['\"]([^'\"]+)['\"];?\\s*$")
     }
 }

@@ -219,6 +219,13 @@ class NovelCatalogViewModel @Inject constructor(
                     val splitAt = (items.size / 2).coerceAtLeast(minOf(8, items.size))
                     val trending = items.take(splitAt)
                     val releases = if (items.size > splitAt) items.drop(splitAt) else items
+                    val emptyMsg = if (items.isEmpty()) {
+                        if (state.selectedCategory != NovelCategoryChip.ALL) {
+                            "No ${state.selectedCategory.label} novels returned by the selected source. Try switching source or choosing All."
+                        } else {
+                            "This novel source returned no titles right now. Tap Retry or switch to another installed novel source."
+                        }
+                    } else null
                     _uiState.update {
                         it.copy(
                             trendingNovels = trending,
@@ -226,7 +233,7 @@ class NovelCatalogViewModel @Inject constructor(
                             currentPage = 1,
                             hasNextPage = page.hasNextPage,
                             isLoading = false,
-                            error = null
+                            error = emptyMsg
                         )
                     }
                 }

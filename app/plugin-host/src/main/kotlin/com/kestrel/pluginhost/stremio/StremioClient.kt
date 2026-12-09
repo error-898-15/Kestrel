@@ -18,6 +18,7 @@ class StremioClient @Inject constructor(
     private val okHttpClient: OkHttpClient,
     private val json: Json
 ) {
+
     fun normalizeManifestUrl(rawUrl: String): String {
         val extracted = extractWebInstallAddonUrl(rawUrl.trim()) ?: rawUrl.trim()
         val withHttp = when {
@@ -34,7 +35,6 @@ class StremioClient @Inject constructor(
             !extracted.contains("://") -> "https://$extracted"
             else -> extracted
         }
-
         val parsed = withHttp.toHttpUrlOrNull()
         if (parsed != null) {
             val encodedPath = parsed.encodedPath
@@ -48,7 +48,6 @@ class StremioClient @Inject constructor(
                     .toString()
             }
         }
-
         return if (withHttp.endsWith("/manifest.json", ignoreCase = true)) {
             withHttp
         } else {
@@ -143,12 +142,19 @@ class StremioClient @Inject constructor(
         type: String,
         catalogId: String,
         searchQuery: String? = null,
+        genre: String? = null,
+        skip: Int? = null,
         customHeaders: Map<String, String> = emptyMap()
     ): StremioCatalogResponse {
         val encodedType = encode(type)
         val encodedId = encode(catalogId)
-        val endpoint = if (!searchQuery.isNullOrBlank()) {
-            "/catalog/$encodedType/$encodedId/search=${encode(searchQuery)}.json"
+        val extras = buildList {
+            if (!searchQuery.isNullOrBlank()) add("search=${encode(searchQuery.trim())}")
+            if (!genre.isNullOrBlank()) add("genre=${encode(genre.trim())}")
+            if (skip != null && skip > 0) add("skip=$skip")
+        }
+        val endpoint = if (extras.isNotEmpty()) {
+            "/catalog/$encodedType/$encodedId/${extras.joinToString("&")}.json"
         } else {
             "/catalog/$encodedType/$encodedId.json"
         }
@@ -178,6 +184,38 @@ class StremioClient @Inject constructor(
         val raw = get(url, customHeaders)
         return json.decodeFromString(StremioStreamsResponse.serializer(), raw)
     }
+
+    fun fetchSubtitles(
+        baseUrl: String,
+        type: String,
+        id: String,
+        extraArgs: Map<String, String> = emptyMap(),
+        customHeaders: Map<String, String> = emptyMap()
+    ): StremioSubtitlesResponse {
+        val extras = extraArgs.entries
+            .filter { it.key.isNotBlank() && it.value.isNotBlank() }
+            .joinToString("&") { "${encode(it.key)}=${encode(it.value)}" }
+        val endpoint = if (extras.isNotEmpty()) {
+            "/subtitles/${encode(type)}/${encode(id)}/$extras.json"
+        } else {
+            "/subtitles/${encode(type)}/${encode(id)}.json"
+        }
+        val url = appendEndpoint(baseUrl, endpoint)
+        val raw = get(url, customHeaders)
+        return json.decodeFromString(StremioSubtitlesResponse.serializer(), raw)
+    }
+
+    fun fetchRawEndpoint(
+        baseUrl: String,
+        endpointPath: String,
+        customHeaders: Map<String, String> = emptyMap()
+    ): String {
+        val normalized = if (endpointPath.startsWith("/")) endpointPath else "/$endpointPath"
+        val url = appendEndpoint(baseUrl, normalized)
+        return get(url, customHeaders)
+    }
+
+    fun encodeSegment(value: String): String = encode(value)
 
     private fun appendEndpoint(baseUrl: String, endpointPath: String): String {
         val qIdx = baseUrl.indexOf('?')

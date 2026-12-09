@@ -19,6 +19,9 @@ import com.kestrel.domain.model.StreamSource
 import com.kestrel.domain.model.SubtitleTrack
 import com.kestrel.domain.provider.MangaSourceProvider
 import com.kestrel.domain.provider.SourceProvider
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import org.jsoup.Jsoup
 
 /**
@@ -60,7 +63,9 @@ class AnymeXAnimeAdapter(
         else -> MediaType.ANIME
     }
 
-    override val hasCatalog: Boolean = true
+    // Sora modules that lack a native catalog function are search/stream-only (no fake "a/one/love" rows).
+    override val hasCatalog: Boolean = !descriptor.format.equals("SORA", ignoreCase = true) ||
+        engine.hasNativeSoraCatalog(scriptCode)
     override val iconUrl: String? = descriptor.iconUrl
 
     private val requestHeaders: Map<String, String> = buildMap {
@@ -71,18 +76,56 @@ class AnymeXAnimeAdapter(
     }
 
     override suspend fun getCatalog(page: Int): Result<List<CatalogRow>> = runCatching {
-        val popular = engine.getPopular(descriptor, scriptCode, page)
-        val latest = runCatching { engine.getLatest(descriptor, scriptCode, page) }.getOrDefault(emptyList())
+        if (!hasCatalog) return@runCatching emptyList()
+        val (popular, latest, declaredGenres) = coroutineScope {
+            val popTask = async { runCatching { engine.getPopular(descriptor, scriptCode, page) } }
+            val latestTask = async { runCatching { engine.getLatest(descriptor, scriptCode, page) }.getOrDefault(emptyList()) }
+            val genreTask = async {
+                if (page == 1) runCatching { engine.getFilterGenres(descriptor, scriptCode) }.getOrDefault(emptyList())
+                else emptyList()
+            }
+            Triple(popTask.await(), latestTask.await(), genreTask.await())
+        }
+
+        val popularItems = popular.getOrNull().orEmpty()
+        if (popularItems.isEmpty() && latest.isEmpty()) {
+            popular.exceptionOrNull()?.let { throw it }
+        }
+
+        val genreRows = if (page == 1 && declaredGenres.isNotEmpty()) {
+            coroutineScope {
+                declaredGenres.take(4).map { genreName ->
+                    async {
+                        val items = runCatching {
+                            engine.search(descriptor, scriptCode, query = "", page = 1, genreFilter = genreName)
+                        }.getOrDefault(emptyList())
+                        if (items.isNotEmpty()) {
+                            CatalogRow(
+                                id = "$providerId:genre:${genreName.lowercase()}",
+                                providerId = providerId,
+                                providerName = name,
+                                title = "$name · $genreName",
+                                items = items.map { it.toMediaSummary(extraGenre = genreName) },
+                                hasNextPage = items.size >= 10
+                            )
+                        } else null
+                    }
+                }.awaitAll().filterNotNull()
+            }
+        } else {
+            emptyList()
+        }
+
         buildList {
-            if (popular.isNotEmpty()) {
+            if (popularItems.isNotEmpty()) {
                 add(
                     CatalogRow(
                         id = "$providerId:popular",
                         providerId = providerId,
                         providerName = name,
                         title = "$name · Popular",
-                        items = popular.map { it.toMediaSummary() },
-                        hasNextPage = popular.size >= 10
+                        items = popularItems.map { it.toMediaSummary() },
+                        hasNextPage = popularItems.size >= 10
                     )
                 )
             }
@@ -98,11 +141,19 @@ class AnymeXAnimeAdapter(
                     )
                 )
             }
+            addAll(genreRows)
         }
     }
 
     override suspend fun search(query: String, page: Int): Result<List<MediaSummary>> = runCatching {
-        engine.search(descriptor, scriptCode, query, page).map { it.toMediaSummary() }
+        val trimmed = query.trim()
+        val items = if (trimmed.startsWith("genre:", ignoreCase = true)) {
+            val genreName = trimmed.substringAfter(":").trim()
+            engine.search(descriptor, scriptCode, query = "", page = page, genreFilter = genreName)
+        } else {
+            engine.search(descriptor, scriptCode, query = trimmed, page = page)
+        }
+        items.map { it.toMediaSummary() }
     }
 
     override suspend fun load(url: String): Result<MediaDetails> = runCatching {
@@ -159,42 +210,59 @@ class AnymeXAnimeAdapter(
                 video.url.contains(".mp4", ignoreCase = true) -> StreamFormat.MP4
                 else -> StreamFormat.OTHER
             }
+            val serverLabel = video.quality.trim().ifBlank { "$name Server ${idx + 1}" }
             StreamSource(
                 id = "$providerId:stream:$idx:${video.url.hashCode()}",
                 providerId = providerId,
                 providerName = name,
-                extractorName = "AnymeX (${descriptor.format})",
+                extractorName = serverLabel,
                 url = video.url,
-                qualityLabel = video.quality,
+                qualityLabel = extractQualityLabel(video.quality),
                 qualityScore = inferQualityScore(video.quality),
                 format = format,
                 headers = video.headers,
-                referer = video.headers["Referer"] ?: descriptor.baseUrl,
+                referer = video.headers["Referer"] ?: video.headers["referer"] ?: descriptor.baseUrl.takeIf { it.isNotBlank() },
                 subtitles = subs
             )
         }
-        ResolvedLinks(streams = streams, subtitles = allSubtitles.distinctBy { it.url })
+        ResolvedLinks(streams = streams.distinctBy { it.url }, subtitles = allSubtitles.distinctBy { it.url })
     }
 
-    private fun AnymeXMediaItem.toMediaSummary(): MediaSummary = MediaSummary(
-        id = "$providerId:${link.hashCode()}",
-        providerId = providerId,
-        providerName = name,
-        title = this.name,
-        url = link,
-        type = primaryMediaType,
-        posterUrl = imageUrl,
-        posterHeaders = requestHeaders
-    )
+    private fun AnymeXMediaItem.toMediaSummary(extraGenre: String? = null): MediaSummary {
+        val mergedGenres = buildList {
+            addAll(genres)
+            if (!extraGenre.isNullOrBlank() && none { it.equals(extraGenre, ignoreCase = true) }) {
+                add(extraGenre)
+            }
+        }
+        return MediaSummary(
+            id = "$providerId:${link.hashCode()}",
+            providerId = providerId,
+            providerName = name,
+            title = this.name,
+            url = link,
+            type = primaryMediaType,
+            posterUrl = imageUrl,
+            posterHeaders = requestHeaders,
+            genres = mergedGenres
+        )
+    }
 
     private fun extractEpisodeNumber(label: String): Float? =
         Regex("""(\d+(?:\.\d+)?)""").find(label)?.groupValues?.getOrNull(1)?.toFloatOrNull()
 
+    private fun extractQualityLabel(raw: String): String {
+        val m = Regex("""(2160p|4K|1440p|1080p|720p|480p|360p)""", RegexOption.IGNORE_CASE).find(raw)
+        return m?.groupValues?.getOrNull(1)?.uppercase() ?: raw.ifBlank { "Auto" }
+    }
+
     private fun inferQualityScore(label: String): Int = when {
         "2160" in label || "4k" in label.lowercase() -> 2160
+        "1440" in label -> 1440
         "1080" in label -> 1080
         "720" in label -> 720
         "480" in label -> 480
+        "360" in label -> 360
         else -> 720
     }
 
@@ -226,9 +294,28 @@ class AnymeXMangaNovelAdapter(
         }
     }
 
+    suspend fun getGenres(): List<String> =
+        runCatching { engine.getFilterGenres(descriptor, scriptCode) }.getOrDefault(emptyList())
+
     override suspend fun getPopular(page: Int): Result<MangaCatalogPage> = runCatching {
-        val items = engine.getPopular(descriptor, scriptCode, page).map { it.toMangaSummary() }
-        MangaCatalogPage(items = items, hasNextPage = items.size >= 10)
+        val popularResult = runCatching { engine.getPopular(descriptor, scriptCode, page) }
+        val popularItems = popularResult.getOrNull().orEmpty()
+        if (popularItems.isNotEmpty()) {
+            return@runCatching MangaCatalogPage(
+                items = popularItems.map { it.toMangaSummary() },
+                hasNextPage = popularItems.size >= 10
+            )
+        }
+        // Some AnymeX manga/novel sources only populate getLatestUpdates; try it before surfacing an error.
+        val latestItems = runCatching { engine.getLatest(descriptor, scriptCode, page) }.getOrDefault(emptyList())
+        if (latestItems.isNotEmpty()) {
+            return@runCatching MangaCatalogPage(
+                items = latestItems.map { it.toMangaSummary() },
+                hasNextPage = latestItems.size >= 10
+            )
+        }
+        popularResult.exceptionOrNull()?.let { throw it }
+        MangaCatalogPage(items = emptyList(), hasNextPage = false)
     }
 
     override suspend fun getLatest(page: Int): Result<MangaCatalogPage> = runCatching {
@@ -237,8 +324,14 @@ class AnymeXMangaNovelAdapter(
     }
 
     override suspend fun search(query: String, page: Int): Result<MangaCatalogPage> = runCatching {
-        val items = engine.search(descriptor, scriptCode, query, page).map { it.toMangaSummary() }
-        MangaCatalogPage(items = items, hasNextPage = items.size >= 10)
+        val trimmed = query.trim()
+        val items = if (trimmed.startsWith("genre:", ignoreCase = true)) {
+            val genreName = trimmed.substringAfter(":").trim()
+            engine.search(descriptor, scriptCode, query = "", page = page, genreFilter = genreName)
+        } else {
+            engine.search(descriptor, scriptCode, query = trimmed, page = page)
+        }
+        MangaCatalogPage(items = items.map { it.toMangaSummary() }, hasNextPage = items.size >= 10)
     }
 
     override suspend fun getDetails(manga: MangaSummary): Result<MangaDetails> = runCatching {
@@ -295,22 +388,37 @@ class AnymeXMangaNovelAdapter(
     }
 
     suspend fun getNovelChapterContent(chapter: MangaChapter): Result<NovelChapterContent> = runCatching {
-        val rawHtml = engine.getHtmlContent(descriptor, scriptCode, chapter.name, chapter.url)
-        val doc = Jsoup.parse(rawHtml)
-        doc.select("script, style, iframe, ins, .ads, .advertisement").remove()
-        val pTags = doc.select("p").map { it.text().trim() }.filter { it.isNotBlank() }
-        val paragraphs = if (pTags.size >= 2) {
-            pTags
-        } else {
-            doc.body().wholeText()
-                .split(Regex("""\r?\n+"""))
+        val raw = engine.getHtmlContent(descriptor, scriptCode, chapter.name, chapter.url)
+        require(raw.isNotBlank()) { "Chapter returned empty content" }
+
+        val containsHtmlTags = Regex("""<\s*(?:p|div|br|h[1-6]|article|section|span)\b""", RegexOption.IGNORE_CASE)
+            .containsMatchIn(raw)
+
+        val paragraphs = if (!containsHtmlTags) {
+            // Extensions like AllNovelFull/iReader return plain text separated by newlines from cleanHtmlContent()
+            raw.replace("\r\n", "\n")
+                .split(Regex("""\n+"""))
                 .map { it.trim() }
                 .filter { it.isNotBlank() }
+        } else {
+            val normalizedHtml = raw
+                .replace(Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE), "\n")
+            val doc = Jsoup.parse(normalizedHtml)
+            doc.select("script, style, iframe, ins, noscript, .ads, .advertisement, .ad-container").remove()
+            val pTags = doc.select("p").map { it.text().trim() }.filter { it.isNotBlank() }
+            if (pTags.size >= 2) {
+                pTags
+            } else {
+                doc.body().wholeText()
+                    .split(Regex("""\r?\n+"""))
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() }
+            }
         }
         NovelChapterContent(
             chapterId = chapter.id,
             chapterTitle = chapter.name,
-            paragraphs = paragraphs
+            paragraphs = paragraphs.ifEmpty { listOf(Jsoup.parse(raw).text().trim()).filter { it.isNotBlank() } }
         )
     }
 

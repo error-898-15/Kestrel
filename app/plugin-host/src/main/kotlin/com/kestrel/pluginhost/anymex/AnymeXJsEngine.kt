@@ -29,14 +29,18 @@ data class AnymeXSourceDescriptor(
     val itemType: Int = 1, // 0 = Manga, 1 = Anime/Video, 2 = Novel
     val format: String = "MANGAYOMI", // "MANGAYOMI" or "SORA"
     val sourceCodeUrl: String,
-    val isNsfw: Boolean = false
+    val isNsfw: Boolean = false,
+    val dateFormat: String = "",
+    val dateFormatLocale: String = "",
+    val additionalParams: String = ""
 )
 
 @Serializable
 data class AnymeXMediaItem(
     val name: String,
     val link: String,
-    val imageUrl: String? = null
+    val imageUrl: String? = null,
+    val genres: List<String> = emptyList()
 )
 
 @Serializable
@@ -86,39 +90,92 @@ data class AnymeXPageItem(
  *   `extractEpisodes`, `extractStreamUrl`) with full `fetchv2`, `soraFetch`, `fetch`, `cheerio`, `CryptoJS`.
  * - Model 2 (AnymeX / Mangayomi / Kegareta): executes full ES2022 `class DefaultExtension extends MProvider`
  *   scripts with native `async`/`await`, `Client`, Jsoup `Document`/`Element`, `SharedPreferences`,
- *   `getSourcePreferences()` defaults, `CryptoJS` AES/CBC/HMAC, and WAF WebView fallback.
+ *   `getSourcePreferences()` defaults, `getFilterList()` auto-wiring, `CryptoJS` AES/CBC/HMAC,
+ *   Dean Edwards `unpackJs`, `mangayomiSources` metadata hydration, and WAF WebView fallback.
  */
 @Singleton
 class AnymeXJsEngine @Inject constructor(
     private val nuvioJsEngine: NuvioJsEngine,
     private val json: Json
 ) {
+    /**
+     * Extracts missing `apiUrl`, `baseUrl`, `dateFormat`, `dateFormatLocale`, and `additionalParams`
+     * directly from `const mangayomiSources = [...]` / `const kegaretaSauces = [...]` embedded in the JS file.
+     * Fixes scripts (like MangaDex, AnimeParadise, SubsPlease) that depend on `this.source.apiUrl`.
+     */
+    fun hydrateDescriptorFromScript(
+        descriptor: AnymeXSourceDescriptor,
+        scriptCode: String
+    ): AnymeXSourceDescriptor {
+        if (descriptor.format.equals("SORA", ignoreCase = true)) return descriptor
+        val metaArrayJson = extractEmbeddedSourcesArray(scriptCode) ?: return descriptor
+        val arr = runCatching { JSONArray(metaArrayJson) }.getOrNull() ?: return descriptor
+        if (arr.length() == 0) return descriptor
+
+        var best: JSONObject? = null
+        var bestScore = -1
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            var score = 0
+            val objName = obj.optString("name")
+            val objLang = obj.optString("lang")
+            val objBase = obj.optString("baseUrl")
+            if (objName.equals(descriptor.name, ignoreCase = true)) score += 10
+            if (objLang.equals(descriptor.lang, ignoreCase = true)) score += 8
+            if (descriptor.baseUrl.isNotBlank() && objBase.equals(descriptor.baseUrl, ignoreCase = true)) score += 6
+            if (score > bestScore) {
+                bestScore = score
+                best = obj
+            }
+        }
+        val chosen = best ?: arr.optJSONObject(0) ?: return descriptor
+        return descriptor.copy(
+            baseUrl = descriptor.baseUrl.ifBlank { chosen.optString("baseUrl").trim() },
+            apiUrl = descriptor.apiUrl.ifBlank { chosen.optString("apiUrl").trim() },
+            dateFormat = descriptor.dateFormat.ifBlank { chosen.optString("dateFormat").trim() },
+            dateFormatLocale = descriptor.dateFormatLocale.ifBlank { chosen.optString("dateFormatLocale").trim() },
+            additionalParams = descriptor.additionalParams.ifBlank { chosen.optString("additionalParams").trim() },
+            iconUrl = descriptor.iconUrl?.takeIf { it.isNotBlank() } ?: chosen.optString("iconUrl").takeIf { it.isNotBlank() }
+        )
+    }
+
+    /**
+     * Returns true ONLY if a Sora script actually exports a native catalog/home listing function.
+     * Standard Sora modules only implement search/details/episodes/streams and must NOT fabricate fake catalogs.
+     */
+    fun hasNativeSoraCatalog(scriptCode: String): Boolean {
+        return Regex(
+            """\b(?:function|async\s+function|const|let|var)\s+(?:getHome|getCatalog|fetchPopular|fetchLatest|getPopular)\b"""
+        ).containsMatchIn(scriptCode)
+    }
+
     suspend fun getPopular(
         descriptor: AnymeXSourceDescriptor,
         scriptCode: String,
         page: Int
     ): List<AnymeXMediaItem> = withContext(Dispatchers.IO) {
-        if (descriptor.format.equals("SORA", ignoreCase = true)) {
-            val queries = listOf("a", "one", "love", "2025")
-            var lastErr: Throwable? = null
-            for (q in queries) {
-                val attempt = runCatching { search(descriptor, scriptCode, q, page) }
-                attempt.onSuccess { items ->
-                    if (items.isNotEmpty()) return@withContext items
-                }.onFailure { lastErr = it }
+        val hydrated = hydrateDescriptorFromScript(descriptor, scriptCode)
+        if (hydrated.format.equals("SORA", ignoreCase = true)) {
+            if (!hasNativeSoraCatalog(scriptCode)) return@withContext emptyList()
+            for (fn in listOf("getHome", "getCatalog", "fetchPopular", "getPopular")) {
+                if (!Regex("""\b$fn\b""").containsMatchIn(scriptCode)) continue
+                val res = runCatching {
+                    invokeSoraMethod(hydrated, scriptCode, fn, JSONArray().put(page).toString())
+                }.getOrNull() ?: continue
+                val items = parseSoraSearch(res.opt("data"), hydrated.baseUrl)
+                if (items.isNotEmpty()) return@withContext items
             }
-            if (lastErr != null) throw lastErr
             return@withContext emptyList()
         }
         val res = invokeMangayomiMethod(
-            descriptor = descriptor,
+            descriptor = hydrated,
             scriptCode = scriptCode,
             methodName = "getPopular",
             argsJson = JSONArray().put(page).toString(),
             lane = JsExecutionLane.INTERACTIVE
         )
         extractErrorIfFatal(res)?.let { throw IllegalStateException(it) }
-        parseMediaList(res.opt("data"), descriptor.baseUrl)
+        parseMediaList(res.opt("data"), hydrated.baseUrl)
     }
 
     suspend fun getLatest(
@@ -126,12 +183,21 @@ class AnymeXJsEngine @Inject constructor(
         scriptCode: String,
         page: Int
     ): List<AnymeXMediaItem> = withContext(Dispatchers.IO) {
-        if (descriptor.format.equals("SORA", ignoreCase = true)) {
-            return@withContext runCatching { search(descriptor, scriptCode, "new", page) }
-                .getOrDefault(emptyList())
+        val hydrated = hydrateDescriptorFromScript(descriptor, scriptCode)
+        if (hydrated.format.equals("SORA", ignoreCase = true)) {
+            if (!hasNativeSoraCatalog(scriptCode)) return@withContext emptyList()
+            for (fn in listOf("fetchLatest", "getLatestUpdates", "getLatest")) {
+                if (!Regex("""\b$fn\b""").containsMatchIn(scriptCode)) continue
+                val res = runCatching {
+                    invokeSoraMethod(hydrated, scriptCode, fn, JSONArray().put(page).toString())
+                }.getOrNull() ?: continue
+                val items = parseSoraSearch(res.opt("data"), hydrated.baseUrl)
+                if (items.isNotEmpty()) return@withContext items
+            }
+            return@withContext emptyList()
         }
         val res = invokeMangayomiMethod(
-            descriptor = descriptor,
+            descriptor = hydrated,
             scriptCode = scriptCode,
             methodName = "getLatestUpdates",
             argsJson = JSONArray().put(page).toString(),
@@ -142,39 +208,250 @@ class AnymeXJsEngine @Inject constructor(
         }
         val err = res.optString("error").trim()
         if (err.isNotBlank()) {
-            val items = parseMediaList(res.opt("data"), descriptor.baseUrl)
+            val items = parseMediaList(res.opt("data"), hydrated.baseUrl)
             if (items.isNotEmpty()) return@withContext items
             return@withContext emptyList()
         }
-        parseMediaList(res.opt("data"), descriptor.baseUrl)
+        parseMediaList(res.opt("data"), hydrated.baseUrl)
+    }
+
+    /**
+     * Reads real genres/categories declared by the extension's `getFilterList()`.
+     * Returns emptyList() when the provider declares no genre filter (never invents fake genres).
+     */
+    suspend fun getFilterGenres(
+        descriptor: AnymeXSourceDescriptor,
+        scriptCode: String
+    ): List<String> = withContext(Dispatchers.IO) {
+        val hydrated = hydrateDescriptorFromScript(descriptor, scriptCode)
+        if (hydrated.format.equals("SORA", ignoreCase = true)) return@withContext emptyList()
+        val callScript = """
+            (async function() {
+              try {
+                var inst = globalThis.__resolveMangayomiExtension();
+                if (!inst || typeof inst.getFilterList !== 'function') {
+                  __nuvioResult({ data: [] });
+                  return;
+                }
+                if (typeof inst.__initPrefs === 'function') {
+                  try { inst.__initPrefs(); } catch (_p) {}
+                }
+                var filters = await Promise.resolve(inst.getFilterList());
+                if (!Array.isArray(filters)) {
+                  __nuvioResult({ data: [] });
+                  return;
+                }
+                var genres = [];
+                var skipNames = { 'all': 1, 'none': 1, 'any': 1, 'default': 1, 'select': 1, 'popular': 1, 'latest': 1, 'trending': 1, 'newest': 1, 'updated': 1, 'ascending': 1, 'descending': 1, 'a-z': 1, 'z-a': 1 };
+                function collectFromFilter(f, insideGenreGroup) {
+                  if (!f || typeof f !== 'object') return;
+                  var fname = String(f.name || f.title || '').toLowerCase();
+                  var isGenreBucket = insideGenreGroup ||
+                    fname.indexOf('genre') !== -1 ||
+                    fname.indexOf('category') !== -1 ||
+                    fname.indexOf('categories') !== -1 ||
+                    fname.indexOf('tag') !== -1 ||
+                    fname.indexOf('type') !== -1;
+                  if (Array.isArray(f.values)) {
+                    for (var j = 0; j < f.values.length; j++) {
+                      var v = f.values[j];
+                      if (!v) continue;
+                      if (typeof v === 'string') {
+                        var trimmed = v.trim();
+                        if (isGenreBucket && trimmed && !skipNames[trimmed.toLowerCase()]) {
+                          genres.push(trimmed);
+                        }
+                      } else if (typeof v === 'object') {
+                        if (Array.isArray(v.values) || Array.isArray(v.state)) {
+                          collectFromFilter(v, isGenreBucket);
+                        } else if (isGenreBucket) {
+                          var label = String(v.name || v.label || v.value || '').trim();
+                          if (label && !skipNames[label.toLowerCase()]) genres.push(label);
+                        }
+                      }
+                    }
+                  }
+                  if (Array.isArray(f.state)) {
+                    for (var k = 0; k < f.state.length; k++) {
+                      var s = f.state[k];
+                      if (s && typeof s === 'object') {
+                        if (Array.isArray(s.values) || Array.isArray(s.state)) {
+                          collectFromFilter(s, isGenreBucket);
+                        } else if (isGenreBucket) {
+                          var slabel = String(s.name || s.label || s.value || '').trim();
+                          if (slabel && !skipNames[slabel.toLowerCase()]) genres.push(slabel);
+                        }
+                      }
+                    }
+                  }
+                }
+                for (var i = 0; i < filters.length; i++) {
+                  collectFromFilter(filters[i], false);
+                }
+                __nuvioResult({ data: genres });
+              } catch (e) {
+                __nuvioResult({ data: [] });
+              }
+            })();
+        """.trimIndent()
+        val res = runCatching {
+            nuvioJsEngine.evaluateCustomScript(
+                pluginId = "anymex_${hydrated.id}",
+                scraperId = hydrated.name,
+                setupScript = buildAnymeXSetupScript(hydrated),
+                scriptCode = sanitizeScriptForQuickJs(scriptCode),
+                callScript = callScript,
+                timeoutMs = 10_000L,
+                lane = JsExecutionLane.BACKGROUND
+            )
+        }.getOrNull() ?: return@withContext emptyList()
+        val arr = res.optJSONArray("data") ?: return@withContext emptyList()
+        val out = LinkedHashSet<String>()
+        for (i in 0 until arr.length()) {
+            val g = arr.optString(i).trim()
+            if (g.length in 2..32) out.add(g)
+        }
+        out.toList()
     }
 
     suspend fun search(
         descriptor: AnymeXSourceDescriptor,
         scriptCode: String,
         query: String,
-        page: Int
+        page: Int,
+        genreFilter: String? = null
     ): List<AnymeXMediaItem> = withContext(Dispatchers.IO) {
-        if (descriptor.format.equals("SORA", ignoreCase = true)) {
+        val hydrated = hydrateDescriptorFromScript(descriptor, scriptCode)
+        if (hydrated.format.equals("SORA", ignoreCase = true)) {
+            val effectiveQuery = query.ifBlank { genreFilter.orEmpty() }
+            if (effectiveQuery.isBlank()) return@withContext emptyList()
             val res = invokeSoraMethod(
-                descriptor = descriptor,
+                descriptor = hydrated,
                 scriptCode = scriptCode,
                 fnName = "searchResults",
-                argsJson = JSONArray().put(query).toString()
+                argsJson = JSONArray().put(effectiveQuery).toString()
             )
             extractErrorIfFatal(res)?.let { throw IllegalStateException(it) }
-            return@withContext parseSoraSearch(res.opt("data"), descriptor.baseUrl)
+            return@withContext parseSoraSearch(res.opt("data"), hydrated.baseUrl)
         }
-        val args = JSONArray().put(query).put(page).put(JSONArray())
-        val res = invokeMangayomiMethod(
-            descriptor = descriptor,
-            scriptCode = scriptCode,
-            methodName = "search",
-            argsJson = args.toString(),
+
+        val callScript = """
+            (async function() {
+              try {
+                var inst = globalThis.__resolveMangayomiExtension();
+                if (!inst) {
+                  __nuvioResult({ error: 'Could not instantiate AnymeX extension class (${hydrated.name})' });
+                  return;
+                }
+                if (typeof inst.__initPrefs === 'function') {
+                  try { inst.__initPrefs(); } catch (_p) {}
+                }
+                var fn = inst['search'];
+                if (typeof fn !== 'function') {
+                  __nuvioResult({ error: 'Method search is not implemented', unsupported: true });
+                  return;
+                }
+                var filters = [];
+                if (typeof inst.getFilterList === 'function') {
+                  try {
+                    var fl = await Promise.resolve(inst.getFilterList());
+                    if (Array.isArray(fl)) filters = fl;
+                  } catch (_fe) {}
+                }
+                var targetGenre = ${JSONObject.quote(genreFilter.orEmpty())}.trim().toLowerCase();
+                var matchedGenreFilter = false;
+                if (targetGenre && filters.length > 0) {
+                  function applyGenreToFilter(f, insideGenreGroup) {
+                    if (!f || typeof f !== 'object') return false;
+                    var fname = String(f.name || f.title || '').toLowerCase();
+                    var isGenreBucket = insideGenreGroup ||
+                      fname.indexOf('genre') !== -1 ||
+                      fname.indexOf('category') !== -1 ||
+                      fname.indexOf('categories') !== -1 ||
+                      fname.indexOf('tag') !== -1;
+                    var matched = false;
+                    if (Array.isArray(f.values) && typeof f.state === 'number') {
+                      for (var j = 0; j < f.values.length; j++) {
+                        var v = f.values[j];
+                        var vName = (typeof v === 'string' ? v : (v && (v.name || v.label || v.value) || '')).toString().trim().toLowerCase();
+                        if (vName === targetGenre || (isGenreBucket && vName.indexOf(targetGenre) !== -1)) {
+                          f.state = j;
+                          matched = true;
+                          break;
+                        }
+                      }
+                    }
+                    if (Array.isArray(f.state)) {
+                      for (var k = 0; k < f.state.length; k++) {
+                        var item = f.state[k];
+                        if (!item || typeof item !== 'object') continue;
+                        if (Array.isArray(item.values) || Array.isArray(item.state)) {
+                          if (applyGenreToFilter(item, isGenreBucket)) matched = true;
+                        } else {
+                          var iName = String(item.name || item.label || item.value || '').trim().toLowerCase();
+                          if (iName === targetGenre || (isGenreBucket && iName.indexOf(targetGenre) !== -1)) {
+                            if (typeof item.state === 'boolean') item.state = true;
+                            else item.state = 1;
+                            matched = true;
+                          }
+                        }
+                      }
+                    }
+                    if (Array.isArray(f.values) && !matched && typeof f.state !== 'number') {
+                      for (var m = 0; m < f.values.length; m++) {
+                        var child = f.values[m];
+                        if (child && typeof child === 'object') {
+                          if (Array.isArray(child.values) || Array.isArray(child.state)) {
+                            if (applyGenreToFilter(child, isGenreBucket)) matched = true;
+                          } else {
+                            var cName = String(child.name || child.label || child.value || '').trim().toLowerCase();
+                            if (cName === targetGenre || (isGenreBucket && cName.indexOf(targetGenre) !== -1)) {
+                              if (typeof child.state === 'boolean') child.state = true;
+                              else child.state = 1;
+                              matched = true;
+                            }
+                          }
+                        }
+                      }
+                    }
+                    return matched;
+                  }
+                  for (var fi = 0; fi < filters.length; fi++) {
+                    if (applyGenreToFilter(filters[fi], false)) matchedGenreFilter = true;
+                  }
+                }
+                var searchQuery = ${JSONObject.quote(query)};
+                if (!searchQuery && targetGenre && !matchedGenreFilter) {
+                  searchQuery = ${JSONObject.quote(genreFilter.orEmpty())};
+                }
+                var result = await Promise.resolve(fn.apply(inst, [searchQuery, $page, filters]));
+                __nuvioResult({ data: result, matchedGenreFilter: matchedGenreFilter });
+              } catch (e) {
+                var msg = (e && e.message) ? String(e.message) : String(e);
+                __nuvioResult({ error: msg });
+              }
+            })();
+        """.trimIndent()
+
+        val res = nuvioJsEngine.evaluateCustomScript(
+            pluginId = "anymex_${hydrated.id}",
+            scraperId = hydrated.name,
+            setupScript = buildAnymeXSetupScript(hydrated),
+            scriptCode = sanitizeScriptForQuickJs(scriptCode),
+            callScript = callScript,
+            timeoutMs = 28_000L,
             lane = JsExecutionLane.INTERACTIVE
         )
         extractErrorIfFatal(res)?.let { throw IllegalStateException(it) }
-        parseMediaList(res.opt("data"), descriptor.baseUrl)
+        val items = parseMediaList(res.opt("data"), hydrated.baseUrl)
+        if (!genreFilter.isNullOrBlank()) {
+            items.map { item ->
+                if (item.genres.any { it.equals(genreFilter, ignoreCase = true) }) item
+                else item.copy(genres = item.genres + genreFilter)
+            }
+        } else {
+            items
+        }
     }
 
     suspend fun getDetail(
@@ -182,24 +459,25 @@ class AnymeXJsEngine @Inject constructor(
         scriptCode: String,
         url: String
     ): AnymeXDetailResult = withContext(Dispatchers.IO) {
-        if (descriptor.format.equals("SORA", ignoreCase = true)) {
+        val hydrated = hydrateDescriptorFromScript(descriptor, scriptCode)
+        if (hydrated.format.equals("SORA", ignoreCase = true)) {
             val detailRes = runCatching {
-                invokeSoraMethod(descriptor, scriptCode, "extractDetails", JSONArray().put(url).toString())
+                invokeSoraMethod(hydrated, scriptCode, "extractDetails", JSONArray().put(url).toString())
             }.getOrNull()
             val epsRes = runCatching {
-                invokeSoraMethod(descriptor, scriptCode, "extractEpisodes", JSONArray().put(url).toString())
+                invokeSoraMethod(hydrated, scriptCode, "extractEpisodes", JSONArray().put(url).toString())
             }.getOrNull()
-            return@withContext parseSoraDetail(url, detailRes?.opt("data"), epsRes?.opt("data"), descriptor.baseUrl)
+            return@withContext parseSoraDetail(url, detailRes?.opt("data"), epsRes?.opt("data"), hydrated.baseUrl)
         }
         val res = invokeMangayomiMethod(
-            descriptor = descriptor,
+            descriptor = hydrated,
             scriptCode = scriptCode,
             methodName = "getDetail",
             argsJson = JSONArray().put(url).toString(),
             lane = JsExecutionLane.INTERACTIVE
         )
         extractErrorIfFatal(res)?.let { throw IllegalStateException(it) }
-        parseDetail(res.opt("data"), url, descriptor.baseUrl)
+        parseDetail(res.opt("data"), url, hydrated.baseUrl)
     }
 
     suspend fun getVideoList(
@@ -207,25 +485,26 @@ class AnymeXJsEngine @Inject constructor(
         scriptCode: String,
         episodeUrl: String
     ): List<AnymeXVideoItem> = withContext(Dispatchers.IO) {
-        if (descriptor.format.equals("SORA", ignoreCase = true)) {
+        val hydrated = hydrateDescriptorFromScript(descriptor, scriptCode)
+        if (hydrated.format.equals("SORA", ignoreCase = true)) {
             val res = invokeSoraMethod(
-                descriptor = descriptor,
+                descriptor = hydrated,
                 scriptCode = scriptCode,
                 fnName = "extractStreamUrl",
                 argsJson = JSONArray().put(episodeUrl).toString()
             )
             extractErrorIfFatal(res)?.let { throw IllegalStateException(it) }
-            return@withContext parseSoraStreams(res.opt("data"), descriptor.baseUrl)
+            return@withContext parseSoraStreams(res.opt("data"), hydrated.baseUrl)
         }
         val res = invokeMangayomiMethod(
-            descriptor = descriptor,
+            descriptor = hydrated,
             scriptCode = scriptCode,
             methodName = "getVideoList",
             argsJson = JSONArray().put(episodeUrl).toString(),
             lane = JsExecutionLane.INTERACTIVE
         )
         extractErrorIfFatal(res)?.let { throw IllegalStateException(it) }
-        parseVideoList(res.opt("data"), descriptor.baseUrl)
+        parseVideoList(res.opt("data"), hydrated.baseUrl)
     }
 
     suspend fun getPageList(
@@ -233,15 +512,16 @@ class AnymeXJsEngine @Inject constructor(
         scriptCode: String,
         chapterUrl: String
     ): List<AnymeXPageItem> = withContext(Dispatchers.IO) {
+        val hydrated = hydrateDescriptorFromScript(descriptor, scriptCode)
         val res = invokeMangayomiMethod(
-            descriptor = descriptor,
+            descriptor = hydrated,
             scriptCode = scriptCode,
             methodName = "getPageList",
             argsJson = JSONArray().put(chapterUrl).toString(),
             lane = JsExecutionLane.INTERACTIVE
         )
         extractErrorIfFatal(res)?.let { throw IllegalStateException(it) }
-        parsePageList(res.opt("data"), descriptor.baseUrl)
+        parsePageList(res.opt("data"), hydrated.baseUrl)
     }
 
     suspend fun getHtmlContent(
@@ -250,8 +530,9 @@ class AnymeXJsEngine @Inject constructor(
         name: String,
         url: String
     ): String = withContext(Dispatchers.IO) {
+        val hydrated = hydrateDescriptorFromScript(descriptor, scriptCode)
         val res = invokeMangayomiMethod(
-            descriptor = descriptor,
+            descriptor = hydrated,
             scriptCode = scriptCode,
             methodName = "getHtmlContent",
             argsJson = JSONArray().put(name).put(url).toString(),
@@ -270,14 +551,17 @@ class AnymeXJsEngine @Inject constructor(
         }
         val cleanedRes = runCatching {
             invokeMangayomiMethod(
-                descriptor = descriptor,
+                descriptor = hydrated,
                 scriptCode = scriptCode,
                 methodName = "cleanHtmlContent",
                 argsJson = JSONArray().put(raw).toString(),
                 lane = JsExecutionLane.INTERACTIVE
             )
         }.getOrNull()
-        val cleaned = cleanedRes?.opt("data")?.takeIf { it != JSONObject.NULL }?.toString()
+        val cleanedErr = cleanedRes?.optString("error").orEmpty()
+        val cleaned = if (cleanedErr.isBlank()) {
+            cleanedRes?.opt("data")?.takeIf { it != JSONObject.NULL }?.toString()
+        } else null
         if (!cleaned.isNullOrBlank() && cleaned != "null") cleaned else raw
     }
 
@@ -298,33 +582,29 @@ class AnymeXJsEngine @Inject constructor(
                   return;
                 }
                 if (typeof inst.__initPrefs === 'function') {
-                  try { inst.__initPrefs(); } catch (_pe) {}
-                }
-                if ('$methodName' === 'getLatestUpdates' && inst.supportsLatest === false) {
-                  __nuvioResult({ data: { list: [], hasNextPage: false }, unsupported: true });
-                  return;
+                  try { inst.__initPrefs(); } catch (_p) {}
                 }
                 var fn = inst['$methodName'];
                 if (typeof fn !== 'function') {
-                  __nuvioResult({ data: null, unsupported: true });
+                  __nuvioResult({ error: 'Method $methodName is not implemented', unsupported: true });
                   return;
                 }
-                var res = await fn.apply(inst, args);
-                __nuvioResult({ data: res === undefined ? null : res });
+                var result = await Promise.resolve(fn.apply(inst, args));
+                __nuvioResult({ data: result });
               } catch (e) {
-                var msg = (e && e.message) ? String(e.message) : String(e || 'Execution error');
+                var msg = (e && e.message) ? String(e.message) : String(e);
                 __nuvioResult({ error: msg });
               }
             })();
         """.trimIndent()
 
         return nuvioJsEngine.evaluateCustomScript(
-            pluginId = descriptor.id,
-            scraperId = "anymex_${descriptor.id}",
+            pluginId = "anymex_${descriptor.id}",
+            scraperId = descriptor.name,
             setupScript = buildAnymeXSetupScript(descriptor),
             scriptCode = sanitizeScriptForQuickJs(scriptCode),
             callScript = callScript,
-            timeoutMs = 30_000L,
+            timeoutMs = 28_000L,
             lane = lane
         )
     }
@@ -339,35 +619,30 @@ class AnymeXJsEngine @Inject constructor(
             (async function() {
               try {
                 var args = $argsJson;
-                var target = (typeof module !== 'undefined' && module.exports) ? module.exports : globalThis;
-                var fn = globalThis['$fnName'] || target['$fnName'] || (target.default && target.default['$fnName']);
-                if (typeof fn !== 'function') {
-                  __nuvioResult({ data: [], unsupported: true });
+                var fn = (typeof globalThis['$fnName'] === 'function') ? globalThis['$fnName']
+                  : (globalThis.module && globalThis.module.exports && typeof globalThis.module.exports['$fnName'] === 'function')
+                    ? globalThis.module.exports['$fnName']
+                    : null;
+                if (!fn) {
+                  __nuvioResult({ error: 'Sora function $fnName not found', unsupported: true });
                   return;
                 }
-                var res = await fn.apply(globalThis, args);
-                if (typeof res === 'string') {
-                  try {
-                    var parsed = JSON.parse(res);
-                    __nuvioResult({ data: parsed });
-                    return;
-                  } catch (_e) {}
-                }
-                __nuvioResult({ data: res === undefined ? [] : res });
+                var result = await Promise.resolve(fn.apply(globalThis, args));
+                __nuvioResult({ data: result });
               } catch (e) {
-                var msg = (e && e.message) ? String(e.message) : String(e || 'Sora execution error');
+                var msg = (e && e.message) ? String(e.message) : String(e);
                 __nuvioResult({ error: msg });
               }
             })();
         """.trimIndent()
 
         return nuvioJsEngine.evaluateCustomScript(
-            pluginId = descriptor.id,
-            scraperId = "sora_${descriptor.id}",
+            pluginId = "sora_${descriptor.id}",
+            scraperId = descriptor.name,
             setupScript = buildAnymeXSetupScript(descriptor),
             scriptCode = sanitizeScriptForQuickJs(scriptCode),
             callScript = callScript,
-            timeoutMs = 30_000L,
+            timeoutMs = 28_000L,
             lane = JsExecutionLane.INTERACTIVE
         )
     }
@@ -378,6 +653,48 @@ class AnymeXJsEngine @Inject constructor(
         if (err.isBlank()) return null
         val hasData = res.has("data") && !res.isNull("data")
         return if (!hasData) err else null
+    }
+
+    private fun extractEmbeddedSourcesArray(scriptCode: String): String? {
+        val marker = Regex("""(?:const|let|var)\s+(?:mangayomiSources|kegaretaSauces)\s*=\s*\[""")
+            .find(scriptCode) ?: return null
+        val startBracket = scriptCode.indexOf('[', marker.range.first)
+        if (startBracket < 0) return null
+        var depth = 0
+        var inString = false
+        var stringQuote = '"'
+        var escaped = false
+        for (i in startBracket until scriptCode.length) {
+            val c = scriptCode[i]
+            if (inString) {
+                if (escaped) {
+                    escaped = false
+                } else if (c == '\\') {
+                    escaped = true
+                } else if (c == stringQuote) {
+                    inString = false
+                }
+                continue
+            }
+            when (c) {
+                '"', '\'' -> {
+                    inString = true
+                    stringQuote = c
+                }
+                '[' -> depth++
+                ']' -> {
+                    depth--
+                    if (depth == 0) {
+                        val raw = scriptCode.substring(startBracket, i + 1)
+                        // Strip trailing commas before } or ] so org.json.JSONArray parses JS object literals cleanly.
+                        return raw
+                            .replace(Regex("""//[^\n]*"""), "")
+                            .replace(Regex(""",\s*([}\]])"""), "$1")
+                    }
+                }
+            }
+        }
+        return null
     }
 
     /**
@@ -399,6 +716,10 @@ class AnymeXJsEngine @Inject constructor(
             .put("baseUrl", descriptor.baseUrl)
             .put("apiUrl", descriptor.apiUrl)
             .put("itemType", descriptor.itemType)
+            .put("isNsfw", descriptor.isNsfw)
+            .put("dateFormat", descriptor.dateFormat)
+            .put("dateFormatLocale", descriptor.dateFormatLocale)
+            .put("additionalParams", descriptor.additionalParams)
             .toString()
 
         return """
@@ -407,6 +728,46 @@ class AnymeXJsEngine @Inject constructor(
               global.__kestrelSource = __source;
               global.module = global.module || { exports: {} };
               global.exports = global.module.exports;
+
+              // String prototype helpers expected by Mangayomi / AnymeX scripts
+              if (!String.prototype.substringAfter) {
+                String.prototype.substringAfter = function(d) {
+                  var str = String(this);
+                  var idx = str.indexOf(String(d));
+                  return idx === -1 ? str : str.slice(idx + String(d).length);
+                };
+              }
+              if (!String.prototype.substringBefore) {
+                String.prototype.substringBefore = function(d) {
+                  var str = String(this);
+                  var idx = str.indexOf(String(d));
+                  return idx === -1 ? str : str.slice(0, idx);
+                };
+              }
+              if (!String.prototype.substringAfterLast) {
+                String.prototype.substringAfterLast = function(d) {
+                  var str = String(this);
+                  var idx = str.lastIndexOf(String(d));
+                  return idx === -1 ? str : str.slice(idx + String(d).length);
+                };
+              }
+              if (!String.prototype.substringBeforeLast) {
+                String.prototype.substringBeforeLast = function(d) {
+                  var str = String(this);
+                  var idx = str.lastIndexOf(String(d));
+                  return idx === -1 ? str : str.slice(0, idx);
+                };
+              }
+              if (!String.prototype.substringBetween) {
+                String.prototype.substringBetween = function(a, b) {
+                  var str = String(this);
+                  var i = str.indexOf(String(a));
+                  if (i === -1) return '';
+                  var start = i + String(a).length;
+                  var j = str.indexOf(String(b), start);
+                  return j === -1 ? '' : str.slice(start, j);
+                };
+              }
 
               var __prefsStore = Object.assign({}, global.SCRAPER_SETTINGS || {});
               var __prefsInitialized = false;
@@ -487,6 +848,7 @@ class AnymeXJsEngine @Inject constructor(
                 getHeaders(url) { return this.headers || {}; }
                 getPreference(key) { return new SharedPreferences().get(key); }
                 getSourcePreferences() { return []; }
+                getFilterList() { return []; }
                 __initPrefs() { __seedPrefsFromExtension(this); }
               }
               global.MProvider = MProvider;
@@ -504,18 +866,26 @@ class AnymeXJsEngine @Inject constructor(
               async function __anyRequest(method, rawUrl, headersArg, bodyArg) {
                 var targetUrl = __resolveTargetUrl(rawUrl);
                 var reqHeaders = {};
-                if (headersArg && typeof headersArg === 'object') {
-                  for (var hk in headersArg) {
-                    if (Object.prototype.hasOwnProperty.call(headersArg, hk) && headersArg[hk] !== undefined && headersArg[hk] !== null) {
-                      reqHeaders[hk] = String(headersArg[hk]);
+                var rawHdrs = headersArg;
+                if (rawHdrs && typeof rawHdrs === 'object' && rawHdrs.headers && typeof rawHdrs.headers === 'object') {
+                  rawHdrs = rawHdrs.headers;
+                }
+                if (rawHdrs && typeof rawHdrs === 'object') {
+                  for (var hk in rawHdrs) {
+                    if (Object.prototype.hasOwnProperty.call(rawHdrs, hk) && rawHdrs[hk] !== undefined && rawHdrs[hk] !== null) {
+                      var hv = String(rawHdrs[hk]).trim();
+                      // Never send blank headers (e.g. MangaDex passes "user-agent": "" when unset)
+                      if (hv.length > 0) {
+                        reqHeaders[hk] = hv;
+                      }
                     }
                   }
                 }
                 var hasUa = false, hasRef = false;
                 for (var k in reqHeaders) {
                   var low = k.toLowerCase();
-                  if (low === 'user-agent') hasUa = true;
-                  if (low === 'referer') hasRef = true;
+                  if (low === 'user-agent' && reqHeaders[k]) hasUa = true;
+                  if (low === 'referer' && reqHeaders[k]) hasRef = true;
                 }
                 if (!hasUa) {
                   reqHeaders['User-Agent'] = ${JSONObject.quote(DEFAULT_UA)};
@@ -593,13 +963,14 @@ class AnymeXJsEngine @Inject constructor(
               }
 
               class Client {
-                constructor(source) {
-                  this._source = source || __source;
+                constructor(sourceOrOpts) {
+                  this._source = (sourceOrOpts && sourceOrOpts.baseUrl) ? sourceOrOpts : __source;
                   this._baseUrl = (this._source && this._source.baseUrl) || __source.baseUrl || '';
                 }
                 get(url, headers) { return __anyRequest('GET', url, headers || {}, null); }
                 post(url, headers, body) { return __anyRequest('POST', url, headers || {}, body); }
                 put(url, headers, body) { return __anyRequest('PUT', url, headers || {}, body); }
+                patch(url, headers, body) { return __anyRequest('PATCH', url, headers || {}, body); }
                 delete(url, headers, body) { return __anyRequest('DELETE', url, headers || {}, body); }
                 head(url, headers) { return __anyRequest('HEAD', url, headers || {}, null); }
               }
@@ -611,6 +982,68 @@ class AnymeXJsEngine @Inject constructor(
               global.soraFetch = function(url, options) {
                 options = options || {};
                 return __anyRequest(options.method || 'GET', url, options.headers || {}, options.body || null);
+              };
+
+              // Mangayomi JS utilities: unpackJs, cryptoHandler, aesDecrypt, base64, parseDates
+              global.decodeBase64 = function(s) {
+                try { return global.Buffer.from(String(s || ''), 'base64').toString('utf8'); } catch (_e) { return global.atob(String(s || '')); }
+              };
+              global.encodeBase64 = function(s) {
+                try { return global.Buffer.from(String(s || ''), 'utf8').toString('base64'); } catch (_e) { return global.btoa(String(s || '')); }
+              };
+              global.unpackJs = function(packed) {
+                try {
+                  var src = String(packed || '');
+                  var m = src.match(/eval\(function\(p,a,c,k,e,[dr]\)\{[\s\S]*?\}\('([\s\S]*?)',\s*(\d+),\s*(\d+),\s*'([\s\S]*?)'\.split\('\|'\)/);
+                  if (!m) return src;
+                  var p = m[1].replace(/\\'/g, "'").replace(/\\\\/g, "\\");
+                  var a = parseInt(m[2], 10);
+                  var c = parseInt(m[3], 10);
+                  var k = m[4].split('|');
+                  function base(n, radix) {
+                    var chars = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
+                    if (n < radix) return n < 36 ? n.toString(36) : chars[n];
+                    return base(Math.floor(n / radix), radix) + base(n % radix, radix);
+                  }
+                  while (c--) {
+                    if (k[c]) {
+                      p = p.replace(new RegExp('\\b' + base(c, a) + '\\b', 'g'), k[c]);
+                    }
+                  }
+                  return p;
+                } catch (_e) { return String(packed || ''); }
+              };
+              global.aesDecrypt = function(cipherB64, keyStr, ivStr) {
+                try {
+                  var key = global.CryptoJS.enc.Utf8.parse(String(keyStr || ''));
+                  var iv = ivStr ? global.CryptoJS.enc.Utf8.parse(String(ivStr)) : undefined;
+                  var res = global.CryptoJS.AES.decrypt(String(cipherB64 || ''), key, iv ? { iv: iv, mode: global.CryptoJS.mode.CBC, padding: global.CryptoJS.pad.Pkcs7 } : {});
+                  return res.toString(global.CryptoJS.enc.Utf8);
+                } catch (_e) { return ''; }
+              };
+              global.aesEncrypt = function(plain, keyStr, ivStr) {
+                try {
+                  var key = global.CryptoJS.enc.Utf8.parse(String(keyStr || ''));
+                  var iv = ivStr ? global.CryptoJS.enc.Utf8.parse(String(ivStr)) : undefined;
+                  var res = global.CryptoJS.AES.encrypt(String(plain || ''), key, iv ? { iv: iv, mode: global.CryptoJS.mode.CBC, padding: global.CryptoJS.pad.Pkcs7 } : {});
+                  return res.toString();
+                } catch (_e) { return ''; }
+              };
+              global.cryptoHandler = function(text, iv, secretKey, encrypt) {
+                return encrypt ? global.aesEncrypt(text, secretKey, iv) : global.aesDecrypt(text, secretKey, iv);
+              };
+              global.parseDates = function(dates) {
+                if (!Array.isArray(dates)) return [];
+                return dates.map(function(d) {
+                  var ts = Date.parse(String(d || ''));
+                  return isNaN(ts) ? String(Date.now()) : String(ts);
+                });
+              };
+              global.getMapValue = function(jsonStr, attr) {
+                try {
+                  var obj = (typeof jsonStr === 'string') ? JSON.parse(jsonStr) : jsonStr;
+                  return obj && obj[attr] !== undefined ? String(obj[attr]) : '';
+                } catch (_e) { return ''; }
               };
 
               var __PLACEHOLDER_RE = /(blank\.gif|loading\.gif|placeholder|1x1|data:image\/svg\+xml)/i;
@@ -629,6 +1062,36 @@ class AnymeXJsEngine @Inject constructor(
                   if (first && !__PLACEHOLDER_RE.test(first)) return first;
                 }
                 return String(attrs['src'] || '').trim();
+              }
+
+              function __simpleXpath(nodeOrDoc, expr) {
+                try {
+                  var s = String(expr || '').trim();
+                  if (!s) return [];
+                  var attrMatch = s.match(/\/@([a-zA-Z0-9_-]+)$/);
+                  var wantText = /\/text\(\)$/.test(s);
+                  var clean = s.replace(/\/@[a-zA-Z0-9_-]+$/, '').replace(/\/text\(\)$/, '');
+                  var css = clean
+                    .replace(/^\.?\/\//, '')
+                    .replace(/^\.?\//, '')
+                    .replace(/\[@class=['"]([^'"]+)['"]\]/g, function(_, cls) {
+                      return '.' + cls.trim().split(/\s+/).join('.');
+                    })
+                    .replace(/\[contains\(@class,\s*['"]([^'"]+)['"]\)\]/g, '[class*="$1"]')
+                    .replace(/\[@id=['"]([^'"]+)['"]\]/g, '#$1')
+                    .replace(/\[@([a-zA-Z0-9_-]+)=['"]([^'"]+)['"]\]/g, '[$1="$2"]')
+                    .replace(/\/\//g, ' ')
+                    .replace(/\//g, ' > ');
+                  var els = nodeOrDoc.select(css);
+                  if (attrMatch) {
+                    var an = attrMatch[1];
+                    return els.map(function(e) { return e.attr(an); }).filter(Boolean);
+                  }
+                  if (wantText) {
+                    return els.map(function(e) { return e.text; }).filter(Boolean);
+                  }
+                  return els.map(function(e) { return e.text; });
+                } catch (_e) { return []; }
               }
 
               function __wrapDomNode(raw, docId) {
@@ -703,6 +1166,8 @@ class AnymeXJsEngine @Inject constructor(
                     var arr = this.select(sel);
                     return arr.length > 0 ? arr[0] : null;
                   },
+                  xpath: function(expr) { return __simpleXpath(this, expr); },
+                  xpathFirst: function(expr) { var r = __simpleXpath(this, expr); return r.length > 0 ? r[0] : ''; },
                   getElementsByTag: function(tag) { return this.select(String(tag || '')); },
                   getElementsByClass: function(cls) { return this.select('.' + String(cls || '').trim().replace(/\s+/g, '.')); },
                   getElementById: function(id) { return this.selectFirst('#' + String(id || '')); },
@@ -767,6 +1232,8 @@ class AnymeXJsEngine @Inject constructor(
                   var arr = this.select(sel);
                   return arr.length > 0 ? arr[0] : null;
                 }
+                xpath(expr) { return __simpleXpath(this, expr); }
+                xpathFirst(expr) { var r = __simpleXpath(this, expr); return r.length > 0 ? r[0] : ''; }
                 getElementsByTag(tag) { return this.select(String(tag || '')); }
                 getElementsByClass(cls) { return this.select('.' + String(cls || '').trim().replace(/\s+/g, '.')); }
                 getElementById(id) { return this.selectFirst('#' + String(id || '')); }
@@ -802,6 +1269,31 @@ class AnymeXJsEngine @Inject constructor(
 
               global.__resolveMangayomiExtension = function() {
                 if (global.__kestrelDefaultInstance) return global.__kestrelDefaultInstance;
+                // Hydrate missing source fields directly from script-level mangayomiSources if present
+                try {
+                  var metaList = (typeof mangayomiSources !== 'undefined' && Array.isArray(mangayomiSources))
+                    ? mangayomiSources
+                    : ((typeof kegaretaSauces !== 'undefined' && Array.isArray(kegaretaSauces)) ? kegaretaSauces : null);
+                  if (metaList && metaList.length > 0) {
+                    var matched = metaList[0];
+                    for (var mi = 0; mi < metaList.length; mi++) {
+                      var cand = metaList[mi];
+                      if (cand && cand.name && String(cand.name).toLowerCase() === String(__source.name || '').toLowerCase() &&
+                          (!cand.lang || String(cand.lang).toLowerCase() === String(__source.lang || '').toLowerCase())) {
+                        matched = cand;
+                        break;
+                      }
+                    }
+                    if (matched) {
+                      if (!__source.apiUrl && matched.apiUrl) __source.apiUrl = String(matched.apiUrl);
+                      if (!__source.baseUrl && matched.baseUrl) __source.baseUrl = String(matched.baseUrl);
+                      if (!__source.dateFormat && matched.dateFormat) __source.dateFormat = String(matched.dateFormat);
+                      if (!__source.dateFormatLocale && matched.dateFormatLocale) __source.dateFormatLocale = String(matched.dateFormatLocale);
+                      if (!__source.additionalParams && matched.additionalParams) __source.additionalParams = String(matched.additionalParams);
+                    }
+                  }
+                } catch (_me) {}
+
                 var inst = null;
                 if (typeof DefaultExtension === 'function') {
                   inst = new DefaultExtension();
@@ -848,10 +1340,16 @@ class AnymeXJsEngine @Inject constructor(
                 ?: return@mapNotNull null
             val rawImg = (obj.str("imageUrl") ?: obj.str("cover") ?: obj.str("poster") ?: obj.str("image"))
                 ?.trim()?.takeIf { it.isNotBlank() }
+            val genres = when (val g = obj["genre"] ?: obj["genres"]) {
+                is JsonArray -> g.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf(String::isNotBlank) }
+                is JsonPrimitive -> g.contentOrNull.orEmpty().split(',').map { it.trim() }.filter { it.isNotBlank() }
+                else -> emptyList()
+            }
             AnymeXMediaItem(
                 name = name,
                 link = resolveUrl(baseUrl, rawLink),
-                imageUrl = rawImg?.let { resolveUrl(baseUrl, it) }
+                imageUrl = rawImg?.let { resolveUrl(baseUrl, it) },
+                genres = genres
             )
         }
     }
@@ -892,7 +1390,7 @@ class AnymeXJsEngine @Inject constructor(
                 scanlator = cObj.str("scanlator")
             )
         }
-        val genreList = when (val g = obj["genre"]) {
+        val genreList = when (val g = obj["genre"] ?: obj["genres"]) {
             is JsonArray -> g.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf(String::isNotBlank) }
             is JsonPrimitive -> g.contentOrNull.orEmpty().split(',').map { it.trim() }.filter { it.isNotBlank() }
             else -> emptyList()
@@ -961,7 +1459,7 @@ class AnymeXJsEngine @Inject constructor(
             val url = (o.str("url") ?: o.str("file") ?: o.str("src") ?: o.str("streamUrl"))?.trim()
                 ?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             val headers = (o["headers"] as? JsonObject)?.mapNotNull { (k, v) ->
-                (v as? JsonPrimitive)?.contentOrNull?.let { k to it }
+                (v as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }?.let { k to it }
             }?.toMap().orEmpty().ifEmpty {
                 if (baseUrl.isNotBlank()) mapOf("Referer" to baseUrl) else emptyMap()
             }
@@ -983,50 +1481,76 @@ class AnymeXJsEngine @Inject constructor(
     private fun parseSoraStreams(dataAny: Any?, baseUrl: String): List<AnymeXVideoItem> {
         if (dataAny == null || dataAny == JSONObject.NULL) return emptyList()
         val raw = dataAny.toString().trim()
+        val defaultHeaders = if (baseUrl.isNotBlank()) mapOf("Referer" to baseUrl) else emptyMap()
         if (raw.startsWith("http://") || raw.startsWith("https://")) {
-            return listOf(AnymeXVideoItem(url = raw, quality = "Auto", headers = mapOf("Referer" to baseUrl)))
+            return listOf(AnymeXVideoItem(url = raw, quality = "Auto", headers = defaultHeaders))
         }
         val parsed = runCatching { json.parseToJsonElement(raw) }.getOrNull() ?: return emptyList()
+        fun extractHeaders(o: JsonObject): Map<String, String> =
+            (o["headers"] as? JsonObject)?.mapNotNull { (k, v) ->
+                (v as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }?.let { k to it }
+            }?.toMap().orEmpty().ifEmpty { defaultHeaders }
+
+        fun extractSubs(el: Any?): List<AnymeXSubtitleItem> = when (el) {
+            is JsonPrimitive -> el.contentOrNull?.takeIf { it.startsWith("http") }
+                ?.let { listOf(AnymeXSubtitleItem(it, "Subtitle")) }.orEmpty()
+            is JsonArray -> el.mapNotNull { s ->
+                when (s) {
+                    is JsonPrimitive -> s.contentOrNull?.takeIf { it.startsWith("http") }?.let { AnymeXSubtitleItem(it, "Subtitle") }
+                    is JsonObject -> (s.str("url") ?: s.str("file"))?.let {
+                        AnymeXSubtitleItem(it, s.str("label") ?: s.str("lang") ?: "Subtitle")
+                    }
+                    else -> null
+                }
+            }
+            else -> emptyList()
+        }
+
         return when (parsed) {
             is JsonPrimitive -> parsed.contentOrNull?.takeIf { it.startsWith("http") }?.let {
-                listOf(AnymeXVideoItem(url = it, quality = "Auto", headers = mapOf("Referer" to baseUrl)))
+                listOf(AnymeXVideoItem(url = it, quality = "Auto", headers = defaultHeaders))
             }.orEmpty()
             is JsonObject -> {
-                val streamsArr = parsed["streams"] as? JsonArray
-                val subtitles = (parsed["subtitles"] as? JsonArray).orEmpty().mapNotNull { s ->
-                    when (s) {
-                        is JsonPrimitive -> s.contentOrNull?.let { AnymeXSubtitleItem(it, "Subtitle") }
-                        is JsonObject -> (s.str("url") ?: s.str("file"))?.let {
-                            AnymeXSubtitleItem(it, s.str("label") ?: s.str("lang") ?: "Subtitle")
-                        }
-                        else -> null
-                    }
-                }
+                val streamsArr = (parsed["streams"] as? JsonArray) ?: (parsed["sources"] as? JsonArray)
+                val topSubs = extractSubs(parsed["subtitles"] ?: parsed["subtitle"])
+                val topHeaders = extractHeaders(parsed)
                 if (streamsArr != null) {
                     streamsArr.mapNotNull { s ->
-                        val so = s as? JsonObject ?: return@mapNotNull null
-                        val u = so.str("streamUrl") ?: so.str("url") ?: return@mapNotNull null
-                        AnymeXVideoItem(
-                            url = u,
-                            quality = so.str("title") ?: so.str("quality") ?: "Auto",
-                            headers = mapOf("Referer" to baseUrl),
-                            subtitles = subtitles
-                        )
+                        when (s) {
+                            is JsonPrimitive -> s.contentOrNull?.takeIf { it.startsWith("http") }?.let {
+                                AnymeXVideoItem(url = it, quality = "Auto", headers = topHeaders, subtitles = topSubs)
+                            }
+                            is JsonObject -> {
+                                val u = s.str("streamUrl") ?: s.str("url") ?: s.str("file") ?: return@mapNotNull null
+                                AnymeXVideoItem(
+                                    url = u,
+                                    quality = s.str("title") ?: s.str("quality") ?: s.str("label") ?: "Auto",
+                                    headers = extractHeaders(s).ifEmpty { topHeaders },
+                                    subtitles = (extractSubs(s["subtitles"]) + topSubs).distinctBy { it.file }
+                                )
+                            }
+                            else -> null
+                        }
                     }
                 } else {
-                    val u = parsed.str("stream") ?: parsed.str("streamUrl") ?: parsed.str("url")
+                    val u = parsed.str("stream") ?: parsed.str("streamUrl") ?: parsed.str("url") ?: parsed.str("file")
                     if (!u.isNullOrBlank()) {
-                        listOf(AnymeXVideoItem(url = u, quality = "Auto", headers = mapOf("Referer" to baseUrl), subtitles = subtitles))
+                        listOf(AnymeXVideoItem(url = u, quality = parsed.str("quality") ?: "Auto", headers = topHeaders, subtitles = topSubs))
                     } else emptyList()
                 }
             }
             is JsonArray -> parsed.mapNotNull { el ->
                 when (el) {
                     is JsonPrimitive -> el.contentOrNull?.takeIf { it.startsWith("http") }?.let {
-                        AnymeXVideoItem(url = it, quality = "Auto", headers = mapOf("Referer" to baseUrl))
+                        AnymeXVideoItem(url = it, quality = "Auto", headers = defaultHeaders)
                     }
-                    is JsonObject -> (el.str("streamUrl") ?: el.str("url"))?.let {
-                        AnymeXVideoItem(url = it, quality = el.str("title") ?: el.str("quality") ?: "Auto", headers = mapOf("Referer" to baseUrl))
+                    is JsonObject -> (el.str("streamUrl") ?: el.str("url") ?: el.str("file"))?.let {
+                        AnymeXVideoItem(
+                            url = it,
+                            quality = el.str("title") ?: el.str("quality") ?: el.str("label") ?: "Auto",
+                            headers = extractHeaders(el),
+                            subtitles = extractSubs(el["subtitles"])
+                        )
                     }
                     else -> null
                 }
@@ -1056,7 +1580,7 @@ class AnymeXJsEngine @Inject constructor(
                     val u = (el.str("url") ?: el.str("imageUrl") ?: el.str("src"))?.trim()?.takeIf { it.isNotBlank() }
                         ?: return@mapNotNull null
                     val headers = (el["headers"] as? JsonObject)?.mapNotNull { (k, v) ->
-                        (v as? JsonPrimitive)?.contentOrNull?.let { k to it }
+                        (v as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }?.let { k to it }
                     }?.toMap().orEmpty().ifEmpty {
                         if (baseUrl.isNotBlank()) mapOf("Referer" to baseUrl) else emptyMap()
                     }

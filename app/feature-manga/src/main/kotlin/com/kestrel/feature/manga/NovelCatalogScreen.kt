@@ -455,17 +455,31 @@ fun NovelCatalogScreen(
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Medium
                         )
-                        Text(
-                            text = "Retry",
-                            color = NovelOnAccent,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(NovelAccentSoft)
-                                .clickable { viewModel.refresh() }
-                                .padding(horizontal = 18.dp, vertical = 8.dp)
-                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                text = "Retry",
+                                color = NovelOnAccent,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(NovelAccentSoft)
+                                    .clickable { viewModel.refresh() }
+                                    .padding(horizontal = 18.dp, vertical = 8.dp)
+                            )
+                            Text(
+                                text = "Switch Source",
+                                color = colors.textPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(colors.surfaceMedium)
+                                    .border(1.dp, cardBorder, CircleShape)
+                                    .clickable { showProviderSheet = true }
+                                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                            )
+                        }
                     }
                 }
             } else if (state.query.isNotBlank() && state.searchResults.isNotEmpty()) {
@@ -485,6 +499,96 @@ fun NovelCatalogScreen(
                         onClick = { onOpenNovel(novel) },
                         modifier = Modifier.padding(horizontal = 18.dp)
                     )
+                }
+            } else if (state.query.isNotBlank() && state.searchResults.isEmpty()) {
+                item(key = "novel_search_empty") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(cardBg)
+                            .border(1.dp, cardBorder, RoundedCornerShape(18.dp))
+                            .padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "No novels matched "${state.query}"",
+                            color = colors.textPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                text = "Clear Search",
+                                color = NovelOnAccent,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(NovelAccentSoft)
+                                    .clickable { viewModel.onQueryChanged("") }
+                                    .padding(horizontal = 18.dp, vertical = 8.dp)
+                            )
+                            Text(
+                                text = "Switch Source",
+                                color = colors.textPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(colors.surfaceMedium)
+                                    .border(1.dp, cardBorder, CircleShape)
+                                    .clickable { showProviderSheet = true }
+                                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                }
+            } else if (state.trendingNovels.isEmpty() && state.newReleases.isEmpty()) {
+                item(key = "novel_empty_catalog") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(cardBg)
+                            .border(1.dp, cardBorder, RoundedCornerShape(18.dp))
+                            .padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "No novels loaded from the active source yet.",
+                            color = colors.textPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                text = "Retry",
+                                color = NovelOnAccent,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(NovelAccentSoft)
+                                    .clickable { viewModel.refresh() }
+                                    .padding(horizontal = 18.dp, vertical = 8.dp)
+                            )
+                            Text(
+                                text = "Switch Source",
+                                color = colors.textPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(colors.surfaceMedium)
+                                    .border(1.dp, cardBorder, CircleShape)
+                                    .clickable { showProviderSheet = true }
+                                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
                 }
             } else {
                 // Trending Now — 2:3 Portrait Cover Carousel with Purple Star Ratings

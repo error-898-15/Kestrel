@@ -23,6 +23,7 @@ import com.kestrel.domain.playback.PlaybackSessionManager
 import com.kestrel.domain.repository.CatalogRepository
 import com.kestrel.domain.repository.LibraryRepository
 import com.kestrel.domain.repository.SettingsRepository
+import com.kestrel.pluginhost.stremio.StremioAdapter
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -269,12 +270,18 @@ class PlayerViewModel @Inject constructor(
         val epId = ep.id
         val details = session.details
         skipSegmentsJob = viewModelScope.launch {
+            val skipAddons = runCatching {
+                catalogRepository.activeProviders.first()
+                    .filterIsInstance<StremioAdapter>()
+                    .filter { it.supportsSkip() }
+            }.getOrDefault(emptyList())
             val segments = runCatching {
                 SkipSegmentsClient.fetchSegments(
                     okHttpClient = okHttpClient,
                     details = details,
                     episode = ep,
-                    durationHintMs = (ep.runtimeMinutes?.toLong() ?: 0L) * 60_000L
+                    durationHintMs = (ep.runtimeMinutes?.toLong() ?: 0L) * 60_000L,
+                    stremioSkipAddons = skipAddons
                 )
             }.getOrDefault(emptyList())
             _uiState.update { cur ->

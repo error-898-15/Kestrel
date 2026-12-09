@@ -63,6 +63,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.PlaylistPlay
 import androidx.compose.material.icons.outlined.AspectRatio
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Forward10
@@ -322,6 +323,9 @@ fun PlayerScreen(
     var tvStatsSnapshot by remember { mutableStateOf<TvPlaybackStatsSnapshot?>(null) }
     var tvDismissedSkipTypes by remember(session.selectedSource.id, session.selectedEpisode?.id) {
         mutableStateOf<Set<SkipSegmentType>>(emptySet())
+    }
+    var phoneDismissedSkipKeys by remember(session.selectedSource.id, session.selectedEpisode?.id) {
+        mutableStateOf<Set<String>>(emptySet())
     }
     var tvAutoSkippedTypes by remember(session.selectedSource.id, session.selectedEpisode?.id) {
         mutableStateOf<Set<SkipSegmentType>>(emptySet())
@@ -1039,13 +1043,15 @@ fun PlayerScreen(
                 delay(if (latestControlsVisible || latestTvPopup != TvPlayerPopup.NONE || cust.tvPlaybackStatsOverlay) 1_000L else 1_200L)
             }
         } else {
+            var phoneSaveTick = 0
             while (true) {
                 positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
                 durationMs = exoPlayer.duration.coerceAtLeast(0L)
-                if (exoPlayer.isPlaying && positionMs > 2_000L) {
+                phoneSaveTick++
+                if (phoneSaveTick % 2 == 0 && exoPlayer.isPlaying && positionMs > 2_000L) {
                     viewModel.saveProgress(positionMs, durationMs)
                 }
-                delay(1_000L)
+                delay(500L)
             }
         }
     }
@@ -1054,44 +1060,63 @@ fun PlayerScreen(
     val nextEp = viewModel.nextEpisode()
 
     val effectiveSkipSegments = remember(state.skipSegments, durationMs, session.selectedEpisode?.id) {
-        if (!isTvLayout) emptyList()
-        else SkipSegmentsClient.mergeWithFallbacks(
-            apiSegments = state.skipSegments,
-            durationMs = durationMs,
-            isEpisode = session.selectedEpisode != null
-        )
+        if (session.selectedEpisode == null) {
+            emptyList()
+        } else {
+            SkipSegmentsClient.mergeWithFallbacks(
+                apiSegments = state.skipSegments,
+                durationMs = durationMs,
+                isEpisode = true
+            )
+        }
     }
     val activeSkipSegment = remember(
         isTvLayout,
         hasReachedReadyForSource,
+        positionMs,
         tvCurrentPosForOverlays,
         effectiveSkipSegments,
         tvDismissedSkipTypes,
         tvAutoSkippedTypes,
+        phoneDismissedSkipKeys,
         appCustomize.tvSkipIntroButton,
         appCustomize.tvAutoSkipIntro,
         appCustomize.tvAutoSkipRecap,
         appCustomize.tvAutoSkipOutro,
         appCustomize.tvAutoSkipCredits,
         tvPopup,
+        isControlsLocked,
+        sheetMode,
         playerError
     ) {
-        if (!isTvLayout || !hasReachedReadyForSource || !appCustomize.tvSkipIntroButton ||
-            tvPopup != TvPlayerPopup.NONE || playerError != null
-        ) {
+        if (!hasReachedReadyForSource || playerError != null) {
             null
-        } else {
-            effectiveSkipSegments.firstOrNull { seg ->
-                val autoHandles = when (seg.type) {
-                    SkipSegmentType.RECAP -> appCustomize.tvAutoSkipRecap
-                    SkipSegmentType.INTRO -> appCustomize.tvAutoSkipIntro
-                    SkipSegmentType.OUTRO -> appCustomize.tvAutoSkipOutro
-                    SkipSegmentType.CREDITS -> appCustomize.tvAutoSkipCredits
+        } else if (isTvLayout) {
+            if (!appCustomize.tvSkipIntroButton || tvPopup != TvPlayerPopup.NONE) {
+                null
+            } else {
+                effectiveSkipSegments.firstOrNull { seg ->
+                    val autoHandles = when (seg.type) {
+                        SkipSegmentType.RECAP -> appCustomize.tvAutoSkipRecap
+                        SkipSegmentType.INTRO -> appCustomize.tvAutoSkipIntro
+                        SkipSegmentType.OUTRO -> appCustomize.tvAutoSkipOutro
+                        SkipSegmentType.CREDITS -> appCustomize.tvAutoSkipCredits
+                    }
+                    !autoHandles &&
+                        seg.type !in tvDismissedSkipTypes &&
+                        seg.type !in tvAutoSkippedTypes &&
+                        tvCurrentPosForOverlays in seg.startMs..(seg.endMs - 1_000L).coerceAtLeast(seg.startMs)
                 }
-                !autoHandles &&
-                    seg.type !in tvDismissedSkipTypes &&
-                    seg.type !in tvAutoSkippedTypes &&
-                    tvCurrentPosForOverlays in seg.startMs..(seg.endMs - 1_000L).coerceAtLeast(seg.startMs)
+            }
+        } else {
+            if (isControlsLocked || sheetMode != PlayerSheetMode.NONE) {
+                null
+            } else {
+                effectiveSkipSegments.firstOrNull { seg ->
+                    val key = "${seg.type.name}:${seg.startMs}"
+                    key !in phoneDismissedSkipKeys &&
+                        positionMs in seg.startMs..(seg.endMs - 1_000L).coerceAtLeast(seg.startMs)
+                }
             }
         }
     }
@@ -1478,6 +1503,74 @@ fun PlayerScreen(
                     .align(Alignment.TopEnd)
                     .padding(top = 28.dp, end = 36.dp)
             )
+        }
+
+        // Phone Skip Opening / Recap / Ending / Intro Pill (Stremio Skip Addons + AniSkip + IntroDB)
+        if (!isTvLayout && session.selectedEpisode != null) {
+            val segToSkip = activeSkipSegment
+            AnimatedVisibility(
+                visible = segToSkip != null,
+                enter = fadeIn() + slideInHorizontally { it / 2 },
+                exit = fadeOut() + slideOutHorizontally { it / 2 },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .padding(end = 20.dp, bottom = if (controlsVisible) 118.dp else 28.dp)
+            ) {
+                val seg = segToSkip ?: return@AnimatedVisibility
+                val dismissKey = "${seg.type.name}:${seg.startMs}"
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xE8121622))
+                        .border(1.dp, Color.White.copy(alpha = 0.34f), RoundedCornerShape(14.dp))
+                        .clickable {
+                            val curPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                            val curDur = exoPlayer.duration.takeIf { it > 0L } ?: durationMs.coerceAtLeast(curPos + 1_000L)
+                            val targetMs = if (seg.isHeuristic && seg.type == SkipSegmentType.INTRO) {
+                                (curPos + 85_000L).coerceAtMost((curDur - 1_000L).coerceAtLeast(curPos))
+                            } else {
+                                seg.endMs.coerceAtMost((curDur - 1_000L).coerceAtLeast(curPos))
+                            }
+                            exoPlayer.seekTo(targetMs)
+                            positionMs = targetMs
+                            phoneDismissedSkipKeys = phoneDismissedSkipKeys + dismissKey
+                            interactionNonce++
+                        }
+                        .padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.SkipNext,
+                        contentDescription = seg.label,
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = seg.label,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color.White
+                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.14f))
+                            .clickable {
+                                phoneDismissedSkipKeys = phoneDismissedSkipKeys + dismissKey
+                            }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = "Dismiss skip",
+                            tint = Color.White.copy(alpha = 0.85f),
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+            }
         }
 
         // TV Auto-Play Next Episode Countdown Overlay

@@ -393,7 +393,15 @@ class MangaRepositoryImpl @Inject constructor(
             okHttpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) error("HTTP ${resp.code} downloading ${current.name}")
                 val body = resp.body?.string().orEmpty()
+                val trimmed = body.trimStart()
                 require(body.isNotBlank()) { "Empty AnymeX script for ${current.name}" }
+                require(
+                    !trimmed.startsWith("<!DOCTYPE", ignoreCase = true) &&
+                        !trimmed.startsWith("<html", ignoreCase = true) &&
+                        !trimmed.startsWith("<?xml", ignoreCase = true)
+                ) {
+                    "Invalid AnymeX script URL for ${current.name}: server returned HTML instead of JavaScript"
+                }
                 file.writeText(body)
             }
             file
@@ -785,7 +793,20 @@ class MangaRepositoryImpl @Inject constructor(
             resolveNovelTarget(sourceId, loadErr?.exceptionOrNull())?.let { target ->
                 return when (target) {
                     is NovelTarget.Ln -> target.source.getPopular(page).onSuccess { p -> cacheSummaries(p.items) }
-                    is NovelTarget.Script -> target.provider.getPopular(page).onSuccess { p -> cacheSummaries(p.items) }
+                    is NovelTarget.Script -> {
+                        val pop = target.provider.getPopular(page)
+                        val popItems = pop.getOrNull()?.items.orEmpty()
+                        if (popItems.isNotEmpty()) {
+                            pop.onSuccess { p -> cacheSummaries(p.items) }
+                        } else {
+                            val latest = target.provider.getLatest(page)
+                            if (latest.getOrNull()?.items?.isNotEmpty() == true) {
+                                latest.onSuccess { p -> cacheSummaries(p.items) }
+                            } else {
+                                pop.onSuccess { p -> cacheSummaries(p.items) }
+                            }
+                        }
+                    }
                 }
             }
             val reason = loadErr?.exceptionOrNull()?.message
@@ -800,7 +821,19 @@ class MangaRepositoryImpl @Inject constructor(
         val semaphore = Semaphore(3)
         val results = coroutineScope {
             val lnTasks = lnSources.map { src -> async { semaphore.withPermit { src.getPopular(page) } } }
-            val scriptTasks = scriptSources.map { src -> async { semaphore.withPermit { src.getPopular(page) } } }
+            val scriptTasks = scriptSources.map { src ->
+                async {
+                    semaphore.withPermit {
+                        val pop = src.getPopular(page)
+                        if (pop.getOrNull()?.items?.isNotEmpty() == true) {
+                            pop
+                        } else {
+                            val latest = src.getLatest(page)
+                            if (latest.getOrNull()?.items?.isNotEmpty() == true) latest else pop
+                        }
+                    }
+                }
+            }
             (lnTasks + scriptTasks).awaitAll()
         }
         val combined = interleaveSuccessful(results)

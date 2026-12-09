@@ -100,7 +100,7 @@ class AnymeXAndLegadoParsers @Inject constructor(
             val plugins = items.mapNotNull { obj ->
                 val name = obj.str("name") ?: obj.str("sourceName") ?: return@mapNotNull null
                 val modId = obj.str("id") ?: name.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "_")
-                val manifestOrScript = obj.str("scriptUrl")
+                val manifestOrScript = obj.str("scriptUrl")?.let { resolveRelativeUrl(resolvedUrl, it) }
                     ?: obj.str("manifestUrl")?.let { resolveRelativeUrl(resolvedUrl, it) }
                     ?: repoBaseFromJson?.let { base ->
                         val branch = obj.str("branch") ?: "main"
@@ -134,7 +134,7 @@ class AnymeXAndLegadoParsers @Inject constructor(
                     id = stableId("$repoId:sora:$modId"),
                     repoId = repoId,
                     repoType = RepoType.ANYMEX,
-                    internalName = "SORA|$baseUrl|$modId",
+                    internalName = "SORA|$baseUrl|$modId|",
                     displayName = name,
                     downloadUrl = manifestOrScript,
                     version = version,
@@ -171,17 +171,17 @@ class AnymeXAndLegadoParsers @Inject constructor(
         val animePlugins = items.mapNotNull { obj ->
             val name = obj.str("name") ?: obj.str("sourceName") ?: return@mapNotNull null
             val itemType = obj.int("itemType") ?: inferItemType(obj, resolvedUrl)
-            // Keep video sources (Anime/Movie/Series = itemType 1) strictly in Video, not Manga(0)/Novel(2) unless no video entries exist
+            // Strict tab separation: Manga (0) and Novel (2) NEVER register in Home / Video repos.
             if (itemType == 0 || itemType == 2) return@mapNotNull null
-            val codeUrl = obj.str("sourceCodeUrl") ?: obj.str("scriptUrl") ?: return@mapNotNull null
-            val resolvedCodeUrl = resolveRelativeUrl(resolvedUrl, codeUrl)
-            // Skip Dart-only sources that cannot run in JS engine unless JS URL exists
-            val isDartOnly = resolvedCodeUrl.endsWith(".dart", ignoreCase = true) ||
-                (obj.int("sourceCodeLanguage") == 0 && !resolvedCodeUrl.endsWith(".js", ignoreCase = true))
-            if (isDartOnly) return@mapNotNull null
+            if (looksLikeMangaOrNovelOnly(obj, name, resolvedUrl)) return@mapNotNull null
+
+            val resolvedCodeUrl = resolveAnymeXScriptUrl(obj, resolvedUrl) ?: return@mapNotNull null
+            if (isDartOnlyEntry(obj, resolvedCodeUrl)) return@mapNotNull null
+            if (!looksLikeExecutableScriptUrl(resolvedCodeUrl)) return@mapNotNull null
 
             val lang = normalizeLang(obj.str("lang") ?: obj.str("language") ?: "en")
-            val baseUrl = obj.str("baseUrl").orEmpty()
+            val baseUrl = obj.str("baseUrl").orEmpty().trim()
+            val apiUrl = obj.str("apiUrl").orEmpty().trim()
             val icon = obj.str("iconUrl")?.let { resolveRelativeUrl(resolvedUrl, it) }
                 ?: baseUrl.takeIf { it.startsWith("http") }?.let {
                     val host = it.removePrefix("https://").removePrefix("http://").substringBefore('/')
@@ -193,10 +193,10 @@ class AnymeXAndLegadoParsers @Inject constructor(
             val tvTypes = inferAnymeXVideoTypes(name, resolvedUrl, baseUrl)
 
             PluginMetadata(
-                id = stableId("$repoId:anymex:$sourceId:$name"),
+                id = stableId("$repoId:anymex:$sourceId:$name:$lang"),
                 repoId = repoId,
                 repoType = RepoType.ANYMEX,
-                internalName = "MANGAYOMI|$baseUrl|$sourceId",
+                internalName = "MANGAYOMI|$baseUrl|$sourceId|$apiUrl",
                 displayName = name,
                 downloadUrl = resolvedCodeUrl,
                 version = parseVersionInt(versionStr),
@@ -212,6 +212,17 @@ class AnymeXAndLegadoParsers @Inject constructor(
                 installState = PluginInstallState.NOT_INSTALLED
             )
         }.distinctBy { it.id }
+
+        if (animePlugins.isEmpty() && items.isNotEmpty()) {
+            val hasManga = items.any { (it.int("itemType") ?: inferItemType(it, resolvedUrl)) == 0 }
+            val hasNovel = items.any { (it.int("itemType") ?: inferItemType(it, resolvedUrl)) == 2 }
+            if (hasNovel || hasManga) {
+                val targetTab = if (hasNovel && !hasManga) "Novel Sources" else "Manga Sources"
+                throw IllegalArgumentException(
+                    "This repository contains Manga/Novel extensions only. Add it under Settings → $targetTab instead of Video Extensions."
+                )
+            }
+        }
 
         val repoName = deriveRepoTitle(resolvedUrl, isSora = false, isAnime = true)
         val repo = RepoConfig(
@@ -240,30 +251,44 @@ class AnymeXAndLegadoParsers @Inject constructor(
         val items = extractObjects(root)
         val extensions = items.mapNotNull { obj ->
             val itemType = obj.int("itemType") ?: inferItemType(obj, resolvedUrl)
-            // Strict separation: skip Video/Anime (itemType == 1) in Manga & Novel repos
+            // Strict separation: Video/Anime (itemType == 1) NEVER appears in Manga or Novel repos.
             if (itemType == 1) return@mapNotNull null
 
             val name = obj.str("name") ?: obj.str("sourceName") ?: return@mapNotNull null
-            val rawCodeUrl = obj.str("sourceCodeUrl") ?: obj.str("scriptUrl") ?: return@mapNotNull null
-            val codeUrl = resolveRelativeUrl(resolvedUrl, rawCodeUrl)
-            // Skip Dart-only entries (sourceCodeLanguage == 0 or .dart) that cannot execute in QuickJS
-            val isDartOnly = codeUrl.endsWith(".dart", ignoreCase = true) ||
-                (obj.int("sourceCodeLanguage") == 0 && !codeUrl.endsWith(".js", ignoreCase = true))
-            if (isDartOnly) return@mapNotNull null
+            val codeUrl = resolveAnymeXScriptUrl(obj, resolvedUrl) ?: return@mapNotNull null
+            if (isDartOnlyEntry(obj, codeUrl)) return@mapNotNull null
+            if (!looksLikeExecutableScriptUrl(codeUrl)) return@mapNotNull null
 
             val lang = normalizeLang(obj.str("lang") ?: obj.str("language") ?: "en")
-            val isNovel = itemType == 2 || resolvedUrl.contains("novel", ignoreCase = true)
+            val isNovel = itemType == 2 || (obj.int("itemType") == null && resolvedUrl.contains("novel", ignoreCase = true))
             val prefix = if (isNovel) "anymex.novel" else "anymex.manga"
             val scheme = if (isNovel) "anymex-novel://" else "anymex-manga://"
             val slug = name.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "_").trim('_').ifBlank { "src" }
-            val uniqueSuffix = stableId("$name:$codeUrl").take(6)
+            val uniqueSuffix = stableId("$name:$codeUrl:$lang").take(6)
             val pkg = "$prefix.$lang.${slug}_$uniqueSuffix"
-            val baseUrl = obj.str("baseUrl").orEmpty()
+            val baseUrl = obj.str("baseUrl").orEmpty().trim()
+            val apiUrl = obj.str("apiUrl").orEmpty().trim()
+            val sourceId = obj.str("id") ?: obj.int("id")?.toString() ?: stableId("$name:$baseUrl:$lang")
+            val dateFormat = obj.str("dateFormat").orEmpty()
+            val dateFormatLocale = obj.str("dateFormatLocale").orEmpty()
+            val additionalParams = obj.str("additionalParams").orEmpty()
             val icon = obj.str("iconUrl")?.let { resolveRelativeUrl(resolvedUrl, it) }
                 ?: baseUrl.takeIf { it.startsWith("http") }?.let {
                     val host = it.removePrefix("https://").removePrefix("http://").substringBefore('/')
                     "https://www.google.com/s2/favicons?sz=128&domain=$host"
                 }
+
+            val metaJson = JsonObject(
+                buildMap {
+                    put("id", JsonPrimitive(sourceId))
+                    put("baseUrl", JsonPrimitive(baseUrl))
+                    put("apiUrl", JsonPrimitive(apiUrl))
+                    put("itemType", JsonPrimitive(if (isNovel) 2 else 0))
+                    if (dateFormat.isNotBlank()) put("dateFormat", JsonPrimitive(dateFormat))
+                    if (dateFormatLocale.isNotBlank()) put("dateFormatLocale", JsonPrimitive(dateFormatLocale))
+                    if (additionalParams.isNotBlank()) put("additionalParams", JsonPrimitive(additionalParams))
+                }
+            ).toString()
 
             MangaExtensionMetadata(
                 id = stableId("$repoId:$pkg"),
@@ -271,6 +296,7 @@ class AnymeXAndLegadoParsers @Inject constructor(
                 name = name,
                 packageName = pkg,
                 apkUrl = "$scheme$codeUrl",
+                jarUrl = metaJson,
                 iconUrl = icon,
                 versionName = obj.str("version") ?: "1.0.0",
                 versionCode = parseVersionInt(obj.str("version") ?: "1.0.0"),
@@ -290,13 +316,18 @@ class AnymeXAndLegadoParsers @Inject constructor(
         }.distinctBy { it.id }
 
         val hasNovels = extensions.any { it.isNovelExtension } || resolvedUrl.contains("novel", ignoreCase = true)
-        val badge = if (hasNovels) "AnymeX Novel" else "AnymeX Manga"
+        val hasManga = extensions.any { !it.isNovelExtension }
+        val badge = when {
+            hasNovels && !hasManga -> "AnymeX Novel"
+            hasManga && !hasNovels -> "AnymeX Manga"
+            else -> "AnymeX Read"
+        }
         val repo = MangaRepoConfig(
             id = repoId,
             url = rawInputUrl,
             resolvedUrl = resolvedUrl,
-            name = deriveRepoTitle(resolvedUrl, isSora = false, isAnime = false, isNovel = hasNovels),
-            description = "AnymeX ${if (hasNovels) "Novel" else "Manga"} JS Repo (${extensions.size} sources)",
+            name = deriveRepoTitle(resolvedUrl, isSora = false, isAnime = false, isNovel = hasNovels && !hasManga),
+            description = "AnymeX ${if (hasNovels && !hasManga) "Novel" else if (hasManga && !hasNovels) "Manga" else "Manga & Novel"} JS Repo (${extensions.size} sources)",
             badgeLabel = badge,
             addedAtEpochMs = nowEpochMs,
             lastCheckedEpochMs = nowEpochMs,
@@ -391,6 +422,49 @@ class AnymeXAndLegadoParsers @Inject constructor(
         return ParsedAniyomiRepo(repo = repo, extensions = extensions)
     }
 
+    private fun resolveAnymeXScriptUrl(obj: JsonObject, resolvedRepoUrl: String): String? {
+        val raw = obj.str("sourceCodeUrl")?.trim()?.takeIf { it.isNotBlank() }
+            ?: obj.str("scriptUrl")?.trim()?.takeIf { it.isNotBlank() }
+            ?: return null
+        var candidate = resolveRelativeUrl(resolvedRepoUrl, raw)
+        val pkgPath = obj.str("pkgPath")?.trim()?.takeIf { it.isNotBlank() }
+        // Some repos (e.g. Swakshan novel_index.json) accidentally leave sourceCodeUrl as a directory
+        // (".../javascript/") while putting the relative script path in pkgPath.
+        if (candidate.endsWith("/") && pkgPath != null && pkgPath.endsWith(".js", ignoreCase = true)) {
+            candidate = candidate.trimEnd('/') + "/" + pkgPath.trimStart('/')
+        }
+        return candidate
+    }
+
+    private fun isDartOnlyEntry(obj: JsonObject, resolvedCodeUrl: String): Boolean {
+        val clean = resolvedCodeUrl.substringBefore('?').substringBefore('#')
+        if (clean.endsWith(".dart", ignoreCase = true)) return true
+        val langCode = obj.int("sourceCodeLanguage")
+        if (langCode == 0 && !clean.endsWith(".js", ignoreCase = true)) return true
+        return false
+    }
+
+    private fun looksLikeExecutableScriptUrl(url: String): Boolean {
+        val clean = url.trim().substringBefore('?').substringBefore('#')
+        if (!clean.startsWith("http://", ignoreCase = true) &&
+            !clean.startsWith("https://", ignoreCase = true)
+        ) return false
+        // Reject truncated directory URLs (e.g. ".../javascript/") that return GitHub HTML 404 pages
+        if (clean.endsWith("/")) return false
+        return clean.endsWith(".js", ignoreCase = true) ||
+            clean.endsWith(".mjs", ignoreCase = true) ||
+            clean.endsWith(".cjs", ignoreCase = true)
+    }
+
+    private fun looksLikeMangaOrNovelOnly(obj: JsonObject, name: String, resolvedUrl: String): Boolean {
+        val explicit = obj.int("itemType")
+        if (explicit != null) return explicit == 0 || explicit == 2
+        val codeUrl = (obj.str("sourceCodeUrl") ?: "").lowercase(Locale.US)
+        if ("/novel/" in codeUrl || "/manga/" in codeUrl) return true
+        if ("novel_index" in resolvedUrl.lowercase(Locale.US)) return true
+        return false
+    }
+
     private fun extractObjects(root: JsonElement): List<JsonObject> = when (root) {
         is JsonArray -> root.mapNotNull { it as? JsonObject }
         is JsonObject -> {
@@ -405,115 +479,110 @@ class AnymeXAndLegadoParsers @Inject constructor(
     private fun inferItemType(obj: JsonObject, url: String): Int {
         val explicit = obj.int("itemType")
         if (explicit != null) return explicit
+        val codeUrl = (obj.str("sourceCodeUrl") ?: obj.str("scriptUrl") ?: "").lowercase(Locale.US)
         val lower = url.lowercase(Locale.US)
         return when {
-            "novel" in lower -> 2
-            "anime" in lower -> 1
+            "/novel/" in codeUrl || "novel" in lower -> 2
+            "/anime/" in codeUrl || "anime" in lower || "video" in lower || "movie" in lower || "sora" in lower -> 1
+            "/manga/" in codeUrl || "manga" in lower -> 0
             else -> 0
         }
     }
 
     private fun inferAnymeXVideoTypes(name: String, repoUrl: String, baseUrl: String): List<String> {
         val hay = "$name $repoUrl $baseUrl".lowercase(Locale.US)
-        val types = linkedSetOf<String>()
-        if ("movie" in hay || "film" in hay || "cinema" in hay || "flix" in hay || "hdfull" in hay || "cuevana" in hay) {
-            types.add("Movie")
+        return buildList {
+            if ("anime" in hay || "ani" in hay || "hianime" in hay || "gogo" in hay || "zoro" in hay || "pahe" in hay || "koto" in hay) {
+                add("Anime")
+            }
+            if ("movie" in hay || "film" in hay || "cine" in hay || "flix" in hay || "hd" in hay) {
+                add("Movie")
+                add("TvSeries")
+            }
+            if ("drama" in hay || "kisskh" in hay || "asian" in hay) {
+                add("AsianDrama")
+                add("TvSeries")
+            }
+            if (isEmpty()) {
+                add("Anime")
+                add("Movie")
+                add("TvSeries")
+            }
         }
-        if ("tv" in hay || "series" in hay || "show" in hay || "drama" in hay || "hd" in hay) {
-            types.add("TvSeries")
-        }
-        if ("anime" in hay || "ani" in hay || "koto" in hay || "hianime" in hay || "pahe" in hay || "gogo" in hay || "nyaa" in hay) {
-            types.add("Anime")
-        }
-        if (types.isEmpty()) {
-            // Default to covering Anime + Movie + TvSeries so AnymeX video providers surface cleanly in Video catalogs
-            types.addAll(listOf("Anime", "Movie", "TvSeries"))
-        }
-        return types.toList()
     }
 
     private fun deriveRepoTitle(
-        url: String,
+        resolvedUrl: String,
         isSora: Boolean,
         isAnime: Boolean,
         isNovel: Boolean = false
     ): String {
-        val lower = url.lowercase(Locale.US)
-        return when {
-            isSora -> "Sora (${extractOwnerRepo(url)})"
-            "kegareta" in lower -> if (isAnime) "AnymeX · Kegareta Anime" else "AnymeX · Kegareta Manga"
-            "mallyd11" in lower -> "AnymeX · Mally Anime"
-            "swakshan" in lower -> when {
-                isAnime -> "AnymeX · Swak Anime"
-                isNovel -> "AnymeX · Swak Novels"
-                else -> "AnymeX · Swak Manga"
-            }
-            "noxius-studium" in lower -> "AnymeX · Noxius Novels"
-            else -> "AnymeX (${extractOwnerRepo(url)})"
+        val gh = Regex("github(?:usercontent)?\\.com/([^/]+)/([^/]+)", RegexOption.IGNORE_CASE)
+            .find(resolvedUrl)
+        val owner = gh?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
+        val suffix = when {
+            isSora -> "Sora Modules"
+            isAnime -> "AnymeX Anime & Video"
+            isNovel -> "AnymeX Novels"
+            else -> "AnymeX Manga"
         }
+        return if (owner != null) "$owner • $suffix" else suffix
     }
 
-    private fun deriveLegadoRepoName(url: String): String {
-        val lower = url.lowercase(Locale.US)
-        return when {
-            "rektpartyaftermath" in lower -> "Legado · English Web Novels"
-            "xiu2/yuedu" in lower -> "Legado · XIU2 Curated Novels"
-            else -> "Legado · ${extractOwnerRepo(url)}"
+    private fun deriveLegadoRepoName(resolvedUrl: String): String {
+        val gh = Regex("github(?:usercontent)?\\.com/([^/]+)/([^/]+)", RegexOption.IGNORE_CASE)
+            .find(resolvedUrl)
+        if (gh != null) {
+            return "${gh.groupValues[1]}/${gh.groupValues[2]} (Legado)"
         }
-    }
-
-    private fun extractOwnerRepo(url: String): String {
-        val raw = Regex("raw\\.githubusercontent\\.com/([^/]+)/([^/]+)").find(url)
-        if (raw != null) return "${raw.groupValues[1]}/${raw.groupValues[2]}"
-        val gh = Regex("github\\.com/([^/]+)/([^/]+)").find(url)
-        if (gh != null) return "${gh.groupValues[1]}/${gh.groupValues[2]}"
-        return url.removePrefix("https://").removePrefix("http://").substringBefore('/')
+        val host = resolvedUrl.removePrefix("https://").removePrefix("http://").substringBefore('/')
+        return if (host.isNotBlank()) "$host (Legado)" else "Legado 3.0 Sources"
     }
 
     private fun githubAvatarFor(url: String): String? {
-        val owner = Regex("(?:raw\\.githubusercontent\\.com|github\\.com)/([^/]+)/").find(url)?.groupValues?.get(1)
-            ?: return null
-        return "https://github.com/$owner.png?size=128"
+        val owner = Regex("github(?:usercontent)?\\.com/([^/]+)/", RegexOption.IGNORE_CASE)
+            .find(url)?.groupValues?.getOrNull(1)
+        return owner?.let { "https://github.com/$it.png?size=128" }
     }
 
-    private fun resolveRelativeUrl(baseManifestUrl: String, target: String): String {
+    private fun resolveRelativeUrl(baseUrl: String, target: String): String {
         val clean = target.trim()
-        if (clean.startsWith("http://") || clean.startsWith("https://")) return clean
-        val dir = baseManifestUrl.substringBeforeLast('/')
+        if (clean.startsWith("http://", true) || clean.startsWith("https://", true)) return clean
+        val dir = baseUrl.substringBeforeLast('/')
         return "$dir/${clean.trimStart('/')}"
     }
 
     private fun normalizeLang(raw: String): String {
-        val t = raw.trim().lowercase(Locale.US)
+        val clean = raw.trim().lowercase(Locale.US)
         return when {
-            t.startsWith("english") || t == "en" -> "en"
-            t.startsWith("spanish") || t == "es" -> "es"
-            t.startsWith("french") || t == "fr" -> "fr"
-            t.startsWith("german") || t == "de" -> "de"
-            t.startsWith("hindi") || t == "hi" -> "hi"
-            t.startsWith("arabic") || t == "ar" -> "ar"
-            t.startsWith("japanese") || t == "ja" || t == "jp" -> "ja"
-            t.startsWith("chinese") || t == "zh" -> "zh"
-            t.length in 2..4 -> t
-            else -> "multi"
+            clean.isBlank() -> "en"
+            clean == "all" || clean == "multi" -> "all"
+            clean.length >= 2 -> clean.substringBefore('-').substringBefore('_').take(5)
+            else -> "en"
         }
     }
 
-    private fun parseVersionInt(v: String): Int {
-        val nums = v.split('.').mapNotNull { it.filter(Char::isDigit).toIntOrNull() }
-        return when {
-            nums.size >= 3 -> nums[0] * 10000 + nums[1] * 100 + nums[2]
-            nums.size == 2 -> nums[0] * 100 + nums[1]
-            nums.size == 1 -> nums[0]
-            else -> 1
-        }
+    private fun parseVersionInt(raw: String): Int {
+        val nums = Regex("\\d+").findAll(raw).mapNotNull { it.value.toIntOrNull() }.toList()
+        if (nums.isEmpty()) return 1
+        return when (nums.size) {
+            1 -> nums[0]
+            2 -> nums[0] * 100 + nums[1]
+            else -> nums[0] * 10000 + nums[1] * 100 + nums[2]
+        }.coerceAtLeast(1)
     }
 
-    private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
-    private fun JsonObject.int(key: String): Int? = (this[key] as? JsonPrimitive)?.intOrNull
-    private fun JsonObject.bool(key: String): Boolean? = (this[key] as? JsonPrimitive)?.booleanOrNull
+    private fun stableId(seed: String): String {
+        val bytes = MessageDigest.getInstance("SHA-256").digest(seed.toByteArray())
+        return bytes.take(12).joinToString("") { "%02x".format(it) }
+    }
 
-    private fun stableId(seed: String): String =
-        MessageDigest.getInstance("SHA-256").digest(seed.toByteArray())
-            .take(10).joinToString("") { "%02x".format(it) }
+    private fun JsonObject.str(key: String): String? =
+        (this[key] as? JsonPrimitive)?.contentOrNull
+
+    private fun JsonObject.int(key: String): Int? =
+        (this[key] as? JsonPrimitive)?.intOrNull
+
+    private fun JsonObject.bool(key: String): Boolean? =
+        (this[key] as? JsonPrimitive)?.booleanOrNull
 }
