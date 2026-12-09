@@ -22,23 +22,54 @@ import com.kestrel.domain.provider.SourceProvider
 import org.jsoup.Jsoup
 
 /**
- * Video / Anime `SourceProvider` backed by an AnymeX (Mangayomi / Sora) JS extension.
- * Feeds directly into Kestrel's Home catalog, Search, Details, and ExoPlayer/Media3 pipeline.
+ * Video `SourceProvider` backed by AnymeX JS extensions (Sora Model 1 & Mangayomi Anime/Movie/TV Model 2).
  */
 class AnymeXAnimeAdapter(
     override val pluginId: String,
     private val descriptor: AnymeXSourceDescriptor,
     private val scriptCode: String,
-    private val engine: AnymeXJsEngine
+    private val engine: AnymeXJsEngine,
+    tvTypes: List<String> = emptyList()
 ) : SourceProvider {
 
     override val providerId: String = "anymex:${descriptor.id}"
     override val name: String = descriptor.name
-    override val language: String = descriptor.lang
     override val repoType: RepoType = RepoType.ANYMEX
-    override val supportedTypes: Set<MediaType> = setOf(MediaType.ANIME, MediaType.TV_SERIES, MediaType.MOVIE)
-    override val hasCatalog: Boolean = true
+    override val language: String = descriptor.lang
+
+    override val supportedTypes: Set<MediaType> = buildSet {
+        tvTypes.forEach { raw ->
+            when {
+                raw.equals("Movie", true) -> add(MediaType.MOVIE)
+                raw.equals("TvSeries", true) || raw.equals("Series", true) || raw.equals("Tv", true) ->
+                    add(MediaType.TV_SERIES)
+                raw.equals("AsianDrama", true) -> add(MediaType.ASIAN_DRAMA)
+                raw.equals("Anime", true) -> add(MediaType.ANIME)
+            }
+        }
+        if (isEmpty()) {
+            add(MediaType.ANIME)
+            add(MediaType.MOVIE)
+            add(MediaType.TV_SERIES)
+        }
+    }
+
+    private val primaryMediaType: MediaType = when {
+        MediaType.ANIME in supportedTypes && supportedTypes.size == 1 -> MediaType.ANIME
+        MediaType.MOVIE in supportedTypes && MediaType.ANIME !in supportedTypes -> MediaType.MOVIE
+        MediaType.TV_SERIES in supportedTypes && MediaType.ANIME !in supportedTypes -> MediaType.TV_SERIES
+        else -> MediaType.ANIME
+    }
+
+    override val hasMainPage: Boolean = true
     override val iconUrl: String? = descriptor.iconUrl
+
+    private val requestHeaders: Map<String, String> = buildMap {
+        put("User-Agent", DEFAULT_UA)
+        if (descriptor.baseUrl.isNotBlank()) {
+            put("Referer", "${descriptor.baseUrl.trimEnd('/')}/")
+        }
+    }
 
     override suspend fun getCatalog(page: Int): Result<List<CatalogRow>> = runCatching {
         val popular = engine.getPopular(descriptor, scriptCode, page)
@@ -77,7 +108,19 @@ class AnymeXAnimeAdapter(
 
     override suspend fun load(url: String): Result<MediaDetails> = runCatching {
         val detail = engine.getDetail(descriptor, scriptCode, url)
-        val episodes = detail.chapters.reversed().mapIndexed { index, ch ->
+        val rawChapters = detail.chapters
+        val orderedChapters = if (rawChapters.size >= 2) {
+            val firstNum = extractEpisodeNumber(rawChapters.first().name)
+            val lastNum = extractEpisodeNumber(rawChapters.last().name)
+            if (firstNum != null && lastNum != null && firstNum > lastNum) {
+                rawChapters.reversed()
+            } else {
+                rawChapters
+            }
+        } else {
+            rawChapters
+        }
+        val episodes = orderedChapters.mapIndexed { index, ch ->
             Episode(
                 id = "$providerId:ep:$index:${ch.url.hashCode()}",
                 name = ch.name,
@@ -92,9 +135,10 @@ class AnymeXAnimeAdapter(
             providerName = name,
             title = detail.name,
             url = url,
-            type = MediaType.ANIME,
+            type = primaryMediaType,
             plot = detail.description,
             posterUrl = detail.imageUrl,
+            posterHeaders = requestHeaders,
             director = detail.author,
             tags = detail.genre,
             episodes = episodes,
@@ -139,9 +183,13 @@ class AnymeXAnimeAdapter(
         providerName = name,
         title = this.name,
         url = link,
-        type = MediaType.ANIME,
-        posterUrl = imageUrl
+        type = primaryMediaType,
+        posterUrl = imageUrl,
+        posterHeaders = requestHeaders
     )
+
+    private fun extractEpisodeNumber(label: String): Float? =
+        Regex("""(\d+(?:\.\d+)?)""").find(label)?.groupValues?.getOrNull(1)?.toFloatOrNull()
 
     private fun inferQualityScore(label: String): Int = when {
         "2160" in label || "4k" in label.lowercase() -> 2160
@@ -149,6 +197,11 @@ class AnymeXAnimeAdapter(
         "720" in label -> 720
         "480" in label -> 480
         else -> 720
+    }
+
+    private companion object {
+        const val DEFAULT_UA =
+            "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
     }
 }
 
@@ -167,6 +220,13 @@ class AnymeXMangaNovelAdapter(
     override val lang: String = descriptor.lang
     override val baseUrl: String = descriptor.baseUrl
 
+    private val coverHeaders: Map<String, String> = buildMap {
+        put("User-Agent", DEFAULT_UA)
+        if (descriptor.baseUrl.isNotBlank()) {
+            put("Referer", "${descriptor.baseUrl.trimEnd('/')}/")
+        }
+    }
+
     override suspend fun getPopular(page: Int): Result<MangaCatalogPage> = runCatching {
         val items = engine.getPopular(descriptor, scriptCode, page).map { it.toMangaSummary() }
         MangaCatalogPage(items = items, hasNextPage = items.size >= 10)
@@ -184,19 +244,34 @@ class AnymeXMangaNovelAdapter(
 
     override suspend fun getDetails(manga: MangaSummary): Result<MangaDetails> = runCatching {
         val detail = engine.getDetail(descriptor, scriptCode, manga.url)
-        val chapters = detail.chapters.mapIndexed { idx, ch ->
+        val rawChapters = detail.chapters
+        val isNovel = descriptor.itemType == 2
+        val orderedChapters = if (isNovel && rawChapters.size >= 2) {
+            val firstNum = extractNum(rawChapters.first().name)
+            val lastNum = extractNum(rawChapters.last().name)
+            if (firstNum != null && lastNum != null && firstNum > lastNum) {
+                rawChapters.reversed()
+            } else {
+                rawChapters
+            }
+        } else {
+            rawChapters
+        }
+        val chapters = orderedChapters.mapIndexed { idx, ch ->
+            val chNum = if (isNovel) (idx + 1).toFloat() else (orderedChapters.size - idx).toFloat()
             MangaChapter(
                 id = "$sourceId:ch:$idx:${ch.url.hashCode()}",
                 name = ch.name,
                 url = ch.url,
-                chapterNumber = (detail.chapters.size - idx).toFloat(),
+                chapterNumber = chNum,
                 scanlator = ch.scanlator
             )
         }
         MangaDetails(
             summary = manga.copy(
                 title = detail.name.ifBlank { manga.title },
-                coverUrl = detail.imageUrl ?: manga.coverUrl,
+                coverUrl = detail.imageUrl?.takeIf { it.isNotBlank() } ?: manga.coverUrl,
+                coverHeaders = if (manga.coverHeaders.isNotEmpty()) manga.coverHeaders else coverHeaders,
                 author = detail.author ?: manga.author,
                 description = detail.description ?: manga.description
             ),
@@ -212,14 +287,18 @@ class AnymeXMangaNovelAdapter(
 
     override suspend fun getPages(chapter: MangaChapter): Result<List<MangaPage>> = runCatching {
         engine.getPageList(descriptor, scriptCode, chapter.url).mapIndexed { idx, p ->
-            MangaPage(index = idx, imageUrl = p.url, headers = p.headers)
+            MangaPage(
+                index = idx,
+                imageUrl = p.url,
+                headers = if (p.headers.isNotEmpty()) p.headers else coverHeaders
+            )
         }
     }
 
     suspend fun getNovelChapterContent(chapter: MangaChapter): Result<NovelChapterContent> = runCatching {
         val rawHtml = engine.getHtmlContent(descriptor, scriptCode, chapter.name, chapter.url)
         val doc = Jsoup.parse(rawHtml)
-        doc.select("script, style, iframe, ins").remove()
+        doc.select("script, style, iframe, ins, .ads, .advertisement").remove()
         val pTags = doc.select("p").map { it.text().trim() }.filter { it.isNotBlank() }
         val paragraphs = if (pTags.size >= 2) {
             pTags
@@ -236,6 +315,9 @@ class AnymeXMangaNovelAdapter(
         )
     }
 
+    private fun extractNum(label: String): Float? =
+        Regex("""(\d+(?:\.\d+)?)""").find(label)?.groupValues?.getOrNull(1)?.toFloatOrNull()
+
     private fun AnymeXMediaItem.toMangaSummary(): MangaSummary = MangaSummary(
         id = "$sourceId:${link.hashCode()}",
         extensionId = extensionId,
@@ -243,6 +325,12 @@ class AnymeXMangaNovelAdapter(
         sourceName = this@AnymeXMangaNovelAdapter.name,
         title = this.name,
         url = link,
-        coverUrl = imageUrl
+        coverUrl = imageUrl,
+        coverHeaders = coverHeaders
     )
+
+    private companion object {
+        const val DEFAULT_UA =
+            "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+    }
 }

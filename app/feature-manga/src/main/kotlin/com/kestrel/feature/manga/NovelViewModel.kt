@@ -18,6 +18,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.net.URLDecoder
@@ -81,18 +82,38 @@ class NovelCatalogViewModel @Inject constructor(
                 val newIds = installedNovels.map { it.id }.toSet()
                 val shouldReload = previousIds == null || previousIds != newIds
                 previousIds = newIds
-                _uiState.update { it.copy(installedNovelPlugins = installedNovels) }
+                _uiState.update { cur ->
+                    val currentSelected = cur.selectedSourceId
+                    val stillValid = currentSelected == null || installedNovels.any { plugin ->
+                        plugin.id == currentSelected ||
+                            plugin.packageName == currentSelected ||
+                            plugin.sources.any { s -> s.id == currentSelected }
+                    }
+                    cur.copy(
+                        installedNovelPlugins = installedNovels,
+                        selectedSourceId = if (stillValid) currentSelected else null
+                    )
+                }
                 if (shouldReload) {
                     loadCatalog()
                 }
             }
         }
         viewModelScope.launch {
-            mangaRepository.libraryEntries.collect { entries ->
-                val novelIds = _uiState.value.installedNovelPlugins.map { it.id }.toSet()
-                val novelEntries = entries.filter { entry ->
-                    entry.extensionId.startsWith("lnreader:") || entry.extensionId in novelIds
+            combine(
+                mangaRepository.libraryEntries,
+                mangaRepository.extensions
+            ) { entries, exts ->
+                val novelIds = exts.filter { it.isNovelExtension }.map { it.id }.toSet()
+                entries.filter { entry ->
+                    entry.extensionId in novelIds ||
+                        entry.extensionId.startsWith("lnreader:", ignoreCase = true) ||
+                        entry.extensionId.startsWith("lnreader.", ignoreCase = true) ||
+                        entry.extensionId.startsWith("legado.novel.", ignoreCase = true) ||
+                        entry.extensionId.startsWith("anymex.novel.", ignoreCase = true) ||
+                        entry.sourceId.startsWith("lnreader:", ignoreCase = true)
                 }.sortedByDescending { it.updatedAtEpochMs }
+            }.collect { novelEntries ->
                 _uiState.update { it.copy(continueReading = novelEntries) }
             }
         }

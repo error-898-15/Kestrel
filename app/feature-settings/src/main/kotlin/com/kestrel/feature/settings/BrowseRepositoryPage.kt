@@ -133,7 +133,7 @@ fun BrowseRepositoryPage(
             item(key = "browse_header") {
                 KestrelSubPageHeader(
                     title = "Browse Repository",
-                    subtitle = "Auto-discovered CS3, Nuvio, Stremio, Sora, AnymeX, Legado & community repos",
+                    subtitle = "GitHub repos, Stremio addon sites & all community ecosystems",
                     headerTextColor = headerTextColor,
                     headerSubtextColor = headerSubtextColor,
                     onBack = onBack,
@@ -164,7 +164,7 @@ fun BrowseRepositoryPage(
                 KestrelGlassSearchInput(
                     value = ui.searchQuery,
                     onValueChange = { viewModel.setRepoSearchQuery(it) },
-                    placeholder = "Search repos (megix, phisher, sora, anymex, legado, nuvio)...",
+                    placeholder = "Search GitHub repos & Stremio addons (torrentio, animetoast, legado)...",
                     onSearchAction = { viewModel.loadDiscoveredRepos(ui.selectedEcosystem, ui.searchQuery, forceRefresh = true) }
                 )
             }

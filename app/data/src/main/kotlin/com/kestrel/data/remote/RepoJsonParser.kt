@@ -159,8 +159,9 @@ class RepoJsonParser @Inject constructor(
             "sources" in obj && obj["sources"] is JsonArray -> RepoType.ZANGETSU
             // SkyStream mega_repo.json
             "repos" in obj && obj["repos"] is JsonArray -> RepoType.SKYSTREAM
-            // Hikari repo.json
+            // Hikari repo.json or standalone Hikari JS extension manifest ({"name":"AnimeToast","type":"source","main":"main.js"})
             "plugins" in obj && obj["plugins"] is JsonArray -> RepoType.HIKARI
+            isStandaloneHikariJsManifest(obj) -> RepoType.HIKARI
             // Nuvio manifests (check before manifestVersion because some Nuvio manifests include manifestVersion)
             "scrapers" in obj || "providers" in obj -> RepoType.NUVIO
             // SkyStream repo.json (uses packageName or id + pluginLists)
@@ -567,6 +568,14 @@ class RepoJsonParser @Inject constructor(
         )
     }
 
+    private fun isStandaloneHikariJsManifest(obj: JsonObject): Boolean {
+        if ("resources" in obj || "catalogs" in obj) return false
+        val mainScript = obj.stringField("main") ?: obj.stringField("script") ?: obj.stringField("entry") ?: return false
+        if (!mainScript.substringBefore('?').endsWith(".js", ignoreCase = true)) return false
+        val kind = obj.stringField("type")?.lowercase().orEmpty()
+        return kind in setOf("source", "plugin", "extension", "anime", "manga", "hikari", "")
+    }
+
     private fun parseHikariPayload(
         repoId: String,
         rawInputUrl: String,
@@ -576,7 +585,7 @@ class RepoJsonParser @Inject constructor(
     ): ParsedRepoPayload.Hikari {
         val repoName = obj.stringField("name")?.ifBlank { null } ?: "Hikari Extensions"
         val repoDesc = obj.stringField("description").orEmpty()
-        val pluginsArr = obj["plugins"]?.jsonArray ?: JsonArray(emptyList())
+        val pluginsArr = obj["plugins"]?.jsonArray
 
         val explicitHikariIcon = obj.stringField("iconUrl") ?: obj.stringField("icon") ?: obj.stringField("logo")
         val repo = RepoConfig(
@@ -594,7 +603,40 @@ class RepoJsonParser @Inject constructor(
             isHealthy = true
         )
 
-        val plugins = pluginsArr.mapIndexedNotNull { index, el ->
+        if (pluginsArr == null && isStandaloneHikariJsManifest(obj)) {
+            val mainScript = (obj.stringField("main") ?: obj.stringField("script") ?: obj.stringField("entry")).orEmpty()
+            val resolvedDownload = rewriteGitUrl(resolveRelativeUrl(resolvedUrl, mainScript))
+            val internal = obj.stringField("id")?.ifBlank { null }
+                ?: repoName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            val version = (obj["version"] as? JsonPrimitive)?.intOrNull
+                ?: obj.primitiveText("version")?.let { parseSemverMajorMinor(it) }
+                ?: 1
+            val iconUrl = explicitHikariIcon?.takeIf { it.isNotBlank() }?.let {
+                expandIconSize(rewriteGitUrl(resolveRelativeUrl(resolvedUrl, it)))
+            } ?: resolveRepoIconUrl(null, resolvedUrl, rawInputUrl)
+            val tvTypes = obj.stringListField("tvTypes").ifEmpty { listOf("Anime") }
+            val single = PluginMetadata(
+                id = stableId("$repoId:$internal"),
+                repoId = repoId,
+                repoType = RepoType.HIKARI,
+                internalName = internal,
+                displayName = repoName,
+                downloadUrl = resolvedDownload,
+                version = version,
+                apiVersion = 1,
+                status = 1,
+                language = obj.stringField("language")?.ifBlank { null } ?: "en",
+                authors = obj.stringListField("authors"),
+                description = repoDesc,
+                iconUrl = iconUrl,
+                tvTypes = tvTypes,
+                isEnabled = false,
+                installState = PluginInstallState.NOT_INSTALLED
+            )
+            return ParsedRepoPayload.Hikari(repo = repo, plugins = listOf(single))
+        }
+
+        val plugins = (pluginsArr ?: JsonArray(emptyList())).mapIndexedNotNull { index, el ->
             val item = el as? JsonObject ?: return@mapIndexedNotNull null
             val url = item.stringField("url")?.trim()?.takeIf { it.isNotBlank() }
                 ?: return@mapIndexedNotNull null

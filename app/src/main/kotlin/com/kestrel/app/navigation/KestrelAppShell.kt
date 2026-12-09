@@ -580,7 +580,7 @@ fun KestrelAppShell(
                 // Dedicated Novel Reader Catalog Tab
                 composable(KestrelRoute.Novels.route) {
                     NovelCatalogScreen(
-                        onOpenNovelSources = { openSettingsAt(SettingsDestination.MANGA_SOURCE) },
+                        onOpenNovelSources = { openSettingsAt(SettingsDestination.NOVEL_SOURCE) },
                         onOpenNovel = { novel ->
                             navController.navigate(novelDetailsRoute(novel.extensionId, novel.sourceId, novel.url))
                         },

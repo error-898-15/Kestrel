@@ -20,6 +20,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.net.URLDecoder
@@ -73,8 +74,21 @@ class MangaViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            mangaRepository.libraryEntries.collect { entries ->
-                _uiState.update { it.copy(libraryEntries = entries) }
+            combine(
+                mangaRepository.libraryEntries,
+                mangaRepository.extensions
+            ) { entries, exts ->
+                val novelExtensionIds = exts.filter { it.isNovelExtension }.map { it.id }.toSet()
+                entries.filterNot { entry ->
+                    entry.extensionId in novelExtensionIds ||
+                        entry.extensionId.startsWith("lnreader:", ignoreCase = true) ||
+                        entry.extensionId.startsWith("lnreader.", ignoreCase = true) ||
+                        entry.extensionId.startsWith("legado.novel.", ignoreCase = true) ||
+                        entry.extensionId.startsWith("anymex.novel.", ignoreCase = true) ||
+                        entry.sourceId.startsWith("lnreader:", ignoreCase = true)
+                }
+            }.collect { mangaOnlyEntries ->
+                _uiState.update { it.copy(libraryEntries = mangaOnlyEntries) }
             }
         }
         loadCatalog()

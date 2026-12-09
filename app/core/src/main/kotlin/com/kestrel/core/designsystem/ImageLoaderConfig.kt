@@ -32,12 +32,23 @@ import java.util.concurrent.atomic.AtomicInteger
 
 object KestrelImageLoading {
 
+    private const val IMAGE_BROWSER_UA =
+        "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+
     /**
      * When true, opaque posters & backdrops decode in 16-bit RGB_565 (~50% less RAM & 2x faster
      * GPU texture upload on 120Hz/160Hz screens).
      */
     @Volatile
     var rgb565DecodingEnabled: Boolean = true
+
+    fun normalizeImageUrl(rawUrl: String?): String? {
+        val clean = rawUrl?.trim()?.takeIf { it.isNotBlank() } ?: return null
+        return when {
+            clean.startsWith("//") -> "https:$clean"
+            else -> clean
+        }
+    }
 
     fun install(context: Context, okHttpClient: OkHttpClient) {
         install(context) { okHttpClient }
@@ -79,6 +90,17 @@ object KestrelImageLoading {
                         maxRequestsPerHost = 10
                     }
                 )
+                .addInterceptor { chain ->
+                    val original = chain.request()
+                    val builder = original.newBuilder()
+                    if (original.header("User-Agent").isNullOrBlank()) {
+                        builder.header("User-Agent", IMAGE_BROWSER_UA)
+                    }
+                    if (original.header("Accept").isNullOrBlank()) {
+                        builder.header("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
+                    }
+                    chain.proceed(builder.build())
+                }
                 .connectTimeout(10, TimeUnit.SECONDS)
                 .readTimeout(18, TimeUnit.SECONDS)
                 .build()
@@ -143,11 +165,11 @@ object KestrelImageLoading {
         width: Int,
         height: Int
     ) {
-        if (url.isNullOrBlank()) return
+        val cleanUrl = normalizeImageUrl(url) ?: return
         val appCtx = context.applicationContext
         runCatching {
             val req = ImageRequest.Builder(appCtx)
-                .data(url)
+                .data(cleanUrl)
                 .size(width, height)
                 .precision(Precision.INEXACT)
                 .allowHardware(true)
@@ -172,11 +194,11 @@ object KestrelImageLoading {
         width: Int,
         height: Int
     ) {
-        if (url.isNullOrBlank()) return
+        val cleanUrl = normalizeImageUrl(url) ?: return
         val appCtx = context.applicationContext
         runCatching {
             val req = ImageRequest.Builder(appCtx)
-                .data(url)
+                .data(cleanUrl)
                 .size(width, height)
                 .precision(Precision.INEXACT)
                 .allowHardware(true)
@@ -204,12 +226,13 @@ fun rememberKestrelImageRequest(
     crossfade: Boolean = false
 ): ImageRequest? {
     val context = LocalContext.current
-    return remember(url, headers, width, height, crossfade) {
-        if (url.isNullOrBlank()) {
+    val cleanUrl = KestrelImageLoading.normalizeImageUrl(url)
+    return remember(cleanUrl, headers, width, height, crossfade) {
+        if (cleanUrl == null) {
             null
         } else {
             ImageRequest.Builder(context)
-                .data(url)
+                .data(cleanUrl)
                 .size(width, height)
                 .precision(Precision.INEXACT)
                 .allowHardware(true)
@@ -239,12 +262,13 @@ fun rememberKestrelFadeRequest(
     height: Int
 ): ImageRequest? {
     val context = LocalContext.current
-    return remember(url, headers, width, height) {
-        if (url.isNullOrBlank()) {
+    val cleanUrl = KestrelImageLoading.normalizeImageUrl(url)
+    return remember(cleanUrl, headers, width, height) {
+        if (cleanUrl == null) {
             null
         } else {
             ImageRequest.Builder(context)
-                .data(url)
+                .data(cleanUrl)
                 .size(width, height)
                 .precision(Precision.INEXACT)
                 .allowHardware(true)
@@ -272,12 +296,13 @@ fun rememberKestrelTvImageRequest(
 ): ImageRequest? {
     val context = LocalContext.current
     val useRgb565 = KestrelImageLoading.rgb565DecodingEnabled
-    return remember(url, headers, width, height, fastScroll, useRgb565) {
-        if (url.isNullOrBlank()) {
+    val cleanUrl = KestrelImageLoading.normalizeImageUrl(url)
+    return remember(cleanUrl, headers, width, height, fastScroll, useRgb565) {
+        if (cleanUrl == null) {
             null
         } else {
             ImageRequest.Builder(context)
-                .data(url)
+                .data(cleanUrl)
                 .size(width, height)
                 .precision(Precision.INEXACT)
                 .allowHardware(true)
@@ -302,16 +327,17 @@ fun rememberKestrelOriginalImageRequest(
     retryNonce: Int = 0
 ): ImageRequest? {
     val context = LocalContext.current
-    return remember(url, headers, retryNonce) {
-        if (url.isNullOrBlank()) {
+    val cleanUrl = KestrelImageLoading.normalizeImageUrl(url)
+    return remember(cleanUrl, headers, retryNonce) {
+        if (cleanUrl == null) {
             null
         } else {
             ImageRequest.Builder(context)
-                .data(url)
+                .data(cleanUrl)
                 .size(Size.ORIGINAL)
                 .apply {
                     if (retryNonce > 0) {
-                        memoryCacheKey("${url}_$retryNonce")
+                        memoryCacheKey("${cleanUrl}_$retryNonce")
                     }
                     if (headers.isNotEmpty()) {
                         val hb = NetworkHeaders.Builder()

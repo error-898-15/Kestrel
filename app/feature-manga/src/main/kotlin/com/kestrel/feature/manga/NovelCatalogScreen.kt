@@ -93,6 +93,7 @@ import coil3.compose.AsyncImage
 import com.kestrel.core.designsystem.rememberKestrelFling
 import com.kestrel.core.designsystem.posterReveal
 import com.kestrel.core.designsystem.KestrelTheme
+import com.kestrel.core.designsystem.rememberKestrelImageRequest
 import com.kestrel.domain.model.MangaProgressInfo
 import com.kestrel.domain.model.MangaSummary
 import kotlin.math.abs
@@ -625,9 +626,15 @@ private fun NovelJourneyHeroCard(
                 .border(1.dp, themeColors.borderSubtle, RoundedCornerShape(22.dp))
                 .clickable(onClick = onContinueClick)
         ) {
-            if (!coverUrl.isNullOrBlank()) {
+            val heroReq = rememberKestrelImageRequest(
+                url = coverUrl,
+                headers = fallbackNovel?.coverHeaders.orEmpty(),
+                width = 480,
+                height = 384
+            )
+            if (heroReq != null) {
                 AsyncImage(
-                    model = coverUrl,
+                    model = heroReq,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
@@ -849,9 +856,15 @@ private fun NovelTrendingPosterCard(
                 .background(KestrelTheme.colors.surface)
                 .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
         ) {
-            if (!novel.coverUrl.isNullOrBlank()) {
+            val cardReq = rememberKestrelImageRequest(
+                url = novel.coverUrl,
+                headers = novel.coverHeaders,
+                width = 320,
+                height = 460
+            )
+            if (cardReq != null) {
                 AsyncImage(
-                    model = novel.coverUrl,
+                    model = cardReq,
                     contentDescription = novel.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
@@ -942,9 +955,15 @@ private fun NovelReleaseRowCard(
                 .clip(RoundedCornerShape(12.dp))
                 .background(KestrelTheme.colors.surface)
         ) {
-            if (!novel.coverUrl.isNullOrBlank()) {
+            val cardReq = rememberKestrelImageRequest(
+                url = novel.coverUrl,
+                headers = novel.coverHeaders,
+                width = 320,
+                height = 460
+            )
+            if (cardReq != null) {
                 AsyncImage(
-                    model = novel.coverUrl,
+                    model = cardReq,
                     contentDescription = novel.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
@@ -1394,9 +1413,15 @@ fun NovelDetailsScreen(
                                     .clip(RoundedCornerShape(16.dp))
                                     .background(KestrelTheme.colors.surface)
                             ) {
-                                if (!details.summary.coverUrl.isNullOrBlank()) {
+                                val detailReq = rememberKestrelImageRequest(
+                                    url = details.summary.coverUrl,
+                                    headers = details.summary.coverHeaders,
+                                    width = 340,
+                                    height = 492
+                                )
+                                if (detailReq != null) {
                                     AsyncImage(
-                                        model = details.summary.coverUrl,
+                                        model = detailReq,
                                         contentDescription = details.summary.title,
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize()

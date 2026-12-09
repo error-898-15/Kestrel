@@ -16,6 +16,7 @@ import java.util.Locale
 @Composable
 internal fun TvMangaSourcesScreen(
     state: MangaSourceUiState,
+    scope: SourceCatalogScope = SourceCatalogScope.ALL,
     onBack: () -> Unit,
     onRepoInputChanged: (String) -> Unit,
     onAddRepo: () -> Unit,
@@ -30,15 +31,41 @@ internal fun TvMangaSourcesScreen(
     onUninstall: (String) -> Unit,
     onDismissBanner: () -> Unit
 ) {
-    val repos = state.repos
+    val scopedExtensions = remember(state.extensions, scope) {
+        when (scope) {
+            SourceCatalogScope.ALL -> state.extensions
+            SourceCatalogScope.MANGA_ONLY -> state.extensions.filter { !it.isNovelExtension }
+            SourceCatalogScope.NOVELS_ONLY -> state.extensions.filter { it.isNovelExtension }
+        }
+    }
+    val scopedByRepo = remember(state.extensions) { state.extensions.groupBy { it.repoId } }
+    val repos = remember(state.repos, scopedByRepo, scope) {
+        when (scope) {
+            SourceCatalogScope.ALL -> state.repos
+            SourceCatalogScope.MANGA_ONLY -> state.repos.filter { r ->
+                val exts = scopedByRepo[r.id].orEmpty()
+                if (exts.isNotEmpty()) exts.any { !it.isNovelExtension }
+                else !r.url.contains("lnreader", true) && !r.url.contains("novel_index", true)
+            }
+            SourceCatalogScope.NOVELS_ONLY -> state.repos.filter { r ->
+                val exts = scopedByRepo[r.id].orEmpty()
+                if (exts.isNotEmpty()) exts.any { it.isNovelExtension }
+                else r.url.contains("lnreader", true) || r.url.contains("novel", true) || r.url.contains("legado", true)
+            }
+        }
+    }
     var selectedRepoFilterId by remember(repos.map { it.id }) {
         mutableStateOf(state.selectedRepoId?.takeIf { id -> repos.any { it.id == id } })
     }
     var selectedChip by remember { mutableStateOf("All") }
     var showAddRepoDialog by remember { mutableStateOf(false) }
 
-    val filterChips = remember {
-        listOf("All", "Manga", "Novel", "Aniyomi", "Kotatsu", "LNReader", "Installed")
+    val filterChips = remember(scope) {
+        when (scope) {
+            SourceCatalogScope.MANGA_ONLY -> listOf("All", "Manga", "Aniyomi", "Kotatsu", "AnymeX", "Legado", "Installed")
+            SourceCatalogScope.NOVELS_ONLY -> listOf("All", "Novel", "LNReader", "AnymeX", "Legado", "Installed")
+            SourceCatalogScope.ALL -> listOf("All", "Manga", "Novel", "Aniyomi", "Kotatsu", "LNReader", "AnymeX", "Legado", "Installed")
+        }
     }
     val repoNameById = remember(repos) { repos.associate { it.id to it.name } }
     val extById = remember(state.extensions) { state.extensions.associateBy { it.id } }
@@ -68,8 +95,8 @@ internal fun TvMangaSourcesScreen(
     }
 
     val queryLower = state.searchQuery.trim().lowercase(Locale.US)
-    val filteredExplore = remember(state.extensions, selectedRepoFilterId, selectedChip, queryLower) {
-        state.extensions.filter { ext ->
+    val filteredExplore = remember(scopedExtensions, selectedRepoFilterId, selectedChip, queryLower) {
+        scopedExtensions.filter { ext ->
             val matchesRepo = selectedRepoFilterId == null || ext.repoId == selectedRepoFilterId
             val matchesChip = when (selectedChip) {
                 "All" -> true
@@ -78,6 +105,8 @@ internal fun TvMangaSourcesScreen(
                 "Aniyomi" -> ext.pluginKind == MangaPluginKind.ANIYOMI
                 "Kotatsu" -> ext.pluginKind == MangaPluginKind.KOTATSU
                 "LNReader" -> ext.pluginKind == MangaPluginKind.LNREADER
+                "AnymeX" -> ext.pluginKind == MangaPluginKind.ANYMEX_MANGA || ext.pluginKind == MangaPluginKind.ANYMEX_NOVEL
+                "Legado" -> ext.pluginKind == MangaPluginKind.LEGADO || ext.pluginKind == MangaPluginKind.LEGADO_MANGA
                 "Installed" -> ext.installState == MangaExtensionInstallState.INSTALLED
                 else -> true
             }
@@ -90,8 +119,8 @@ internal fun TvMangaSourcesScreen(
         }
     }
 
-    val installedExtensions = remember(state.extensions, queryLower) {
-        state.extensions.filter { ext ->
+    val installedExtensions = remember(scopedExtensions, queryLower) {
+        scopedExtensions.filter { ext ->
             val installed = ext.installState == MangaExtensionInstallState.INSTALLED
             val matchesQuery = queryLower.isEmpty() ||
                 ext.name.lowercase(Locale.US).contains(queryLower) ||

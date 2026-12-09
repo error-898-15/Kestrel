@@ -81,11 +81,46 @@ import com.kestrel.domain.model.MangaPluginKind
 import com.kestrel.domain.model.MangaRepoConfig
 import java.util.Locale
 
+enum class SourceCatalogScope {
+    ALL,
+    MANGA_ONLY,
+    NOVELS_ONLY
+}
+
 private enum class NovelsMangaFilterChip(val label: String) {
     ALL("All"),
     NOVELS("Novels"),
     KOTATSU("Kotatsu"),
     MANGA("Manga")
+}
+
+private fun MangaExtensionMetadata.matchesScope(scope: SourceCatalogScope): Boolean = when (scope) {
+    SourceCatalogScope.ALL -> true
+    SourceCatalogScope.MANGA_ONLY -> !isNovelExtension
+    SourceCatalogScope.NOVELS_ONLY -> isNovelExtension
+}
+
+private fun MangaRepoConfig.matchesScope(
+    scope: SourceCatalogScope,
+    extensionsInRepo: List<MangaExtensionMetadata>
+): Boolean = when (scope) {
+    SourceCatalogScope.ALL -> true
+    SourceCatalogScope.MANGA_ONLY -> {
+        if (extensionsInRepo.isNotEmpty()) {
+            extensionsInRepo.any { !it.isNovelExtension }
+        } else {
+            val u = (url + " " + resolvedUrl + " " + name).lowercase(Locale.US)
+            !u.contains("lnreader") && !u.contains("novel_index") && !u.contains("shuyuan")
+        }
+    }
+    SourceCatalogScope.NOVELS_ONLY -> {
+        if (extensionsInRepo.isNotEmpty()) {
+            extensionsInRepo.any { it.isNovelExtension }
+        } else {
+            val u = (url + " " + resolvedUrl + " " + name).lowercase(Locale.US)
+            u.contains("lnreader") || u.contains("novel") || u.contains("legado") || u.contains("shuyuan") || u.contains("booksource")
+        }
+    }
 }
 
 /**
@@ -96,6 +131,7 @@ private enum class NovelsMangaFilterChip(val label: String) {
 @Composable
 internal fun NovelsAndMangaInstallsPage(
     state: MangaSourceUiState,
+    scope: SourceCatalogScope = SourceCatalogScope.ALL,
     onBack: () -> Unit,
     onOpenPluginDownload: (repoId: String?) -> Unit,
     onRepoInputChanged: (String) -> Unit,
@@ -121,12 +157,21 @@ internal fun NovelsAndMangaInstallsPage(
     var showAddRepoDialog by remember { mutableStateOf(false) }
 
     val q = remember(searchQuery) { searchQuery.trim().lowercase(Locale.US) }
-    val installedPlugins = remember(state.extensions) {
-        state.extensions.filter { it.installState == MangaExtensionInstallState.INSTALLED }
+    val scopedExtensions = remember(state.extensions, scope) {
+        state.extensions.filter { it.matchesScope(scope) }
     }
-    val filteredRepos = remember(state.repos, q) {
-        if (q.isEmpty()) state.repos
-        else state.repos.filter {
+    val extensionsByRepoAll = remember(state.extensions) {
+        state.extensions.groupBy { it.repoId }
+    }
+    val scopedRepos = remember(state.repos, extensionsByRepoAll, scope) {
+        state.repos.filter { repo -> repo.matchesScope(scope, extensionsByRepoAll[repo.id].orEmpty()) }
+    }
+    val installedPlugins = remember(scopedExtensions) {
+        scopedExtensions.filter { it.installState == MangaExtensionInstallState.INSTALLED }
+    }
+    val filteredRepos = remember(scopedRepos, q) {
+        if (q.isEmpty()) scopedRepos
+        else scopedRepos.filter {
             it.name.lowercase(Locale.US).contains(q) || it.url.lowercase(Locale.US).contains(q)
         }
     }
@@ -136,8 +181,8 @@ internal fun NovelsAndMangaInstallsPage(
             it.name.lowercase(Locale.US).contains(q) || it.lang.lowercase(Locale.US).contains(q)
         }
     }
-    val countByRepo = remember(state.extensions) {
-        state.extensions.groupingBy { it.repoId }.eachCount()
+    val countByRepo = remember(scopedExtensions) {
+        scopedExtensions.groupingBy { it.repoId }.eachCount()
     }
 
     LazyColumn(
@@ -166,7 +211,11 @@ internal fun NovelsAndMangaInstallsPage(
                         onClick = onBack
                     )
                     Text(
-                        text = "Novels & Manga",
+                        text = when (scope) {
+                            SourceCatalogScope.MANGA_ONLY -> "Manga Sources"
+                            SourceCatalogScope.NOVELS_ONLY -> "Novel Sources"
+                            SourceCatalogScope.ALL -> "Novels & Manga"
+                        },
                         fontSize = 24.sp,
                         fontWeight = FontWeight.Bold,
                         color = headerTextColor,
@@ -213,7 +262,11 @@ internal fun NovelsAndMangaInstallsPage(
                     }
                 }
                 Text(
-                    text = "Manage your LNReader, Kotatsu & Aniyomi repos & plugins",
+                    text = when (scope) {
+                        SourceCatalogScope.MANGA_ONLY -> "Manage Kotatsu, Aniyomi, AnymeX & Legado manga plugins"
+                        SourceCatalogScope.NOVELS_ONLY -> "Manage LNReader, Legado & AnymeX novel plugins"
+                        SourceCatalogScope.ALL -> "Manage your LNReader, Kotatsu, Aniyomi, AnymeX & Legado plugins"
+                    },
                     fontSize = 13.sp,
                     color = headerSubtextColor,
                     modifier = Modifier.padding(start = 4.dp)
@@ -289,7 +342,7 @@ internal fun NovelsAndMangaInstallsPage(
                     )
                     Column {
                         Text(
-                            text = "${state.repos.size}",
+                            text = "${scopedRepos.size}",
                             fontSize = 24.sp,
                             fontWeight = FontWeight.Bold,
                             color = colors.textPrimary
@@ -584,6 +637,7 @@ internal fun NovelsAndMangaInstallsPage(
 internal fun NovelsAndMangaDownloadPage(
     state: MangaSourceUiState,
     initialRepoId: String?,
+    scope: SourceCatalogScope = SourceCatalogScope.ALL,
     onBack: () -> Unit,
     onSearchChanged: (String) -> Unit,
     onInstall: (MangaExtensionMetadata) -> Unit,
@@ -596,7 +650,15 @@ internal fun NovelsAndMangaDownloadPage(
     val liquid = KestrelTheme.liquidGlass
     val navClearance = kestrelNavClearance()
 
-    var selectedFilter by remember { mutableStateOf(NovelsMangaFilterChip.ALL) }
+    var selectedFilter by remember(scope) {
+        mutableStateOf(
+            when (scope) {
+                SourceCatalogScope.MANGA_ONLY -> NovelsMangaFilterChip.MANGA
+                SourceCatalogScope.NOVELS_ONLY -> NovelsMangaFilterChip.NOVELS
+                SourceCatalogScope.ALL -> NovelsMangaFilterChip.ALL
+            }
+        )
+    }
     var activeRepoId by remember(initialRepoId) { mutableStateOf(initialRepoId?.takeIf { it.isNotBlank() }) }
     val listState = rememberLazyListState()
     var visibleLimit by remember(state.searchQuery, selectedFilter, activeRepoId) { mutableIntStateOf(40) }
@@ -606,22 +668,23 @@ internal fun NovelsAndMangaDownloadPage(
         activeRepoId?.let { id -> state.repos.firstOrNull { it.id == id } }
     }
 
-    val filteredPlugins = remember(state.extensions, state.searchQuery, selectedFilter, activeRepoId) {
+    val filteredPlugins = remember(state.extensions, state.searchQuery, selectedFilter, activeRepoId, scope) {
         val q = state.searchQuery.trim().lowercase(Locale.US)
         state.extensions.filter { ext ->
+            val scopeOk = ext.matchesScope(scope)
             val repoOk = activeRepoId == null || ext.repoId == activeRepoId
             val catOk = when (selectedFilter) {
                 NovelsMangaFilterChip.ALL -> true
-                NovelsMangaFilterChip.NOVELS -> ext.pluginKind == MangaPluginKind.LNREADER
+                NovelsMangaFilterChip.NOVELS -> ext.isNovelExtension
                 NovelsMangaFilterChip.KOTATSU -> ext.pluginKind == MangaPluginKind.KOTATSU
-                NovelsMangaFilterChip.MANGA -> ext.pluginKind == MangaPluginKind.ANIYOMI || ext.pluginKind == MangaPluginKind.KOTATSU
+                NovelsMangaFilterChip.MANGA -> !ext.isNovelExtension
             }
             val qOk = q.isEmpty() ||
                 ext.name.lowercase(Locale.US).contains(q) ||
                 ext.lang.lowercase(Locale.US).contains(q) ||
                 ext.packageName.lowercase(Locale.US).contains(q) ||
                 ext.sources.any { it.baseUrl.lowercase(Locale.US).contains(q) }
-            repoOk && catOk && qOk
+            scopeOk && repoOk && catOk && qOk
         }
     }
 
@@ -791,7 +854,14 @@ internal fun NovelsAndMangaDownloadPage(
         // Category Filter Chips: All / Novels / Kotatsu / Manga
         item(key = "nmd_category_chips") {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(NovelsMangaFilterChip.entries, key = { it.name }) { chip ->
+                val visibleChips = remember(scope) {
+                    when (scope) {
+                        SourceCatalogScope.ALL -> NovelsMangaFilterChip.entries
+                        SourceCatalogScope.MANGA_ONLY -> listOf(NovelsMangaFilterChip.MANGA, NovelsMangaFilterChip.KOTATSU)
+                        SourceCatalogScope.NOVELS_ONLY -> listOf(NovelsMangaFilterChip.NOVELS)
+                    }
+                }
+                items(visibleChips, key = { it.name }) { chip ->
                     val active = selectedFilter == chip
                     Box(
                         modifier = Modifier
@@ -1260,6 +1330,7 @@ private fun PluginMonogramIcon(
         MangaPluginKind.ANYMEX_MANGA -> Color(0xFFE11D48)
         MangaPluginKind.ANYMEX_NOVEL -> Color(0xFFDB2777)
         MangaPluginKind.LEGADO -> Color(0xFF059669)
+        MangaPluginKind.LEGADO_MANGA -> Color(0xFF0EA5E9)
     }
     Box(
         modifier = Modifier

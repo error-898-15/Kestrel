@@ -21,8 +21,9 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Runtime loader bridge invoked by `CompositePluginRuntimeLoader` (for `RepoType.ANYMEX`)
- * and `MangaRepositoryImpl` (for `MangaPluginKind.ANYMEX_MANGA`, `ANYMEX_NOVEL`, and `LEGADO`).
+ * Bridges AnymeX (Sora / Mangayomi JS) and Legado 3.0 extensions cleanly into
+ * `CompositePluginRuntimeLoader` (for `RepoType.ANYMEX` video providers)
+ * and `MangaRepositoryImpl` (for `MangaPluginKind.ANYMEX_MANGA`, `ANYMEX_NOVEL`, `LEGADO`, and `LEGADO_MANGA`).
  */
 @Singleton
 class AnymeXAndLegadoRuntimeBridge @Inject constructor(
@@ -33,7 +34,7 @@ class AnymeXAndLegadoRuntimeBridge @Inject constructor(
     private val json: Json
 ) {
     /**
-     * Loads an installed AnymeX Anime plugin (`RepoType.ANYMEX`) and registers it in `AdapterRegistry`.
+     * Loads an installed AnymeX Video plugin (`RepoType.ANYMEX`) and registers it in `AdapterRegistry`.
      */
     suspend fun loadAnymeXVideoPlugin(plugin: PluginMetadata): Result<List<SourceProvider>> =
         withContext(Dispatchers.IO) {
@@ -43,7 +44,6 @@ class AnymeXAndLegadoRuntimeBridge @Inject constructor(
                 val format = parts.getOrNull(0)?.ifBlank { "MANGAYOMI" } ?: "MANGAYOMI"
                 val baseUrl = parts.getOrNull(1).orEmpty()
                 val sourceId = parts.getOrNull(2)?.ifBlank { plugin.id } ?: plugin.id
-
                 val scriptCode = readLocalOrRemoteScript(plugin.localFilePath, plugin.downloadUrl)
                 val descriptor = AnymeXSourceDescriptor(
                     id = sourceId,
@@ -60,7 +60,8 @@ class AnymeXAndLegadoRuntimeBridge @Inject constructor(
                     pluginId = plugin.id,
                     descriptor = descriptor,
                     scriptCode = scriptCode,
-                    engine = anymeXJsEngine
+                    engine = anymeXJsEngine,
+                    tvTypes = plugin.tvTypes
                 )
                 adapterRegistry.unregisterByPlugin(plugin.id)
                 adapterRegistry.register(adapter)
@@ -69,13 +70,13 @@ class AnymeXAndLegadoRuntimeBridge @Inject constructor(
         }
 
     /**
-     * Loads an installed AnymeX Manga/Novel or Legado Novel extension into Kestrel's Manga & Novel pipeline.
+     * Loads an installed AnymeX Manga/Novel or Legado Novel/Manga extension into Kestrel's Manga & Novel pipeline.
      */
     suspend fun loadMangaOrNovelExtension(ext: MangaExtensionMetadata): Result<MangaSourceProvider> =
         withContext(Dispatchers.IO) {
             runCatching {
                 when (ext.pluginKind) {
-                    MangaPluginKind.LEGADO -> {
+                    MangaPluginKind.LEGADO, MangaPluginKind.LEGADO_MANGA -> {
                         val rawJson = ext.jarUrl?.takeIf { it.isNotBlank() }
                             ?: ext.localApkPath?.let { File(it).takeIf(File::exists)?.readText() }
                             ?: error("Missing Legado BookSource JSON for ${ext.name}")
@@ -119,7 +120,14 @@ class AnymeXAndLegadoRuntimeBridge @Inject constructor(
             val f = File(localPath)
             if (f.exists() && f.length() > 0L) return f.readText()
         }
-        val req = Request.Builder().url(remoteUrl).get().build()
+        val req = Request.Builder()
+            .url(remoteUrl)
+            .header(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+            )
+            .get()
+            .build()
         return okHttpClient.newCall(req).execute().use { resp ->
             require(resp.isSuccessful) { "Failed to download extension script (HTTP ${resp.code})" }
             resp.body?.string().orEmpty()

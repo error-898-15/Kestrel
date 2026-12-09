@@ -352,6 +352,9 @@ class LoadedNovelSource(
                     val errMsg = res.optString("error").trim()
                     if (errMsg.isNotBlank()) {
                         Log.w(TAG, "LNReader JS popularNovels($name) error: $errMsg")
+                        val fb = runCatching { fallbackPopular(page) }.getOrNull()
+                        if (fb != null && fb.items.isNotEmpty()) return@runCatching fb
+                        error(errMsg)
                     }
                 }
                 fallbackPopular(page)
@@ -643,10 +646,22 @@ class LoadedNovelSource(
         return out.distinctBy { it.url }
     }
 
-    private fun buildHeaders(site: String): Map<String, String> = mapOf(
-        "User-Agent" to DEFAULT_UA,
-        "Referer" to "${site.trimEnd('/')}/"
-    )
+    private fun buildHeaders(site: String): Map<String, String> {
+        val clean = site.trimEnd('/')
+        return if (clean.startsWith("http://", ignoreCase = true) || clean.startsWith("https://", ignoreCase = true)) {
+            val origin = runCatching {
+                val u = URI(clean)
+                "${u.scheme}://${u.authority}"
+            }.getOrDefault(clean)
+            mapOf(
+                "User-Agent" to DEFAULT_UA,
+                "Referer" to "$clean/",
+                "Origin" to origin
+            )
+        } else {
+            mapOf("User-Agent" to DEFAULT_UA)
+        }
+    }
 
     private fun extractReadableParagraphsFromHtml(rawHtml: String): List<String> {
         val doc = Jsoup.parseBodyFragment(rawHtml)
@@ -799,11 +814,14 @@ class LoadedNovelSource(
 
     private fun extractNovelCards(doc: Document): List<MangaSummary> {
         val selectors = listOf(
+            ".list-novel .row",
+            ".col-novel-main .list-novel .row",
             ".page-item-detail",
             ".c-tabs-item__content",
             ".bsx",
             ".novel-item",
             ".book-item",
+            ".book-list li",
             "article"
         )
         val elements = selectors.asSequence()
@@ -812,15 +830,24 @@ class LoadedNovelSource(
             ?: return emptyList()
 
         return elements.mapNotNull { card ->
-            val link = card.selectFirst("h3 a, h4 a, .post-title a, a[title], a[href]") ?: return@mapNotNull null
+            val link = card.selectFirst(".novel-title a, h3.novel-title a, h3 a, h4 a, .post-title a, a[title], a[href]") ?: return@mapNotNull null
             val href = link.attr("href").trim().takeIf { it.isNotBlank() } ?: return@mapNotNull null
             val title = link.attr("title").ifBlank { link.text() }.trim().takeIf { it.isNotBlank() }
                 ?: return@mapNotNull null
-            val img = card.selectFirst("img")
-            val cover = img?.attr("data-src")?.ifBlank { img.attr("data-lazy-src") }
-                ?.ifBlank { img.attr("src") }
-                ?.takeIf { it.isNotBlank() }
-                ?.let { resolveUrl(baseUrl, it) }
+            val img = card.selectFirst("img.cover, .cover img, img")
+            val rawCover = listOf(
+                "data-src",
+                "data-original",
+                "data-lazy-src",
+                "data-cfsrc",
+                "data-echo",
+                "src"
+            ).firstNotNullOfOrNull { attr ->
+                img?.attr(attr)?.trim()?.takeIf {
+                    it.isNotBlank() && !it.startsWith("data:image/svg+xml", ignoreCase = true)
+                }
+            }
+            val cover = rawCover?.let { resolveUrl(baseUrl, it) }
             val fullUrl = resolveUrl(baseUrl, href)
             MangaSummary(
                 id = stableHash("$sourceId:$fullUrl"),
@@ -1944,7 +1971,9 @@ private fun buildLnReaderSetupScript(defaultSite: String): String = """
       var n = String(it.name || it.title || '').trim();
       var p = String(it.path || it.url || '').trim();
       if (!n || !p) continue;
-      var c = it.cover ? global.__absUrl(siteBase, String(it.cover)) : '';
+      var rawC = String(it.cover || it.coverUrl || it.image || it.img || it.poster || it.thumbnail || '').trim();
+      if (/^data:image\/svg\+xml/i.test(rawC)) rawC = '';
+      var c = rawC ? global.__absUrl(siteBase, rawC) : '';
       out.push({ name: n, path: p, cover: c });
     }
     return out;

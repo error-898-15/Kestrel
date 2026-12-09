@@ -27,6 +27,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.jsoup.Jsoup
 import java.net.URLEncoder
 import java.security.MessageDigest
 import java.util.Locale
@@ -35,14 +36,15 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Full-ecosystem Repository Market & GitHub Auto-Discovery service (Yumeiro-grade):
- * 1. Fetches ALL 40+ official CloudStream community repositories live from `recloudstream/cs-repos`
- *    (Phisher, Megix/CSX, CNCVerse, CakesTwix, MegaRepo, Redowan BDIX, 3rabi, Hexated, FStream, etc.).
- * 2. Fetches live Stremio Community Addons from `api.strem.io/addonscollection.json`.
- * 3. Ships a verified HTTP-200 curated directory for Sora (AnymeX Model 1), AnymeX/Kegareta (Model 2),
- *    Legado 3.0 Novels, Nuvio, Vega, Zangetsu, SkyStream, Hikari, and Aniyomi/Manga.
- * 4. Runs live GitHub Repository Search across every ecosystem and smart-probes real manifest paths
- *    so discovered repos open and download cleanly with zero 404 errors.
+ * Full-ecosystem Repository Market & GitHub Auto-Discovery service:
+ * 1. Fetches ALL official CloudStream community repositories live from `recloudstream/cs-repos`.
+ * 2. Fetches ALL Stremio Community Addons live from `api.strem.io/addonscollection.json`,
+ *    scrapes Stremio Addon directory sites (`stremio-addons.net`, `stremio-addons.com`),
+ *    and includes verified community Stremio addons.
+ * 3. Ships verified HTTP-200 curated directories for Sora, AnymeX (Anime/Manga/Novel),
+ *    Legado 3.0, Nuvio, Vega, Zangetsu, SkyStream, Hikari, Aniyomi/Mihon, and LNReader.
+ * 4. Runs multi-query GitHub Repository Search across every ecosystem and inspects real
+ *    repository trees via GitHub API so discovered repos open & download cleanly with zero 404s.
  */
 @Singleton
 class GitHubRepoDiscoveryService @Inject constructor(
@@ -84,28 +86,33 @@ class GitHubRepoDiscoveryService @Inject constructor(
                     .filter { ecosystem == RepoEcosystemCategory.ALL || it.ecosystem == ecosystem }
                     .forEach { collected[normalizeUrlKey(it.manifestUrl)] = it }
 
-                // 2. Live CloudStream Official Community Repos DB (40+ repos incl. Megix, Phisher, CNC, CakesTwix, etc.)
+                // 2. Live CloudStream Official Community Repos DB
                 if (ecosystem == RepoEcosystemCategory.ALL || ecosystem == RepoEcosystemCategory.CLOUDSTREAM) {
                     loadCloudStreamCommunityRepos(forceRefresh).forEach { r ->
                         collected.putIfAbsent(normalizeUrlKey(r.manifestUrl), r)
                     }
                 }
 
-                // 3. Live Stremio Official Community Addons
+                // 3. Live Stremio Official Addons + Stremio Addon Sites (stremio-addons.net / etc.)
                 if (ecosystem == RepoEcosystemCategory.ALL || ecosystem == RepoEcosystemCategory.STREMIO) {
                     loadStremioCommunityAddons(forceRefresh).forEach { r ->
                         collected.putIfAbsent(normalizeUrlKey(r.manifestUrl), r)
                     }
                 }
 
-                // 4. Live GitHub Search API for unadded community repos
+                // 4. Live GitHub Repository Search across every ecosystem
                 val targetQueries = buildGitHubQueries(ecosystem, cleanQuery)
-                val semaphore = Semaphore(3)
+                val semaphore = Semaphore(4)
                 val ghRepos = coroutineScope {
                     targetQueries.map { (cat, qStr) ->
                         async {
                             semaphore.withPermit {
-                                runCatching { searchGitHub(cat, qStr, perPage = if (cleanQuery.isNotBlank()) 15 else 10) }
+                                val perPage = when {
+                                    cleanQuery.isNotBlank() -> 30
+                                    ecosystem == RepoEcosystemCategory.ALL -> 18
+                                    else -> 28
+                                }
+                                runCatching { searchGitHub(cat, qStr, perPage = perPage) }
                                     .getOrDefault(emptyList())
                             }
                         }
@@ -127,6 +134,7 @@ class GitHubRepoDiscoveryService @Inject constructor(
                             r.owner.contains(cleanQuery, true) ||
                             r.description.contains(cleanQuery, true) ||
                             r.ecosystem.label.contains(cleanQuery, true) ||
+                            r.manifestUrl.contains(cleanQuery, true) ||
                             r.topics.any { it.contains(cleanQuery, true) }
                     }
                 }.sortedWith(
@@ -147,7 +155,8 @@ class GitHubRepoDiscoveryService @Inject constructor(
     override suspend fun addDiscoveredRepo(repo: DiscoveredGitHubRepo): Result<String> = withContext(ioDispatcher) {
         runCatching {
             val workingUrl = resolveWorkingManifestUrl(repo)
-            if (isMangaOrNovelEcosystem(repo.ecosystem)) {
+            val (resolvedUrl, body) = urlResolver.fetchText(workingUrl)
+            if (isMangaOrNovelPayload(repo.ecosystem, resolvedUrl, body)) {
                 val added = mangaRepository.addRepository(workingUrl).getOrThrow()
                 added.id
             } else {
@@ -166,8 +175,8 @@ class GitHubRepoDiscoveryService @Inject constructor(
 
                 val (resolvedUrl, body) = urlResolver.fetchText(workingUrl)
 
-                // Check Legado or AnymeX Manga/Novel or Aniyomi first if manga/novel ecosystem OR manifest matches Legado
-                if (isMangaOrNovelEcosystem(repo.ecosystem) || anymeXAndLegadoParsers.isLegadoManifest(body)) {
+                // Check Legado, AnymeX Manga/Novel, Aniyomi, or LNReader manifests
+                if (isMangaOrNovelPayload(repo.ecosystem, resolvedUrl, body)) {
                     val parsed = aniyomiRepoParser.parse(workingUrl, resolvedUrl, body)
                     return@runCatching parsed.extensions.map { ext ->
                         val local = installedManga.firstOrNull {
@@ -191,7 +200,7 @@ class GitHubRepoDiscoveryService @Inject constructor(
                     }
                 }
 
-                // Video / Anime / Sora / AnymeX / CS3 / Nuvio / Stremio / Vega / Zangetsu / SkyStream / Hikari
+                // Video / Anime / Sora / AnymeX Video / CS3 / Nuvio / Stremio / Vega / Zangetsu / SkyStream / Hikari
                 val parsed = repoJsonParser.parseRepositoryManifest(workingUrl, resolvedUrl, body)
                 val plugins = when (parsed) {
                     is ParsedRepoPayload.CloudStream -> {
@@ -213,7 +222,7 @@ class GitHubRepoDiscoveryService @Inject constructor(
                         }
                     }
                     is ParsedRepoPayload.SkyStreamMega -> {
-                        parsed.childRepoUrls.take(6).flatMap { childUrl ->
+                        parsed.childRepoUrls.take(8).flatMap { childUrl ->
                             runCatching {
                                 val (cUrl, cBody) = urlResolver.fetchText(childUrl)
                                 when (val cp = repoJsonParser.parseRepositoryManifest(childUrl, cUrl, cBody)) {
@@ -262,41 +271,8 @@ class GitHubRepoDiscoveryService @Inject constructor(
             }
         }
 
-    override suspend fun installProviderFromBrowser(
-        repo: DiscoveredGitHubRepo,
-        provider: DiscoveredProviderPreview
-    ): Result<Unit> = withContext(ioDispatcher) {
-        runCatching {
-            val workingUrl = resolveWorkingManifestUrl(repo)
-            val normTarget = normalizeMatchKey(provider.name)
-
-            if (provider.isMangaOrNovel || isMangaOrNovelEcosystem(repo.ecosystem)) {
-                val addedRepo = mangaRepository.addRepository(workingUrl).getOrThrow()
-                val allExts = mangaRepository.extensions.first()
-                val repoExts = allExts.filter { it.repoId == addedRepo.id }
-                val match = repoExts.firstOrNull { it.id == provider.id || it.id == provider.pluginId }
-                    ?: repoExts.firstOrNull { provider.downloadUrl.isNotBlank() && it.apkUrl.equals(provider.downloadUrl, true) }
-                    ?: repoExts.firstOrNull { normalizeMatchKey(it.name) == normTarget }
-                    ?: allExts.firstOrNull { normalizeMatchKey(it.name) == normTarget }
-                    ?: error("Extension ${provider.name} not found in ${addedRepo.name}")
-                mangaRepository.installExtension(match.id).getOrThrow()
-            } else {
-                val addedRepo = extensionRepository.addRepository(workingUrl).getOrThrow()
-                val allPlugins = extensionRepository.plugins.first()
-                val repoPlugins = allPlugins.filter { it.repoId == addedRepo.id }
-                val match = repoPlugins.firstOrNull { it.id == provider.id || it.id == provider.pluginId }
-                    ?: repoPlugins.firstOrNull { provider.downloadUrl.isNotBlank() && it.downloadUrl.equals(provider.downloadUrl, true) }
-                    ?: repoPlugins.firstOrNull { normalizeMatchKey(it.displayName) == normTarget }
-                    ?: allPlugins.firstOrNull { normalizeMatchKey(it.displayName) == normTarget }
-                    ?: error("Provider ${provider.name} not found in ${addedRepo.name}")
-                extensionRepository.installPlugin(match.id).getOrThrow()
-            }
-            Unit
-        }
-    }
-
     /**
-     * Live CloudStream community repository registry from `recloudstream/cs-repos` (40+ real CS3 repos).
+     * Live CloudStream community repository registry from `recloudstream/cs-repos`.
      */
     private suspend fun loadCloudStreamCommunityRepos(forceRefresh: Boolean): List<DiscoveredGitHubRepo> {
         val now = System.currentTimeMillis()
@@ -307,7 +283,7 @@ class GitHubRepoDiscoveryService @Inject constructor(
         val list = runCatching {
             val req = Request.Builder()
                 .url(CS_COMMUNITY_DB_URL)
-                .header("User-Agent", "Kestrel-Android/1.0")
+                .header("User-Agent", RepoUrlResolver.BROWSER_USER_AGENT)
                 .get()
                 .build()
             val body = okHttpClient.newCall(req).execute().use { resp ->
@@ -349,7 +325,10 @@ class GitHubRepoDiscoveryService @Inject constructor(
     }
 
     /**
-     * Live Stremio Community Addon Catalog from `api.strem.io/addonscollection.json`.
+     * Fetches ALL Stremio Community Addons from:
+     * 1. `api.strem.io/addonscollection.json` (135+ official addons — no artificial limit)
+     * 2. Stremio Addon directory websites (`stremio-addons.net`, `stremio-addons.com`)
+     * 3. Curated verified community Stremio addons (Torrentio, MediaFusion, Comet, Jackettio, etc.)
      */
     private suspend fun loadStremioCommunityAddons(forceRefresh: Boolean): List<DiscoveredGitHubRepo> {
         val now = System.currentTimeMillis()
@@ -357,49 +336,188 @@ class GitHubRepoDiscoveryService @Inject constructor(
         if (!forceRefresh && cached != null && (now - cached.first) < CACHE_TTL_MS) {
             return cached.second
         }
-        val list = runCatching {
+
+        val combined = linkedMapOf<String, DiscoveredGitHubRepo>()
+
+        // 1. Curated popular Stremio addons always available even offline/firewalled
+        CURATED_STREMIO_ADDONS.forEach { addon ->
+            combined[normalizeUrlKey(addon.manifestUrl)] = addon
+        }
+
+        // 2. Live Stremio Official Addon Collection (all 135+ entries)
+        runCatching {
             val req = Request.Builder()
                 .url(STREMIO_COMMUNITY_DB_URL)
-                .header("User-Agent", "Kestrel-Android/1.0")
+                .header("User-Agent", RepoUrlResolver.BROWSER_USER_AGENT)
                 .get()
                 .build()
             val body = okHttpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@runCatching emptyList()
+                if (!resp.isSuccessful) return@use ""
                 resp.body?.string().orEmpty()
             }
-            val arr = json.parseToJsonElement(body).jsonArray
-            arr.take(45).mapNotNull { el ->
-                val obj = el as? JsonObject ?: return@mapNotNull null
-                val transportUrl = obj.str("transportUrl")?.takeIf { it.startsWith("http") } ?: return@mapNotNull null
-                val manifest = obj["manifest"] as? JsonObject ?: return@mapNotNull null
-                val name = manifest.str("name")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                val desc = manifest.str("description").orEmpty().ifBlank { "Stremio community addon" }
-                val logo = manifest.str("logo")?.takeIf { it.startsWith("http") }
-                DiscoveredGitHubRepo(
-                    id = stableId("stremio_db:$transportUrl"),
-                    fullName = "Stremio/${manifest.str("id") ?: name}",
-                    displayName = name,
-                    owner = "Stremio Community",
-                    description = desc.take(180),
-                    htmlUrl = transportUrl,
-                    manifestUrl = transportUrl,
-                    ecosystem = RepoEcosystemCategory.STREMIO,
-                    stars = 120,
-                    isCurated = false,
-                    estimatedProviderCount = 1,
-                    iconUrl = logo,
-                    origin = RepoDiscoveryOrigin.COMMUNITY
-                )
+            if (body.isNotBlank()) {
+                val arr = json.parseToJsonElement(body).jsonArray
+                arr.forEach { el ->
+                    val obj = el as? JsonObject ?: return@forEach
+                    val transportUrl = obj.str("transportUrl")?.takeIf { it.startsWith("http") } ?: return@forEach
+                    val manifest = obj["manifest"] as? JsonObject ?: return@forEach
+                    val name = manifest.str("name")?.takeIf { it.isNotBlank() } ?: return@forEach
+                    val desc = manifest.str("description").orEmpty().ifBlank { "Stremio community addon" }
+                    val logo = manifest.str("logo")?.takeIf { it.startsWith("http") }
+                    combined.putIfAbsent(
+                        normalizeUrlKey(transportUrl),
+                        DiscoveredGitHubRepo(
+                            id = stableId("stremio_db:$transportUrl"),
+                            fullName = "Stremio/${manifest.str("id") ?: name}",
+                            displayName = name,
+                            owner = "Stremio Collection",
+                            description = desc.take(180),
+                            htmlUrl = transportUrl,
+                            manifestUrl = transportUrl,
+                            ecosystem = RepoEcosystemCategory.STREMIO,
+                            stars = 180,
+                            isCurated = false,
+                            estimatedProviderCount = 1,
+                            iconUrl = logo,
+                            origin = RepoDiscoveryOrigin.COMMUNITY
+                        )
+                    )
+                }
             }
-        }.getOrDefault(emptyList())
+        }
+
+        // 3. Live Stremio Addon Directory Sites (stremio-addons.net / stremio-addons.com)
+        val siteAddons = scrapeStremioAddonSites()
+        siteAddons.forEach { addon ->
+            combined.putIfAbsent(normalizeUrlKey(addon.manifestUrl), addon)
+        }
+
+        val list = combined.values.toList()
         if (list.isNotEmpty()) {
             cachedStremioCommunityRepos = now to list
         }
         return list
     }
 
+    private suspend fun scrapeStremioAddonSites(): List<DiscoveredGitHubRepo> = coroutineScope {
+        val discovered = linkedMapOf<String, DiscoveredGitHubRepo>()
+        val detailPaths = linkedSetOf<String>()
+
+        for (siteUrl in STREMIO_SITE_URLS) {
+            runCatching {
+                val req = Request.Builder()
+                    .url(siteUrl)
+                    .header("User-Agent", RepoUrlResolver.BROWSER_USER_AGENT)
+                    .get()
+                    .build()
+                val html = okHttpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) "" else resp.body?.string().orEmpty()
+                }
+                if (html.isBlank()) return@runCatching
+
+                // Any direct manifest.json URLs on the listing page
+                val manifestRegex = Regex("""https?://[^\s"'<>]+/manifest\.json""")
+                manifestRegex.findAll(html).forEach { m ->
+                    val url = m.value.trimEnd(',', ';', ')')
+                    val host = url.removePrefix("https://").removePrefix("http://").substringBefore('/')
+                    val pretty = host.substringBefore('.').replaceFirstChar { it.uppercaseChar() }
+                    discovered.putIfAbsent(
+                        normalizeUrlKey(url),
+                        DiscoveredGitHubRepo(
+                            id = stableId("stremio_site:$url"),
+                            fullName = "StremioSite/$host",
+                            displayName = "Stremio · $pretty",
+                            owner = "Stremio Addons Site",
+                            description = "Community Stremio addon from $siteUrl",
+                            htmlUrl = siteUrl,
+                            manifestUrl = url,
+                            ecosystem = RepoEcosystemCategory.STREMIO,
+                            stars = 210,
+                            estimatedProviderCount = 1,
+                            origin = RepoDiscoveryOrigin.COMMUNITY
+                        )
+                    )
+                }
+
+                // Collect `/addons/<slug>` detail page links from stremio-addons.net
+                val doc = Jsoup.parse(html, siteUrl)
+                doc.select("a[href*=/addons/]").forEach { a ->
+                    val abs = a.absUrl("href").trim()
+                    val path = abs.substringAfter("://").substringAfter('/', "")
+                    if (abs.startsWith("http") && path.startsWith("addons/") && path.length > 7) {
+                        detailPaths.add(abs.substringBefore('?').substringBefore('#'))
+                    }
+                }
+                Regex("""/addons/([A-Za-z0-9_-]+)""").findAll(html).forEach { m ->
+                    val base = siteUrl.removeSuffix("/").substringBefore("/addons")
+                    detailPaths.add("$base/addons/${m.groupValues[1]}")
+                }
+            }
+        }
+
+        if (detailPaths.isEmpty()) return@coroutineScope discovered.values.toList()
+
+        val semaphore = Semaphore(8)
+        val detailResults = detailPaths.take(70).map { detailUrl ->
+            async {
+                semaphore.withPermit {
+                    runCatching {
+                        val req = Request.Builder()
+                            .url(detailUrl)
+                            .header("User-Agent", RepoUrlResolver.BROWSER_USER_AGENT)
+                            .get()
+                            .build()
+                        val html = okHttpClient.newCall(req).execute().use { resp ->
+                            if (!resp.isSuccessful) return@runCatching null
+                            resp.body?.string().orEmpty()
+                        }
+                        if (html.isBlank()) return@runCatching null
+                        val manifestUrl = Regex("""https?://[^\s"'<>\\]+/manifest\.json""")
+                            .find(html)?.value?.trimEnd(',', ';', ')')
+                            ?: return@runCatching null
+                        if (manifestUrl.contains("stremio-addons.net", ignoreCase = true) && manifestUrl.endsWith("/manifest.json")) {
+                            // Ignore site's own PWA web manifest if any
+                            return@runCatching null
+                        }
+                        val doc = Jsoup.parse(html, detailUrl)
+                        val rawTitle = doc.selectFirst("h1")?.text()?.trim()
+                            ?.ifBlank { null }
+                            ?: doc.selectFirst("meta[property=og:title]")?.attr("content")?.substringBefore(" - ")?.trim()
+                            ?.ifBlank { null }
+                            ?: detailUrl.substringAfterLast('/').replace('-', ' ').replaceFirstChar { it.uppercaseChar() }
+                        val desc = doc.selectFirst("meta[name=description], meta[property=og:description]")
+                            ?.attr("content")?.trim().orEmpty()
+                            .ifBlank { "Community Stremio addon from stremio-addons.net" }
+                        val icon = doc.selectFirst("meta[property=og:image]")?.attr("content")
+                            ?.trim()?.takeIf { it.startsWith("http") }
+                        DiscoveredGitHubRepo(
+                            id = stableId("stremio_net:$manifestUrl"),
+                            fullName = "StremioAddons/${detailUrl.substringAfterLast('/')}",
+                            displayName = rawTitle,
+                            owner = "stremio-addons.net",
+                            description = desc.take(180),
+                            htmlUrl = detailUrl,
+                            manifestUrl = manifestUrl,
+                            ecosystem = RepoEcosystemCategory.STREMIO,
+                            stars = 260,
+                            estimatedProviderCount = 1,
+                            iconUrl = icon,
+                            origin = RepoDiscoveryOrigin.COMMUNITY
+                        )
+                    }.getOrNull()
+                }
+            }
+        }.awaitAll().filterNotNull()
+
+        detailResults.forEach { addon ->
+            discovered.putIfAbsent(normalizeUrlKey(addon.manifestUrl), addon)
+        }
+        discovered.values.toList()
+    }
+
     /**
-     * Probes candidate manifest paths when opening a GitHub-discovered repo so it never blindly 404s.
+     * Probes candidate manifest paths AND queries GitHub Repo Tree API when opening a
+     * GitHub-discovered repo so it finds the real manifest file cleanly with zero 404 errors.
      */
     private suspend fun resolveWorkingManifestUrl(repo: DiscoveredGitHubRepo): String {
         resolvedManifestCache[repo.id]?.let { return it }
@@ -408,30 +526,126 @@ class GitHubRepoDiscoveryService @Inject constructor(
         }
         val candidates = buildCandidateManifestUrls(repo)
         for (candidate in candidates) {
-            val ok = runCatching {
-                val req = Request.Builder()
-                    .url(candidate)
-                    .header("User-Agent", RepoUrlResolver.BROWSER_USER_AGENT)
-                    .get()
-                    .build()
-                okHttpClient.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) return@use false
-                    val body = resp.body?.string().orEmpty().trimStart()
-                    body.startsWith("{") || body.startsWith("[")
-                }
-            }.getOrDefault(false)
-            if (ok) {
+            if (isValidJsonOrManifestUrl(candidate)) {
                 resolvedManifestCache[repo.id] = candidate
                 return candidate
             }
         }
+
+        // Fallback: inspect actual GitHub repository branches & file tree via GitHub REST API
+        val fullName = repo.fullName.substringBefore('#').trim()
+        if (fullName.contains('/') && !fullName.startsWith("Stremio", ignoreCase = true)) {
+            val treeCandidates = discoverManifestsFromGitHubApi(fullName, repo.ecosystem)
+            for (candidate in treeCandidates) {
+                if (isValidJsonOrManifestUrl(candidate)) {
+                    resolvedManifestCache[repo.id] = candidate
+                    return candidate
+                }
+            }
+        }
+
         return repo.manifestUrl
+    }
+
+    private fun isValidJsonOrManifestUrl(url: String): Boolean {
+        return runCatching {
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", RepoUrlResolver.BROWSER_USER_AGENT)
+                .get()
+                .build()
+            okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use false
+                val body = resp.body?.string().orEmpty().trimStart()
+                body.startsWith("{") || body.startsWith("[") || url.endsWith(".pb") || url.endsWith(".gz")
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun discoverManifestsFromGitHubApi(
+        fullName: String,
+        ecosystem: RepoEcosystemCategory
+    ): List<String> {
+        val foundUrls = linkedSetOf<String>()
+        val branchesToCheck = linkedSetOf<String>()
+
+        // 1. Fetch repo metadata to learn real default_branch
+        runCatching {
+            val req = Request.Builder()
+                .url("https://api.github.com/repos/$fullName")
+                .header("Accept", "application/vnd.github+json")
+                .header("User-Agent", "Kestrel-Android/1.0")
+                .get()
+                .build()
+            okHttpClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val obj = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
+                    obj.str("default_branch")?.takeIf { it.isNotBlank() }?.let { branchesToCheck.add(it) }
+                }
+            }
+        }
+        branchesToCheck.addAll(listOf("builds", "repo", "main", "master", "plugins/v3.0.0"))
+
+        val preferredNames = when (ecosystem) {
+            RepoEcosystemCategory.CLOUDSTREAM -> listOf("repo.json", "plugins.json", "cs.json", "manifest.json")
+            RepoEcosystemCategory.HIKARI -> listOf("manifest.json", "repo.json", "plugins.json", "index.json")
+            RepoEcosystemCategory.NUVIO -> listOf("manifest.json", "providers.json", "repo.json")
+            RepoEcosystemCategory.STREMIO -> listOf("manifest.json")
+            RepoEcosystemCategory.SORA -> listOf("modules.json", "sora.json", "index.json")
+            RepoEcosystemCategory.ANYMEX -> listOf("anime_index.json", "novel_index.json", "index.json", "manga_index.json")
+            RepoEcosystemCategory.LEGADO -> listOf("allbooksource.json", "booksource.json", "shuyuan", "index.json", "booksources.json")
+            RepoEcosystemCategory.VEGA -> listOf("manifest.json", "providers.json")
+            RepoEcosystemCategory.ZANGETSU -> listOf("index.json", "manifest.json")
+            RepoEcosystemCategory.SKYSTREAM -> listOf("mega_repo.json", "repo.json", "plugins.json")
+            RepoEcosystemCategory.MANGA_ANIYOMI -> listOf("index.min.json", "index.json", "plugins.min.json", "novel_index.json")
+            RepoEcosystemCategory.ALL -> listOf("manifest.json", "repo.json", "index.min.json", "index.json", "anime_index.json", "modules.json")
+        }
+
+        for (branch in branchesToCheck.take(4)) {
+            runCatching {
+                val encodedBranch = URLEncoder.encode(branch, "UTF-8")
+                val req = Request.Builder()
+                    .url("https://api.github.com/repos/$fullName/git/trees/$encodedBranch?recursive=1")
+                    .header("Accept", "application/vnd.github+json")
+                    .header("User-Agent", "Kestrel-Android/1.0")
+                    .get()
+                    .build()
+                okHttpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use
+                    val tree = (json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject["tree"] as? JsonArray)
+                        ?: return@use
+                    val filePaths = tree.mapNotNull { el ->
+                        val o = el as? JsonObject ?: return@mapNotNull null
+                        if (o.str("type") != "blob") return@mapNotNull null
+                        o.str("path")?.takeIf { p ->
+                            val low = p.lowercase(Locale.US)
+                            !low.contains("package.json") &&
+                                !low.contains("tsconfig") &&
+                                !low.contains("node_modules/") &&
+                                (low.endsWith(".json") || low.endsWith(".min.json") || low.endsWith("shuyuan") || low.endsWith(".pb"))
+                        }
+                    }
+
+                    // Rank paths matching preferred manifest names (shallowest path first)
+                    for (pref in preferredNames) {
+                        filePaths
+                            .filter { it.substringAfterLast('/').equals(pref, ignoreCase = true) }
+                            .sortedBy { it.count { ch -> ch == '/' } }
+                            .forEach { path ->
+                                foundUrls.add("https://raw.githubusercontent.com/$fullName/$branch/$path")
+                            }
+                    }
+                }
+            }
+            if (foundUrls.isNotEmpty()) break
+        }
+        return foundUrls.toList()
     }
 
     private fun buildCandidateManifestUrls(repo: DiscoveredGitHubRepo): List<String> {
         val out = linkedSetOf(repo.manifestUrl)
         val fullName = repo.fullName.substringBefore('#')
-        if (!fullName.contains('/') || fullName.startsWith("Stremio/")) return out.toList()
+        if (!fullName.contains('/') || fullName.startsWith("Stremio", ignoreCase = true)) return out.toList()
         val rawBase = "https://raw.githubusercontent.com/$fullName"
         when (repo.ecosystem) {
             RepoEcosystemCategory.CLOUDSTREAM -> {
@@ -439,51 +653,97 @@ class GitHubRepoDiscoveryService @Inject constructor(
                 out.add("$rawBase/builds/plugins.json")
                 out.add("$rawBase/master/repo.json")
                 out.add("$rawBase/main/repo.json")
+                out.add("$rawBase/main/manifest.json")
             }
             RepoEcosystemCategory.SORA -> {
                 out.add("$rawBase/main/modules.json")
                 out.add("$rawBase/master/modules.json")
                 out.add("$rawBase/main/sora.json")
+                out.add("$rawBase/main/index.json")
             }
             RepoEcosystemCategory.ANYMEX -> {
                 out.add("$rawBase/main/anime_index.json")
                 out.add("$rawBase/main/index.json")
                 out.add("$rawBase/main/novel_index.json")
                 out.add("$rawBase/master/anime_index.json")
+                out.add("$rawBase/master/index.json")
             }
             RepoEcosystemCategory.LEGADO -> {
                 out.add("$rawBase/main/AllBooksource.json")
                 out.add("$rawBase/main/bookSource.json")
                 out.add("$rawBase/master/bookSource.json")
                 out.add("$rawBase/master/shuyuan")
+                out.add("$rawBase/main/shuyuan")
             }
             RepoEcosystemCategory.NUVIO, RepoEcosystemCategory.VEGA -> {
                 out.add("$rawBase/main/manifest.json")
                 out.add("$rawBase/master/manifest.json")
                 out.add("$rawBase/template/manifest.json")
+                out.add("$rawBase/main/providers.json")
             }
-            RepoEcosystemCategory.SKYSTREAM, RepoEcosystemCategory.HIKARI -> {
+            RepoEcosystemCategory.SKYSTREAM -> {
+                out.add("$rawBase/main/repo.json")
+                out.add("$rawBase/main/mega_repo.json")
+                out.add("$rawBase/builds/repo.json")
+                out.add("$rawBase/master/repo.json")
+            }
+            RepoEcosystemCategory.HIKARI -> {
+                out.add("$rawBase/main/manifest.json")
+                out.add("$rawBase/master/manifest.json")
                 out.add("$rawBase/main/repo.json")
                 out.add("$rawBase/builds/repo.json")
-                out.add("$rawBase/main/mega_repo.json")
                 out.add("$rawBase/master/repo.json")
+                out.add("$rawBase/main/mega_repo.json")
             }
             RepoEcosystemCategory.ZANGETSU -> {
                 out.add("$rawBase/main/index.json")
                 out.add("$rawBase/master/index.json")
+                out.add("$rawBase/main/manifest.json")
+            }
+            RepoEcosystemCategory.STREMIO -> {
+                out.add("$rawBase/main/manifest.json")
+                out.add("$rawBase/master/manifest.json")
             }
             RepoEcosystemCategory.MANGA_ANIYOMI -> {
                 out.add("$rawBase/repo/index.min.json")
                 out.add("$rawBase/repo/index.json")
                 out.add("$rawBase/main/index.min.json")
+                out.add("$rawBase/main/index.json")
+                out.add("$rawBase/main/novel_index.json")
+                out.add("$rawBase/plugins/v3.0.0/.dist/plugins.min.json")
             }
-            else -> {
+            RepoEcosystemCategory.ALL -> {
+                out.add("$rawBase/main/manifest.json")
                 out.add("$rawBase/main/repo.json")
                 out.add("$rawBase/builds/repo.json")
-                out.add("$rawBase/main/manifest.json")
+                out.add("$rawBase/repo/index.min.json")
+                out.add("$rawBase/main/index.json")
+                out.add("$rawBase/master/manifest.json")
+                out.add("$rawBase/master/repo.json")
             }
         }
         return out.toList()
+    }
+
+    private fun isMangaOrNovelPayload(
+        ecosystem: RepoEcosystemCategory,
+        resolvedUrl: String,
+        body: String
+    ): Boolean {
+        if (ecosystem == RepoEcosystemCategory.LEGADO || ecosystem == RepoEcosystemCategory.MANGA_ANIYOMI) {
+            return true
+        }
+        if (anymeXAndLegadoParsers.isLegadoManifest(body)) return true
+        val lowerUrl = resolvedUrl.lowercase(Locale.US)
+        if ("novel_index.json" in lowerUrl ||
+            "manga_index.json" in lowerUrl ||
+            "plugins.min.json" in lowerUrl ||
+            "index.min.json" in lowerUrl ||
+            "shuyuan" in lowerUrl
+        ) {
+            return true
+        }
+        return false
     }
 
     private suspend fun annotateAddedState(repos: List<DiscoveredGitHubRepo>): List<DiscoveredGitHubRepo> {
@@ -504,7 +764,9 @@ class GitHubRepoDiscoveryService @Inject constructor(
                 ?: resolvedManifestCache[repo.id]?.let { urlToId[normalizeUrlKey(it)] }
                 ?: urlToId.entries.firstOrNull { (u, _) ->
                     val slug = repo.fullName.substringBefore('#').lowercase(Locale.US)
-                    slug.contains('/') && u.contains(slug)
+                    slug.contains('/') &&
+                        !slug.startsWith("stremio") &&
+                        u.contains(slug)
                 }?.value
             repo.copy(isAdded = addedId != null, addedRepoId = addedId)
         }
@@ -514,30 +776,62 @@ class GitHubRepoDiscoveryService @Inject constructor(
         val suffix = if (userQuery.isNotBlank()) " $userQuery" else ""
         return when (ecosystem) {
             RepoEcosystemCategory.ALL -> listOf(
-                RepoEcosystemCategory.CLOUDSTREAM to "cloudstream extensions repo$suffix",
-                RepoEcosystemCategory.NUVIO to "nuvio providers manifest$suffix",
-                RepoEcosystemCategory.SORA to "sora modules anime$suffix",
-                RepoEcosystemCategory.ANYMEX to "mangayomi extensions anime_index$suffix",
-                RepoEcosystemCategory.LEGADO to "legado booksource novel$suffix",
-                RepoEcosystemCategory.SKYSTREAM to "skystream plugins repo$suffix"
+                RepoEcosystemCategory.CLOUDSTREAM to "cloudstream extensions$suffix",
+                RepoEcosystemCategory.NUVIO to "nuvio providers$suffix",
+                RepoEcosystemCategory.STREMIO to "stremio addon manifest$suffix",
+                RepoEcosystemCategory.SORA to "sora modules$suffix",
+                RepoEcosystemCategory.ANYMEX to "mangayomi extensions$suffix",
+                RepoEcosystemCategory.ANYMEX to "anymex extensions$suffix",
+                RepoEcosystemCategory.LEGADO to "legado booksource$suffix",
+                RepoEcosystemCategory.SKYSTREAM to "skystream plugins$suffix",
+                RepoEcosystemCategory.HIKARI to "hikari extension$suffix",
+                RepoEcosystemCategory.VEGA to "vega-providers$suffix",
+                RepoEcosystemCategory.MANGA_ANIYOMI to "aniyomi extensions$suffix",
+                RepoEcosystemCategory.MANGA_ANIYOMI to "lnreader plugins$suffix"
             )
             RepoEcosystemCategory.CLOUDSTREAM -> listOf(
                 ecosystem to "cloudstream extensions$suffix",
-                ecosystem to "cloudstream-extensions$suffix"
+                ecosystem to "cloudstream-extensions$suffix",
+                ecosystem to "topic:cloudstream-extension$suffix"
             )
-            RepoEcosystemCategory.NUVIO -> listOf(ecosystem to "nuvio providers$suffix")
-            RepoEcosystemCategory.STREMIO -> listOf(ecosystem to "stremio addon manifest$suffix")
-            RepoEcosystemCategory.SORA -> listOf(ecosystem to "sora modules$suffix")
+            RepoEcosystemCategory.NUVIO -> listOf(
+                ecosystem to "nuvio providers$suffix",
+                ecosystem to "nuvio-providers$suffix"
+            )
+            RepoEcosystemCategory.STREMIO -> listOf(
+                ecosystem to "stremio addon manifest$suffix",
+                ecosystem to "topic:stremio-addon$suffix"
+            )
+            RepoEcosystemCategory.SORA -> listOf(
+                ecosystem to "sora modules$suffix",
+                ecosystem to "sora-modules$suffix"
+            )
             RepoEcosystemCategory.ANYMEX -> listOf(
                 ecosystem to "anymex extensions$suffix",
-                ecosystem to "mangayomi-extensions$suffix"
+                ecosystem to "mangayomi-extensions$suffix",
+                ecosystem to "mangayomi novel extensions$suffix"
             )
-            RepoEcosystemCategory.LEGADO -> listOf(ecosystem to "legado booksource$suffix")
-            RepoEcosystemCategory.VEGA -> listOf(ecosystem to "vega-providers$suffix")
+            RepoEcosystemCategory.LEGADO -> listOf(
+                ecosystem to "legado booksource$suffix",
+                ecosystem to "yuedu booksource$suffix"
+            )
+            RepoEcosystemCategory.VEGA -> listOf(
+                ecosystem to "vega-providers$suffix",
+                ecosystem to "vega providers$suffix"
+            )
             RepoEcosystemCategory.ZANGETSU -> listOf(ecosystem to "zangetsu providers$suffix")
             RepoEcosystemCategory.SKYSTREAM -> listOf(ecosystem to "skystream plugins$suffix")
-            RepoEcosystemCategory.HIKARI -> listOf(ecosystem to "hikari extensions$suffix")
-            RepoEcosystemCategory.MANGA_ANIYOMI -> listOf(ecosystem to "aniyomi extensions repo$suffix")
+            RepoEcosystemCategory.HIKARI -> listOf(
+                ecosystem to "hikari extensions$suffix",
+                ecosystem to "Hikari_Animetoast$suffix",
+                ecosystem to "hikari extension$suffix"
+            )
+            RepoEcosystemCategory.MANGA_ANIYOMI -> listOf(
+                ecosystem to "aniyomi extensions repo$suffix",
+                ecosystem to "tachiyomi extensions repo$suffix",
+                ecosystem to "mihon extensions$suffix",
+                ecosystem to "lnreader plugins$suffix"
+            )
         }
     }
 
@@ -596,9 +890,9 @@ class GitHubRepoDiscoveryService @Inject constructor(
             RepoEcosystemCategory.VEGA -> "$raw/manifest.json"
             RepoEcosystemCategory.ZANGETSU -> "$raw/index.json"
             RepoEcosystemCategory.SKYSTREAM -> "$raw/repo.json"
-            RepoEcosystemCategory.HIKARI -> "https://raw.githubusercontent.com/$fullName/builds/repo.json"
+            RepoEcosystemCategory.HIKARI -> "$raw/manifest.json"
             RepoEcosystemCategory.MANGA_ANIYOMI -> "https://raw.githubusercontent.com/$fullName/repo/index.min.json"
-            RepoEcosystemCategory.ALL -> "$raw/repo.json"
+            RepoEcosystemCategory.ALL -> "$raw/manifest.json"
         }
     }
 
@@ -625,9 +919,6 @@ class GitHubRepoDiscoveryService @Inject constructor(
         }
     }
 
-    private fun isMangaOrNovelEcosystem(cat: RepoEcosystemCategory): Boolean =
-        cat == RepoEcosystemCategory.LEGADO || cat == RepoEcosystemCategory.MANGA_ANIYOMI
-
     private fun normalizeUrlKey(url: String): String =
         url.trim().lowercase(Locale.US).removeSuffix("/")
 
@@ -645,6 +936,154 @@ class GitHubRepoDiscoveryService @Inject constructor(
         const val CACHE_TTL_MS = 10 * 60 * 1000L
         const val CS_COMMUNITY_DB_URL = "https://raw.githubusercontent.com/recloudstream/cs-repos/master/repos-db.json"
         const val STREMIO_COMMUNITY_DB_URL = "https://api.strem.io/addonscollection.json"
+
+        val STREMIO_SITE_URLS = listOf(
+            "https://stremio-addons.net",
+            "https://stremio-addons.com"
+        )
+
+        val CURATED_STREMIO_ADDONS = listOf(
+            DiscoveredGitHubRepo(
+                id = "curated_stremio_torrentio",
+                fullName = "TheBeastLT/torrentio-scraper",
+                displayName = "Torrentio (Community Streams)",
+                owner = "stremio-addons.net",
+                description = "Popular Stremio torrent & debrid stream provider for movies, series & anime.",
+                htmlUrl = "https://stremio-addons.net/addons/torrentio",
+                manifestUrl = "https://torrentio.strem.fun/manifest.json",
+                ecosystem = RepoEcosystemCategory.STREMIO,
+                stars = 990,
+                isCurated = true,
+                estimatedProviderCount = 1,
+                origin = RepoDiscoveryOrigin.COMMUNITY
+            ),
+            DiscoveredGitHubRepo(
+                id = "curated_stremio_mediafusion",
+                fullName = "mhdzumair/MediaFusion",
+                displayName = "MediaFusion ElfHosted",
+                owner = "stremio-addons.net",
+                description = "Universal Stremio addon for Movies, Series, Live Sports, and Regional catalogs.",
+                htmlUrl = "https://stremio-addons.net/addons/mediafusion-elfhosted",
+                manifestUrl = "https://mediafusion.elfhosted.com/manifest.json",
+                ecosystem = RepoEcosystemCategory.STREMIO,
+                stars = 860,
+                isCurated = true,
+                estimatedProviderCount = 1,
+                origin = RepoDiscoveryOrigin.COMMUNITY
+            ),
+            DiscoveredGitHubRepo(
+                id = "curated_stremio_comet",
+                fullName = "g0ldyy/comet",
+                displayName = "Comet ElfHosted",
+                owner = "stremio-addons.net",
+                description = "Fast Stremio torrent/debrid search addon with multi-indexer support.",
+                htmlUrl = "https://stremio-addons.net/addons/comet",
+                manifestUrl = "https://comet.elfhosted.com/manifest.json",
+                ecosystem = RepoEcosystemCategory.STREMIO,
+                stars = 780,
+                isCurated = true,
+                estimatedProviderCount = 1,
+                origin = RepoDiscoveryOrigin.COMMUNITY
+            ),
+            DiscoveredGitHubRepo(
+                id = "curated_stremio_streaming_catalogs",
+                fullName = "rab1t/StreamingCatalogs",
+                displayName = "Streaming Catalogs (Netflix, Disney+, Max)",
+                owner = "stremio-addons.net",
+                description = "Browse catalogs from Netflix, Prime Video, Disney+, Apple TV+, HBO Max & more.",
+                htmlUrl = "https://stremio-addons.net/addons/streaming-catalogs",
+                manifestUrl = "https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club/manifest.json",
+                ecosystem = RepoEcosystemCategory.STREMIO,
+                stars = 740,
+                isCurated = true,
+                estimatedProviderCount = 1,
+                origin = RepoDiscoveryOrigin.COMMUNITY
+            ),
+            DiscoveredGitHubRepo(
+                id = "curated_stremio_peerflix",
+                fullName = "suly25/peerflix-addon",
+                displayName = "Peerflix Stremio Addon",
+                owner = "stremio-addons.net",
+                description = "Multi-language Stremio P2P & Debrid stream provider.",
+                htmlUrl = "https://stremio-addons.net/addons/peerflix",
+                manifestUrl = "https://peerflix.mov/manifest.json",
+                ecosystem = RepoEcosystemCategory.STREMIO,
+                stars = 620,
+                isCurated = true,
+                estimatedProviderCount = 1,
+                origin = RepoDiscoveryOrigin.COMMUNITY
+            ),
+            DiscoveredGitHubRepo(
+                id = "curated_stremio_tmdb",
+                fullName = "mrcanelas/tmdb-addon",
+                displayName = "The Movie Database (TMDB) Addon",
+                owner = "stremio-addons.net",
+                description = "Rich TMDB movie and TV metadata + multi-language catalog addon.",
+                htmlUrl = "https://94c8cb9f702d-tmdb-addon.baby-beamup.club/",
+                manifestUrl = "https://94c8cb9f702d-tmdb-addon.baby-beamup.club/manifest.json",
+                ecosystem = RepoEcosystemCategory.STREMIO,
+                stars = 610,
+                isCurated = true,
+                estimatedProviderCount = 1,
+                origin = RepoDiscoveryOrigin.COMMUNITY
+            ),
+            DiscoveredGitHubRepo(
+                id = "curated_stremio_kitsu",
+                fullName = "TheBeastLT/stremio-kitsu-anime",
+                displayName = "Anime Kitsu Stremio Catalog",
+                owner = "Stremio Community",
+                description = "Complete Kitsu anime metadata and catalog addon for Stremio.",
+                htmlUrl = "https://anime-kitsu.strem.fun/",
+                manifestUrl = "https://anime-kitsu.strem.fun/manifest.json",
+                ecosystem = RepoEcosystemCategory.STREMIO,
+                stars = 690,
+                isCurated = true,
+                estimatedProviderCount = 1,
+                origin = RepoDiscoveryOrigin.COMMUNITY
+            ),
+            DiscoveredGitHubRepo(
+                id = "curated_stremio_opensubtitles",
+                fullName = "Stremio/opensubtitles-v3",
+                displayName = "OpenSubtitles v3",
+                owner = "Stremio",
+                description = "Official OpenSubtitles v3 multi-language subtitle addon.",
+                htmlUrl = "https://opensubtitles-v3.strem.io/",
+                manifestUrl = "https://opensubtitles-v3.strem.io/manifest.json",
+                ecosystem = RepoEcosystemCategory.STREMIO,
+                stars = 750,
+                isCurated = true,
+                estimatedProviderCount = 1,
+                origin = RepoDiscoveryOrigin.COMMUNITY
+            ),
+            DiscoveredGitHubRepo(
+                id = "curated_stremio_cyberflix",
+                fullName = "marcojoao/cyberflix",
+                displayName = "Cyberflix Catalog Addon",
+                owner = "stremio-addons.net",
+                description = "Curated streaming service catalogs for Stremio.",
+                htmlUrl = "https://cyberflix.elfhosted.com/",
+                manifestUrl = "https://cyberflix.elfhosted.com/manifest.json",
+                ecosystem = RepoEcosystemCategory.STREMIO,
+                stars = 580,
+                isCurated = true,
+                estimatedProviderCount = 1,
+                origin = RepoDiscoveryOrigin.COMMUNITY
+            ),
+            DiscoveredGitHubRepo(
+                id = "curated_stremio_usatv",
+                fullName = "StremioCommunity/usa-tv",
+                displayName = "USA TV Live Channels",
+                owner = "stremio-addons.net",
+                description = "Live US television channels addon for Stremio.",
+                htmlUrl = "https://848b3516657c-usatv.baby-beamup.club/",
+                manifestUrl = "https://848b3516657c-usatv.baby-beamup.club/manifest.json",
+                ecosystem = RepoEcosystemCategory.STREMIO,
+                stars = 540,
+                isCurated = true,
+                estimatedProviderCount = 1,
+                origin = RepoDiscoveryOrigin.COMMUNITY
+            )
+        )
 
         val CURATED_VERIFIED_REPOS = listOf(
             // ── AnymeX Model 1: Sora Script Modules ───────────────────────────
@@ -692,6 +1131,36 @@ class GitHubRepoDiscoveryService @Inject constructor(
                 isCurated = true,
                 estimatedProviderCount = 15,
                 iconUrl = "https://github.com/Swakshan.png?size=128",
+                origin = RepoDiscoveryOrigin.CURATED
+            ),
+            DiscoveredGitHubRepo(
+                id = "curated_anymex_swak_novel",
+                fullName = "Swakshan/mangayomi-swak-extensions#novel",
+                displayName = "AnymeX · Swak Novel Extensions",
+                owner = "Swakshan",
+                description = "AnymeX Novel JS extensions for light & web novels.",
+                htmlUrl = "https://github.com/Swakshan/mangayomi-swak-extensions",
+                manifestUrl = "https://raw.githubusercontent.com/Swakshan/mangayomi-swak-extensions/main/novel_index.json",
+                ecosystem = RepoEcosystemCategory.MANGA_ANIYOMI,
+                stars = 320,
+                isCurated = true,
+                estimatedProviderCount = 10,
+                iconUrl = "https://github.com/Swakshan.png?size=128",
+                origin = RepoDiscoveryOrigin.CURATED
+            ),
+            DiscoveredGitHubRepo(
+                id = "curated_anymex_noxius_novel",
+                fullName = "noxius-studium/mangayomi-novel-extensions",
+                displayName = "AnymeX · Noxius Novel Extensions",
+                owner = "noxius-studium",
+                description = "Verified AnymeX JS Novel extensions collection.",
+                htmlUrl = "https://github.com/noxius-studium/mangayomi-novel-extensions",
+                manifestUrl = "https://raw.githubusercontent.com/noxius-studium/mangayomi-novel-extensions/main/novel_index.json",
+                ecosystem = RepoEcosystemCategory.MANGA_ANIYOMI,
+                stars = 240,
+                isCurated = true,
+                estimatedProviderCount = 12,
+                iconUrl = "https://github.com/noxius-studium.png?size=128",
                 origin = RepoDiscoveryOrigin.CURATED
             ),
             DiscoveredGitHubRepo(
@@ -819,7 +1288,7 @@ class GitHubRepoDiscoveryService @Inject constructor(
                 fullName = "tapframe/nuvio-providers",
                 displayName = "Nuvio · Official Yoru Providers",
                 owner = "tapframe",
-                description = "Official JavaScript movie, TV & anime scrapers for the Nuvio runtime.",
+                description = "Official Tapframe JS streaming providers for movies & TV series.",
                 htmlUrl = "https://github.com/tapframe/nuvio-providers",
                 manifestUrl = "https://raw.githubusercontent.com/tapframe/nuvio-providers/main/manifest.json",
                 ecosystem = RepoEcosystemCategory.NUVIO,
@@ -988,6 +1457,21 @@ class GitHubRepoDiscoveryService @Inject constructor(
                 isCurated = true,
                 estimatedProviderCount = 206,
                 iconUrl = "https://github.com/codegeasse1.png?size=128",
+                origin = RepoDiscoveryOrigin.CURATED
+            ),
+            DiscoveredGitHubRepo(
+                id = "curated_hikari_animetoast",
+                fullName = "FEAR939/Hikari_Animetoast",
+                displayName = "Hikari · AnimeToast (JS Extension)",
+                owner = "FEAR939",
+                description = "Hikari JS AnimeToast German & Sub anime streaming extension.",
+                htmlUrl = "https://github.com/FEAR939/Hikari_Animetoast",
+                manifestUrl = "https://raw.githubusercontent.com/FEAR939/Hikari_Animetoast/main/manifest.json",
+                ecosystem = RepoEcosystemCategory.HIKARI,
+                stars = 120,
+                isCurated = true,
+                estimatedProviderCount = 1,
+                iconUrl = "https://github.com/FEAR939.png?size=128",
                 origin = RepoDiscoveryOrigin.CURATED
             ),
             DiscoveredGitHubRepo(

@@ -11,8 +11,8 @@ import com.kestrel.domain.provider.MangaSourceProvider
 
 /**
  * Adapts a Legado 3.0 `LegadoBookSource` into Kestrel's native `MangaSourceProvider`
- * + `NovelChapterContent` reader pipeline so Legado novels work directly inside
- * Kestrel's Novel Catalog, Novel Details, and Novel Reader on both Phone and TV.
+ * + `NovelChapterContent` (and `getPages` for `bookSourceType == 2` Legado Manga sources)
+ * so Legado sources work directly inside Kestrel's Novel and Manga readers with full cover headers.
  */
 class LegadoNovelProvider(
     override val extensionId: String,
@@ -24,6 +24,19 @@ class LegadoNovelProvider(
     override val name: String = bookSource.bookSourceName
     override val lang: String = "multi"
     override val baseUrl: String = bookSource.bookSourceUrl
+
+    private fun buildHeaders(): Map<String, String> = buildMap {
+        put(
+            "User-Agent",
+            "Mozilla/5.0 (Linux; Android 14; Kestrel) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+        )
+        if (baseUrl.startsWith("http://", ignoreCase = true) ||
+            baseUrl.startsWith("https://", ignoreCase = true)
+        ) {
+            val cleanBase = baseUrl.trimEnd('/')
+            put("Referer", "$cleanBase/")
+        }
+    }
 
     override suspend fun getPopular(page: Int): Result<MangaCatalogPage> = runCatching {
         val books = engine.explore(bookSource, page).map { it.toSummary() }
@@ -52,7 +65,8 @@ class LegadoNovelProvider(
                 title = detail.name,
                 author = detail.author ?: manga.author,
                 description = detail.intro ?: manga.description,
-                coverUrl = detail.coverUrl ?: manga.coverUrl
+                coverUrl = detail.coverUrl ?: manga.coverUrl,
+                coverHeaders = manga.coverHeaders.ifEmpty { buildHeaders() }
             ),
             description = detail.intro,
             genres = detail.genres,
@@ -63,8 +77,16 @@ class LegadoNovelProvider(
     override suspend fun getChapters(manga: MangaSummary): Result<List<MangaChapter>> =
         getDetails(manga).map { it.chapters }
 
-    override suspend fun getPages(chapter: MangaChapter): Result<List<MangaPage>> =
-        Result.success(emptyList())
+    override suspend fun getPages(chapter: MangaChapter): Result<List<MangaPage>> = runCatching {
+        val hdrs = buildHeaders()
+        engine.getChapterImages(bookSource, chapter.url).mapIndexed { index, url ->
+            MangaPage(
+                index = index,
+                imageUrl = url,
+                headers = hdrs
+            )
+        }
+    }
 
     suspend fun loadNovelChapter(chapter: MangaChapter): Result<NovelChapterContent> = runCatching {
         val paragraphs = engine.getChapterText(bookSource, chapter.url)
@@ -83,6 +105,7 @@ class LegadoNovelProvider(
         title = name,
         url = bookUrl,
         coverUrl = coverUrl,
+        coverHeaders = buildHeaders(),
         author = author,
         description = intro
     )

@@ -21,6 +21,7 @@ import org.mozilla.javascript.Context
 import org.mozilla.javascript.ScriptableObject
 import java.net.URI
 import java.net.URLEncoder
+import java.security.MessageDigest
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -67,7 +68,7 @@ data class LegadoBookSource(
     val bookSourceUrl: String,
     val bookSourceName: String,
     val bookSourceGroup: String? = null,
-    val bookSourceType: Int = 0, // 0 = Text Novel, 1 = Audio, 2 = Image
+    val bookSourceType: Int = 0, // 0 = Text Novel, 1 = Audio, 2 = Image/Manga
     val enabled: Boolean = true,
     val header: String? = null,
     val searchUrl: String? = null,
@@ -103,9 +104,11 @@ data class LegadoChapter(
 
 /**
  * Full Legado 3.0 BookSource execution engine.
- * Supports Legado's CSS selector chains (`tag.div@class.item@tag.a@text`), `@css:`,
- * JSONPath (`$.data.list[*]`), `##regex##replacement`, `||` fallback, `&&` concatenation,
- * POST/GET URL option blocks `,{"method":"POST","body":"..."}`, and inline `@js:` / `<js>...</js>`.
+ * Supports Legado's CSS selector chains (`tag.div@class.item@tag.a@text`), standard CSS/jQuery
+ * selectors (`.cover@src`, `#main img@data-src`), `@css:`, element index suffixes (`.0`, `.-1`, `!0`),
+ * lightweight XPath (`//...`, `@XPath:`), JSONPath (`$.data.list[*]`), `##regex##replacement`,
+ * `||` fallback, `&&` concatenation, POST/GET URL option blocks, lazy-image attribute resolution,
+ * and inline `@js:` / `<js>...</js>`.
  */
 @Singleton
 class LegadoRuleEngine @Inject constructor(
@@ -120,8 +123,11 @@ class LegadoRuleEngine @Inject constructor(
             }
             val firstEntryUrl = parseFirstExploreUrl(rawExplore) ?: return@withContext emptyList()
             val rule = source.ruleExplore ?: source.ruleSearch ?: return@withContext emptyList()
-            val html = fetchUrlSpec(source, firstEntryUrl.replace("{{page}}", page.toString()))
-            extractBookList(source, html, rule)
+            val (html, resolvedUrl) = fetchUrlSpecWithUrl(
+                source,
+                firstEntryUrl.replace("{{page}}", page.toString())
+            )
+            extractBookList(source, html, resolvedUrl, rule)
         }
 
     suspend fun search(source: LegadoBookSource, query: String, page: Int = 1): List<LegadoSearchBook> =
@@ -132,25 +138,38 @@ class LegadoRuleEngine @Inject constructor(
             val expanded = searchSpec
                 .replace("{{key}}", encodedKey)
                 .replace("{{page}}", page.toString())
-            val html = fetchUrlSpec(source, expanded)
-            extractBookList(source, html, rule)
+            val (html, resolvedUrl) = fetchUrlSpecWithUrl(source, expanded)
+            extractBookList(source, html, resolvedUrl, rule)
         }
 
     suspend fun getBookDetail(source: LegadoBookSource, bookUrl: String, fallbackName: String): LegadoBookDetail =
         withContext(Dispatchers.IO) {
-            val resolvedUrl = resolveUrl(source.bookSourceUrl, bookUrl)
-            val html = fetchUrlSpec(source, resolvedUrl)
+            val initialUrl = resolveUrl(source.bookSourceUrl, bookUrl)
+            val (html, resolvedUrl) = fetchUrlSpecWithUrl(source, initialUrl)
             val rule = source.ruleBookInfo
-            val name = evaluateString(html, rule?.name, resolvedUrl).ifBlank { fallbackName }
-            val author = evaluateString(html, rule?.author, resolvedUrl).ifBlank { null }
-            val intro = evaluateString(html, rule?.intro, resolvedUrl).ifBlank { null }
-            val cover = evaluateString(html, rule?.coverUrl, resolvedUrl).takeIf { it.isNotBlank() }
-                ?.let { resolveUrl(resolvedUrl, it) }
-            val genres = evaluateString(html, rule?.kind, resolvedUrl)
+            val effectiveBody = if (!rule?.init.isNullOrBlank()) {
+                // Narrow context if rule.init points to a sub-block
+                val initNodes = extractNodes(html, rule?.init)
+                when (val first = initNodes.firstOrNull()) {
+                    is RuleNode.Html -> first.element.outerHtml()
+                    is RuleNode.JsonNode -> first.element.toString()
+                    null -> html
+                }
+            } else {
+                html
+            }
+
+            val name = evaluateString(effectiveBody, rule?.name, resolvedUrl, source).ifBlank { fallbackName }
+            val author = evaluateString(effectiveBody, rule?.author, resolvedUrl, source).ifBlank { null }
+            val intro = evaluateString(effectiveBody, rule?.intro, resolvedUrl, source).ifBlank { null }
+            val rawCover = evaluateString(effectiveBody, rule?.coverUrl, resolvedUrl, source).trim()
+                .ifBlank { extractFallbackMetaImage(html) }
+            val cover = cleanCoverCandidate(rawCover)?.let { resolveUrl(resolvedUrl, it) }
+            val genres = evaluateString(effectiveBody, rule?.kind, resolvedUrl, source)
                 .split(',', '/', '|', '\n')
                 .map { it.trim() }
                 .filter { it.isNotBlank() }
-            val tocUrlRaw = evaluateString(html, rule?.tocUrl, resolvedUrl)
+            val tocUrlRaw = evaluateString(effectiveBody, rule?.tocUrl, resolvedUrl, source)
             val tocUrl = if (tocUrlRaw.isNotBlank()) resolveUrl(resolvedUrl, tocUrlRaw) else resolvedUrl
             LegadoBookDetail(
                 name = name,
@@ -173,17 +192,17 @@ class LegadoRuleEngine @Inject constructor(
             while (!currentUrl.isNullOrBlank() && currentUrl !in visited && pageGuard < 20) {
                 visited.add(currentUrl)
                 pageGuard++
-                val body = fetchUrlSpec(source, currentUrl)
+                val (body, resolvedPageUrl) = fetchUrlSpecWithUrl(source, currentUrl)
                 val items = extractNodes(body, rule.chapterList)
                 for (node in items) {
-                    val chName = evaluateNodeString(node, rule.chapterName, currentUrl).trim()
-                    val chUrlRaw = evaluateNodeString(node, rule.chapterUrl, currentUrl).trim()
+                    val chName = evaluateNodeString(node, rule.chapterName, resolvedPageUrl, source).trim()
+                    val chUrlRaw = evaluateNodeString(node, rule.chapterUrl, resolvedPageUrl, source).trim()
                     if (chName.isNotBlank() && chUrlRaw.isNotBlank()) {
-                        chapters.add(LegadoChapter(name = chName, url = resolveUrl(currentUrl, chUrlRaw)))
+                        chapters.add(LegadoChapter(name = chName, url = resolveUrl(resolvedPageUrl, chUrlRaw)))
                     }
                 }
-                val nextRaw = evaluateString(body, rule.nextTocUrl, currentUrl).trim()
-                currentUrl = nextRaw.takeIf { it.isNotBlank() }?.let { resolveUrl(currentUrl, it) }
+                val nextRaw = evaluateString(body, rule.nextTocUrl, resolvedPageUrl, source).trim()
+                currentUrl = nextRaw.takeIf { it.isNotBlank() }?.let { resolveUrl(resolvedPageUrl, it) }
             }
             chapters
         }
@@ -199,8 +218,8 @@ class LegadoRuleEngine @Inject constructor(
             while (!currentUrl.isNullOrBlank() && currentUrl !in visited && pageGuard < 10) {
                 visited.add(currentUrl)
                 pageGuard++
-                val body = fetchUrlSpec(source, currentUrl)
-                var chunk = evaluateString(body, rule.content, currentUrl)
+                val (body, resolvedPageUrl) = fetchUrlSpecWithUrl(source, currentUrl)
+                var chunk = evaluateString(body, rule.content, resolvedPageUrl, source)
                 if (!rule.replaceRegex.isNullOrBlank()) {
                     chunk = applyLegadoRegex(chunk, rule.replaceRegex)
                 }
@@ -208,8 +227,8 @@ class LegadoRuleEngine @Inject constructor(
                     if (fullText.isNotEmpty()) fullText.append("\n\n")
                     fullText.append(chunk)
                 }
-                val nextRaw = evaluateString(body, rule.nextContentUrl, currentUrl).trim()
-                currentUrl = nextRaw.takeIf { it.isNotBlank() }?.let { resolveUrl(currentUrl, it) }
+                val nextRaw = evaluateString(body, rule.nextContentUrl, resolvedPageUrl, source).trim()
+                currentUrl = nextRaw.takeIf { it.isNotBlank() }?.let { resolveUrl(resolvedPageUrl, it) }
             }
 
             val cleaned = Jsoup.parse(fullText.toString().replace("<br>", "\n", ignoreCase = true))
@@ -219,35 +238,86 @@ class LegadoRuleEngine @Inject constructor(
                 .filter { it.isNotBlank() }
         }
 
+    /**
+     * Extracts image URLs for Legado image/manga book sources (`bookSourceType == 2`).
+     */
+    suspend fun getChapterImages(source: LegadoBookSource, chapterUrl: String): List<String> =
+        withContext(Dispatchers.IO) {
+            val rule = source.ruleContent
+            val resolvedChapterUrl = resolveUrl(source.bookSourceUrl, chapterUrl)
+            val (body, finalPageUrl) = fetchUrlSpecWithUrl(source, resolvedChapterUrl)
+            val evaluated = evaluateString(body, rule?.content, finalPageUrl, source)
+
+            val out = LinkedHashSet<String>()
+            if (evaluated.isNotBlank()) {
+                // Could be raw HTML with <img> tags or newline-separated URLs
+                if (evaluated.contains("<img", ignoreCase = true)) {
+                    val frag = Jsoup.parseBodyFragment(evaluated, finalPageUrl)
+                    frag.select("img").forEach { img ->
+                        extractBestImageUrl(img)?.let { out.add(resolveUrl(finalPageUrl, it)) }
+                    }
+                } else {
+                    evaluated.split(Regex("""[\r\n]+""")).forEach { line ->
+                        val clean = line.trim().trim('"', '\'')
+                        if (clean.isNotBlank() && !isPlaceholderImage(clean)) {
+                            out.add(resolveUrl(finalPageUrl, clean))
+                        }
+                    }
+                }
+            }
+
+            if (out.isEmpty()) {
+                // Fallback scan for manga reader containers
+                val doc = Jsoup.parse(body, finalPageUrl)
+                doc.select(
+                    ".reading-content img, #readerarea img, .container-chapter-reader img, .chapter-images img, #chapter-content img, .chapter-content img"
+                ).forEach { img ->
+                    extractBestImageUrl(img)?.let { out.add(resolveUrl(finalPageUrl, it)) }
+                }
+            }
+            out.toList()
+        }
+
     private fun extractBookList(
         source: LegadoBookSource,
         body: String,
+        pageUrl: String,
         rule: LegadoRuleSearch
     ): List<LegadoSearchBook> {
         val nodes = extractNodes(body, rule.bookList)
         return nodes.mapNotNull { node ->
-            val name = evaluateNodeString(node, rule.name, source.bookSourceUrl).trim()
-            val urlRaw = evaluateNodeString(node, rule.bookUrl, source.bookSourceUrl).trim()
+            val name = evaluateNodeString(node, rule.name, pageUrl, source).trim()
+            val urlRaw = evaluateNodeString(node, rule.bookUrl, pageUrl, source).trim()
             if (name.isBlank() || urlRaw.isBlank()) return@mapNotNull null
-            val cover = evaluateNodeString(node, rule.coverUrl, source.bookSourceUrl).trim()
-                .takeIf { it.isNotBlank() }
-                ?.let { resolveUrl(source.bookSourceUrl, it) }
+            var rawCover = evaluateNodeString(node, rule.coverUrl, pageUrl, source).trim()
+            if (rawCover.isBlank() && node is RuleNode.Html) {
+                rawCover = node.element.selectFirst("img")?.let { extractBestImageUrl(it) }.orEmpty()
+            }
+            val cover = cleanCoverCandidate(rawCover)?.let { resolveUrl(pageUrl, it) }
             LegadoSearchBook(
                 name = name,
-                bookUrl = resolveUrl(source.bookSourceUrl, urlRaw),
-                author = evaluateNodeString(node, rule.author, source.bookSourceUrl).trim().ifBlank { null },
-                intro = evaluateNodeString(node, rule.intro, source.bookSourceUrl).trim().ifBlank { null },
+                bookUrl = resolveUrl(pageUrl, urlRaw),
+                author = evaluateNodeString(node, rule.author, pageUrl, source).trim().ifBlank { null },
+                intro = evaluateNodeString(node, rule.intro, pageUrl, source).trim().ifBlank { null },
                 coverUrl = cover
             )
         }
     }
 
-    private fun fetchUrlSpec(source: LegadoBookSource, rawSpec: String): String {
+    private fun fetchUrlSpecWithUrl(
+        source: LegadoBookSource,
+        rawSpec: String
+    ): Pair<String, String> {
         val (urlPart, optJson) = splitUrlAndOptions(rawSpec)
         val fullUrl = resolveUrl(source.bookSourceUrl, urlPart.trim())
         val headers = parseHeadersJson(source.header).toMutableMap()
         if (!headers.keys.any { it.equals("User-Agent", ignoreCase = true) }) {
             headers["User-Agent"] = DEFAULT_UA
+        }
+        if (!headers.keys.any { it.equals("Referer", ignoreCase = true) } &&
+            source.bookSourceUrl.startsWith("http", ignoreCase = true)
+        ) {
+            headers["Referer"] = "${source.bookSourceUrl.trimEnd('/')}/"
         }
         var method = "GET"
         var bodyStr: String? = null
@@ -271,7 +341,9 @@ class LegadoRuleEngine @Inject constructor(
             reqBuilder.get()
         }
         return okHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
-            resp.body?.string().orEmpty()
+            val finalUrl = resp.request.url.toString()
+            val body = resp.body?.string().orEmpty()
+            body to finalUrl
         }
     }
 
@@ -291,38 +363,53 @@ class LegadoRuleEngine @Inject constructor(
             }
         }
         val doc = Jsoup.parse(body)
-        val css = convertLegadoRuleToCss(rule).first
-        return runCatching { doc.select(css).map { RuleNode.Html(it) } }.getOrDefault(emptyList())
+        if (isXPathRule(rule)) {
+            return evalXPathElements(doc, rule).map { RuleNode.Html(it) }
+        }
+        val matched = selectElementsChain(doc, rule).first
+        return matched.map { RuleNode.Html(it) }
     }
 
-    private fun evaluateString(body: String, ruleRaw: String?, baseUrl: String): String {
+    private fun evaluateString(
+        body: String,
+        ruleRaw: String?,
+        baseUrl: String,
+        source: LegadoBookSource? = null
+    ): String {
         val trimmed = body.trimStart()
         if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
             val el = runCatching { json.parseToJsonElement(body) }.getOrNull()
             if (el != null) {
-                return evaluateNodeString(RuleNode.JsonNode(el), ruleRaw, baseUrl)
+                return evaluateNodeString(RuleNode.JsonNode(el), ruleRaw, baseUrl, source)
             }
         }
         val doc = Jsoup.parse(body, baseUrl)
-        return evaluateNodeString(RuleNode.Html(doc), ruleRaw, baseUrl)
+        return evaluateNodeString(RuleNode.Html(doc), ruleRaw, baseUrl, source)
     }
 
-    private fun evaluateNodeString(node: RuleNode, ruleRaw: String?, baseUrl: String): String {
+    private fun evaluateNodeString(
+        node: RuleNode,
+        ruleRaw: String?,
+        baseUrl: String,
+        source: LegadoBookSource? = null
+    ): String {
         if (ruleRaw.isNullOrBlank()) return ""
         val (baseRule, jsSnippet) = extractInlineJs(ruleRaw)
-        val alternatives = baseRule.split("||")
         var result = ""
-        for (alt in alternatives) {
-            val combinedParts = alt.split("&&").map { part ->
-                evalSingleRule(node, part.trim())
-            }.filter { it.isNotBlank() }
-            if (combinedParts.isNotEmpty()) {
-                result = combinedParts.joinToString("\n")
-                break
+        if (baseRule.isNotBlank()) {
+            val alternatives = baseRule.split("||")
+            for (alt in alternatives) {
+                val combinedParts = alt.split("&&").map { part ->
+                    evalSingleRule(node, part.trim())
+                }.filter { it.isNotBlank() }
+                if (combinedParts.isNotEmpty()) {
+                    result = combinedParts.joinToString("\n")
+                    break
+                }
             }
         }
         if (!jsSnippet.isNullOrBlank()) {
-            result = evalInlineJs(jsSnippet, result, baseUrl)
+            result = evalInlineJs(jsSnippet, result, baseUrl, source)
         }
         return result
     }
@@ -343,18 +430,14 @@ class LegadoRuleEngine @Inject constructor(
                 }
             }
             is RuleNode.Html -> {
-                val (css, extractor) = convertLegadoRuleToCss(selectorPart)
-                val targetElements = if (css.isBlank()) listOf(node.element) else runCatching {
-                    node.element.select(css)
-                }.getOrDefault(emptyList())
-                if (targetElements.isEmpty()) "" else when (extractor) {
-                    "text", "" -> targetElements.joinToString("\n") { it.text() }
-                    "textNodes" -> targetElements.joinToString("\n") { el ->
-                        el.textNodes().joinToString("\n") { it.text().trim() }
-                    }
-                    "html", "outerHtml" -> targetElements.joinToString("\n") { it.html() }
-                    else -> targetElements.first().attr(extractor).ifBlank {
-                        targetElements.first().absUrl(extractor)
+                if (isXPathRule(selectorPart)) {
+                    evalXPathString(node.element, selectorPart)
+                } else {
+                    val (targetElements, extractor) = selectElementsChain(node.element, selectorPart)
+                    if (targetElements.isEmpty()) {
+                        ""
+                    } else {
+                        extractFromElements(targetElements, extractor)
                     }
                 }
             }
@@ -368,41 +451,317 @@ class LegadoRuleEngine @Inject constructor(
         }
     }
 
-    private fun convertLegadoRuleToCss(rawRule: String): Pair<String, String> {
+    /**
+     * Evaluates a Legado rule chain step by step so element index selectors like
+     * `class.book-img.0`, `tag.img.-1`, `div!0`, `[0]`, `[-1]`, and plain CSS selectors
+     * (`.cover img@src`, `#bookinfo img@data-src`, `a@href`) all work accurately without losing
+     * leading `.` or `#` characters.
+     */
+    private fun selectElementsChain(root: Element, rawRule: String): Pair<List<Element>, String> {
         val rule = rawRule.trim().removePrefix("@css:").trim()
-        val tokens = rule.split("@")
-        val cssSegments = mutableListOf<String>()
-        var extractor = "text"
+        if (rule.isBlank()) return listOf(root) to "text"
 
-        tokens.forEachIndexed { idx, rawToken ->
-            val token = rawToken.trim()
-            val isLast = idx == tokens.lastIndex
-            if (isLast && token in setOf("text", "html", "outerHtml", "textNodes", "href", "src", "data-src", "content", "title", "alt")) {
-                extractor = token
-                return@forEachIndexed
+        val tokens = rule.split("@").map { it.trim() }.filter { it.isNotBlank() }
+        if (tokens.isEmpty()) return listOf(root) to "text"
+
+        var extractor = "text"
+        val stepTokens = if (tokens.last().lowercase() in EXTRACTOR_TOKENS) {
+            extractor = tokens.last()
+            tokens.dropLast(1)
+        } else {
+            tokens
+        }
+
+        if (stepTokens.isEmpty()) {
+            return listOf(root) to extractor
+        }
+
+        var current = listOf(root)
+        for (token in stepTokens) {
+            val (cssQuery, indexSpec) = parseLegadoToken(token)
+            val next = LinkedHashSet<Element>()
+            for (el in current) {
+                val matched = if (cssQuery.isBlank()) {
+                    listOf(el)
+                } else {
+                    runCatching { el.select(cssQuery) }.getOrDefault(emptyList())
+                }
+                if (indexSpec != null) {
+                    applyIndexSpec(matched, indexSpec).forEach { next.add(it) }
+                } else {
+                    matched.forEach { next.add(it) }
+                }
             }
-            val cleaned = token.substringBefore('.')
-            when {
-                token.startsWith("class.") -> {
-                    val cls = token.removePrefix("class.").substringBefore('.').trim().replace(" ", ".")
-                    cssSegments.add(".$cls")
+            current = next.toList()
+            if (current.isEmpty()) break
+        }
+        return current to extractor
+    }
+
+    private fun parseLegadoToken(rawToken: String): Pair<String, String?> {
+        var token = rawToken.trim()
+        var indexSpec: String? = null
+
+        // Check trailing `[0]` / `[-1]` / `[0:3]` (only if not CSS attribute selector `[attr=val]`)
+        val bracketMatch = Regex("""^(.*)\[(-?\d+(?::\d+)?)\]\s*$""").matchEntire(token)
+        if (bracketMatch != null) {
+            token = bracketMatch.groupValues[1].trim()
+            indexSpec = bracketMatch.groupValues[2]
+        } else {
+            // Check trailing `!0` / `!-1` / `!0:2`
+            val bangMatch = Regex("""^(.*)!(-?\d+(?::\d+)?)\s*$""").matchEntire(token)
+            if (bangMatch != null) {
+                token = bangMatch.groupValues[1].trim()
+                indexSpec = bangMatch.groupValues[2]
+            } else {
+                // Check trailing `.0` or `.-1` ONLY when numeric
+                val dotIdxMatch = Regex("""^(.*)\.(-?\d+)\s*$""").matchEntire(token)
+                if (dotIdxMatch != null) {
+                    token = dotIdxMatch.groupValues[1].trim()
+                    indexSpec = dotIdxMatch.groupValues[2]
                 }
-                token.startsWith("id.") -> {
-                    val id = token.removePrefix("id.").substringBefore('.').trim()
-                    cssSegments.add("#$id")
-                }
-                token.startsWith("tag.") -> {
-                    val tag = token.removePrefix("tag.").substringBefore('.').trim()
-                    cssSegments.add(tag)
-                }
-                token.startsWith("text.") -> {
-                    val needle = token.removePrefix("text.").trim()
-                    cssSegments.add(":contains($needle)")
-                }
-                token.isNotBlank() && cleaned.isNotBlank() -> cssSegments.add(token)
             }
         }
-        return cssSegments.joinToString(" ") to extractor
+
+        val css = when {
+            token.isBlank() -> ""
+            token.startsWith("class.") -> {
+                val cls = token.removePrefix("class.").trim()
+                    .split(Regex("""\s+"""))
+                    .filter { it.isNotBlank() }
+                    .joinToString(".")
+                if (cls.isNotBlank()) ".$cls" else ""
+            }
+            token.startsWith("id.") -> {
+                val id = token.removePrefix("id.").trim().substringBefore(' ')
+                if (id.isNotBlank()) "#$id" else ""
+            }
+            token.startsWith("tag.") -> {
+                token.removePrefix("tag.").trim()
+            }
+            token.startsWith("text.") -> {
+                val needle = token.removePrefix("text.").trim()
+                ":contains($needle)"
+            }
+            token.startsWith("children") -> "> *"
+            // Standard CSS selector (`.cover`, `#poster img`, `div.item > a`, `[data-src]`, etc.)
+            else -> token
+        }
+
+        return css to indexSpec
+    }
+
+    private fun applyIndexSpec(elements: List<Element>, spec: String): List<Element> {
+        if (elements.isEmpty()) return emptyList()
+        if (':' in spec) {
+            val parts = spec.split(':')
+            val startRaw = parts.getOrNull(0)?.toIntOrNull() ?: 0
+            val endRaw = parts.getOrNull(1)?.toIntOrNull() ?: (elements.size - 1)
+            val start = if (startRaw < 0) (elements.size + startRaw).coerceIn(0, elements.lastIndex) else startRaw.coerceIn(0, elements.lastIndex)
+            val end = if (endRaw < 0) (elements.size + endRaw).coerceIn(0, elements.lastIndex) else endRaw.coerceIn(0, elements.lastIndex)
+            return if (start <= end) elements.subList(start, end + 1) else emptyList()
+        }
+        val idx = spec.toIntOrNull() ?: return elements
+        val resolvedIdx = if (idx < 0) elements.size + idx else idx
+        return elements.getOrNull(resolvedIdx)?.let { listOf(it) } ?: emptyList()
+    }
+
+    private fun extractFromElements(targetElements: List<Element>, extractor: String): String {
+        val extLower = extractor.lowercase()
+        return when (extLower) {
+            "text", "" -> targetElements.joinToString("\n") { it.text() }
+            "own", "owntext" -> targetElements.joinToString("\n") { it.ownText() }
+            "textnodes" -> targetElements.joinToString("\n") { el ->
+                el.textNodes().joinToString("\n") { it.text().trim() }
+            }
+            "html", "outerhtml", "all" -> targetElements.joinToString("\n") { it.html() }
+            "src", "data-src", "data-original", "data-lazy-src", "data-echo", "data-cfsrc", "data-url", "srcset" -> {
+                val first = targetElements.first()
+                val explicit = first.attr(extractor).trim()
+                if (explicit.isNotBlank() && !isPlaceholderImage(explicit)) {
+                    cleanSrcsetValue(explicit)
+                } else {
+                    extractBestImageUrl(first).orEmpty()
+                }
+            }
+            else -> {
+                val first = targetElements.first()
+                first.attr(extractor).trim().ifBlank { first.absUrl(extractor) }
+            }
+        }
+    }
+
+    private fun extractBestImageUrl(el: Element): String? {
+        val imgEl = if (el.tagName().equals("img", ignoreCase = true) ||
+            el.tagName().equals("source", ignoreCase = true) ||
+            el.tagName().equals("meta", ignoreCase = true)
+        ) {
+            el
+        } else {
+            el.selectFirst("img") ?: el
+        }
+        if (imgEl.tagName().equals("meta", ignoreCase = true)) {
+            return imgEl.attr("content").trim().takeIf { it.isNotBlank() && !isPlaceholderImage(it) }
+        }
+        val candidateAttrs = listOf(
+            "data-src",
+            "data-original",
+            "data-lazy-src",
+            "data-lazy",
+            "data-echo",
+            "data-cfsrc",
+            "data-url",
+            "data-cover",
+            "data-img",
+            "src",
+            "srcset",
+            "data-srcset"
+        )
+        for (attr in candidateAttrs) {
+            val raw = imgEl.attr(attr).trim()
+            if (raw.isNotBlank()) {
+                val value = cleanSrcsetValue(raw)
+                if (value.isNotBlank() && !isPlaceholderImage(value)) {
+                    return value
+                }
+            }
+        }
+        // Fallback: style="background-image:url(...)"
+        val style = el.attr("style")
+        if (style.isNotBlank()) {
+            val bg = Regex("""url\(['"]?([^'")]+)['"]?\)""").find(style)?.groupValues?.getOrNull(1)?.trim()
+            if (!bg.isNullOrBlank() && !isPlaceholderImage(bg)) return bg
+        }
+        return null
+    }
+
+    private fun cleanSrcsetValue(raw: String): String {
+        val trimmed = raw.trim()
+        if (!trimmed.contains(",")) {
+            return trimmed.substringBefore(" ").trim()
+        }
+        return trimmed.split(',')
+            .map { it.trim().substringBefore(" ").trim() }
+            .firstOrNull { it.isNotBlank() && !isPlaceholderImage(it) }
+            ?: trimmed.substringBefore(",").substringBefore(" ").trim()
+    }
+
+    private fun extractFallbackMetaImage(html: String): String {
+        return runCatching {
+            val doc = Jsoup.parse(html)
+            doc.selectFirst("meta[property=og:image], meta[name=twitter:image]")
+                ?.attr("content")
+                ?.trim()
+                .orEmpty()
+        }.getOrDefault("")
+    }
+
+    private fun cleanCoverCandidate(raw: String): String? {
+        val cleaned = raw.trim().trim('"', '\'')
+        if (cleaned.isBlank() || isPlaceholderImage(cleaned)) return null
+        return cleaned
+    }
+
+    private fun isPlaceholderImage(url: String): Boolean {
+        val lower = url.trim().lowercase()
+        return lower.isBlank() ||
+            lower.startsWith("data:image/svg+xml") ||
+            lower.startsWith("data:image/gif;base64") ||
+            lower == "about:blank" ||
+            lower.endsWith("blank.gif") ||
+            lower.endsWith("placeholder.png") ||
+            lower.endsWith("placeholder.jpg") ||
+            lower.endsWith("loading.gif")
+    }
+
+    private fun isXPathRule(rule: String): Boolean {
+        val t = rule.trim()
+        return t.startsWith("@XPath:", ignoreCase = true) ||
+            t.startsWith("//") ||
+            t.startsWith("./") ||
+            t.startsWith(".//")
+    }
+
+    private fun evalXPathElements(root: Element, rawXPath: String): List<Element> {
+        val css = convertSimpleXPathToCss(rawXPath)
+        if (css.isBlank()) return emptyList()
+        return runCatching { root.select(css) }.getOrDefault(emptyList())
+    }
+
+    private fun evalXPathString(root: Element, rawXPath: String): String {
+        val xp = rawXPath.trim().removePrefix("@XPath:").removePrefix("@xpath:").trim()
+        val lastSlash = xp.lastIndexOf('/')
+        val attrPart = if (lastSlash >= 0) xp.substring(lastSlash + 1).trim() else xp
+        val nodePath = if (attrPart.startsWith("@") || attrPart == "text()" || attrPart == "string()") {
+            if (lastSlash > 0) xp.substring(0, lastSlash) else ""
+        } else {
+            xp
+        }
+        val elements = if (nodePath.isBlank() || nodePath == ".") {
+            listOf(root)
+        } else {
+            evalXPathElements(root, nodePath)
+        }
+        if (elements.isEmpty()) return ""
+        return when {
+            attrPart.startsWith("@") -> extractFromElements(elements, attrPart.removePrefix("@"))
+            attrPart == "text()" || attrPart == "string()" || !attrPart.startsWith("@") ->
+                extractFromElements(elements, "text")
+            else -> extractFromElements(elements, "text")
+        }
+    }
+
+    private fun convertSimpleXPathToCss(rawXPath: String): String {
+        var xp = rawXPath.trim().removePrefix("@XPath:").removePrefix("@xpath:").trim()
+        xp = xp.replace(Regex("""/text\(\)\s*$"""), "")
+            .replace(Regex("""/@[A-Za-z0-9_-]+\s*$"""), "")
+        if (xp.isBlank()) return ""
+        val segments = xp.split(Regex("""/+""")).filter { it.isNotBlank() && it != "." }
+        val cssParts = segments.mapNotNull { seg ->
+            var tag = seg
+            var attrs = ""
+            val predMatch = Regex("""^([A-Za-z0-9_*-]+)?((?:\[[^\]]+\])+)$""").matchEntire(seg)
+            if (predMatch != null) {
+                tag = predMatch.groupValues[1].ifBlank { "*" }
+                val preds = predMatch.groupValues[2]
+                val attrBuilder = StringBuilder()
+                Regex("""\[([^\]]+)\]""").findAll(preds).forEach { m ->
+                    val p = m.groupValues[1].trim()
+                    when {
+                        p.toIntOrNull() != null -> {
+                            val n = p.toInt()
+                            attrBuilder.append(":nth-of-type($n)")
+                        }
+                        p.startsWith("contains(@class,") -> {
+                            val cls = Regex("""['"]([^'"]+)['"]""").find(p)?.groupValues?.getOrNull(1)?.trim()
+                            if (!cls.isNullOrBlank()) attrBuilder.append(".$cls")
+                        }
+                        p.startsWith("contains(@") -> {
+                            val am = Regex("""contains\(@([A-Za-z0-9_-]+)\s*,\s*['"]([^'"]+)['"]\)""").find(p)
+                            if (am != null) attrBuilder.append("[${am.groupValues[1]}*=\"${am.groupValues[2]}\"]")
+                        }
+                        p.startsWith("@") && '=' in p -> {
+                            val kv = p.removePrefix("@").split('=', limit = 2)
+                            val k = kv[0].trim()
+                            val v = kv[1].trim().trim('"', '\'')
+                            if (k == "class") attrBuilder.append(".${v.replace(" ", ".")}")
+                            else if (k == "id") attrBuilder.append("#$v")
+                            else attrBuilder.append("[$k=\"$v\"]")
+                        }
+                        p.startsWith("@") -> {
+                            attrBuilder.append("[${p.removePrefix("@").trim()}]")
+                        }
+                    }
+                }
+                attrs = attrBuilder.toString()
+            }
+            if (tag == "*") {
+                attrs.ifBlank { "*" }
+            } else {
+                "$tag$attrs"
+            }
+        }
+        return cssParts.joinToString(" ")
     }
 
     private fun resolveJsonPathList(root: JsonElement, path: String): List<JsonElement> {
@@ -416,9 +775,7 @@ class LegadoRuleEngine @Inject constructor(
                 when (item) {
                     is JsonObject -> {
                         val child = item[clean] ?: continue
-                        if (child is JsonArray && (seg.endsWith("[*]") || seg.endsWith("[]"))) {
-                            next.addAll(child)
-                        } else if (child is JsonArray) {
+                        if (child is JsonArray) {
                             next.addAll(child)
                         } else {
                             next.add(child)
@@ -451,7 +808,12 @@ class LegadoRuleEngine @Inject constructor(
         return rule to null
     }
 
-    private fun evalInlineJs(jsCode: String, resultInput: String, baseUrl: String): String {
+    private fun evalInlineJs(
+        jsCode: String,
+        resultInput: String,
+        baseUrl: String,
+        source: LegadoBookSource? = null
+    ): String {
         val cx = Context.enter()
         return try {
             cx.optimizationLevel = -1
@@ -459,12 +821,58 @@ class LegadoRuleEngine @Inject constructor(
             val scope = cx.initStandardObjects()
             ScriptableObject.putProperty(scope, "result", resultInput)
             ScriptableObject.putProperty(scope, "baseUrl", baseUrl)
-            cx.evaluateString(scope, jsCode, "legado_inline.js", 1, null)?.toString() ?: resultInput
+            ScriptableObject.putProperty(scope, "_bookSourceUrl", source?.bookSourceUrl.orEmpty())
+            ScriptableObject.putProperty(scope, "_javaBridge", LegadoRhinoJavaBridge(okHttpClient))
+            val prelude = """
+                var source = {
+                  getKey: function() { return _bookSourceUrl || baseUrl || ''; },
+                  getBookSourceUrl: function() { return _bookSourceUrl || baseUrl || ''; }
+                };
+                var java = {
+                  ajax: function(u) { return _javaBridge.ajax(String(u)); },
+                  get: function(u, h) { return _javaBridge.ajax(String(u)); },
+                  post: function(u, b, h) { return _javaBridge.post(String(u), b ? String(b) : ''); },
+                  base64Encode: function(s) { return _javaBridge.base64Encode(String(s)); },
+                  base64Decode: function(s) { return _javaBridge.base64Decode(String(s)); },
+                  md5Encode: function(s) { return _javaBridge.md5Encode(String(s)); },
+                  toURL: function(u) { return String(u || ''); },
+                  getString: function(r) { return result || ''; }
+                };
+            """.trimIndent()
+            val out = cx.evaluateString(scope, "$prelude\n$jsCode", "legado_inline.js", 1, null)
+            if (out == null || out == Context.getUndefinedValue()) resultInput else out.toString()
         } catch (_: Throwable) {
             resultInput
         } finally {
             Context.exit()
         }
+    }
+
+    private class LegadoRhinoJavaBridge(private val client: OkHttpClient) {
+        fun ajax(url: String): String = runCatching {
+            val req = Request.Builder().url(url).header("User-Agent", DEFAULT_UA).get().build()
+            client.newCall(req).execute().use { it.body?.string().orEmpty() }
+        }.getOrDefault("")
+
+        fun post(url: String, body: String): String = runCatching {
+            val ct = if (body.trimStart().startsWith("{")) "application/json; charset=utf-8" else "application/x-www-form-urlencoded; charset=utf-8"
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", DEFAULT_UA)
+                .post(body.toRequestBody(ct.toMediaTypeOrNull()))
+                .build()
+            client.newCall(req).execute().use { it.body?.string().orEmpty() }
+        }.getOrDefault("")
+
+        fun base64Encode(s: String): String =
+            android.util.Base64.encodeToString(s.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
+
+        fun base64Decode(s: String): String = runCatching {
+            String(android.util.Base64.decode(s, android.util.Base64.DEFAULT), Charsets.UTF_8)
+        }.getOrDefault(s)
+
+        fun md5Encode(s: String): String =
+            MessageDigest.getInstance("MD5").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
     }
 
     private fun applyLegadoRegex(text: String, replaceRegex: String): String {
@@ -506,13 +914,36 @@ class LegadoRuleEngine @Inject constructor(
     }
 
     private fun resolveUrl(baseUrl: String, target: String): String {
-        if (target.startsWith("http://") || target.startsWith("https://")) return target
-        if (target.startsWith("//")) return "https:$target"
-        return runCatching { URI(baseUrl).resolve(target).toString() }.getOrDefault(target)
+        val clean = target.trim()
+        if (clean.startsWith("http://", true) || clean.startsWith("https://", true)) return clean
+        if (clean.startsWith("//")) return "https:$clean"
+        return runCatching { URI(baseUrl).resolve(clean).toString() }.getOrDefault(clean)
     }
 
     private companion object {
         const val DEFAULT_UA =
             "Mozilla/5.0 (Linux; Android 14; Kestrel) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+
+        val EXTRACTOR_TOKENS = setOf(
+            "text",
+            "own",
+            "owntext",
+            "html",
+            "outerhtml",
+            "all",
+            "textnodes",
+            "href",
+            "src",
+            "data-src",
+            "data-original",
+            "data-lazy-src",
+            "data-echo",
+            "data-cfsrc",
+            "data-url",
+            "srcset",
+            "content",
+            "title",
+            "alt"
+        )
     }
 }

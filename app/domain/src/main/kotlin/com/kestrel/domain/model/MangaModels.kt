@@ -17,7 +17,8 @@ enum class MangaPluginKind(val badge: String) {
     LNREADER("LNReader"),
     ANYMEX_MANGA("AnymeX Manga"),
     ANYMEX_NOVEL("AnymeX Novel"),
-    LEGADO("Legado Novel")
+    LEGADO("Legado Novel"),
+    LEGADO_MANGA("Legado Manga")
 }
 
 @Serializable
@@ -64,6 +65,8 @@ data class MangaExtensionMetadata(
 ) {
     val pluginKind: MangaPluginKind
         get() = when {
+            packageName.startsWith("legado.manga.") || apkUrl.startsWith("legado-manga://", ignoreCase = true) ->
+                MangaPluginKind.LEGADO_MANGA
             packageName.startsWith("legado.") || apkUrl.startsWith("legado://", ignoreCase = true) ->
                 MangaPluginKind.LEGADO
             packageName.startsWith("anymex.novel.") || apkUrl.startsWith("anymex-novel://", ignoreCase = true) ->

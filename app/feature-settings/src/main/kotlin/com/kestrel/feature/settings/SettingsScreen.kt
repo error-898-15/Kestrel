@@ -206,8 +206,12 @@ enum class SettingsDestination {
     REPO_INSTALLS,
     REPO_DETAIL,
     PLUGIN_DOWNLOAD,
+    MANGA_NOVEL_HUB,
+    MANGA_NOVEL_REPO_DETAIL,
     MANGA_SOURCE,
     MANGA_REPO_DETAIL,
+    NOVEL_SOURCE,
+    NOVEL_REPO_DETAIL,
     SERVERS,
     UNIVERSAL_SCRAPER,
     PLAYER,
@@ -402,12 +406,25 @@ fun SettingsScreen(
                     )
                 }
 
-                SettingsDestination.MANGA_SOURCE -> {
+                SettingsDestination.MANGA_NOVEL_HUB,
+                SettingsDestination.MANGA_SOURCE,
+                SettingsDestination.NOVEL_SOURCE -> {
+                    val scope = when (page) {
+                        SettingsDestination.MANGA_SOURCE -> SourceCatalogScope.MANGA_ONLY
+                        SettingsDestination.NOVEL_SOURCE -> SourceCatalogScope.NOVELS_ONLY
+                        else -> SourceCatalogScope.ALL
+                    }
+                    val detailDest = when (page) {
+                        SettingsDestination.MANGA_SOURCE -> SettingsDestination.MANGA_REPO_DETAIL
+                        SettingsDestination.NOVEL_SOURCE -> SettingsDestination.NOVEL_REPO_DETAIL
+                        else -> SettingsDestination.MANGA_NOVEL_REPO_DETAIL
+                    }
                     val mangaViewModel: MangaSourceViewModel = hiltViewModel()
                     val mangaState by mangaViewModel.uiState.collectAsStateWithLifecycle()
                     if (isTvLayout) {
                         TvMangaSourcesScreen(
                             state = mangaState,
+                            scope = scope,
                             onBack = navigateBack,
                             onRepoInputChanged = mangaViewModel::onMangaRepoInputChanged,
                             onAddRepo = mangaViewModel::addMangaRepository,
@@ -425,10 +442,11 @@ fun SettingsScreen(
                     } else {
                         NovelsAndMangaInstallsPage(
                             state = mangaState,
+                            scope = scope,
                             onBack = navigateBack,
                             onOpenPluginDownload = { repoId ->
                                 mangaViewModel.selectMangaRepo(repoId.orEmpty())
-                                navigateTo(SettingsDestination.MANGA_REPO_DETAIL)
+                                navigateTo(detailDest)
                             },
                             onRepoInputChanged = mangaViewModel::onMangaRepoInputChanged,
                             onAddRepo = mangaViewModel::addMangaRepository,
@@ -446,12 +464,20 @@ fun SettingsScreen(
                     }
                 }
 
-                SettingsDestination.MANGA_REPO_DETAIL -> {
+                SettingsDestination.MANGA_NOVEL_REPO_DETAIL,
+                SettingsDestination.MANGA_REPO_DETAIL,
+                SettingsDestination.NOVEL_REPO_DETAIL -> {
+                    val scope = when (page) {
+                        SettingsDestination.MANGA_REPO_DETAIL -> SourceCatalogScope.MANGA_ONLY
+                        SettingsDestination.NOVEL_REPO_DETAIL -> SourceCatalogScope.NOVELS_ONLY
+                        else -> SourceCatalogScope.ALL
+                    }
                     val mangaViewModel: MangaSourceViewModel = hiltViewModel()
                     val mangaState by mangaViewModel.uiState.collectAsStateWithLifecycle()
                     if (isTvLayout) {
                         TvMangaSourcesScreen(
                             state = mangaState,
+                            scope = scope,
                             onBack = navigateBack,
                             onRepoInputChanged = mangaViewModel::onMangaRepoInputChanged,
                             onAddRepo = mangaViewModel::addMangaRepository,
@@ -470,6 +496,7 @@ fun SettingsScreen(
                         NovelsAndMangaDownloadPage(
                             state = mangaState,
                             initialRepoId = mangaState.selectedRepoId,
+                            scope = scope,
                             onBack = navigateBack,
                             onSearchChanged = mangaViewModel::onMangaExtensionSearchChanged,
                             onInstall = mangaViewModel::installMangaExtension,
@@ -1072,7 +1099,7 @@ private fun SettingsHubPage(
                 breadcrumb = "Sources • LNReader, Kotatsu & Aniyomi repositories",
                 keywords = "novels manga source lnreader kotatsu aniyomi tachiyomi keiyoushi extensions repositories",
                 icon = Icons.Outlined.AutoStories,
-                destination = SettingsDestination.MANGA_SOURCE
+                destination = SettingsDestination.MANGA_NOVEL_HUB
             ),
             SettingsSearchEntry(
                 title = "Universal Scraper",
@@ -1402,7 +1429,7 @@ private fun SettingsHubPage(
                         icon = Icons.Outlined.AutoStories,
                         title = "Novels & Manga",
                         subtitle = "$mangaRepoCount repositories (LNReader, Kotatsu, Aniyomi) • $mangaInstalledCount installed",
-                        onClick = { onNavigate(SettingsDestination.MANGA_SOURCE) }
+                        onClick = { onNavigate(SettingsDestination.MANGA_NOVEL_HUB) }
                     )
                     HorizontalDivider(
                         color = DividerLine,

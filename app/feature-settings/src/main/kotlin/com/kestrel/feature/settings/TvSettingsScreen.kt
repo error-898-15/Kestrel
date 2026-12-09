@@ -663,7 +663,7 @@ fun TvSettingsScreen(
                                         subtitle = "Manage Aniyomi & Keiyoushi repositories • $mangaRepoCount repos • $mangaInstalledCount installed",
                                         trailingText = "Open >",
                                         rowBg = rowBg,
-                                        onClick = { onOpenPhoneSubPage(SettingsDestination.MANGA_SOURCE) }
+                                        onClick = { onOpenPhoneSubPage(SettingsDestination.MANGA_NOVEL_HUB) }
                                     )
                                 }
                                 item(key = "tv_universal_scraper_summary") {

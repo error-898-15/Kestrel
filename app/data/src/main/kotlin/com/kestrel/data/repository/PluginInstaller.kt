@@ -32,7 +32,7 @@ class PluginInstaller @Inject constructor(
     fun targetFile(plugin: PluginMetadata): File {
         val ext = when (plugin.repoType) {
             RepoType.CLOUDSTREAM -> "cs3"
-            RepoType.HIKARI -> "hiki"
+            RepoType.HIKARI -> if (isJsDownloadUrl(plugin.downloadUrl)) "js" else "hiki"
             RepoType.SKYSTREAM -> "sky"
             RepoType.VEGA -> "vega.json"
             RepoType.ZANGETSU,
@@ -81,7 +81,7 @@ class PluginInstaller @Inject constructor(
                         downloadToFile(candidateUrl, tmpFile)
                         when (plugin.repoType) {
                             RepoType.CLOUDSTREAM -> verifyCs3Archive(tmpFile)
-                            RepoType.HIKARI -> verifyHikiArchive(tmpFile)
+                            RepoType.HIKARI -> if (isJsDownloadUrl(candidateUrl) || destFile.extension.equals("js", true)) verifyJsScript(tmpFile, "HIKARI") else verifyHikiArchive(tmpFile)
                             RepoType.SKYSTREAM -> verifySkyArchive(tmpFile)
                             RepoType.ZANGETSU,
                             RepoType.NUVIO -> verifyJsScript(tmpFile, plugin.repoType.name)
@@ -118,7 +118,7 @@ class PluginInstaller @Inject constructor(
         }
 
         // Required by Android 14+ before loading DEX code via PathClassLoader/DexClassLoader.
-        if (plugin.repoType == RepoType.CLOUDSTREAM || plugin.repoType == RepoType.HIKARI) {
+        if (plugin.repoType == RepoType.CLOUDSTREAM || (plugin.repoType == RepoType.HIKARI && !destFile.extension.equals("js", true))) {
             destFile.setReadOnly()
         }
 
@@ -261,6 +261,9 @@ class PluginInstaller @Inject constructor(
             }
         }
     }
+
+    private fun isJsDownloadUrl(url: String): Boolean =
+        url.trim().substringBefore('?').substringBefore('#').endsWith(".js", ignoreCase = true)
 
     private fun verifyJsScript(file: File, label: String) {
         require(file.exists() && file.length() > 0L) { "Downloaded $label script is empty" }

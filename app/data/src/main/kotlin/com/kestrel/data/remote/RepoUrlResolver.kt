@@ -123,8 +123,9 @@ class RepoUrlResolver @Inject constructor(
     }
 
     /**
-     * Resolves redirects, bare GitHub/Codeberg URLs, and jsDelivr mirrors, returning raw response bytes
-     * so binary repositories (e.g. GZIP+Protobuf index.pb) are never corrupted by UTF-8 decoding.
+     * Resolves redirects, bare GitHub/Codeberg URLs, jsDelivr mirrors, and fallback GitHub
+     * manifest paths, returning raw response bytes so binary repositories (e.g. index.pb)
+     * are never corrupted by UTF-8 decoding.
      */
     fun fetchBytes(rawInput: String): Pair<String, ByteArray> {
         val normalized = normalizeInput(rawInput)
@@ -133,19 +134,24 @@ class RepoUrlResolver @Inject constructor(
         val baseCandidates = expandManifestCandidates(normalized)
         val candidates = buildList {
             for (c in baseCandidates) {
-                add(c)
-                toJsDelivrMirror(c)?.let { add(it) }
+                add(c to false)
+                toJsDelivrMirror(c)?.let { add(it to true) }
             }
-        }.distinct()
+        }.distinctBy { it.first }
 
-        var lastFailure: Throwable? = null
-        for (candidate in candidates) {
+        var primaryFailure: Throwable? = null
+        var anyFailure: Throwable? = null
+        for ((candidate, isMirror) in candidates) {
             try {
                 val (finalUrl, bytes) = executeGetBytes(candidate)
                 if (looksLikeHtml(bytes)) {
                     val isShortcodeCandidate = candidate.startsWith("$SHORTCODE_BASE_URL/") ||
                         candidate.startsWith("$PYMD_SHORTCODE_BASE_URL/")
-                    if (isShortcodeCandidate && finalUrl != candidate && !finalUrl.startsWith("$SHORTCODE_BASE_URL/") && !finalUrl.startsWith("$PYMD_SHORTCODE_BASE_URL/")) {
+                    if (isShortcodeCandidate &&
+                        finalUrl != candidate &&
+                        !finalUrl.startsWith("$SHORTCODE_BASE_URL/") &&
+                        !finalUrl.startsWith("$PYMD_SHORTCODE_BASE_URL/")
+                    ) {
                         val expandedFromRedirect = expandManifestCandidates(finalUrl)
                         for (redirectedCandidate in expandedFromRedirect) {
                             try {
@@ -161,11 +167,54 @@ class RepoUrlResolver @Inject constructor(
                 }
                 return finalUrl to bytes
             } catch (t: Throwable) {
-                lastFailure = t
+                if (!isMirror && primaryFailure == null) {
+                    primaryFailure = t
+                }
+                anyFailure = t
             }
         }
-        throw lastFailure ?: IllegalStateException("Failed to fetch repository manifest from $normalized")
+
+        // Fallback: if a direct raw.githubusercontent.com/<owner>/<repo>/... file 404ed,
+        // probe common manifest files in that repository before reporting failure.
+        val ghOwnerRepo = extractRawGitHubOwnerRepo(normalized)
+        if (ghOwnerRepo != null) {
+            val (owner, repo) = ghOwnerRepo
+            val repoFallbacks = buildRepoRootManifestFallbacks(owner, repo)
+                .filterNot { f -> candidates.any { it.first.equals(f, ignoreCase = true) } }
+            for (fb in repoFallbacks) {
+                try {
+                    val (finalUrl, bytes) = executeGetBytes(fb)
+                    if (!looksLikeHtml(bytes)) {
+                        return finalUrl to bytes
+                    }
+                } catch (_: Throwable) {
+                }
+            }
+        }
+
+        throw primaryFailure
+            ?: anyFailure
+            ?: IllegalStateException("Failed to fetch repository manifest from $normalized")
     }
+
+    private fun extractRawGitHubOwnerRepo(url: String): Pair<String, String>? {
+        val m = Regex("^https?://(?:raw\\.githubusercontent\\.com|cdn\\.jsdelivr\\.net/gh)/([^/]+)/([^/@]+)")
+            .find(url.trim()) ?: return null
+        return m.groupValues[1] to m.groupValues[2].removeSuffix(".git")
+    }
+
+    private fun buildRepoRootManifestFallbacks(owner: String, repo: String): List<String> = listOf(
+        "https://raw.githubusercontent.com/$owner/$repo/main/manifest.json",
+        "https://raw.githubusercontent.com/$owner/$repo/main/repo.json",
+        "https://raw.githubusercontent.com/$owner/$repo/main/index.json",
+        "https://raw.githubusercontent.com/$owner/$repo/master/manifest.json",
+        "https://raw.githubusercontent.com/$owner/$repo/master/repo.json",
+        "https://raw.githubusercontent.com/$owner/$repo/master/index.json",
+        "https://raw.githubusercontent.com/$owner/$repo/builds/repo.json",
+        "https://raw.githubusercontent.com/$owner/$repo/builds/plugins.json",
+        "https://raw.githubusercontent.com/$owner/$repo/repo/index.min.json",
+        "https://raw.githubusercontent.com/$owner/$repo/repo/index.json"
+    )
 
     private fun looksLikeHtml(bytes: ByteArray): Boolean {
         var i = 0
