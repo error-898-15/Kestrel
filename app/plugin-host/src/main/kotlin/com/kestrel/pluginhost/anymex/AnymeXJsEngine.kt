@@ -547,13 +547,9 @@ class AnymeXJsEngine @Inject constructor(
             HostHttpResponse(
                 statusCode = resp.code,
                 body = resp.body?.string().orEmpty(),
-                headersJson = json.encodeToString(
-                    kotlinx.serialization.builtins.MapSerializer(
-                        kotlinx.serialization.builtins.serializer<String>(),
-                        kotlinx.serialization.builtins.serializer<String>()
-                    ),
-                    respHeaders
-                )
+                headersJson = JsonObject(
+                    respHeaders.mapValues { JsonPrimitive(it.value) }
+                ).toString()
             )
         }
     }
