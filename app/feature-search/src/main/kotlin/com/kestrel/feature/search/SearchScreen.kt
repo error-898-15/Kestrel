@@ -112,6 +112,7 @@ import java.util.Locale
 fun SearchScreen(
     singleProviderMode: Boolean = false,
     initialProviderId: String? = null,
+    initialQuery: String? = null,
     appDeviceMode: AppDeviceMode = AppDeviceMode.AUTO,
     tvPosterScale: Float = 1.0f,
     tvSearchStyle: TvSearchStyle = TvSearchStyle.MODERN,
@@ -129,6 +130,15 @@ fun SearchScreen(
 
     LaunchedEffect(singleProviderMode, initialProviderId) {
         viewModel.configureScope(singleProviderMode, initialProviderId)
+    }
+
+    // Opened with a ready query (e.g. an AI Curator pick): fill the box and run the search once.
+    LaunchedEffect(initialQuery) {
+        val q = initialQuery?.trim().orEmpty()
+        if (q.isNotEmpty() && q != state.query.trim()) {
+            viewModel.onQueryChanged(q)
+            viewModel.submitSearch()
+        }
     }
 
     if (rememberIsTvLayout(appDeviceMode)) {

@@ -684,6 +684,17 @@ fun TvSettingsScreen(
                                         onClick = { onOpenPhoneSubPage(SettingsDestination.SERVERS) }
                                     )
                                 }
+                                KestrelNextSettingsFolder.entries.forEach { folder ->
+                                    item(key = "tv_kestrel_next_${folder.name.lowercase()}") {
+                                        TvSettingActionRow(
+                                            title = folder.title,
+                                            subtitle = folder.subtitle,
+                                            trailingText = "Open >",
+                                            rowBg = rowBg,
+                                            onClick = { onOpenPhoneSubPage(folder.destination) }
+                                        )
+                                    }
+                                }
                             }
 
                             TvSettingsCategory.PLAYBACK -> {

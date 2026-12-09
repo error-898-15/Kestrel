@@ -274,7 +274,7 @@ sealed class KestrelRoute(
     data object LiveTv : KestrelRoute("livetv", "Live TV", Icons.Outlined.LiveTv, Icons.Filled.LiveTv)
     data object Music : KestrelRoute("music", "Music", Icons.Outlined.MusicNote, Icons.Filled.MusicNote)
     data object Search : KestrelRoute(
-        "search?providerId={providerId}&singleProvider={singleProvider}",
+        "search?providerId={providerId}&singleProvider={singleProvider}&query={query}",
         "Search",
         Icons.Outlined.Search,
         Icons.Filled.Search
@@ -299,9 +299,14 @@ private val ClassicTopLevelRoutes = listOf(
 private fun iptvPlayerRoute(channelId: String): String =
     "iptv_player?channelId=${URLEncoder.encode(channelId, "UTF-8")}"
 
-private fun searchRoute(providerId: String? = null, singleProvider: Boolean = false): String {
+private fun searchRoute(
+    providerId: String? = null,
+    singleProvider: Boolean = false,
+    query: String? = null
+): String {
     val encoded = URLEncoder.encode(providerId.orEmpty(), "UTF-8")
-    return "search?providerId=$encoded&singleProvider=$singleProvider"
+    val encodedQuery = URLEncoder.encode(query.orEmpty(), "UTF-8")
+    return "search?providerId=$encoded&singleProvider=$singleProvider&query=$encodedQuery"
 }
 
 private fun detailsRoute(providerId: String, url: String, resume: Boolean = false): String =
@@ -542,14 +547,17 @@ fun KestrelAppShell(
                     route = KestrelRoute.Search.route,
                     arguments = listOf(
                         navArgument("providerId") { type = NavType.StringType; defaultValue = "" },
-                        navArgument("singleProvider") { type = NavType.BoolType; defaultValue = false }
+                        navArgument("singleProvider") { type = NavType.BoolType; defaultValue = false },
+                        navArgument("query") { type = NavType.StringType; defaultValue = "" }
                     )
                 ) { entry ->
                     val argProviderId = entry.arguments?.getString("providerId").orEmpty().ifBlank { null }
                     val argSingle = entry.arguments?.getBoolean("singleProvider") ?: false
+                    val argQuery = entry.arguments?.getString("query").orEmpty().ifBlank { null }
                     SearchScreen(
                         singleProviderMode = argSingle,
                         initialProviderId = argProviderId,
+                        initialQuery = argQuery,
                         appDeviceMode = customize.appDeviceMode,
                         tvPosterScale = customize.tvPosterScale,
                         tvSearchStyle = customize.tvSearchStyle,
@@ -629,7 +637,8 @@ fun KestrelAppShell(
                             }
                         },
                         onOpenAppUpdateDialog = { showUpdateDialogManually = true },
-                        onOpenMediaDetails = { pId, mUrl -> navController.navigate(detailsRoute(pId, mUrl)) }
+                        onOpenMediaDetails = { pId, mUrl -> navController.navigate(detailsRoute(pId, mUrl)) },
+                        onOpenSearchForPick = { query -> navigateToTopTab(searchRoute(query = query)) }
                     )
                 }
 

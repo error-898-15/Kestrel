@@ -16,8 +16,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
  * 3. Integrations & Kestrel Auth (TMDB, AniList, Trakt, MAL, Simkl, OMDb, TVDB, Fanart.tv)
  * 4. AI Curator (Multi-AI Chat + Proactive Recommendations)
  *
- * Add these 4 enum entries to `SettingsDestination` in `SettingsScreen.kt` and `TvSettingsCategory`
- * in `TvSettingsScreen.kt`, then delegate rendering to `KestrelNextSettingsHost`.
+ * Wired into `SettingsDestination` (phone hub section "Discover & Integrations" and settings search)
+ * and the TV "Content" category; both render through `KestrelNextSettingsHost`.
  */
 enum class KestrelNextSettingsFolder(
     val title: String,
@@ -45,6 +45,19 @@ enum class KestrelNextSettingsFolder(
         icon = Icons.Outlined.AutoAwesome
     )
 }
+
+/** Settings back-stack destination that opens this folder. */
+val KestrelNextSettingsFolder.destination: SettingsDestination
+    get() = when (this) {
+        KestrelNextSettingsFolder.BROWSE_REPOSITORY -> SettingsDestination.BROWSE_REPOSITORY
+        KestrelNextSettingsFolder.HOME_SERVERS -> SettingsDestination.HOME_SERVERS
+        KestrelNextSettingsFolder.INTEGRATIONS_AUTH -> SettingsDestination.INTEGRATIONS_AUTH
+        KestrelNextSettingsFolder.AI_CURATOR -> SettingsDestination.AI_CURATOR
+    }
+
+/** Folder rendered for a settings destination, or null when the destination is not one of these folders. */
+fun SettingsDestination.toKestrelNextFolder(): KestrelNextSettingsFolder? =
+    KestrelNextSettingsFolder.entries.firstOrNull { it.destination == this }
 
 @Composable
 fun KestrelNextSettingsHost(

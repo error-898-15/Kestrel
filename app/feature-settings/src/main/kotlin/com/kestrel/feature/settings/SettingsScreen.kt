@@ -214,7 +214,11 @@ enum class SettingsDestination {
     PLAYER_CUSTOMIZATION,
     ICON_CREATOR_STUDIO,
     WATCH_PARTY,
-    NOTIFICATIONS
+    NOTIFICATIONS,
+    BROWSE_REPOSITORY,
+    HOME_SERVERS,
+    INTEGRATIONS_AUTH,
+    AI_CURATOR
 }
 
 private data class SettingsSearchEntry(
@@ -250,6 +254,7 @@ fun SettingsScreen(
     initialRepoDetailId: String? = null,
     onOpenAppUpdateDialog: () -> Unit = {},
     onOpenMediaDetails: (String, String) -> Unit = { _, _ -> },
+    onOpenSearchForPick: (String) -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
@@ -551,6 +556,21 @@ fun SettingsScreen(
                         onSendChat = viewModel::sendWatchPartyChatFromSettings,
                         onSaveRelayUrl = viewModel::saveWatchPartyRelayUrl
                     )
+                }
+
+                SettingsDestination.BROWSE_REPOSITORY,
+                SettingsDestination.HOME_SERVERS,
+                SettingsDestination.INTEGRATIONS_AUTH,
+                SettingsDestination.AI_CURATOR -> {
+                    val folder = page.toKestrelNextFolder()
+                    if (folder != null) {
+                        KestrelNextSettingsHost(
+                            folder = folder,
+                            isTv = isTvLayout,
+                            onBack = navigateBack,
+                            onOpenSearchForPick = onOpenSearchForPick
+                        )
+                    }
                 }
 
                 SettingsDestination.ADDONS -> {
@@ -962,6 +982,34 @@ private fun SettingsHubPage(
                 keywords = "watch party room code friends chat sync stream relay",
                 icon = Icons.Outlined.Group,
                 destination = SettingsDestination.WATCH_PARTY
+            ),
+            SettingsSearchEntry(
+                title = KestrelNextSettingsFolder.BROWSE_REPOSITORY.title,
+                breadcrumb = "Discover • ${KestrelNextSettingsFolder.BROWSE_REPOSITORY.subtitle}",
+                keywords = "browse repository github discover find repo cloudstream cs3 nuvio stremio anymex legado vega zangetsu skystream hikari aniyomi",
+                icon = KestrelNextSettingsFolder.BROWSE_REPOSITORY.icon,
+                destination = SettingsDestination.BROWSE_REPOSITORY
+            ),
+            SettingsSearchEntry(
+                title = KestrelNextSettingsFolder.HOME_SERVERS.title,
+                breadcrumb = "Discover • ${KestrelNextSettingsFolder.HOME_SERVERS.subtitle}",
+                keywords = "home servers jellyfin emby plex komga kavita webdav lan scan quick connect media server",
+                icon = KestrelNextSettingsFolder.HOME_SERVERS.icon,
+                destination = SettingsDestination.HOME_SERVERS
+            ),
+            SettingsSearchEntry(
+                title = KestrelNextSettingsFolder.INTEGRATIONS_AUTH.title,
+                breadcrumb = "Discover • ${KestrelNextSettingsFolder.INTEGRATIONS_AUTH.subtitle}",
+                keywords = "integrations auth tmdb anilist trakt mal myanimelist simkl omdb tvdb fanart rating sync login account",
+                icon = KestrelNextSettingsFolder.INTEGRATIONS_AUTH.icon,
+                destination = SettingsDestination.INTEGRATIONS_AUTH
+            ),
+            SettingsSearchEntry(
+                title = KestrelNextSettingsFolder.AI_CURATOR.title,
+                breadcrumb = "Discover • ${KestrelNextSettingsFolder.AI_CURATOR.subtitle}",
+                keywords = "ai curator chat gemini openai chatgpt claude anthropic groq openrouter ollama recommendations picks",
+                icon = KestrelNextSettingsFolder.AI_CURATOR.icon,
+                destination = SettingsDestination.AI_CURATOR
             ),
             SettingsSearchEntry(
                 title = "App Mode",
@@ -1387,6 +1435,30 @@ private fun SettingsHubPage(
                         subtitle = modeSummary,
                         onClick = { onNavigate(SettingsDestination.SERVERS) }
                     )
+                }
+            }
+
+            // Section 2b: Discover, Home Servers, Integrations & AI Curator
+            item(key = "label_kestrel_next") {
+                SectionEyebrow("DISCOVER & INTEGRATIONS")
+            }
+            item(key = "group_kestrel_next") {
+                OledGroupCard {
+                    val folders = KestrelNextSettingsFolder.entries
+                    folders.forEachIndexed { index, folder ->
+                        SettingsMenuRow(
+                            icon = folder.icon,
+                            title = folder.title,
+                            subtitle = folder.subtitle,
+                            onClick = { onNavigate(folder.destination) }
+                        )
+                        if (index < folders.lastIndex) {
+                            HorizontalDivider(
+                                color = DividerLine,
+                                modifier = Modifier.padding(start = 68.dp, end = 16.dp)
+                            )
+                        }
+                    }
                 }
             }
 
