@@ -29,7 +29,7 @@ data class ParsedAnymeXVideoRepo(
 /**
  * Auto-detecting parser for:
  * 1. AnymeX / Mangayomi JSON repositories (`anime_index.json`, `index.json`, `novel_index.json`)
- * 2. AnymeX / Sora JSON module repositories (`modules/*.json` or module arrays)
+ * 2. AnymeX / Sora JSON module repositories (`modules/<name>.json` files or module arrays)
  * 3. Legado 3.0 BookSource JSON repositories (single object or array of BookSource JSON definitions)
  *
  * Also supports ANY user-supplied GitHub repository URL by resolving common index paths automatically.
