@@ -63,9 +63,8 @@ class AnymeXAnimeAdapter(
         else -> MediaType.ANIME
     }
 
-    // Sora modules that lack a native catalog function are search/stream-only (no fake "a/one/love" rows).
-    override val hasCatalog: Boolean = !descriptor.format.equals("SORA", ignoreCase = true) ||
-        engine.hasNativeSoraCatalog(scriptCode)
+    // Every installed AnymeX / Sora video provider is selectable on Home and browses live titles from its own source.
+    override val hasCatalog: Boolean = true
     override val iconUrl: String? = descriptor.iconUrl
 
     private val requestHeaders: Map<String, String> = buildMap {

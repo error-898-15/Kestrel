@@ -32,6 +32,8 @@ import com.kestrel.domain.repository.UniversalScraperRepository
 import com.kestrel.pluginhost.metaaddons.MetaAddonConfig
 import com.kestrel.pluginhost.metaaddons.MetaAddonHub
 import com.kestrel.pluginhost.nuvio.CinemetaCatalogClient
+import com.kestrel.pluginhost.nuvio.NuvioAdapter
+import com.kestrel.pluginhost.nuvio.NuvioNiche
 import com.kestrel.pluginhost.nuvio.ResolvedExternalIds
 import com.kestrel.pluginhost.settings.ProviderSettingsStore
 import com.kestrel.pluginhost.stremio.StremioAdapter
@@ -154,9 +156,29 @@ class CatalogRepositoryImpl @Inject constructor(
         page: Int
     ): Flow<ProviderCatalogResult> = channelFlow {
         syncEnabledPlugins(force = false)
-        val providers = runtimeLoader.activeProviders.first()
+        val matching = runtimeLoader.activeProviders.first()
             .filter { it.hasCatalog }
             .filter { providerFilterId == null || it.providerId == providerFilterId }
+
+        val providers = if (providerFilterId == null) {
+            val seenNuvioNiches = HashSet<NuvioNiche>()
+            matching.filter { provider ->
+                if (provider is NuvioAdapter && !provider.hasNativeScriptCatalog()) {
+                    val niche = cinemetaCatalogClient.classifyNiche(
+                        internalName = provider.providerId,
+                        displayName = provider.name,
+                        description = "",
+                        language = provider.language,
+                        supportedTypes = provider.supportedTypes
+                    )
+                    seenNuvioNiches.add(niche)
+                } else {
+                    true
+                }
+            }
+        } else {
+            matching
+        }
 
         val semaphore = Semaphore(MAX_CONCURRENT_PROVIDERS)
         supervisorScope {

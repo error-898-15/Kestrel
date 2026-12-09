@@ -150,7 +150,7 @@ class HomeViewModel @Inject constructor(
             val installedPluginMetaFlow = extensionRepository.plugins
                 .map { plugins ->
                     plugins.asSequence()
-                        .filter { it.isEnabled && it.localFilePath != null }
+                        .filter { it.isEnabled }
                         .associate { plugin ->
                             plugin.id to HomePluginMeta(
                                 id = plugin.id,

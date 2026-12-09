@@ -156,11 +156,33 @@ class AnymeXJsEngine @Inject constructor(
     ): List<AnymeXMediaItem> = withContext(Dispatchers.IO) {
         val hydrated = hydrateDescriptorFromScript(descriptor, scriptCode)
         if (hydrated.format.equals("SORA", ignoreCase = true)) {
-            if (!hasNativeSoraCatalog(scriptCode)) return@withContext emptyList()
-            for (fn in listOf("getHome", "getCatalog", "fetchPopular", "getPopular")) {
-                if (!Regex("""\b$fn\b""").containsMatchIn(scriptCode)) continue
+            if (hasNativeSoraCatalog(scriptCode)) {
+                for (fn in listOf("getHome", "getCatalog", "fetchPopular", "getPopular")) {
+                    if (!Regex("""\b$fn\b""").containsMatchIn(scriptCode)) continue
+                    val res = runCatching {
+                        invokeSoraMethod(hydrated, scriptCode, fn, JSONArray().put(page).toString())
+                    }.getOrNull() ?: continue
+                    val items = parseSoraSearch(res.opt("data"), hydrated.baseUrl)
+                    if (items.isNotEmpty()) return@withContext items
+                }
+            }
+            if (page > 1) return@withContext emptyList()
+            // Standard Sora modules expose searchResults(keyword) as their sole listing entrypoint.
+            // Try empty query first (returns real homepage listing on sites like Anikoto), then
+            // the module's declared sampleQuery (stored in descriptor.apiUrl), then broad live queries.
+            val sampleQuery = hydrated.apiUrl.trim()
+                .takeIf { it.isNotEmpty() && !it.startsWith("http", ignoreCase = true) }
+            val probeQueries = buildList {
+                add("")
+                if (!sampleQuery.isNullOrBlank()) add(sampleQuery)
+                add("a")
+                add("one")
+                add("the")
+                add("2025")
+            }.distinct()
+            for (q in probeQueries) {
                 val res = runCatching {
-                    invokeSoraMethod(hydrated, scriptCode, fn, JSONArray().put(page).toString())
+                    invokeSoraMethod(hydrated, scriptCode, "searchResults", JSONArray().put(q).toString())
                 }.getOrNull() ?: continue
                 val items = parseSoraSearch(res.opt("data"), hydrated.baseUrl)
                 if (items.isNotEmpty()) return@withContext items
@@ -185,11 +207,20 @@ class AnymeXJsEngine @Inject constructor(
     ): List<AnymeXMediaItem> = withContext(Dispatchers.IO) {
         val hydrated = hydrateDescriptorFromScript(descriptor, scriptCode)
         if (hydrated.format.equals("SORA", ignoreCase = true)) {
-            if (!hasNativeSoraCatalog(scriptCode)) return@withContext emptyList()
-            for (fn in listOf("fetchLatest", "getLatestUpdates", "getLatest")) {
-                if (!Regex("""\b$fn\b""").containsMatchIn(scriptCode)) continue
+            if (hasNativeSoraCatalog(scriptCode)) {
+                for (fn in listOf("fetchLatest", "getLatestUpdates", "getLatest")) {
+                    if (!Regex("""\b$fn\b""").containsMatchIn(scriptCode)) continue
+                    val res = runCatching {
+                        invokeSoraMethod(hydrated, scriptCode, fn, JSONArray().put(page).toString())
+                    }.getOrNull() ?: continue
+                    val items = parseSoraSearch(res.opt("data"), hydrated.baseUrl)
+                    if (items.isNotEmpty()) return@withContext items
+                }
+            }
+            if (page > 1) return@withContext emptyList()
+            for (q in listOf("2026", "2025", "new")) {
                 val res = runCatching {
-                    invokeSoraMethod(hydrated, scriptCode, fn, JSONArray().put(page).toString())
+                    invokeSoraMethod(hydrated, scriptCode, "searchResults", JSONArray().put(q).toString())
                 }.getOrNull() ?: continue
                 val items = parseSoraSearch(res.opt("data"), hydrated.baseUrl)
                 if (items.isNotEmpty()) return@withContext items
@@ -1364,10 +1395,17 @@ class AnymeXJsEngine @Inject constructor(
         }
         return arr.mapNotNull { el ->
             val obj = el as? JsonObject ?: return@mapNotNull null
-            val title = obj.str("title") ?: obj.str("name") ?: return@mapNotNull null
-            val href = obj.str("href") ?: obj.str("url") ?: obj.str("link") ?: return@mapNotNull null
-            val img = (obj.str("image") ?: obj.str("poster") ?: obj.str("imageUrl"))?.let { resolveUrl(baseUrl, it) }
-            AnymeXMediaItem(name = title.trim(), link = resolveUrl(baseUrl, href.trim()), imageUrl = img)
+            val title = (obj.str("title") ?: obj.str("name"))?.trim()?.takeIf { it.isNotBlank() }
+                ?: return@mapNotNull null
+            if (title.equals("Error", ignoreCase = true) || title.equals("No results", ignoreCase = true)) {
+                return@mapNotNull null
+            }
+            val href = (obj.str("href") ?: obj.str("url") ?: obj.str("link"))?.trim()?.takeIf { it.isNotBlank() }
+                ?: return@mapNotNull null
+            val img = (obj.str("image") ?: obj.str("poster") ?: obj.str("imageUrl"))
+                ?.trim()?.takeIf { it.isNotBlank() }
+                ?.let { resolveUrl(baseUrl, it) }
+            AnymeXMediaItem(name = title, link = resolveUrl(baseUrl, href), imageUrl = img)
         }
     }
 

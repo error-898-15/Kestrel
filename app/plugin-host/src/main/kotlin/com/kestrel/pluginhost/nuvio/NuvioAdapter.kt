@@ -76,33 +76,62 @@ class NuvioAdapter(
         return text
     }
 
-    private fun scriptExportsCatalog(): Boolean {
+    fun hasNativeScriptCatalog(): Boolean {
         val code = readScriptCached() ?: return false
         return CATALOG_EXPORT_REGEX.containsMatchIn(code)
     }
 
-    override val hasCatalog: Boolean
-        get() = scriptExportsCatalog()
+    // Every installed Nuvio plugin is selectable on Home (uses its own JS catalog if present,
+    // or live TMDB discovery catalogs backed by this Nuvio plugin's real stream servers).
+    override val hasCatalog: Boolean = true
+
+    private fun configuredTmdbKey(): String? {
+        val values = settingsStore?.getValues(pluginId).orEmpty()
+        return (values["tmdbApiKey"] ?: values["tmdb_api_key"] ?: values["TMDB_API_KEY"])
+            ?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
+    private fun buildCatalogProfile(): NuvioCatalogProfile = NuvioCatalogProfile(
+        providerId = providerId,
+        internalName = plugin.internalName,
+        displayName = plugin.displayName,
+        description = plugin.description,
+        language = plugin.language,
+        supportedTypes = supportedTypes,
+        customTmdbApiKey = configuredTmdbKey()
+    )
 
     override suspend fun getCatalog(page: Int): Result<List<CatalogRow>> =
         sandbox.execute(pluginId) {
             val safePage = page.coerceAtLeast(1)
-            val scriptCode = readScriptCached() ?: return@execute emptyList()
-            if (!CATALOG_EXPORT_REGEX.containsMatchIn(scriptCode)) {
-                return@execute emptyList()
+            val scriptCode = readScriptCached()
+            if (scriptCode != null && CATALOG_EXPORT_REGEX.containsMatchIn(scriptCode)) {
+                val customOut = runCatching {
+                    engine.executeGetCatalog(
+                        pluginId = pluginId,
+                        scraperId = plugin.internalName,
+                        scriptCode = scriptCode,
+                        page = safePage
+                    )
+                }.getOrNull()
+                if (customOut != null && customOut.optBoolean("hasCustomCatalog", false)) {
+                    val rows = parseCustomCatalogSections(customOut.optJSONArray("sections"))
+                    if (rows.isNotEmpty()) return@execute rows
+                }
             }
-            val customOut = runCatching {
-                engine.executeGetCatalog(
-                    pluginId = pluginId,
-                    scraperId = plugin.internalName,
-                    scriptCode = scriptCode,
-                    page = safePage
+            // Stream-server Nuvio plugins browse real live TMDB catalogs and resolve servers via getStreams(tmdbId)
+            val tmdbSections = catalogClient.fetchLiveTmdbCatalogs(buildCatalogProfile(), safePage)
+            tmdbSections.mapNotNull { section ->
+                val summaries = section.items.map { mapTmdbSummary(it) }
+                if (summaries.isEmpty()) null
+                else CatalogRow(
+                    id = stableId("$providerId:${section.id}:$safePage"),
+                    providerId = providerId,
+                    providerName = name,
+                    title = "$name • ${section.title}",
+                    items = summaries,
+                    hasNextPage = summaries.size >= 15
                 )
-            }.getOrNull() ?: return@execute emptyList()
-            if (customOut.optBoolean("hasCustomCatalog", false)) {
-                parseCustomCatalogSections(customOut.optJSONArray("sections"))
-            } else {
-                emptyList()
             }
         }
 
@@ -111,45 +140,120 @@ class NuvioAdapter(
             val trimmed = query.trim()
             if (trimmed.isBlank()) return@execute emptyList()
             val safePage = page.coerceAtLeast(1)
-            val scriptCode = readScriptCached() ?: return@execute emptyList()
-            if (!SEARCH_EXPORT_REGEX.containsMatchIn(scriptCode)) {
-                return@execute emptyList()
+            val scriptCode = readScriptCached()
+            if (scriptCode != null && SEARCH_EXPORT_REGEX.containsMatchIn(scriptCode)) {
+                val customOut = runCatching {
+                    engine.executeSearch(
+                        pluginId = pluginId,
+                        scraperId = plugin.internalName,
+                        scriptCode = scriptCode,
+                        query = trimmed,
+                        page = safePage
+                    )
+                }.getOrNull()
+                if (customOut != null && customOut.optBoolean("hasCustomSearch", false)) {
+                    val items = parseCustomSummaryArray(customOut.optJSONArray("items"))
+                    if (items.isNotEmpty()) return@execute items
+                }
             }
-            val customOut = runCatching {
-                engine.executeSearch(
-                    pluginId = pluginId,
-                    scraperId = plugin.internalName,
-                    scriptCode = scriptCode,
-                    query = trimmed,
-                    page = safePage
-                )
-            }.getOrNull() ?: return@execute emptyList()
-            if (customOut.optBoolean("hasCustomSearch", false)) {
-                parseCustomSummaryArray(customOut.optJSONArray("items"))
-            } else {
-                emptyList()
-            }
+            catalogClient.searchLiveTmdb(trimmed, safePage, configuredTmdbKey())
+                .map { mapTmdbSummary(it) }
         }
 
     override suspend fun load(url: String): Result<MediaDetails> =
         sandbox.execute(pluginId) {
             when {
                 url.startsWith("nuvio:") -> loadCustomNuvioDetails(url)
-                else -> {
-                    val target = parseTarget(url)
-                    val kind = if (target.mediaType.equals("movie", ignoreCase = true)) MediaType.MOVIE else MediaType.TV_SERIES
-                    MediaDetails(
-                        id = stableId("$providerId:$url"),
-                        providerId = providerId,
-                        providerName = name,
-                        title = url,
-                        url = url,
-                        type = kind,
-                        playDataUrl = buildToken(target)
-                    )
-                }
+                else -> loadTmdbBackedDetails(url)
             }
         }
+
+    private fun mapTmdbSummary(item: CinemetaCatalogItem): MediaSummary {
+        val tmdbId = item.moviedbId?.takeIf { it.isNotBlank() } ?: item.id
+        val isMovie = item.type.equals("movie", ignoreCase = true)
+        val kindToken = if (isMovie) "movie" else "tv"
+        val mediaType = when {
+            isMovie -> MediaType.MOVIE
+            item.genres.any { it.equals("Animation", ignoreCase = true) } &&
+                MediaType.ANIME in supportedTypes -> MediaType.ANIME
+            else -> MediaType.TV_SERIES
+        }
+        return MediaSummary(
+            id = stableId("$providerId:tmdb:$kindToken:$tmdbId"),
+            providerId = providerId,
+            providerName = name,
+            title = item.name,
+            url = "tmdb:$kindToken:$tmdbId",
+            type = mediaType,
+            posterUrl = item.poster,
+            year = item.releaseInfo?.take(4)?.toIntOrNull(),
+            rating = item.imdbRating?.toDoubleOrNull(),
+            genres = item.genres.take(3),
+            backdropUrl = item.backdrop
+        )
+    }
+
+    private suspend fun loadTmdbBackedDetails(url: String): MediaDetails {
+        val rawTarget = parseTarget(url)
+        val resolvedId = resolveNumericTmdbIdIfNeeded(rawTarget)
+        val isMovie = rawTarget.mediaType.equals("movie", ignoreCase = true)
+        val kindToken = if (isMovie) "movie" else "tv"
+        val tmdbMeta = if (resolvedId.all(Char::isDigit) && resolvedId.isNotEmpty()) {
+            runCatching { catalogClient.fetchTmdbMeta(kindToken, resolvedId, configuredTmdbKey()) }.getOrNull()
+        } else {
+            null
+        }
+        if (tmdbMeta != null) {
+            val tmdbId = tmdbMeta.moviedbId?.takeIf { it.isNotBlank() } ?: resolvedId
+            val episodes = if (!isMovie) {
+                tmdbMeta.videos.mapIndexed { idx, v ->
+                    val s = v.season ?: 1
+                    val e = v.episode ?: (idx + 1)
+                    Episode(
+                        id = stableId("$providerId:$tmdbId:s${s}e$e"),
+                        name = v.title ?: "Episode $e",
+                        season = s,
+                        episodeNumber = e,
+                        dataUrl = "tmdb:$tmdbId:tv:$s:$e",
+                        posterUrl = v.thumbnail,
+                        description = v.overview
+                    )
+                }
+            } else {
+                emptyList()
+            }
+            val mediaType = if (isMovie) MediaType.MOVIE else MediaType.TV_SERIES
+            return MediaDetails(
+                id = stableId("$providerId:tmdb:$kindToken:$tmdbId"),
+                providerId = providerId,
+                providerName = name,
+                title = tmdbMeta.name,
+                url = url,
+                type = mediaType,
+                plot = tmdbMeta.description,
+                posterUrl = tmdbMeta.poster,
+                backdropUrl = tmdbMeta.background ?: tmdbMeta.poster,
+                logoUrl = tmdbMeta.logo,
+                year = tmdbMeta.releaseInfo?.take(4)?.toIntOrNull(),
+                durationMinutes = tmdbMeta.runtime?.filter(Char::isDigit)?.toIntOrNull(),
+                rating = tmdbMeta.imdbRating?.toDoubleOrNull(),
+                tags = tmdbMeta.genres,
+                actors = tmdbMeta.cast.map { ActorCredit(name = it) },
+                episodes = episodes,
+                playDataUrl = if (episodes.isEmpty()) "tmdb:$tmdbId:$kindToken" else episodes.first().dataUrl
+            )
+        }
+        val kind = if (isMovie) MediaType.MOVIE else MediaType.TV_SERIES
+        return MediaDetails(
+            id = stableId("$providerId:$url"),
+            providerId = providerId,
+            providerName = name,
+            title = url,
+            url = url,
+            type = kind,
+            playDataUrl = buildToken(rawTarget.copy(tmdbId = resolvedId))
+        )
+    }
 
     private suspend fun loadCustomNuvioDetails(url: String): MediaDetails {
         val rawId = url.removePrefix("nuvio:")

@@ -36,7 +36,9 @@ data class CinemetaCatalogItem(
     val releaseInfo: String?,
     val imdbRating: String?,
     val moviedbId: String?,
-    val sourceKind: String = "cinemeta"
+    val sourceKind: String = "cinemeta",
+    val backdrop: String? = null,
+    val genres: List<String> = emptyList()
 )
 
 data class CinemetaCatalogSection(
@@ -559,7 +561,7 @@ class CinemetaCatalogClient @Inject constructor(
         val effectiveTmdbKey = tmdbApiKey?.trim()?.takeIf { it.isNotBlank() }
             ?: MetaAddonConfig.TMDB_API_KEYS.firstOrNull()
 
-        val tmdbInlineRegex = Regex("""(?i)tmdb(?:meta)?:(?:(?:movie|series|tv|anime):)?(\d{1,9})""")
+        val tmdbInlineRegex = Regex("""(?i)tmdb(?:meta)?:(?:(?:movie|series|tv|anime):)?(\d{1,9})(?!\d)""")
         for (s in hints) {
             if (tmdbId == null) {
                 tmdbInlineRegex.find(s)?.groupValues?.getOrNull(1)?.let { tmdbId = it }
@@ -1216,8 +1218,10 @@ class CinemetaCatalogClient @Inject constructor(
                     val id = o.primitiveStr("id") ?: return@mapNotNull null
                     val itemTitle = o.str("title") ?: o.str("name") ?: return@mapNotNull null
                     val poster = o.str("poster_path")?.let { "https://image.tmdb.org/t/p/w500$it" }
+                    val backdrop = o.str("backdrop_path")?.let { "https://image.tmdb.org/t/p/w1280$it" }
                     val year = (o.str("release_date") ?: o.str("first_air_date"))?.take(4)
                     val rating = (o["vote_average"] as? JsonPrimitive)?.doubleOrNull?.let { String.format(Locale.US, "%.1f", it) }
+                    val genres = mapTmdbGenreIds(o["genre_ids"] as? JsonArray)
                     CinemetaCatalogItem(
                         id = id,
                         type = if (kind == "movie") "movie" else "series",
@@ -1226,7 +1230,9 @@ class CinemetaCatalogClient @Inject constructor(
                         releaseInfo = year,
                         imdbRating = rating,
                         moviedbId = id,
-                        sourceKind = "tmdb"
+                        sourceKind = "tmdb",
+                        backdrop = backdrop,
+                        genres = genres
                     )
                 }
                 if (items.isEmpty()) null else CinemetaCatalogSection("tmdb:$title", title, items)
@@ -1234,19 +1240,119 @@ class CinemetaCatalogClient @Inject constructor(
         }.awaitAll().filterNotNull()
     }
 
-    suspend fun fetchTmdbMeta(type: String, tmdbId: String, apiKey: String): CinemetaMetaDetail? {
+    /**
+     * Fetches REAL live TMDB catalogs for a Nuvio stream-server plugin using either the plugin's
+     * configured TMDB key or the built-in TMDB keys. Never falls back to fake static title pools.
+     */
+    suspend fun fetchLiveTmdbCatalogs(
+        profile: NuvioCatalogProfile,
+        page: Int = 1
+    ): List<CinemetaCatalogSection> {
+        val safePage = page.coerceAtLeast(1)
+        val niche = classifyNiche(
+            internalName = profile.internalName,
+            displayName = profile.displayName,
+            description = profile.description,
+            language = profile.language,
+            supportedTypes = profile.supportedTypes
+        )
+        val cacheKey = "live_tmdb:${niche.name}:${profile.supportedTypes.sortedBy { it.name }.joinToString(",")}:$safePage"
+        providerCatalogCache[cacheKey]?.takeIf {
+            System.currentTimeMillis() - it.fetchedAtMs < CACHE_TTL_MS && it.sections.isNotEmpty()
+        }?.let { return it.sections }
+
+        val keys = buildList {
+            profile.customTmdbApiKey?.trim()?.takeIf { it.isNotEmpty() }?.let { add(it) }
+            addAll(MetaAddonConfig.TMDB_API_KEYS)
+        }.distinct()
+
+        for (apiKey in keys) {
+            val sections = runCatching {
+                fetchTmdbNicheCatalogs(profile, niche, safePage, apiKey)
+            }.getOrDefault(emptyList())
+            if (sections.isNotEmpty()) {
+                providerCatalogCache[cacheKey] = CachedCatalogs(System.currentTimeMillis(), sections)
+                return sections
+            }
+        }
+        return emptyList()
+    }
+
+    /**
+     * Searches REAL live TMDB movies & TV series for Nuvio plugins (numeric TMDB IDs).
+     */
+    suspend fun searchLiveTmdb(
+        query: String,
+        page: Int = 1,
+        apiKey: String? = null
+    ): List<CinemetaCatalogItem> {
+        val q = query.trim()
+        if (q.isBlank()) return emptyList()
+        val safePage = page.coerceAtLeast(1)
+        val keys = buildList {
+            apiKey?.trim()?.takeIf { it.isNotEmpty() }?.let { add(it) }
+            addAll(MetaAddonConfig.TMDB_API_KEYS)
+        }.distinct()
+
+        for (key in keys) {
+            val url = "https://api.themoviedb.org/3/search/multi?api_key=${encode(key)}&query=${encode(q)}&page=$safePage&include_adult=false"
+            val raw = runCatching { get(url) }.getOrNull() ?: continue
+            val arr = runCatching { json.parseToJsonElement(raw).jsonObject["results"] as? JsonArray }.getOrNull()
+                ?: continue
+            val items = arr.mapNotNull { el ->
+                val o = el as? JsonObject ?: return@mapNotNull null
+                val mediaType = o.str("media_type")?.lowercase(Locale.US) ?: return@mapNotNull null
+                if (mediaType != "movie" && mediaType != "tv") return@mapNotNull null
+                val id = o.primitiveStr("id") ?: return@mapNotNull null
+                val itemTitle = o.str("title") ?: o.str("name") ?: return@mapNotNull null
+                val poster = o.str("poster_path")?.let { "https://image.tmdb.org/t/p/w500$it" }
+                val backdrop = o.str("backdrop_path")?.let { "https://image.tmdb.org/t/p/w1280$it" }
+                val year = (o.str("release_date") ?: o.str("first_air_date"))?.take(4)
+                val rating = (o["vote_average"] as? JsonPrimitive)?.doubleOrNull?.let { String.format(Locale.US, "%.1f", it) }
+                CinemetaCatalogItem(
+                    id = id,
+                    type = if (mediaType == "movie") "movie" else "series",
+                    name = itemTitle,
+                    poster = poster,
+                    releaseInfo = year,
+                    imdbRating = rating,
+                    moviedbId = id,
+                    sourceKind = "tmdb",
+                    backdrop = backdrop,
+                    genres = mapTmdbGenreIds(o["genre_ids"] as? JsonArray)
+                )
+            }
+            if (items.isNotEmpty()) return items
+        }
+        return emptyList()
+    }
+
+    suspend fun fetchTmdbMeta(type: String, tmdbId: String, apiKey: String? = null): CinemetaMetaDetail? {
         val kind = if (type.equals("movie", ignoreCase = true)) "movie" else "tv"
-        val url = "https://api.themoviedb.org/3/$kind/${encode(tmdbId)}?api_key=${encode(apiKey)}&append_to_response=external_ids"
+        val effectiveKey = apiKey?.trim()?.takeIf { it.isNotEmpty() }
+            ?: MetaAddonConfig.TMDB_API_KEYS.firstOrNull()
+            ?: return null
+        val url = "https://api.themoviedb.org/3/$kind/${encode(tmdbId)}?api_key=${encode(effectiveKey)}&append_to_response=external_ids,credits"
         val raw = runCatching { get(url) }.getOrNull() ?: return null
         val obj = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return null
         val imdbId = (obj["external_ids"] as? JsonObject)?.str("imdb_id")
         if (!imdbId.isNullOrBlank()) {
             val cm = fetchMeta(if (kind == "movie") "movie" else "series", imdbId)
-            if (cm != null) return cm.copy(moviedbId = tmdbId)
+            if (cm != null && (kind == "movie" || cm.videos.isNotEmpty())) {
+                return cm.copy(moviedbId = tmdbId)
+            }
         }
         val title = obj.str("title") ?: obj.str("name") ?: return null
+        val cast = ((obj["credits"] as? JsonObject)?.get("cast") as? JsonArray).orEmpty()
+            .mapNotNull { (it as? JsonObject)?.str("name") }
+            .take(12)
+        val videos = if (kind == "tv") {
+            fetchTmdbTvEpisodes(tmdbId, obj, effectiveKey)
+        } else {
+            emptyList()
+        }
         return CinemetaMetaDetail(
-            id = tmdbId,
+            id = imdbId?.takeIf { it.isNotBlank() } ?: tmdbId,
             moviedbId = tmdbId,
             type = if (kind == "movie") "movie" else "series",
             name = title,
@@ -1255,12 +1361,54 @@ class CinemetaCatalogClient @Inject constructor(
             logo = null,
             description = obj.str("overview"),
             releaseInfo = (obj.str("release_date") ?: obj.str("first_air_date"))?.take(4),
-            runtime = obj.intVal("runtime")?.toString(),
+            runtime = (obj.intVal("runtime")
+                ?: (obj["episode_run_time"] as? JsonArray)?.firstOrNull()?.let { (it as? JsonPrimitive)?.intOrNull })
+                ?.toString(),
             imdbRating = (obj["vote_average"] as? JsonPrimitive)?.doubleOrNull?.let { String.format(Locale.US, "%.1f", it) },
             genres = (obj["genres"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.str("name") },
-            cast = emptyList(),
-            videos = emptyList()
+            cast = cast,
+            videos = videos
         )
+    }
+
+    private suspend fun fetchTmdbTvEpisodes(
+        tmdbId: String,
+        tvObj: JsonObject,
+        apiKey: String
+    ): List<CinemetaVideoItem> = coroutineScope {
+        val seasonNums = (tvObj["seasons"] as? JsonArray).orEmpty()
+            .mapNotNull { (it as? JsonObject)?.intVal("season_number") }
+            .filter { it > 0 }
+            .take(12)
+        if (seasonNums.isEmpty()) return@coroutineScope emptyList()
+        seasonNums.map { sNum ->
+            async {
+                val sUrl = "https://api.themoviedb.org/3/tv/${encode(tmdbId)}/season/$sNum?api_key=${encode(apiKey)}"
+                val sRaw = runCatching { get(sUrl) }.getOrNull() ?: return@async emptyList()
+                val sObj = runCatching { json.parseToJsonElement(sRaw).jsonObject }.getOrNull()
+                    ?: return@async emptyList()
+                (sObj["episodes"] as? JsonArray).orEmpty().mapNotNull { epEl ->
+                    val ep = epEl as? JsonObject ?: return@mapNotNull null
+                    val epNum = ep.intVal("episode_number") ?: return@mapNotNull null
+                    CinemetaVideoItem(
+                        id = "tmdb:$tmdbId:tv:$sNum:$epNum",
+                        title = ep.str("name") ?: "Episode $epNum",
+                        season = sNum,
+                        episode = epNum,
+                        thumbnail = ep.str("still_path")?.let { "https://image.tmdb.org/t/p/w500$it" },
+                        overview = ep.str("overview")
+                    )
+                }
+            }
+        }.awaitAll().flatten()
+    }
+
+    private fun mapTmdbGenreIds(arr: JsonArray?): List<String> {
+        if (arr == null) return emptyList()
+        return arr.mapNotNull { el ->
+            val id = (el as? JsonPrimitive)?.intOrNull ?: return@mapNotNull null
+            TMDB_GENRE_MAP[id]
+        }.distinct()
     }
 
     private suspend fun get(url: String): String = withContext(Dispatchers.IO) {
@@ -1308,6 +1456,16 @@ class CinemetaCatalogClient @Inject constructor(
         (this[key] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
 
     companion object {
+        private val TMDB_GENRE_MAP = mapOf(
+            28 to "Action", 12 to "Adventure", 16 to "Animation", 35 to "Comedy",
+            80 to "Crime", 99 to "Documentary", 18 to "Drama", 10751 to "Family",
+            14 to "Fantasy", 36 to "History", 27 to "Horror", 10402 to "Music",
+            9648 to "Mystery", 10749 to "Romance", 878 to "Sci-Fi", 10770 to "TV Movie",
+            53 to "Thriller", 10752 to "War", 37 to "Western",
+            10759 to "Action & Adventure", 10762 to "Kids", 10763 to "News",
+            10764 to "Reality", 10765 to "Sci-Fi & Fantasy", 10766 to "Soap",
+            10767 to "Talk", 10768 to "War & Politics"
+        )
         private const val CINEMETA_BASE_URL = "https://v3-cinemeta.strem.io"
         private const val INDIASTREAMS_BASE_URL = "https://indiastreams.rdata.in"
         private const val KITSU_BASE_URL = "https://anime-kitsu.strem.fun"

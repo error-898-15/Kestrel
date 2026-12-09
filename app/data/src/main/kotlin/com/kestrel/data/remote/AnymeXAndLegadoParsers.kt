@@ -117,6 +117,16 @@ class AnymeXAndLegadoParsers @Inject constructor(
                 val version = parseVersionInt(obj.str("version") ?: "1.0.0")
                 val note = obj.str("note") ?: obj.str("description") ?: "Sora / AnymeX streaming module"
                 val category = obj.str("category").orEmpty()
+                if (category.contains("manga", true) ||
+                    category.contains("novel", true) ||
+                    category.contains("comic", true) ||
+                    category.contains("book", true) ||
+                    (Regex("\\bmanga\\b", RegexOption.IGNORE_CASE).containsMatchIn(name) &&
+                        !name.contains("dub", true) && !name.contains("sub", true) && !category.contains("anime", true))
+                ) {
+                    return@mapNotNull null
+                }
+                val sampleQuery = obj.str("sampleQuery").orEmpty().replace("|", " ").trim()
                 val tvTypes = buildList {
                     when {
                         category.contains("movie", true) -> add("Movie")
@@ -134,7 +144,7 @@ class AnymeXAndLegadoParsers @Inject constructor(
                     id = stableId("$repoId:sora:$modId"),
                     repoId = repoId,
                     repoType = RepoType.ANYMEX,
-                    internalName = "SORA|$baseUrl|$modId|",
+                    internalName = "SORA|$baseUrl|$modId|$sampleQuery",
                     displayName = name,
                     downloadUrl = manifestOrScript,
                     version = version,
