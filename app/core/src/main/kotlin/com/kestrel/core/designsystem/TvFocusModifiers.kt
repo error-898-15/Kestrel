@@ -89,7 +89,9 @@ fun Modifier.tvFocusable(
     unfocusedBackground: Color? = null,
     focusRequester: FocusRequester? = null,
     onFocused: (() -> Unit)? = null,
-    onClick: () -> Unit
+    // Optional: when null, this modifier only draws the TV focus ring/scale and lets the
+    // wrapped component (Button, IconButton, etc.) handle its own clicks and D-Pad center.
+    onClick: (() -> Unit)? = null
 ): Modifier = composed {
     var isFocused by remember { mutableStateOf(false) }
     val fastNav = LocalTvFastNavigation.current
@@ -150,22 +152,29 @@ fun Modifier.tvFocusable(
                 }
             }
         }
-        .onPreviewKeyEvent { event ->
-            if (event.type == KeyEventType.KeyUp &&
-                (event.key == Key.DirectionCenter ||
-                    event.key == Key.Enter ||
-                    event.key == Key.NumPadEnter)
-            ) {
-                latestOnClick.value.invoke()
-                true
+        .then(
+            if (onClick != null) {
+                Modifier
+                    .onPreviewKeyEvent { event ->
+                        if (event.type == KeyEventType.KeyUp &&
+                            (event.key == Key.DirectionCenter ||
+                                event.key == Key.Enter ||
+                                event.key == Key.NumPadEnter)
+                        ) {
+                            latestOnClick.value?.invoke()
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    .clickable(
+                        interactionSource = interactionSource,
+                        indication = null,
+                        onClick = { latestOnClick.value?.invoke() }
+                    )
             } else {
-                false
+                Modifier
             }
-        }
-        .clickable(
-            interactionSource = interactionSource,
-            indication = null,
-            onClick = { latestOnClick.value.invoke() }
         )
 }
 

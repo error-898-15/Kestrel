@@ -21,6 +21,9 @@ android {
 dependencies {
     implementation(project(":core"))
     implementation(project(":domain"))
+    // KestrelNextViewModel schedules com.kestrel.data.notifications.AiRecommendationWorker
+    implementation(project(":data"))
+    implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
