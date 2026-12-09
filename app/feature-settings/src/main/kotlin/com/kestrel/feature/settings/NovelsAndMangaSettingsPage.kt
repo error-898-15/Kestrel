@@ -853,14 +853,14 @@ internal fun NovelsAndMangaDownloadPage(
 
         // Category Filter Chips: All / Novels / Kotatsu / Manga
         item(key = "nmd_category_chips") {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val visibleChips = remember(scope) {
-                    when (scope) {
-                        SourceCatalogScope.ALL -> NovelsMangaFilterChip.entries
-                        SourceCatalogScope.MANGA_ONLY -> listOf(NovelsMangaFilterChip.MANGA, NovelsMangaFilterChip.KOTATSU)
-                        SourceCatalogScope.NOVELS_ONLY -> listOf(NovelsMangaFilterChip.NOVELS)
-                    }
+            val visibleChips = remember(scope) {
+                when (scope) {
+                    SourceCatalogScope.ALL -> NovelsMangaFilterChip.entries
+                    SourceCatalogScope.MANGA_ONLY -> listOf(NovelsMangaFilterChip.MANGA, NovelsMangaFilterChip.KOTATSU)
+                    SourceCatalogScope.NOVELS_ONLY -> listOf(NovelsMangaFilterChip.NOVELS)
                 }
+            }
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(visibleChips, key = { it.name }) { chip ->
                     val active = selectedFilter == chip
                     Box(
