@@ -245,7 +245,7 @@ fun BrowseRepositoryPage(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text("No repositories matched "${ui.searchQuery}"", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
+                        Text("No repositories matched \"${ui.searchQuery}\"", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
                         Text("Tap Search GitHub below to query live GitHub repositories for this keyword.", fontSize = 12.5.sp, color = colors.textSecondary)
                         KestrelGlassPillButton(
                             label = "Search Live on GitHub",
