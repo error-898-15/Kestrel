@@ -8,6 +8,7 @@ import com.kestrel.domain.model.RepoEcosystemCategory
 import com.kestrel.domain.repository.ExtensionRepository
 import com.kestrel.domain.repository.GitHubRepoBrowserRepository
 import com.kestrel.domain.repository.MangaRepository
+import com.kestrel.pluginhost.PluginSandbox
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -229,13 +230,18 @@ class GitHubRepoDiscoveryService @Inject constructor(
                     }
                 }
                 else -> {
-                    val parsed = repoJsonParser.parseRepo(manifestUrl, resolvedUrl, bodyText)
+                    val parsed = repoJsonParser.parseRepositoryManifest(manifestUrl, resolvedUrl, bodyText)
                     val plugins = when (parsed) {
                         is ParsedRepoPayload.CloudStream -> parsed.inlinePlugins.ifEmpty {
                             parsed.pluginListUrls.take(3).flatMap { listUrl ->
                                 runCatching {
                                     val (_, listBody) = urlResolver.fetchText(listUrl)
-                                    repoJsonParser.parseCloudStreamPluginsList(parsed.repo.id, listUrl, listBody)
+                                    repoJsonParser.parseCloudStreamPluginsList(
+                                        repoId = parsed.repo.id,
+                                        listUrl = listUrl,
+                                        rawJson = listBody,
+                                        supportedApiVersion = PluginSandbox.SUPPORTED_CLOUDSTREAM_API_VERSION
+                                    )
                                 }.getOrDefault(emptyList())
                             }
                         }
@@ -285,6 +291,7 @@ class GitHubRepoDiscoveryService @Inject constructor(
                 extensionRepository.installPlugin(target.id).getOrThrow()
                 extensionRepository.setPluginEnabled(target.id, true).getOrThrow()
             }
+            Unit
         }
     }
 
