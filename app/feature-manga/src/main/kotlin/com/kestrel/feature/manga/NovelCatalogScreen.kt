@@ -474,7 +474,7 @@ fun NovelCatalogScreen(
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .background(colors.surfaceMedium)
+                                    .background(colors.surfaceHigh)
                                     .border(1.dp, cardBorder, CircleShape)
                                     .clickable { showProviderSheet = true }
                                     .padding(horizontal = 16.dp, vertical = 8.dp)
@@ -513,7 +513,7 @@ fun NovelCatalogScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            text = "No novels matched "${state.query}"",
+                            text = "No novels matched \"${state.query}\"",
                             color = colors.textPrimary,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Medium
@@ -537,7 +537,7 @@ fun NovelCatalogScreen(
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .background(colors.surfaceMedium)
+                                    .background(colors.surfaceHigh)
                                     .border(1.dp, cardBorder, CircleShape)
                                     .clickable { showProviderSheet = true }
                                     .padding(horizontal = 16.dp, vertical = 8.dp)
@@ -582,7 +582,7 @@ fun NovelCatalogScreen(
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .background(colors.surfaceMedium)
+                                    .background(colors.surfaceHigh)
                                     .border(1.dp, cardBorder, CircleShape)
                                     .clickable { showProviderSheet = true }
                                     .padding(horizontal = 16.dp, vertical = 8.dp)
