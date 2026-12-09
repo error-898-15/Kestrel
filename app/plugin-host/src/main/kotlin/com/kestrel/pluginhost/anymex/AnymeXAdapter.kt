@@ -43,7 +43,6 @@ class AnymeXAnimeAdapter(
                 raw.equals("Movie", true) -> add(MediaType.MOVIE)
                 raw.equals("TvSeries", true) || raw.equals("Series", true) || raw.equals("Tv", true) ->
                     add(MediaType.TV_SERIES)
-                raw.equals("AsianDrama", true) -> add(MediaType.ASIAN_DRAMA)
                 raw.equals("Anime", true) -> add(MediaType.ANIME)
             }
         }
@@ -61,7 +60,7 @@ class AnymeXAnimeAdapter(
         else -> MediaType.ANIME
     }
 
-    override val hasMainPage: Boolean = true
+    override val hasCatalog: Boolean = true
     override val iconUrl: String? = descriptor.iconUrl
 
     private val requestHeaders: Map<String, String> = buildMap {

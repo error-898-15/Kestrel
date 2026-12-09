@@ -271,6 +271,39 @@ class GitHubRepoDiscoveryService @Inject constructor(
             }
         }
 
+    override suspend fun installProviderFromBrowser(
+        repo: DiscoveredGitHubRepo,
+        provider: DiscoveredProviderPreview
+    ): Result<Unit> = withContext(ioDispatcher) {
+        runCatching {
+            val workingUrl = resolveWorkingManifestUrl(repo)
+            val normTarget = normalizeMatchKey(provider.name)
+
+            if (provider.isMangaOrNovel || isMangaOrNovelEcosystem(repo.ecosystem)) {
+                val addedRepo = mangaRepository.addRepository(workingUrl).getOrThrow()
+                val allExts = mangaRepository.extensions.first()
+                val repoExts = allExts.filter { it.repoId == addedRepo.id }
+                val match = repoExts.firstOrNull { it.id == provider.id || it.id == provider.pluginId }
+                    ?: repoExts.firstOrNull { provider.downloadUrl.isNotBlank() && it.apkUrl.equals(provider.downloadUrl, true) }
+                    ?: repoExts.firstOrNull { normalizeMatchKey(it.name) == normTarget }
+                    ?: allExts.firstOrNull { normalizeMatchKey(it.name) == normTarget }
+                    ?: error("Extension ${provider.name} not found in ${addedRepo.name}")
+                mangaRepository.installExtension(match.id).getOrThrow()
+            } else {
+                val addedRepo = extensionRepository.addRepository(workingUrl).getOrThrow()
+                val allPlugins = extensionRepository.plugins.first()
+                val repoPlugins = allPlugins.filter { it.repoId == addedRepo.id }
+                val match = repoPlugins.firstOrNull { it.id == provider.id || it.id == provider.pluginId }
+                    ?: repoPlugins.firstOrNull { provider.downloadUrl.isNotBlank() && it.downloadUrl.equals(provider.downloadUrl, true) }
+                    ?: repoPlugins.firstOrNull { normalizeMatchKey(it.displayName) == normTarget }
+                    ?: allPlugins.firstOrNull { normalizeMatchKey(it.displayName) == normTarget }
+                    ?: error("Provider ${provider.name} not found in ${addedRepo.name}")
+                extensionRepository.installPlugin(match.id).getOrThrow()
+            }
+            Unit
+        }
+    }
+
     /**
      * Live CloudStream community repository registry from `recloudstream/cs-repos`.
      */
@@ -921,6 +954,9 @@ class GitHubRepoDiscoveryService @Inject constructor(
 
     private fun normalizeUrlKey(url: String): String =
         url.trim().lowercase(Locale.US).removeSuffix("/")
+
+    private fun isMangaOrNovelEcosystem(cat: RepoEcosystemCategory): Boolean =
+        cat == RepoEcosystemCategory.LEGADO || cat == RepoEcosystemCategory.MANGA_ANIYOMI
 
     private fun normalizeMatchKey(text: String): String =
         text.lowercase(Locale.US).replace(Regex("[^a-z0-9\u4e00-\u9fff]"), "")
