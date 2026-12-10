@@ -38,7 +38,7 @@ data class MangaInfo(
     fun isOngoing(): Boolean = status == ONGOING
     fun isCompleted(): Boolean = status == COMPLETED || status == PUBLISHING_FINISHED
     fun isValid(): Boolean = key.isNotBlank() && title.isNotBlank()
-    fun getCleanDescription(): String = description.replace(Regex("\s+"), " ").trim()
+    fun getCleanDescription(): String = description.replace(Regex("\\s+"), " ").trim()
 }
 
 @Serializable
@@ -74,8 +74,8 @@ data class ChapterInfo(
 
         fun extractChapterNumber(name: String): Float {
             val patterns = listOf(
-                Regex("(?:chapter|ch\.?|episode|ep\.?)\s*(\d+(?:\.\d+)?)", RegexOption.IGNORE_CASE),
-                Regex("^(\d+(?:\.\d+)?)(?:\s*[-:.]|\s+)")
+                Regex("(?:chapter|ch\\.?|episode|ep\\.?)\\s*(\\d+(?:\\.\\d+)?)", RegexOption.IGNORE_CASE),
+                Regex("^(\\d+(?:\\.\\d+)?)(?:\\s*[-:.]|\\s+)")
             )
             for (p in patterns) {
                 val m = p.find(name)

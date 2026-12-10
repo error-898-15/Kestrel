@@ -262,9 +262,9 @@ fun MangaReaderSettingsSheet(
     pages: List<MangaPage>,
     isAutoScrolling: Boolean = settings.autoScroll,
     zoomScale: Float = 1f,
+    onUpdateSettings: ((MangaReaderSettings) -> MangaReaderSettings) -> Unit,
     onToggleAutoScroll: (Boolean) -> Unit = { v -> onUpdateSettings { it.copy(autoScroll = v) } },
     onZoomScaleChange: (Float) -> Unit = {},
-    onUpdateSettings: ((MangaReaderSettings) -> MangaReaderSettings) -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)

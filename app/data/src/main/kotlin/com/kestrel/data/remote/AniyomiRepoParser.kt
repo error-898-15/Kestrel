@@ -520,7 +520,7 @@ class AniyomiRepoParser @Inject constructor(
             }
             val rawName = obj.str("name").orEmpty().ifBlank { pkg }
             val displayName = rawName
-                .replace(Regex("^(Tsundoku|Tachiyomi|Aniyomi):\s*", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("^(Tsundoku|Tachiyomi|Aniyomi):\\s*", RegexOption.IGNORE_CASE), "")
                 .ifBlank { rawName }
             val apk = obj.str("apk").orEmpty()
             val apkUrl = when {

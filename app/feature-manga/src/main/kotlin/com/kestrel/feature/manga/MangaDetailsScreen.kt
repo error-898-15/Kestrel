@@ -222,8 +222,7 @@ fun MangaDetailsScreen(
                                 val shareIntent = Intent(Intent.ACTION_SEND).apply {
                                     type = "text/plain"
                                     putExtra(Intent.EXTRA_SUBJECT, details.summary.title)
-                                    putExtra(Intent.EXTRA_TEXT, "${details.summary.title}
-${details.summary.url}")
+                                    putExtra(Intent.EXTRA_TEXT, "${details.summary.title}\n${details.summary.url}")
                                 }
                                 context.startActivity(Intent.createChooser(shareIntent, "Share manga"))
                             },

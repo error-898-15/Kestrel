@@ -28,7 +28,7 @@ fun Document.selectFirstAny(vararg selectors: String): Element? {
 }
 
 fun Element.textNormalized(): String =
-    this.text().replace(Regex("\s+"), " ").trim()
+    this.text().replace(Regex("\\s+"), " ").trim()
 
 fun Element.attrOrText(attr: String): String {
     val v = this.attr(attr)

@@ -341,8 +341,7 @@ abstract class SourceFactory(
         val name = d.onName(selectorString(document, d.nameSelector, d.nameAtt))
         val rawCover = selectorString(document, d.coverSelector, d.coverAtt)
         val cover = d.onCover(if (d.addBaseurlToCoverLink) getAbsoluteUrl(rawCover) else rawCover)
-        val desc = d.onDescription(selectorList(document, d.descriptionSelector, d.descriptionAtt)).joinToString("
-")
+        val desc = d.onDescription(selectorList(document, d.descriptionSelector, d.descriptionAtt)).joinToString("\n")
         val author = d.onAuthor(selectorString(document, d.authorBookSelector, d.authorBookAtt))
         val genres = d.onCategory(selectorList(document, d.categorySelector, d.categoryAtt))
         val status = d.onStatus(selectorString(document, d.statusSelector, d.statusAtt))

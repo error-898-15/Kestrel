@@ -334,23 +334,20 @@ class IReaderNovelProvider(
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return emptyList()
         if (!trimmed.contains('<') || !trimmed.contains('>')) {
-            return trimmed.split(Regex("\r?\n\s*\r?\n|\r?\n"))
+            return trimmed.split(Regex("\r?\n\\s*\r?\n|\r?\n"))
                 .map { it.trim() }
                 .filter { it.isNotEmpty() }
         }
         val doc = Jsoup.parse(trimmed)
         doc.select("script, style, iframe, ins").remove()
-        doc.select("br").append("\n")
+        doc.select("br").append("\\n")
         val blocks = doc.select("p, h1, h2, h3, h4, blockquote, li")
-            .map { it.text().replace("\n", "
-").trim() }
-            .flatMap { it.split('
-').map(String::trim) }
+            .map { it.text().replace("\\n", "\n").trim() }
+            .flatMap { it.split('\n').map(String::trim) }
             .filter { it.isNotEmpty() }
         if (blocks.isNotEmpty()) return blocks
         return doc.body().text()
-            .replace("\n", "
-")
+            .replace("\\n", "\n")
             .split(Regex("\r?\n"))
             .map { it.trim() }
             .filter { it.isNotEmpty() }
