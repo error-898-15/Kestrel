@@ -35,6 +35,9 @@ import com.kestrel.domain.provider.MangaSourceProvider
 import com.kestrel.domain.repository.MangaRepository
 import com.kestrel.pluginhost.aniyomi.AniyomiExtensionLoader
 import com.kestrel.pluginhost.aniyomi.LnReaderAndKotatsuRuntime
+import com.kestrel.pluginhost.aniyomi.TsundokuNovelSourceProvider
+import com.kestrel.pluginhost.ireader.IReaderExtensionLoader
+import com.kestrel.pluginhost.ireader.IReaderNovelProvider
 import com.kestrel.pluginhost.anymex.AnymeXAndLegadoRuntimeBridge
 import com.kestrel.pluginhost.anymex.AnymeXMangaNovelAdapter
 import com.kestrel.pluginhost.legado.LegadoNovelProvider
@@ -70,6 +73,7 @@ class MangaRepositoryImpl @Inject constructor(
     private val urlResolver: RepoUrlResolver,
     private val repoParser: AniyomiRepoParser,
     private val extensionLoader: AniyomiExtensionLoader,
+    private val ireaderExtensionLoader: IReaderExtensionLoader,
     private val lnKotatsuRuntime: LnReaderAndKotatsuRuntime,
     private val anymeXAndLegadoRuntimeBridge: AnymeXAndLegadoRuntimeBridge,
     private val appPreferences: AppPreferences,
@@ -287,6 +291,7 @@ class MangaRepositoryImpl @Inject constructor(
         val exts = mangaExtensionDao.getByRepo(repoId)
         exts.forEach {
             extensionLoader.unloadExtension(it.id)
+            ireaderExtensionLoader.unloadExtension(it.id)
             lnKotatsuRuntime.unload(it.id)
             anymeXMangaProviders.remove(it.id)
             scriptNovelProviders.remove(it.id)
@@ -294,6 +299,7 @@ class MangaRepositoryImpl @Inject constructor(
         File(context.filesDir, "manga_extensions/$repoId").deleteRecursively()
         File(context.filesDir, "novel_plugins/$repoId").deleteRecursively()
         File(context.filesDir, "kotatsu_parsers/$repoId").deleteRecursively()
+        File(context.filesDir, "ireader_extensions/$repoId").deleteRecursively()
         mangaExtensionDao.deleteByRepo(repoId)
         mangaRepoDao.deleteById(repoId)
     }
@@ -311,7 +317,9 @@ class MangaRepositoryImpl @Inject constructor(
                 when (current.pluginKind) {
                     MangaPluginKind.LNREADER -> installLnReaderPlugin(current)
                     MangaPluginKind.KOTATSU -> installKotatsuParser(current)
-                    MangaPluginKind.ANIYOMI -> installAniyomiApk(current)
+                    MangaPluginKind.ANIYOMI,
+                    MangaPluginKind.TSUNDOKU -> installAniyomiApk(current)
+                    MangaPluginKind.IREADER -> installIReaderApk(current)
                     MangaPluginKind.ANYMEX_MANGA,
                     MangaPluginKind.ANYMEX_NOVEL,
                     MangaPluginKind.LEGADO,
@@ -509,6 +517,54 @@ class MangaRepositoryImpl @Inject constructor(
         return installed
     }
 
+
+    private suspend fun installIReaderApk(current: MangaExtensionMetadata): MangaExtensionMetadata {
+        require(current.apkUrl.isNotBlank()) {
+            "No APK download URL provided for ${current.name}"
+        }
+        val dir = File(context.filesDir, "ireader_extensions/${current.repoId}").apply { mkdirs() }
+        val outFile = File(dir, "${current.packageName}.apk")
+        if (outFile.exists()) {
+            outFile.setWritable(true, false)
+            outFile.delete()
+        }
+        val req = Request.Builder()
+            .url(current.apkUrl)
+            .header("User-Agent", RepoUrlResolver.BROWSER_USER_AGENT)
+            .build()
+        okHttpClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) error("HTTP ${resp.code} downloading ${current.name} APK")
+            resp.body?.byteStream()?.use { input ->
+                outFile.outputStream().use { output -> input.copyTo(output) }
+            } ?: error("Empty APK response body for ${current.name}")
+        }
+        require(outFile.exists() && outFile.length() > 64L) {
+            "Downloaded APK file is empty for ${current.name}"
+        }
+        val header = ByteArray(2)
+        outFile.inputStream().use { it.read(header) }
+        require(header[0] == 'P'.code.toByte() && header[1] == 'K'.code.toByte()) {
+            "Downloaded file is not a valid APK archive"
+        }
+        outFile.setWritable(false, false)
+        outFile.setReadOnly()
+        val baseInstalled = current.copy(
+            localApkPath = outFile.absolutePath,
+            isEnabled = true,
+            installState = MangaExtensionInstallState.INSTALLED,
+            lastError = null
+        )
+        val loaded = ireaderExtensionLoader.loadExtension(baseInstalled).getOrThrow()
+        val syncedSources = if (loaded.descriptors.isNotEmpty()) {
+            loaded.descriptors
+        } else {
+            providersToDescriptors(loaded.providers, baseInstalled.sources)
+        }
+        val installed = baseInstalled.copy(sources = syncedSources)
+        mangaExtensionDao.upsert(installed.toEntity(json))
+        return installed
+    }
+
     override suspend fun installAllInRepo(repoId: String): Result<Int> = withContext(ioDispatcher) {
         runCatching {
             val list = mangaExtensionDao.getByRepo(repoId)
@@ -538,6 +594,7 @@ class MangaRepositoryImpl @Inject constructor(
     override suspend fun uninstallExtension(extensionId: String) = withContext(ioDispatcher) {
         val current = mangaExtensionDao.getById(extensionId)?.toDomain(json) ?: return@withContext
         extensionLoader.unloadExtension(extensionId)
+        ireaderExtensionLoader.unloadExtension(extensionId)
         lnKotatsuRuntime.unload(extensionId)
         anymeXMangaProviders.remove(extensionId)
         scriptNovelProviders.remove(extensionId)
@@ -619,6 +676,8 @@ class MangaRepositoryImpl @Inject constructor(
     private fun findScriptNovelProvider(extensionId: String, sourceId: String): MangaSourceProvider? =
         scriptNovelProviders[extensionId]
             ?: scriptNovelProviders.values.firstOrNull { it.sourceId == sourceId || it.extensionId == extensionId }
+            ?: ireaderExtensionLoader.findProvider(extensionId, sourceId)
+            ?: extensionLoader.findNovelProvider(extensionId, sourceId)
 
     override suspend fun browsePopular(sourceId: String?, page: Int): Result<MangaCatalogPage> =
         browseMode(sourceId, page, MangaBrowseMode.POPULAR)
@@ -822,14 +881,17 @@ class MangaRepositoryImpl @Inject constructor(
             return Result.failure(IllegalStateException(reason))
         }
         val lnSources = lnKotatsuRuntime.getAllNovelSources()
-        val scriptSources = scriptNovelProviders.values.toList()
-        if (lnSources.isEmpty() && scriptSources.isEmpty()) {
+        val nativeNovelProviders: List<MangaSourceProvider> =
+            scriptNovelProviders.values.toList() +
+                ireaderExtensionLoader.getAllProviders() +
+                extensionLoader.getAllNovelProviders()
+        if (lnSources.isEmpty() && nativeNovelProviders.isEmpty()) {
             return loadErr ?: Result.success(MangaCatalogPage(emptyList(), false))
         }
         val semaphore = Semaphore(3)
         val results = coroutineScope {
             val lnTasks = lnSources.map { src -> async { semaphore.withPermit { src.getPopular(page) } } }
-            val scriptTasks = scriptSources.map { src ->
+            val providerTasks = nativeNovelProviders.map { src ->
                 async {
                     semaphore.withPermit {
                         val pop = src.getPopular(page)
@@ -842,7 +904,7 @@ class MangaRepositoryImpl @Inject constructor(
                     }
                 }
             }
-            (lnTasks + scriptTasks).awaitAll()
+            (lnTasks + providerTasks).awaitAll()
         }
         val combined = interleaveSuccessful(results)
         cacheSummaries(combined)
@@ -866,15 +928,18 @@ class MangaRepositoryImpl @Inject constructor(
             return Result.failure(IllegalStateException(reason))
         }
         val lnSources = lnKotatsuRuntime.getAllNovelSources()
-        val scriptSources = scriptNovelProviders.values.toList()
-        if (lnSources.isEmpty() && scriptSources.isEmpty()) {
+        val nativeNovelProviders: List<MangaSourceProvider> =
+            scriptNovelProviders.values.toList() +
+                ireaderExtensionLoader.getAllProviders() +
+                extensionLoader.getAllNovelProviders()
+        if (lnSources.isEmpty() && nativeNovelProviders.isEmpty()) {
             return loadErr ?: Result.success(MangaCatalogPage(emptyList(), false))
         }
         val semaphore = Semaphore(3)
         val results = coroutineScope {
             val lnTasks = lnSources.map { src -> async { semaphore.withPermit { src.search(query, page) } } }
-            val scriptTasks = scriptSources.map { src -> async { semaphore.withPermit { src.search(query, page) } } }
-            (lnTasks + scriptTasks).awaitAll()
+            val providerTasks = nativeNovelProviders.map { src -> async { semaphore.withPermit { src.search(query, page) } } }
+            (lnTasks + providerTasks).awaitAll()
         }
         val combined = interleaveSuccessful(results)
         cacheSummaries(combined)
@@ -895,6 +960,12 @@ class MangaRepositoryImpl @Inject constructor(
                 it.sourceId == sourceId || it.extensionId == sourceId || it.sourceId == "lnreader:$sourceId"
             }?.let { return NovelTarget.Ln(it) }
             scriptNovelProviders.values.firstOrNull {
+                it.sourceId == sourceId || it.extensionId == sourceId
+            }?.let { return NovelTarget.Script(it) }
+            ireaderExtensionLoader.getAllProviders().firstOrNull {
+                it.sourceId == sourceId || it.extensionId == sourceId
+            }?.let { return NovelTarget.Script(it) }
+            extensionLoader.getAllNovelProviders().firstOrNull {
                 it.sourceId == sourceId || it.extensionId == sourceId
             }?.let { return NovelTarget.Script(it) }
             return null
@@ -919,6 +990,18 @@ class MangaRepositoryImpl @Inject constructor(
                             lnKotatsuRuntime.registerNovelPlugin(matchingExt, file)
                         } else {
                             installLnReaderPlugin(matchingExt)
+                        }
+                    }
+                    MangaPluginKind.IREADER -> {
+                        val loaded = ireaderExtensionLoader.loadExtension(matchingExt).getOrNull()
+                        if (loaded == null) {
+                            installIReaderApk(matchingExt)
+                        }
+                    }
+                    MangaPluginKind.TSUNDOKU -> {
+                        val loaded = extensionLoader.loadExtension(matchingExt).getOrNull()
+                        if (loaded == null) {
+                            installAniyomiApk(matchingExt)
                         }
                     }
                     MangaPluginKind.ANYMEX_NOVEL,
@@ -982,6 +1065,8 @@ class MangaRepositoryImpl @Inject constructor(
         return when (scriptSource) {
             is LegadoNovelProvider -> scriptSource.loadNovelChapter(chapter)
             is AnymeXMangaNovelAdapter -> scriptSource.getNovelChapterContent(chapter)
+            is IReaderNovelProvider -> scriptSource.loadNovelChapterContent(chapter)
+            is TsundokuNovelSourceProvider -> scriptSource.loadNovelChapterContent(chapter)
             else -> Result.failure(IllegalStateException("Unsupported novel provider ${scriptSource.name}"))
         }
     }
@@ -1171,14 +1256,34 @@ class MangaRepositoryImpl @Inject constructor(
                             lnKotatsuRuntime.registerKotatsuParser(ext, f)
                         }
                     }
-                    MangaPluginKind.ANIYOMI -> {
+                    MangaPluginKind.ANIYOMI,
+                    MangaPluginKind.TSUNDOKU -> {
                         if (!extensionLoader.isExtensionLoaded(ext.id)) {
                             extensionLoader.loadExtension(ext)
                                 .onSuccess { loaded ->
                                     val synced = if (loaded.descriptors.isNotEmpty()) {
                                         loaded.descriptors
                                     } else {
-                                        providersToDescriptors(loaded.mangaProviders, ext.sources)
+                                        providersToDescriptors(
+                                            loaded.mangaProviders + loaded.novelProviders,
+                                            ext.sources
+                                        )
+                                    }
+                                    if (synced != ext.sources) {
+                                        mangaExtensionDao.upsert(ext.copy(sources = synced).toEntity(json))
+                                    }
+                                }
+                                .onFailure { lastError = it }
+                        }
+                    }
+                    MangaPluginKind.IREADER -> {
+                        if (!ireaderExtensionLoader.isExtensionLoaded(ext.id)) {
+                            ireaderExtensionLoader.loadExtension(ext)
+                                .onSuccess { loaded ->
+                                    val synced = if (loaded.descriptors.isNotEmpty()) {
+                                        loaded.descriptors
+                                    } else {
+                                        providersToDescriptors(loaded.providers, ext.sources)
                                     }
                                     if (synced != ext.sources) {
                                         mangaExtensionDao.upsert(ext.copy(sources = synced).toEntity(json))

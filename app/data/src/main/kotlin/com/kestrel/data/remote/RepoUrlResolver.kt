@@ -25,7 +25,9 @@ class RepoUrlResolver @Inject constructor(
 
         val schemeNormalized = when {
             trimmed.startsWith("tachiyomi://add-repo", ignoreCase = true) ||
-                trimmed.startsWith("aniyomi://add-repo", ignoreCase = true) ->
+                trimmed.startsWith("aniyomi://add-repo", ignoreCase = true) ||
+                trimmed.startsWith("ireader://add-repo", ignoreCase = true) ||
+                trimmed.startsWith("tsundoku://add-repo", ignoreCase = true) ->
                 extractQueryParam(trimmed, "url") ?: trimmed
             trimmed.startsWith("cloudstreamrepo://", ignoreCase = true) ->
                 stripSchemeWithHttps(trimmed, "cloudstreamrepo://")
@@ -80,6 +82,21 @@ class RepoUrlResolver @Inject constructor(
 
     fun rewriteGitHostUrl(url: String): String {
         val clean = url.trim().removeSuffix("/")
+        val lower = clean.lowercase()
+        // Map official IReader / Tsundoku app or repo URLs directly to their live extension indexes
+        if (lower == "https://github.com/ireaderorg/ireader" ||
+            lower == "https://github.com/ireaderorg/ireader-extensions"
+        ) {
+            return "https://raw.githubusercontent.com/IReaderorg/IReader-extensions/repov2/index.min.json"
+        }
+        if (lower == "https://github.com/tsundoku-otaku/tsundoku" ||
+            lower == "https://github.com/novelsourcery/extensions" ||
+            lower == "https://novelsourcery.github.io" ||
+            lower == "https://novelsourcery.github.io/add-repo" ||
+            lower == "https://raw.githubusercontent.com/novelsourcery/extensions/repo/index.min.json"
+        ) {
+            return "https://raw.githubusercontent.com/NovelSourcery/extensions/repo/index.json"
+        }
 
         val ghBlobRegex = Regex("^https?://github\\.com/([^/]+)/([^/]+)/(?:blob|raw)/([^/]+)/(.*)$")
         ghBlobRegex.matchEntire(clean)?.let { match ->
@@ -212,6 +229,7 @@ class RepoUrlResolver @Inject constructor(
         "https://raw.githubusercontent.com/$owner/$repo/master/index.json",
         "https://raw.githubusercontent.com/$owner/$repo/builds/repo.json",
         "https://raw.githubusercontent.com/$owner/$repo/builds/plugins.json",
+        "https://raw.githubusercontent.com/$owner/$repo/repov2/index.min.json",
         "https://raw.githubusercontent.com/$owner/$repo/repo/index.min.json",
         "https://raw.githubusercontent.com/$owner/$repo/repo/index.json"
     )
@@ -272,8 +290,9 @@ class RepoUrlResolver @Inject constructor(
             val owner = match.groupValues[1]
             val repo = match.groupValues[2].removeSuffix(".git")
             return listOf(
-                "https://raw.githubusercontent.com/$owner/$repo/repo/index.min.json",
+                "https://raw.githubusercontent.com/$owner/$repo/repov2/index.min.json",
                 "https://raw.githubusercontent.com/$owner/$repo/repo/index.json",
+                "https://raw.githubusercontent.com/$owner/$repo/repo/index.min.json",
                 "https://raw.githubusercontent.com/$owner/$repo/repo/index.pb",
                 "https://raw.githubusercontent.com/$owner/$repo/main/manifest.json",
                 "https://raw.githubusercontent.com/$owner/$repo/main/repo.json",

@@ -13,24 +13,33 @@ import eu.kanade.tachiyomi.source.model.SMangaUpdate
 interface Source {
     val id: Long
     val name: String
-    val supportsLatest: Boolean
+    val supportsLatest: Boolean get() = false
+
+    /**
+     * Tsundoku / NovelSourcery extensions-lib 1.5+ novel marker property.
+     * True when this source serves novel text chapters via [fetchPageText].
+     */
+    val isNovelSource: Boolean get() = false
 
     fun getFilterList(): FilterList = FilterList()
 
     suspend fun getPopularManga(page: Int): MangasPage
-
     suspend fun getLatestUpdates(page: Int): MangasPage
-
     suspend fun getSearchManga(page: Int, query: String, filters: FilterList): MangasPage
-
     suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
         fetchChapters: Boolean,
     ): SMangaUpdate
-
     suspend fun getPageList(chapter: SChapter): List<Page>
+
+    /**
+     * Tsundoku / NovelSourcery extensions-lib 1.5+ novel chapter text fetcher.
+     * Returns raw HTML or plain text for a novel chapter page.
+     */
+    suspend fun fetchPageText(page: Page): String =
+        throw UnsupportedOperationException("Not a novel source")
 }
 
 interface CatalogueSource : Source {

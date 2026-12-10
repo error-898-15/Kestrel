@@ -66,6 +66,19 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.kestrel.domain.model.MangaExtensionMetadata
 import java.util.Locale
+import kotlin.math.roundToInt
+import java.util.Date
+import java.text.SimpleDateFormat
+import kotlinx.coroutines.launch
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.outlined.SwapVert
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.foundation.lazy.rememberLazyListState
+import android.content.Intent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -1411,332 +1424,533 @@ fun NovelDetailsScreen(
 ) {
     val colors = KestrelTheme.colors
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val canvasBg = colors.canvas
-    val cardBg = colors.surfaceLow
-    val cardBorder = colors.borderSubtle
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
+
+    var synopsisExpanded by rememberSaveable { mutableStateOf(false) }
+    var showUnreadOnly by rememberSaveable { mutableStateOf(false) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
+    var showContinueDropdown by remember { mutableStateOf(false) }
+    var selectedDockTab by rememberSaveable { mutableIntStateOf(0) }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(canvasBg)
+            .background(colors.canvas)
     ) {
         when {
             state.isLoading -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = NovelAccentBright)
+                    CircularProgressIndicator(color = NovelAccent)
                 }
             }
-            state.error != null && state.details == null -> {
+            state.details == null -> {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .statusBarsPadding()
-                        .padding(24.dp),
+                        .padding(32.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
-                    Text(text = state.error ?: "Failed to load novel", color = colors.textPrimary, fontSize = 15.sp)
+                    Text(
+                        text = state.error ?: "Failed to load novel details",
+                        color = colors.textPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
                     Spacer(Modifier.height(14.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(
-                            text = "Back",
-                            color = colors.textPrimary,
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Box(
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(cardBg)
+                                .background(colors.surfaceLow)
+                                .border(1.dp, colors.borderSubtle, CircleShape)
                                 .clickable(onClick = onBack)
                                 .padding(horizontal = 18.dp, vertical = 10.dp)
-                        )
-                        Text(
-                            text = "Retry",
-                            color = NovelOnAccent,
+                        ) {
+                            Text("Back", color = colors.textPrimary, fontSize = 13.sp)
+                        }
+                        Box(
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(NovelAccentSoft)
+                                .background(NovelAccent)
                                 .clickable { viewModel.load() }
                                 .padding(horizontal = 18.dp, vertical = 10.dp)
-                        )
+                        ) {
+                            Text("Retry", color = NovelOnAccent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
             }
-            state.details != null -> {
+            else -> {
                 val details = state.details!!
-                val chapters = remember(details.chapters, state.sortDescending) {
+                val readIds = state.progress?.readChapterIds.orEmpty()
+                val sortedChapters = remember(details.chapters, state.sortDescending) {
                     if (state.sortDescending) details.chapters.reversed() else details.chapters
                 }
+                val filteredChapters = remember(sortedChapters, showUnreadOnly, readIds) {
+                    if (!showUnreadOnly) sortedChapters
+                    else sortedChapters.filter { ch -> ch.id !in readIds && ch.url !in readIds }
+                }
+                val readCount = remember(details.chapters, readIds) {
+                    details.chapters.count { it.id in readIds || it.url in readIds }
+                }
+                val totalChapters = details.chapters.size
+                val overallProgressFraction = remember(readCount, totalChapters, state.progress) {
+                    when {
+                        totalChapters > 0 && readCount > 0 ->
+                            (readCount.toFloat() / totalChapters.toFloat()).coerceIn(0f, 1f)
+                        state.progress != null && state.progress!!.totalPages > 0 ->
+                            ((state.progress!!.lastPageRead + 1).toFloat() / state.progress!!.totalPages.toFloat()).coerceIn(0f, 1f)
+                        else -> 0f
+                    }
+                }
+                val overallPercent = (overallProgressFraction * 100f).roundToInt()
+
                 val resumeChapter = remember(details.chapters, state.progress) {
                     val lastId = state.progress?.lastChapterId
-                    details.chapters.firstOrNull { it.url == lastId || it.id == lastId }
+                    details.chapters.firstOrNull { it.id == lastId }
+                        ?: details.chapters.firstOrNull { it.id !in readIds && it.url !in readIds }
                         ?: details.chapters.firstOrNull()
                 }
-                val readIds = state.progress?.readChapterIds.orEmpty()
+                val firstChapter = remember(details.chapters) { details.chapters.firstOrNull() }
+                val latestChapter = remember(details.chapters) { details.chapters.lastOrNull() }
+                val estimatedMinutesLeft = remember(totalChapters, readCount) {
+                    ((totalChapters - readCount).coerceAtLeast(0)) * 5
+                }
+                val accentBlue = if (colors.isLightTheme) Color(0xFF007AFF) else colors.accent
+
+                EditorialDetailBackdrop(
+                    coverUrl = details.summary.coverUrl,
+                    headers = details.summary.coverHeaders
+                )
 
                 LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .statusBarsPadding(),
-                    contentPadding = PaddingValues(bottom = 48.dp)
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = 112.dp)
                 ) {
-                    item(key = "novel_detail_top") {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            IconButton(onClick = onBack) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = "Back",
-                                    tint = colors.textPrimary
-                                )
-                            }
-                            IconButton(onClick = { viewModel.toggleFavorite() }) {
-                                Icon(
-                                    imageVector = if (details.isFavorite) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
-                                    contentDescription = "Save Novel",
-                                    tint = if (details.isFavorite) NovelAccentBright else colors.textPrimary
-                                )
-                            }
-                        }
-                    }
-
-                    item(key = "novel_detail_hero") {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 18.dp),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
-                            verticalAlignment = Alignment.Top
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .width(114.dp)
-                                    .height(164.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(KestrelTheme.colors.surface)
-                            ) {
-                                val detailReq = rememberKestrelImageRequest(
-                                    url = details.summary.coverUrl,
-                                    headers = details.summary.coverHeaders,
-                                    width = 340,
-                                    height = 492
-                                )
-                                if (detailReq != null) {
-                                    AsyncImage(
-                                        model = detailReq,
-                                        contentDescription = details.summary.title,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
+                    // 1. Top Floating Action Bar
+                    item(key = "novel_top_bar") {
+                        EditorialDetailTopBar(
+                            onBack = onBack,
+                            onShare = {
+                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_SUBJECT, details.summary.title)
+                                    putExtra(Intent.EXTRA_TEXT, "${details.summary.title}
+${details.summary.url}")
                                 }
-                            }
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(
-                                    text = details.summary.title,
-                                    color = colors.textPrimary,
-                                    fontFamily = FontFamily.Serif,
-                                    fontSize = 21.sp,
-                                    lineHeight = 26.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                details.summary.author?.takeIf { it.isNotBlank() }?.let { author ->
-                                    Text(
-                                        text = "by $author",
-                                        color = colors.textSecondary,
-                                        fontSize = 13.sp
-                                    )
-                                }
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = details.summary.sourceName,
-                                        color = NovelAccentBright,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(NovelAccent.copy(alpha = 0.16f))
-                                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                                    )
-                                    details.summary.status?.takeIf { it.isNotBlank() }?.let { st ->
-                                        Text(
-                                            text = st,
-                                            color = colors.textSecondary,
-                                            fontSize = 11.5.sp
-                                        )
+                                context.startActivity(Intent.createChooser(shareIntent, "Share novel"))
+                            },
+                            secondaryIcon = Icons.Outlined.Refresh,
+                            secondaryContentDescription = "Refresh novel",
+                            onSecondaryClick = { viewModel.load() },
+                            overflowExpanded = showOverflowMenu,
+                            onOverflowExpandedChange = { showOverflowMenu = it },
+                            overflowContent = {
+                                DropdownMenuItem(
+                                    text = { Text("Refresh chapters") },
+                                    leadingIcon = { Icon(Icons.Outlined.Refresh, contentDescription = null) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        viewModel.load()
                                     }
-                                }
-                                if (resumeChapter != null) {
-                                    Box(
-                                        modifier = Modifier
-                                            .padding(top = 4.dp)
-                                            .clip(CircleShape)
-                                            .background(NovelAccentSoft)
-                                            .clickable {
-                                                onReadChapter(
-                                                    viewModel.extensionId,
-                                                    viewModel.sourceId,
-                                                    viewModel.novelUrl,
-                                                    resumeChapter.url
-                                                )
-                                            }
-                                            .padding(horizontal = 18.dp, vertical = 10.dp)
-                                    ) {
-                                        Text(
-                                            text = if (state.progress?.lastChapterId != null) {
-                                                "Continue Reading"
-                                            } else {
-                                                "Start Reading"
-                                            },
-                                            color = NovelOnAccent,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(if (state.sortDescending) "Sort oldest first" else "Sort newest first") },
+                                    leadingIcon = { Icon(Icons.Outlined.SwapVert, contentDescription = null) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        viewModel.toggleChapterSort()
                                     }
-                                }
-                            }
-                        }
-                    }
-
-                    if (!details.description.isNullOrBlank()) {
-                        item(key = "novel_detail_synopsis") {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 18.dp, vertical = 18.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(cardBg)
-                                    .border(1.dp, cardBorder, RoundedCornerShape(16.dp))
-                                    .padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = "Synopsis",
-                                    color = colors.textPrimary,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = details.description.orEmpty(),
-                                    color = colors.textSecondary,
-                                    fontSize = 13.sp,
-                                    lineHeight = 19.sp
                                 )
                             }
-                        }
+                        )
                     }
 
-                    if (details.genres.isNotEmpty()) {
-                        item(key = "novel_detail_genres") {
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 18.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                items(details.genres, key = { it }) { genre ->
-                                    Text(
-                                        text = genre,
-                                        color = colors.textSecondary,
-                                        fontSize = 11.5.sp,
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(cardBg)
-                                            .border(1.dp, cardBorder, CircleShape)
-                                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                                    )
-                                }
-                            }
-                            Spacer(Modifier.height(14.dp))
-                        }
+                    // 2. Hero Identity Section (Cover + Title + Source/Tracking Pills + Quick Actions)
+                    item(key = "novel_hero") {
+                        EditorialDetailHero(
+                            title = details.summary.title,
+                            coverUrl = details.summary.coverUrl,
+                            coverHeaders = details.summary.coverHeaders,
+                            formatBadge = "NOVEL",
+                            rating = details.summary.rating,
+                            sourceName = details.summary.sourceName,
+                            trackingLabel = if (state.progress?.lastChapterId != null) {
+                                "Reading • $overallPercent%"
+                            } else {
+                                "Light Novel"
+                            },
+                            isFavorite = details.isFavorite,
+                            statusPillLabel = when {
+                                details.isFavorite && state.progress?.lastChapterId != null -> "Reading"
+                                details.isFavorite -> "In Library"
+                                else -> "Add"
+                            },
+                            onSourceClick = { viewModel.load() },
+                            onTrackingClick = {
+                                scope.launch { listState.animateScrollToItem(3) }
+                            },
+                            onJumpToChapters = {
+                                selectedDockTab = 0
+                                scope.launch { listState.animateScrollToItem(5) }
+                            },
+                            onToggleFavorite = { viewModel.toggleFavorite() }
+                        )
                     }
 
-                    item(key = "novel_chapters_header") {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 18.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Chapters (${chapters.size})",
-                                color = colors.textPrimary,
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(cardBg)
-                                    .border(1.dp, cardBorder, CircleShape)
-                                    .clickable { viewModel.toggleChapterSort() }
-                                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.SwapVert,
-                                    contentDescription = "Sort Chapters",
-                                    tint = NovelAccentBright,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = if (state.sortDescending) "Newest" else "Oldest",
-                                    color = colors.textPrimary,
-                                    fontSize = 12.sp
-                                )
-                            }
-                        }
-                    }
-
-                    items(chapters, key = { it.id }) { chapter ->
-                        val isRead = chapter.id in readIds || chapter.url in readIds
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 18.dp, vertical = 4.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(cardBg)
-                                .border(1.dp, cardBorder, RoundedCornerShape(14.dp))
-                                .clickable {
+                    // 3. Full-Width "Continue reading" CTA + Chapter Jump Dropdown
+                    if (resumeChapter != null) {
+                        item(key = "novel_cta") {
+                            EditorialContinueCtaRow(
+                                isResuming = state.progress?.lastChapterId != null,
+                                chapterLabel = resumeChapter.name,
+                                onPrimaryClick = {
                                     onReadChapter(
                                         viewModel.extensionId,
                                         viewModel.sourceId,
                                         viewModel.novelUrl,
-                                        chapter.url
+                                        resumeChapter.url
+                                    )
+                                },
+                                dropdownExpanded = showContinueDropdown,
+                                onDropdownExpandedChange = { showContinueDropdown = it },
+                                dropdownContent = {
+                                    if (firstChapter != null) {
+                                        DropdownMenuItem(
+                                            text = { Text("First chapter (${firstChapter.name})") },
+                                            onClick = {
+                                                showContinueDropdown = false
+                                                onReadChapter(
+                                                    viewModel.extensionId,
+                                                    viewModel.sourceId,
+                                                    viewModel.novelUrl,
+                                                    firstChapter.url
+                                                )
+                                            }
+                                        )
+                                    }
+                                    if (latestChapter != null) {
+                                        DropdownMenuItem(
+                                            text = { Text("Latest chapter (${latestChapter.name})") },
+                                            onClick = {
+                                                showContinueDropdown = false
+                                                onReadChapter(
+                                                    viewModel.extensionId,
+                                                    viewModel.sourceId,
+                                                    viewModel.novelUrl,
+                                                    latestChapter.url
+                                                )
+                                            }
+                                        )
+                                    }
+                                    DropdownMenuItem(
+                                        text = { Text(if (state.sortDescending) "Sort oldest first" else "Sort newest first") },
+                                        onClick = {
+                                            showContinueDropdown = false
+                                            viewModel.toggleChapterSort()
+                                        }
                                     )
                                 }
-                                .padding(horizontal = 14.dp, vertical = 13.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            )
+                        }
+                    }
+
+                    // 4. Frosted Metadata & Progress Card
+                    item(key = "novel_metadata_card") {
+                        val authorText = details.summary.author?.takeIf { it.isNotBlank() }
+                            ?: details.artist?.takeIf { it.isNotBlank() }
+                            ?: "Unknown author"
+                        val statusText = details.summary.status?.takeIf { it.isNotBlank() } ?: "Ongoing"
+                        val timeText = if (estimatedMinutesLeft > 0) {
+                            "About $estimatedMinutesLeft min left"
+                        } else {
+                            details.summary.sourceName
+                        }
+                        EditorialMetadataProgressCard(
+                            author = authorText,
+                            status = statusText,
+                            formatLabel = "Novel",
+                            chapterRatio = "$readCount/$totalChapters",
+                            secondaryMetaIcon = Icons.Outlined.Schedule,
+                            secondaryMetaLabel = timeText,
+                            progressFraction = overallProgressFraction,
+                            progressPercent = overallPercent,
+                            onChaptersRatioClick = {
+                                selectedDockTab = 0
+                                scope.launch { listState.animateScrollToItem(5) }
+                            }
+                        )
+                    }
+
+                    // 5. Expandable Description Card + Genre Chips
+                    item(key = "novel_description_card") {
+                        EditorialDescriptionCard(
+                            description = details.description ?: details.summary.description,
+                            genres = details.genres,
+                            expanded = synopsisExpanded,
+                            onToggleExpand = { synopsisExpanded = !synopsisExpanded }
+                        )
+                    }
+
+                    // 6. Clean Chapters Card Header
+                    item(key = "novel_chapters_header") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
+                                .padding(top = 12.dp)
+                                .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
+                                .background(colors.surfaceLow)
+                                .border(
+                                    width = 1.dp,
+                                    color = colors.borderSubtle,
+                                    shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
+                                )
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "Chapters",
+                                        color = colors.textPrimary,
+                                        fontSize = 18.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(colors.surface)
+                                            .padding(horizontal = 9.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(
+                                            text = "${filteredChapters.size}",
+                                            color = colors.textSecondary,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { viewModel.toggleChapterSort() },
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.SwapVert,
+                                        contentDescription = "Sort Chapters",
+                                        tint = accentBlue,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(if (!showUnreadOnly) accentBlue else colors.surface)
+                                        .border(
+                                            1.dp,
+                                            if (!showUnreadOnly) accentBlue else colors.borderSubtle,
+                                            CircleShape
+                                        )
+                                        .clickable { showUnreadOnly = false }
+                                        .padding(horizontal = 12.dp, vertical = 5.dp)
+                                ) {
+                                    Text(
+                                        text = "All",
+                                        color = if (!showUnreadOnly) {
+                                            if (colors.isLightTheme) Color.White else colors.onAccent
+                                        } else colors.textSecondary,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(if (showUnreadOnly) accentBlue else colors.surface)
+                                        .border(
+                                            1.dp,
+                                            if (showUnreadOnly) accentBlue else colors.borderSubtle,
+                                            CircleShape
+                                        )
+                                        .clickable { showUnreadOnly = !showUnreadOnly }
+                                        .padding(horizontal = 12.dp, vertical = 5.dp)
+                                ) {
+                                    Text(
+                                        text = "Unread",
+                                        color = if (showUnreadOnly) {
+                                            if (colors.isLightTheme) Color.White else colors.onAccent
+                                        } else colors.textSecondary,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (filteredChapters.isEmpty()) {
+                        item(key = "novel_chapters_empty") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp)
+                                    .clip(RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp))
+                                    .background(colors.surfaceLow)
+                                    .border(
+                                        1.dp,
+                                        colors.borderSubtle,
+                                        RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp)
+                                    )
+                                    .padding(28.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
                                 Text(
-                                    text = chapter.name,
-                                    color = if (isRead) colors.textMuted else colors.textPrimary,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
+                                    text = "No chapters available",
+                                    color = colors.textSecondary,
+                                    fontSize = 13.sp
                                 )
                             }
-                            if (isRead) {
-                                Text(
-                                    text = "Read",
-                                    color = NovelAccentBright,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
+                        }
+                    } else {
+                        items(
+                            count = filteredChapters.size,
+                            key = { i -> filteredChapters[i].id }
+                        ) { i ->
+                            val chapter = filteredChapters[i]
+                            val isLast = i == filteredChapters.lastIndex
+                            val isRead = chapter.id in readIds || chapter.url in readIds
+                            val isCurrent = chapter.id == state.progress?.lastChapterId
+                            val dateLabel = remember(chapter.dateUploadEpochMs) {
+                                if (chapter.dateUploadEpochMs > 0L) {
+                                    SimpleDateFormat("MMM d, yyyy", Locale.US).format(Date(chapter.dateUploadEpochMs))
+                                } else null
+                            }
+                            val rowShape = if (isLast) {
+                                RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp)
+                            } else {
+                                RoundedCornerShape(0.dp)
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp)
+                                    .clip(rowShape)
+                                    .background(colors.surfaceLow)
+                                    .border(0.5.dp, colors.borderSubtle.copy(alpha = 0.55f), rowShape)
+                                    .clickable {
+                                        onReadChapter(
+                                            viewModel.extensionId,
+                                            viewModel.sourceId,
+                                            viewModel.novelUrl,
+                                            chapter.url
+                                        )
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Text(
+                                            text = chapter.name,
+                                            color = when {
+                                                isCurrent -> accentBlue
+                                                isRead -> colors.textMuted
+                                                else -> colors.textPrimary
+                                            },
+                                            fontSize = 15.sp,
+                                            fontWeight = if (isRead && !isCurrent) FontWeight.Normal else FontWeight.SemiBold,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (dateLabel != null) {
+                                            Text(
+                                                text = dateLabel,
+                                                color = colors.textMuted,
+                                                fontSize = 12.sp
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.width(10.dp))
+                                    when {
+                                        isCurrent -> {
+                                            Text(
+                                                text = if (overallPercent > 0) "$overallPercent%" else "Reading",
+                                                color = accentBlue,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                        isRead -> {
+                                            Text(
+                                                text = "Read",
+                                                color = colors.textMuted,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                        }
+                                    }
+                                }
+                                if (!isLast) {
+                                    HorizontalDivider(
+                                        color = colors.borderSubtle.copy(alpha = 0.6f),
+                                        thickness = 0.6.dp,
+                                        modifier = Modifier.padding(horizontal = 16.dp)
+                                    )
+                                }
                             }
                         }
                     }
                 }
+
+                // Bottom Floating Dock matching Manga Detail screen
+                EditorialFloatingBottomDock(
+                    selectedTab = selectedDockTab,
+                    onSelectTab = { tab ->
+                        selectedDockTab = tab
+                        scope.launch {
+                            when (tab) {
+                                0 -> listState.animateScrollToItem(5)
+                                1 -> listState.animateScrollToItem(0)
+                                else -> listState.animateScrollToItem(4)
+                            }
+                        }
+                    },
+                    continueLabel = if (state.progress?.lastChapterId != null) "Continue" else "Read",
+                    canContinue = resumeChapter != null,
+                    onContinueClick = {
+                        resumeChapter?.let { ch ->
+                            onReadChapter(
+                                viewModel.extensionId,
+                                viewModel.sourceId,
+                                viewModel.novelUrl,
+                                ch.url
+                            )
+                        }
+                    },
+                    onContinueMenuClick = { showContinueDropdown = true },
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                )
             }
         }
     }

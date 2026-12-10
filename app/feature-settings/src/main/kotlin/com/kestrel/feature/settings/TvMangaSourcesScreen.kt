@@ -45,12 +45,12 @@ internal fun TvMangaSourcesScreen(
             SourceCatalogScope.MANGA_ONLY -> state.repos.filter { r ->
                 val exts = scopedByRepo[r.id].orEmpty()
                 if (exts.isNotEmpty()) exts.any { !it.isNovelExtension }
-                else !r.url.contains("lnreader", true) && !r.url.contains("novel_index", true)
+                else !r.url.contains("lnreader", true) && !r.url.contains("novel_index", true) && !r.url.contains("ireader", true) && !r.url.contains("novelsourcery", true) && !r.url.contains("tsundoku", true)
             }
             SourceCatalogScope.NOVELS_ONLY -> state.repos.filter { r ->
                 val exts = scopedByRepo[r.id].orEmpty()
                 if (exts.isNotEmpty()) exts.any { it.isNovelExtension }
-                else r.url.contains("lnreader", true) || r.url.contains("novel", true) || r.url.contains("legado", true)
+                else r.url.contains("lnreader", true) || r.url.contains("ireader", true) || r.url.contains("tsundoku", true) || r.url.contains("novelsourcery", true) || r.url.contains("novel", true) || r.url.contains("legado", true)
             }
         }
     }
@@ -63,8 +63,8 @@ internal fun TvMangaSourcesScreen(
     val filterChips = remember(scope) {
         when (scope) {
             SourceCatalogScope.MANGA_ONLY -> listOf("All", "Manga", "Aniyomi", "Kotatsu", "AnymeX", "Legado", "Installed")
-            SourceCatalogScope.NOVELS_ONLY -> listOf("All", "Novel", "LNReader", "AnymeX", "Legado", "Installed")
-            SourceCatalogScope.ALL -> listOf("All", "Manga", "Novel", "Aniyomi", "Kotatsu", "LNReader", "AnymeX", "Legado", "Installed")
+            SourceCatalogScope.NOVELS_ONLY -> listOf("All", "Novel", "IReader", "Tsundoku", "LNReader", "AnymeX", "Legado", "Installed")
+            SourceCatalogScope.ALL -> listOf("All", "Manga", "Novel", "IReader", "Tsundoku", "Aniyomi", "Kotatsu", "LNReader", "AnymeX", "Legado", "Installed")
         }
     }
     val repoNameById = remember(repos) { repos.associate { it.id to it.name } }
@@ -104,6 +104,8 @@ internal fun TvMangaSourcesScreen(
                 "Novel" -> ext.isNovelExtension
                 "Aniyomi" -> ext.pluginKind == MangaPluginKind.ANIYOMI
                 "Kotatsu" -> ext.pluginKind == MangaPluginKind.KOTATSU
+                "IReader" -> ext.pluginKind == MangaPluginKind.IREADER
+                "Tsundoku" -> ext.pluginKind == MangaPluginKind.TSUNDOKU
                 "LNReader" -> ext.pluginKind == MangaPluginKind.LNREADER
                 "AnymeX" -> ext.pluginKind == MangaPluginKind.ANYMEX_MANGA || ext.pluginKind == MangaPluginKind.ANYMEX_NOVEL
                 "Legado" -> ext.pluginKind == MangaPluginKind.LEGADO || ext.pluginKind == MangaPluginKind.LEGADO_MANGA
@@ -252,7 +254,7 @@ internal fun TvMangaSourcesScreen(
     if (showAddRepoDialog) {
         TvShellAddUrlDialog(
             title = "Add Manga / Novel Repository",
-            subtitle = "Enter an Aniyomi, Keiyoushi, Kotatsu, or LNReader repository URL.",
+            subtitle = "Enter an IReader, Tsundoku (NovelSourcery), Aniyomi, Keiyoushi, Kotatsu, or LNReader repository URL.",
             placeholder = "https://raw.githubusercontent.com/.../index.min.json",
             value = state.repoInput,
             confirmLabel = "Add Repository",

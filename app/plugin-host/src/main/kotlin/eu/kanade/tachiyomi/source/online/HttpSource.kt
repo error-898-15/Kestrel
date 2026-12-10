@@ -6,6 +6,7 @@ import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.awaitSuccess
 import eu.kanade.tachiyomi.source.CatalogueSource
+import eu.kanade.tachiyomi.source.isNovelSource
 import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.source.model.MangasPage
 import eu.kanade.tachiyomi.source.model.Page
@@ -175,6 +176,9 @@ abstract class HttpSource : CatalogueSource {
     }
 
     override suspend fun getPageList(chapter: SChapter): List<Page> = withContext(Dispatchers.IO) {
+        if (isNovelSource()) {
+            return@withContext listOf(Page(0, chapter.url))
+        }
         if (!isOverridden("pageListRequest", SChapter::class.java) &&
             !isProtectedOverridden("pageListParse", Response::class.java) &&
             isOverridden("fetchPageList", SChapter::class.java)
@@ -186,7 +190,24 @@ abstract class HttpSource : CatalogueSource {
         pageListParse(resp)
     }
 
+    override suspend fun fetchPageText(page: Page): String = withContext(Dispatchers.IO) {
+        val existing = page.text
+        if (!existing.isNullOrBlank()) return@withContext existing
+        if (!isNovelSource()) {
+            throw UnsupportedOperationException("Not a novel source")
+        }
+        val req = pageTextRequest(page)
+        val resp = client.newCall(req).awaitSuccess()
+        pageTextParse(resp)
+    }
+
+    open fun pageTextRequest(page: Page): Request = GET(resolveUrl(page.url), headers)
+
+    protected open fun pageTextParse(response: Response): String =
+        response.use { it.body?.string().orEmpty() }
+
     open suspend fun getImageUrl(page: Page): String = withContext(Dispatchers.IO) {
+        if (isNovelSource()) return@withContext ""
         val existing = page.imageUrl
         if (!existing.isNullOrBlank()) return@withContext existing
         val req = imageUrlRequest(page)
@@ -194,7 +215,10 @@ abstract class HttpSource : CatalogueSource {
         imageUrlParse(resp)
     }
 
-    protected open fun imageRequest(page: Page): Request = GET(page.imageUrl!!, headers)
+    protected open fun imageRequest(page: Page): Request {
+        val url = if (isNovelSource()) "" else page.imageUrl!!
+        return GET(url, headers)
+    }
 
     fun resolveImageRequest(page: Page): Request = imageRequest(page)
 

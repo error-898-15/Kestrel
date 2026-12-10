@@ -36,6 +36,8 @@ desugar = "2.1.5"
 gson = "2.11.0"
 androidxPreference = "1.2.1"
 rxjava = "1.3.8"
+ktor = "3.1.3"
+ksoup = "0.2.6"
 
 # Testing
 junit = "4.13.2"
@@ -104,6 +106,11 @@ kotatsu-parsers = { group = "com.github.KotatsuApp", name = "kotatsu-parsers", v
 desugar-jdk-libs = { group = "com.android.tools", name = "desugar_jdk_libs_nio", version.ref = "desugar" }
 androidx-preference = { group = "androidx.preference", name = "preference-ktx", version.ref = "androidxPreference" }
 rxjava = { group = "io.reactivex", name = "rxjava", version.ref = "rxjava" }
+ktor-client-core = { group = "io.ktor", name = "ktor-client-core", version.ref = "ktor" }
+ktor-client-okhttp = { group = "io.ktor", name = "ktor-client-okhttp", version.ref = "ktor" }
+ktor-client-content-negotiation = { group = "io.ktor", name = "ktor-client-content-negotiation", version.ref = "ktor" }
+ktor-serialization-kotlinx-json = { group = "io.ktor", name = "ktor-serialization-kotlinx-json", version.ref = "ktor" }
+ksoup = { group = "com.fleeksoft.ksoup", name = "ksoup", version.ref = "ksoup" }
 
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 androidx-junit = { group = "androidx.test.ext", name = "junit", version.ref = "androidxJunit" }

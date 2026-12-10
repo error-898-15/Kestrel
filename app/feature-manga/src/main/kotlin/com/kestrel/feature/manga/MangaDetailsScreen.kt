@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.feature.manga
 
-import com.kestrel.core.designsystem.KestrelTheme
 import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,7 +13,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,29 +24,43 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.MenuBook
-import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudDownload
-import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.LibraryBooks
+import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Star
+import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -62,6 +74,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -71,6 +84,7 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -82,20 +96,25 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.kestrel.core.designsystem.EmptyStateView
+import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.rememberKestrelImageRequest
 import com.kestrel.domain.model.MangaChapter
 import com.kestrel.domain.model.MangaDetails
 import com.kestrel.domain.model.MangaSummary
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private val DetailsBg: Color @Composable get() = KestrelTheme.colors.canvas
 private val DetailsCard: Color @Composable get() = KestrelTheme.colors.surfaceLow
 private val DetailsCardElevated: Color @Composable get() = KestrelTheme.colors.surface
-private val DetailsLavender: Color @Composable get() = KestrelTheme.colors.accent
-private val DetailsLavenderBright: Color @Composable get() = KestrelTheme.colors.textPrimary
+private val DetailsAccent: Color @Composable get() = KestrelTheme.colors.accent
+private val DetailsOnAccent: Color @Composable get() = KestrelTheme.colors.onAccent
+private val DetailsTextPrimary: Color @Composable get() = KestrelTheme.colors.textPrimary
 private val DetailsTextMuted: Color @Composable get() = KestrelTheme.colors.textSecondary
+private val DetailsBorder: Color @Composable get() = KestrelTheme.colors.borderSubtle
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -107,13 +126,17 @@ fun MangaDetailsScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
 
-    var selectedTab by rememberSaveable { mutableIntStateOf(1) } // 0 = Info, 1 = Read (default), 2 = More
+    var selectedSection by rememberSaveable { mutableIntStateOf(0) } // 0 = Chapters, 1 = Overview, 2 = Related
     var showDownloadedOnly by rememberSaveable { mutableStateOf(false) }
     var showUnreadOnly by rememberSaveable { mutableStateOf(false) }
     var sortDescending by rememberSaveable { mutableStateOf(true) }
     var synopsisExpanded by rememberSaveable { mutableStateOf(false) }
     var showWrongTitleSheet by remember { mutableStateOf(false) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
+    var showContinueDropdown by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
@@ -124,11 +147,10 @@ fun MangaDetailsScreen(
         when {
             state.isLoading -> {
                 CircularProgressIndicator(
-                    color = DetailsLavender,
+                    color = DetailsAccent,
                     modifier = Modifier.align(Alignment.Center)
                 )
             }
-
             details == null -> {
                 EmptyStateView(
                     icon = Icons.Outlined.ErrorOutline,
@@ -138,728 +160,1231 @@ fun MangaDetailsScreen(
                     onAction = viewModel::load
                 )
             }
-
             else -> {
+                val sortedChapters = remember(details.chapters, sortDescending) {
+                    if (sortDescending) details.chapters else details.chapters.reversed()
+                }
                 val filteredChapters = remember(
-                    details.chapters,
-                    state.downloadedChapterIds,
+                    sortedChapters,
                     showDownloadedOnly,
                     showUnreadOnly,
-                    sortDescending
+                    state.downloadedChapterIds
                 ) {
-                    val base = details.chapters.distinctBy { it.id }.filter { ch ->
-                        val dlOk = !showDownloadedOnly || (ch.id in state.downloadedChapterIds)
-                        val unreadOk = !showUnreadOnly || !ch.isRead
-                        dlOk && unreadOk
+                    sortedChapters.filter { ch ->
+                        val okDl = !showDownloadedOnly || ch.id in state.downloadedChapterIds
+                        val okUnread = !showUnreadOnly || !ch.isRead
+                        okDl && okUnread
                     }
-                    if (sortDescending) base else base.reversed()
                 }
+                val readCount = remember(details.chapters) { details.chapters.count { it.isRead } }
+                val totalChapters = details.chapters.size
+                val overallProgressFraction = remember(readCount, totalChapters, state.progress) {
+                    when {
+                        totalChapters > 0 && readCount > 0 ->
+                            (readCount.toFloat() / totalChapters.toFloat()).coerceIn(0f, 1f)
+                        state.progress != null && state.progress!!.totalPages > 0 ->
+                            ((state.progress!!.lastPageRead + 1).toFloat() / state.progress!!.totalPages.toFloat()).coerceIn(0f, 1f)
+                        else -> 0f
+                    }
+                }
+                val overallPercent = (overallProgressFraction * 100f).roundToInt()
 
                 val resumeChapter = remember(details.chapters, state.progress) {
                     val lastId = state.progress?.lastChapterId
                     details.chapters.firstOrNull { it.id == lastId }
+                        ?: details.chapters.lastOrNull { !it.isRead }
                         ?: details.chapters.lastOrNull()
-                        ?: details.chapters.firstOrNull()
                 }
+                val firstChapter = remember(details.chapters) { details.chapters.lastOrNull() }
+                val latestChapter = remember(details.chapters) { details.chapters.firstOrNull() }
+
+                val estimatedMinutesLeft = remember(totalChapters, readCount) {
+                    val remaining = (totalChapters - readCount).coerceAtLeast(0)
+                    remaining * 4
+                }
+
+                // Ambient blurred cover backdrop across the top hero
+                EditorialDetailBackdrop(
+                    coverUrl = details.summary.coverUrl,
+                    headers = details.summary.coverHeaders
+                )
 
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 176.dp)
+                    contentPadding = PaddingValues(bottom = 112.dp)
                 ) {
-                    // Blurred Header Backdrop + Floating Top Actions + Hero Poster
-                    item(key = "hero_header") {
-                        Box(modifier = Modifier.fillMaxWidth()) {
-                            // Backdrop image fading into DetailsBg
-                            MangaDetailsImage(
-                                url = details.summary.coverUrl,
-                                headers = details.summary.coverHeaders,
-                                contentDescription = null,
-                                width = 540,
-                                height = 760,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(330.dp)
-                                    .blur(20.dp)
-                                    .alpha(0.36f)
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(330.dp)
-                                    .background(
-                                        Brush.verticalGradient(
-                                            colors = listOf(
-                                                KestrelTheme.colors.canvas.copy(alpha = 0.56f),
-                                                KestrelTheme.colors.canvas.copy(alpha = 0.88f),
-                                                DetailsBg
-                                            )
-                                        )
-                                    )
-                            )
-
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .statusBarsPadding()
-                                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(18.dp)
-                            ) {
-                                // Floating Top Navigation Row
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(40.dp)
-                                            .clip(CircleShape)
-                                            .background(KestrelTheme.colors.surfaceLow.copy(alpha = 0.86f))
-                                            .border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape)
-                                            .clickable(onClick = onBack),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                                            contentDescription = "Back",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-
-                                    Row(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(50))
-                                            .background(KestrelTheme.colors.surfaceLow.copy(alpha = 0.86f))
-                                            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(50))
-                                            .padding(horizontal = 6.dp, vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                                    ) {
-                                        IconButton(
-                                            onClick = {
-                                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                                    type = "text/plain"
-                                                    putExtra(Intent.EXTRA_SUBJECT, details.summary.title)
-                                                    putExtra(
-                                                        Intent.EXTRA_TEXT,
-                                                        "${details.summary.title}\n${details.summary.url}"
-                                                    )
-                                                }
-                                                context.startActivity(Intent.createChooser(shareIntent, "Share manga"))
-                                            },
-                                            modifier = Modifier.size(34.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.Share,
-                                                contentDescription = "Share",
-                                                tint = Color.White,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                        IconButton(
-                                            onClick = viewModel::toggleFavorite,
-                                            modifier = Modifier.size(34.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = if (details.isFavorite) {
-                                                    Icons.Outlined.Bookmark
-                                                } else {
-                                                    Icons.Outlined.BookmarkBorder
-                                                },
-                                                contentDescription = "Bookmark",
-                                                tint = if (details.isFavorite) DetailsLavender else Color.White,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                        IconButton(
-                                            onClick = onBack,
-                                            modifier = Modifier.size(34.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.Close,
-                                                contentDescription = "Close",
-                                                tint = Color.White,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                    }
+                    // 1. Top Floating Action Bar (< | [Share | Download | More])
+                    item(key = "top_bar") {
+                        EditorialDetailTopBar(
+                            onBack = onBack,
+                            onShare = {
+                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_SUBJECT, details.summary.title)
+                                    putExtra(Intent.EXTRA_TEXT, "${details.summary.title}
+${details.summary.url}")
                                 }
-
-                                // Hero Poster + Metadata + Custom List Button
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                    verticalAlignment = Alignment.Top
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .width(118.dp)
-                                            .height(170.dp)
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .background(DetailsCard)
-                                            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
-                                    ) {
-                                        MangaDetailsImage(
-                                            url = details.summary.coverUrl,
-                                            headers = details.summary.coverHeaders,
-                                            contentDescription = details.summary.title,
-                                            width = 360,
-                                            height = 516,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                    }
-
-                                    Column(
-                                        modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        val authorName = details.summary.author?.takeIf { it.isNotBlank() }
-                                            ?: details.artist?.takeIf { it.isNotBlank() }
-                                        if (authorName != null) {
-                                            Row(
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(8.dp))
-                                                    .background(Color.White.copy(alpha = 0.08f))
-                                                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Outlined.Edit,
-                                                    contentDescription = null,
-                                                    tint = DetailsLavenderBright,
-                                                    modifier = Modifier.size(12.dp)
-                                                )
-                                                Text(
-                                                    text = authorName,
-                                                    color = DetailsLavenderBright,
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.Medium,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                        }
-
-                                        val statusText = details.summary.status?.takeIf { it.isNotBlank() } ?: "Ongoing"
-                                        val statusColor = when {
-                                            statusText.contains("comp", ignoreCase = true) -> Color(0xFF60A5FA)
-                                            statusText.contains("hiatus", ignoreCase = true) ||
-                                                statusText.contains("cancel", ignoreCase = true) -> Color(0xFFFBBF24)
-                                            else -> Color(0xFF34D399)
-                                        }
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(7.dp)
-                                                    .clip(CircleShape)
-                                                    .background(statusColor)
-                                            )
-                                            Text(
-                                                text = statusText,
-                                                color = DetailsTextMuted,
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Medium
-                                            )
-                                        }
-
-                                        Text(
-                                            text = details.summary.title,
-                                            color = Color.White,
-                                            fontSize = 20.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            lineHeight = 25.sp,
-                                            maxLines = 3,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .background(
-                                                    if (details.isFavorite) {
-                                                        DetailsLavender.copy(alpha = 0.24f)
-                                                    } else {
-                                                        DetailsCardElevated
-                                                    }
-                                                )
-                                                .border(
-                                                    width = 1.dp,
-                                                    color = if (details.isFavorite) {
-                                                        DetailsLavender
-                                                    } else {
-                                                        Color.White.copy(alpha = 0.12f)
-                                                    },
-                                                    shape = RoundedCornerShape(12.dp)
-                                                )
-                                                .clickable(onClick = viewModel::toggleFavorite)
-                                                .padding(vertical = 10.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = if (details.isFavorite) {
-                                                        Icons.Outlined.Bookmark
-                                                    } else {
-                                                        Icons.Outlined.BookmarkBorder
-                                                    },
-                                                    contentDescription = null,
-                                                    tint = if (details.isFavorite) DetailsLavenderBright else Color.White,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                                Text(
-                                                    text = if (details.isFavorite) "In Custom List" else "Custom List",
-                                                    color = if (details.isFavorite) DetailsLavenderBright else Color.White,
-                                                    fontSize = 13.sp,
-                                                    fontWeight = FontWeight.SemiBold
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Tab Body
-                    when (selectedTab) {
-                        0 -> {
-                            // INFO TAB
-                            item(key = "info_progress") {
-                                InfoProgressCard(
-                                    details = details,
-                                    readCount = state.progress?.readChapterIds?.size ?: 0,
-                                    lastChapterName = state.progress?.lastChapterName,
-                                    onStartOrContinue = {
-                                        resumeChapter?.let { ch ->
-                                            onReadChapter(
-                                                viewModel.extensionId,
-                                                viewModel.sourceId,
-                                                viewModel.mangaUrl,
-                                                ch.url
-                                            )
-                                        }
-                                    }
-                                )
-                            }
-
-                            item(key = "info_grid") {
-                                InfoMetadataGrid(details = details)
-                            }
-
-                            details.description?.takeIf { it.isNotBlank() }?.let { desc ->
-                                item(key = "info_synopsis") {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 16.dp, vertical = 8.dp)
-                                            .clip(RoundedCornerShape(16.dp))
-                                            .background(DetailsCard)
-                                            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
-                                            .padding(14.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text(
-                                            text = "Synopsis",
-                                            color = Color.White,
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        Text(
-                                            text = desc,
-                                            color = DetailsTextMuted,
-                                            fontSize = 13.sp,
-                                            lineHeight = 19.sp,
-                                            maxLines = if (synopsisExpanded) Int.MAX_VALUE else 4,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = if (synopsisExpanded) "Show less" else "Read more",
-                                            color = DetailsLavender,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            modifier = Modifier.clickable { synopsisExpanded = !synopsisExpanded }
-                                        )
-                                    }
-                                }
-                            }
-
-                            if (details.genres.isNotEmpty()) {
-                                item(key = "info_genres") {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text(
-                                            text = "Genres",
-                                            color = Color.White,
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        FlowRow(
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            details.genres.forEach { genre ->
-                                                Box(
-                                                    modifier = Modifier
-                                                        .clip(RoundedCornerShape(10.dp))
-                                                        .background(DetailsCardElevated)
-                                                        .border(
-                                                            1.dp,
-                                                            Color.White.copy(alpha = 0.08f),
-                                                            RoundedCornerShape(10.dp)
-                                                        )
-                                                        .padding(horizontal = 11.dp, vertical = 6.dp)
-                                                ) {
-                                                    Text(
-                                                        text = genre,
-                                                        color = DetailsLavenderBright,
-                                                        fontSize = 12.sp,
-                                                        fontWeight = FontWeight.Medium
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            if (state.recommendations.isNotEmpty()) {
-                                item(key = "info_more") {
-                                    RecommendationsStrip(
-                                        sourceName = details.summary.sourceName,
-                                        recommendations = state.recommendations,
-                                        onOpenManga = onOpenManga
-                                    )
-                                }
-                            }
-                        }
-
-                        1 -> {
-                            // READ TAB (Default, matching reference video)
-                            item(key = "active_source_card") {
-                                ActiveSourceCard(
-                                    details = details,
-                                    onWrongTitle = {
+                                context.startActivity(Intent.createChooser(shareIntent, "Share manga"))
+                            },
+                            secondaryIcon = Icons.Outlined.Download,
+                            secondaryContentDescription = "Download all chapters",
+                            onSecondaryClick = viewModel::downloadAllChapters,
+                            overflowExpanded = showOverflowMenu,
+                            onOverflowExpandedChange = { showOverflowMenu = it },
+                            overflowContent = {
+                                DropdownMenuItem(
+                                    text = { Text("Wrong title / Switch source") },
+                                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                                    onClick = {
+                                        showOverflowMenu = false
                                         showWrongTitleSheet = true
-                                        if (state.wrongTitleResults.isEmpty()) {
-                                            viewModel.searchAlternateTitle(details.summary.title)
-                                        }
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Refresh details") },
+                                    leadingIcon = { Icon(Icons.Outlined.Refresh, contentDescription = null) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        viewModel.load()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Download all chapters") },
+                                    leadingIcon = { Icon(Icons.Outlined.Download, contentDescription = null) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        viewModel.downloadAllChapters()
                                     }
                                 )
                             }
-
-                            item(key = "chapters_toolbar") {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            DetailsSegmentPill(
-                                                label = "Online ${details.chapters.size}",
-                                                selected = !showDownloadedOnly,
-                                                onClick = { showDownloadedOnly = false }
-                                            )
-                                            DetailsSegmentPill(
-                                                label = "Downloaded ${state.downloadedChapterIds.size}",
-                                                selected = showDownloadedOnly,
-                                                onClick = { showDownloadedOnly = true }
-                                            )
-                                        }
-                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            DetailsSquareAction(
-                                                icon = Icons.Outlined.Download,
-                                                contentDescription = "Download all chapters",
-                                                onClick = viewModel::downloadAllChapters
-                                            )
-                                            DetailsSquareAction(
-                                                icon = Icons.Outlined.SwapVert,
-                                                contentDescription = "Sort chapters",
-                                                onClick = { sortDescending = !sortDescending }
-                                            )
-                                        }
-                                    }
-
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            DetailsMiniChip(
-                                                label = "All",
-                                                selected = !showUnreadOnly,
-                                                onClick = { showUnreadOnly = false }
-                                            )
-                                            DetailsMiniChip(
-                                                label = "Unread",
-                                                selected = showUnreadOnly,
-                                                onClick = { showUnreadOnly = true }
-                                            )
-                                        }
-                                        Text(
-                                            text = "${filteredChapters.size} chapters",
-                                            color = DetailsTextMuted,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Medium
-                                        )
-                                    }
-                                }
-                            }
-
-                            if (filteredChapters.isEmpty()) {
-                                item(key = "empty_chapters") {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(24.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = if (showDownloadedOnly) {
-                                                "No downloaded chapters yet"
-                                            } else {
-                                                "No chapters match this filter"
-                                            },
-                                            color = DetailsTextMuted,
-                                            fontSize = 13.sp
-                                        )
-                                    }
-                                }
-                            } else {
-                                items(filteredChapters, key = { it.id }) { chapter ->
-                                    ChapterRowCard(
-                                        chapter = chapter,
-                                        isCurrent = chapter.id == state.progress?.lastChapterId,
-                                        isDownloaded = chapter.id in state.downloadedChapterIds,
-                                        isDownloading = chapter.id in state.downloadingChapterIds,
-                                        onClick = {
-                                            onReadChapter(
-                                                viewModel.extensionId,
-                                                viewModel.sourceId,
-                                                viewModel.mangaUrl,
-                                                chapter.url
-                                            )
-                                        },
-                                        onDownloadClick = { viewModel.downloadChapter(chapter) },
-                                        onDeleteDownloadClick = { viewModel.deleteDownloadedChapter(chapter.id) }
-                                    )
-                                }
-                            }
-                        }
-
-                        else -> {
-                            // MORE TAB
-                            item(key = "more_tab_header") {
-                                if (state.recommendations.isEmpty()) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(32.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = "No related manga suggestions available from this source.",
-                                            color = DetailsTextMuted,
-                                            fontSize = 13.sp
-                                        )
-                                    }
-                                } else {
-                                    RecommendationsStrip(
-                                        sourceName = details.summary.sourceName,
-                                        recommendations = state.recommendations,
-                                        onOpenManga = onOpenManga
-                                    )
-                                }
-                            }
-                        }
+                        )
                     }
-                }
 
-                // Bottom Floating Area: Continue Reading Mini-Pill + [ Info | Read | More ] Floating Bar
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
+                    // 2. Hero Identity Section (Cover + Title + Source/Tracking Pills + Quick Actions)
+                    item(key = "hero_identity") {
+                        EditorialDetailHero(
+                            title = details.summary.title,
+                            coverUrl = details.summary.coverUrl,
+                            coverHeaders = details.summary.coverHeaders,
+                            formatBadge = "MANGA",
+                            rating = details.summary.rating,
+                            sourceName = details.summary.sourceName,
+                            trackingLabel = if (state.progress?.lastChapterId != null) {
+                                "Reading • $overallPercent%"
+                            } else {
+                                "Tracking & info"
+                            },
+                            isFavorite = details.isFavorite,
+                            statusPillLabel = when {
+                                details.isFavorite && state.progress?.lastChapterId != null -> "Reading"
+                                details.isFavorite -> "In Library"
+                                else -> "Add"
+                            },
+                            onSourceClick = { showWrongTitleSheet = true },
+                            onTrackingClick = {
+                                scope.launch { listState.animateScrollToItem(3) }
+                            },
+                            onJumpToChapters = {
+                                selectedSection = 0
+                                scope.launch { listState.animateScrollToItem(5) }
+                            },
+                            onToggleFavorite = viewModel::toggleFavorite
+                        )
+                    }
+
+                    // 3. Primary Full-Width "Continue reading" CTA + Dropdown Circle
                     if (resumeChapter != null) {
-                        val prog = state.progress
-                        val fraction = if (prog != null && prog.totalPages > 0) {
-                            ((prog.lastPageRead + 1).toFloat() / prog.totalPages.toFloat()).coerceIn(0f, 1f)
-                        } else {
-                            0f
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(KestrelTheme.colors.surfaceLow.copy(alpha = 0.94f))
-                                .border(1.dp, DetailsLavender.copy(alpha = 0.28f), RoundedCornerShape(18.dp))
-                                .clickable {
+                        item(key = "primary_cta") {
+                            EditorialContinueCtaRow(
+                                isResuming = state.progress?.lastChapterId != null,
+                                chapterLabel = resumeChapter.name,
+                                onPrimaryClick = {
                                     onReadChapter(
                                         viewModel.extensionId,
                                         viewModel.sourceId,
                                         viewModel.mangaUrl,
                                         resumeChapter.url
                                     )
+                                },
+                                dropdownExpanded = showContinueDropdown,
+                                onDropdownExpandedChange = { showContinueDropdown = it },
+                                dropdownContent = {
+                                    if (firstChapter != null) {
+                                        DropdownMenuItem(
+                                            text = { Text("Start from first (${firstChapter.name})") },
+                                            onClick = {
+                                                showContinueDropdown = false
+                                                onReadChapter(
+                                                    viewModel.extensionId,
+                                                    viewModel.sourceId,
+                                                    viewModel.mangaUrl,
+                                                    firstChapter.url
+                                                )
+                                            }
+                                        )
+                                    }
+                                    if (latestChapter != null) {
+                                        DropdownMenuItem(
+                                            text = { Text("Latest (${latestChapter.name})") },
+                                            onClick = {
+                                                showContinueDropdown = false
+                                                onReadChapter(
+                                                    viewModel.extensionId,
+                                                    viewModel.sourceId,
+                                                    viewModel.mangaUrl,
+                                                    latestChapter.url
+                                                )
+                                            }
+                                        )
+                                    }
+                                    DropdownMenuItem(
+                                        text = { Text(if (sortDescending) "Sort oldest first" else "Sort newest first") },
+                                        onClick = {
+                                            showContinueDropdown = false
+                                            sortDescending = !sortDescending
+                                        }
+                                    )
                                 }
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .width(34.dp)
-                                    .height(46.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(DetailsCardElevated)
-                            ) {
-                                MangaDetailsImage(
-                                    url = details.summary.coverUrl,
-                                    headers = details.summary.coverHeaders,
-                                    contentDescription = null,
-                                    width = 120,
-                                    height = 170,
-                                    modifier = Modifier.fillMaxSize()
-                                )
+                            )
+                        }
+                    }
+
+                    // 4. Frosted Metadata & Progress Card (2-column info + progress bar & %)
+                    item(key = "metadata_card") {
+                        val authorText = details.summary.author?.takeIf { it.isNotBlank() }
+                            ?: details.artist?.takeIf { it.isNotBlank() }
+                            ?: "Unknown author"
+                        val statusText = details.summary.status?.takeIf { it.isNotBlank() } ?: "Ongoing"
+                        val bottomLeftLabel = if (state.downloadedChapterIds.isNotEmpty()) {
+                            "${state.downloadedChapterIds.size} downloaded"
+                        } else if (estimatedMinutesLeft > 0) {
+                            "About $estimatedMinutesLeft min left"
+                        } else {
+                            details.summary.sourceName
+                        }
+                        EditorialMetadataProgressCard(
+                            author = authorText,
+                            status = statusText,
+                            formatLabel = "Manga",
+                            chapterRatio = "$readCount/$totalChapters",
+                            secondaryMetaIcon = if (state.downloadedChapterIds.isNotEmpty()) {
+                                Icons.Outlined.Storage
+                            } else {
+                                Icons.Outlined.Schedule
+                            },
+                            secondaryMetaLabel = bottomLeftLabel,
+                            progressFraction = overallProgressFraction,
+                            progressPercent = overallPercent,
+                            onChaptersRatioClick = {
+                                selectedSection = 0
+                                scope.launch { listState.animateScrollToItem(5) }
                             }
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Text(
-                                    text = resumeChapter.name,
-                                    color = Color.White,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = if (prog != null && prog.totalPages > 0) {
-                                        "Continue reading · Page ${prog.lastPageRead + 1} of ${prog.totalPages}"
-                                    } else {
-                                        "Tap to start reading"
-                                    },
-                                    color = DetailsTextMuted,
-                                    fontSize = 11.sp,
-                                    maxLines = 1
-                                )
-                                LinearProgressIndicator(
-                                    progress = { if (fraction > 0f) fraction else 0.08f },
-                                    color = DetailsLavender,
-                                    trackColor = KestrelTheme.colors.surfaceHigh,
+                        )
+                    }
+
+                    // 5. Expandable Description Card + Genre Chips
+                    item(key = "description_card") {
+                        EditorialDescriptionCard(
+                            description = details.description ?: details.summary.description,
+                            genres = details.genres,
+                            expanded = synopsisExpanded,
+                            onToggleExpand = { synopsisExpanded = !synopsisExpanded }
+                        )
+                    }
+
+                    // 6. Chapters Section or Related Section
+                    if (selectedSection == 2) {
+                        item(key = "related_section") {
+                            if (state.recommendations.isEmpty()) {
+                                Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(3.dp)
-                                        .clip(CircleShape)
+                                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                                        .clip(RoundedCornerShape(22.dp))
+                                        .background(DetailsCard)
+                                        .border(1.dp, DetailsBorder, RoundedCornerShape(22.dp))
+                                        .padding(24.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "No related manga suggestions available from this source.",
+                                        color = DetailsTextMuted,
+                                        fontSize = 13.sp
+                                    )
+                                }
+                            } else {
+                                RecommendationsStrip(
+                                    sourceName = details.summary.sourceName,
+                                    recommendations = state.recommendations,
+                                    onOpenManga = onOpenManga
                                 )
                             }
-                            Box(
+                        }
+                    } else {
+                        item(key = "chapters_card_header") {
+                            Column(
                                 modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .background(DetailsLavender),
-                                contentAlignment = Alignment.Center
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp)
+                                    .padding(top = 12.dp)
+                                    .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
+                                    .background(DetailsCard)
+                                    .border(
+                                        width = 1.dp,
+                                        color = DetailsBorder,
+                                        shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
+                                    )
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.PlayArrow,
-                                    contentDescription = "Read chapter",
-                                    tint = KestrelTheme.colors.onAccent,
-                                    modifier = Modifier.size(20.dp)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "Chapters",
+                                            color = DetailsTextPrimary,
+                                            fontSize = 18.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(DetailsCardElevated)
+                                                .padding(horizontal = 9.dp, vertical = 2.dp)
+                                        ) {
+                                            Text(
+                                                text = "${filteredChapters.size}",
+                                                color = DetailsTextMuted,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                    }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        IconButton(
+                                            onClick = viewModel::downloadAllChapters,
+                                            modifier = Modifier.size(34.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.CloudDownload,
+                                                contentDescription = "Download all chapters",
+                                                tint = DetailsTextMuted,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { sortDescending = !sortDescending },
+                                            modifier = Modifier.size(34.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.SwapVert,
+                                                contentDescription = "Sort chapters",
+                                                tint = DetailsAccent,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                // Compact Filter Row: All | Unread | Downloaded
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    DetailsFilterPill(
+                                        label = "All",
+                                        selected = !showUnreadOnly && !showDownloadedOnly,
+                                        onClick = {
+                                            showUnreadOnly = false
+                                            showDownloadedOnly = false
+                                        }
+                                    )
+                                    DetailsFilterPill(
+                                        label = "Unread",
+                                        selected = showUnreadOnly,
+                                        onClick = { showUnreadOnly = !showUnreadOnly }
+                                    )
+                                    DetailsFilterPill(
+                                        label = "Downloaded",
+                                        selected = showDownloadedOnly,
+                                        onClick = { showDownloadedOnly = !showDownloadedOnly }
+                                    )
+                                }
+                            }
+                        }
+
+                        if (filteredChapters.isEmpty()) {
+                            item(key = "empty_chapters") {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp)
+                                        .clip(RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp))
+                                        .background(DetailsCard)
+                                        .border(
+                                            width = 1.dp,
+                                            color = DetailsBorder,
+                                            shape = RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp)
+                                        )
+                                        .padding(28.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = if (showDownloadedOnly) {
+                                            "No downloaded chapters yet"
+                                        } else {
+                                            "No chapters match this filter"
+                                        },
+                                        color = DetailsTextMuted,
+                                        fontSize = 13.sp
+                                    )
+                                }
+                            }
+                        } else {
+                            items(
+                                count = filteredChapters.size,
+                                key = { idx -> filteredChapters[idx].id }
+                            ) { idx ->
+                                val chapter = filteredChapters[idx]
+                                val isLast = idx == filteredChapters.lastIndex
+                                val isCurrent = chapter.id == state.progress?.lastChapterId
+                                val chapterPercent = if (isCurrent && state.progress != null && state.progress!!.totalPages > 0) {
+                                    (((state.progress!!.lastPageRead + 1).toFloat() / state.progress!!.totalPages.toFloat()) * 100f)
+                                        .roundToInt()
+                                        .coerceIn(1, 100)
+                                } else {
+                                    null
+                                }
+                                EditorialMangaChapterRow(
+                                    chapter = chapter,
+                                    isCurrent = isCurrent,
+                                    chapterPercent = chapterPercent,
+                                    isDownloaded = chapter.id in state.downloadedChapterIds,
+                                    isDownloading = chapter.id in state.downloadingChapterIds,
+                                    isLast = isLast,
+                                    onClick = {
+                                        onReadChapter(
+                                            viewModel.extensionId,
+                                            viewModel.sourceId,
+                                            viewModel.mangaUrl,
+                                            chapter.url
+                                        )
+                                    },
+                                    onDownloadClick = { viewModel.downloadChapter(chapter) },
+                                    onDeleteDownloadClick = { viewModel.deleteDownloadedChapter(chapter.id) }
+                                )
+                            }
+                        }
+
+                        if (state.recommendations.isNotEmpty() && selectedSection == 1) {
+                            item(key = "inline_recs") {
+                                Spacer(Modifier.height(14.dp))
+                                RecommendationsStrip(
+                                    sourceName = details.summary.sourceName,
+                                    recommendations = state.recommendations,
+                                    onOpenManga = onOpenManga
                                 )
                             }
                         }
                     }
-
-                    // Floating Bottom [ Info | Read | More ] Tab Capsule
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(KestrelTheme.colors.surfaceLow.copy(alpha = 0.96f))
-                            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(50))
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        FloatingTabItem(
-                            icon = Icons.Outlined.Info,
-                            label = "Info",
-                            selected = selectedTab == 0,
-                            onClick = { selectedTab = 0 }
-                        )
-                        FloatingTabItem(
-                            icon = Icons.AutoMirrored.Outlined.MenuBook,
-                            label = "Read",
-                            selected = selectedTab == 1,
-                            onClick = { selectedTab = 1 }
-                        )
-                        FloatingTabItem(
-                            icon = Icons.Outlined.AutoAwesome,
-                            label = "More",
-                            selected = selectedTab == 2,
-                            onClick = { selectedTab = 2 }
-                        )
-                    }
                 }
+
+                // Bottom Floating Dock: [Chapters | Info | Related] Capsule + Continue Pill
+                EditorialFloatingBottomDock(
+                    selectedTab = selectedSection,
+                    onSelectTab = { tab ->
+                        selectedSection = tab
+                        scope.launch {
+                            when (tab) {
+                                0 -> listState.animateScrollToItem(5)
+                                1 -> listState.animateScrollToItem(0)
+                                2 -> listState.animateScrollToItem(5)
+                            }
+                        }
+                    },
+                    continueLabel = if (state.progress?.lastChapterId != null) "Continue" else "Read",
+                    canContinue = resumeChapter != null,
+                    onContinueClick = {
+                        resumeChapter?.let { ch ->
+                            onReadChapter(
+                                viewModel.extensionId,
+                                viewModel.sourceId,
+                                viewModel.mangaUrl,
+                                ch.url
+                            )
+                        }
+                    },
+                    onContinueMenuClick = { showContinueDropdown = true },
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                )
             }
         }
     }
 
-    val wrongTitleDetails = state.details
-    if (showWrongTitleSheet && wrongTitleDetails != null) {
+    if (showWrongTitleSheet && state.details != null) {
         WrongTitleSearchSheet(
-            initialQuery = wrongTitleDetails.summary.title,
+            initialQuery = state.details!!.summary.title,
             results = state.wrongTitleResults,
             isSearching = state.isSearchingWrongTitle,
             onSearch = viewModel::searchAlternateTitle,
-            onSelectManga = { match ->
+            onSelectManga = { replacement ->
                 showWrongTitleSheet = false
-                onOpenManga(match)
+                onOpenManga(replacement)
             },
             onDismiss = { showWrongTitleSheet = false }
         )
     }
 }
 
+// ============================================================================
+// SHARED EDITORIAL DETAIL COMPONENTS (Used by both MangaDetails & NovelDetails)
+// ============================================================================
+
 @Composable
-private fun ActiveSourceCard(
-    details: MangaDetails,
-    onWrongTitle: () -> Unit
+internal fun EditorialDetailBackdrop(
+    coverUrl: String?,
+    headers: Map<String, String> = emptyMap()
 ) {
+    val bg = KestrelTheme.colors.canvas
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(340.dp)
+    ) {
+        MangaDetailsImage(
+            url = coverUrl,
+            headers = headers,
+            contentDescription = null,
+            width = 360,
+            height = 510,
+            modifier = Modifier
+                .fillMaxSize()
+                .blur(26.dp)
+                .alpha(if (KestrelTheme.colors.isLightTheme) 0.42f else 0.36f)
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to bg.copy(alpha = 0.22f),
+                        0.55f to bg.copy(alpha = 0.72f),
+                        1.0f to bg
+                    )
+                )
+        )
+    }
+}
+
+@Composable
+internal fun EditorialDetailTopBar(
+    onBack: () -> Unit,
+    onShare: () -> Unit,
+    secondaryIcon: ImageVector,
+    secondaryContentDescription: String,
+    onSecondaryClick: () -> Unit,
+    overflowExpanded: Boolean,
+    onOverflowExpandedChange: (Boolean) -> Unit,
+    overflowContent: @Composable () -> Unit
+) {
+    val pillBg = KestrelTheme.colors.surfaceLow.copy(alpha = 0.84f)
+    val pillBorder = KestrelTheme.colors.borderSubtle.copy(alpha = 0.7f)
+    val iconTint = KestrelTheme.colors.textPrimary
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(42.dp)
+                .clip(CircleShape)
+                .background(pillBg)
+                .border(1.dp, pillBorder, CircleShape)
+                .clickable(onClick = onBack),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
+                contentDescription = "Back",
+                tint = iconTint,
+                modifier = Modifier.size(24.dp)
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(pillBg)
+                .border(1.dp, pillBorder, CircleShape)
+                .padding(horizontal = 6.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            IconButton(onClick = onShare, modifier = Modifier.size(36.dp)) {
+                Icon(
+                    imageVector = Icons.Outlined.Share,
+                    contentDescription = "Share",
+                    tint = iconTint,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+            IconButton(onClick = onSecondaryClick, modifier = Modifier.size(36.dp)) {
+                Icon(
+                    imageVector = secondaryIcon,
+                    contentDescription = secondaryContentDescription,
+                    tint = iconTint,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+            Box {
+                IconButton(
+                    onClick = { onOverflowExpandedChange(true) },
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.MoreVert,
+                        contentDescription = "More options",
+                        tint = iconTint,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+                DropdownMenu(
+                    expanded = overflowExpanded,
+                    onDismissRequest = { onOverflowExpandedChange(false) }
+                ) {
+                    overflowContent()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun EditorialDetailHero(
+    title: String,
+    coverUrl: String?,
+    coverHeaders: Map<String, String>,
+    formatBadge: String,
+    rating: Double?,
+    sourceName: String,
+    trackingLabel: String,
+    isFavorite: Boolean,
+    statusPillLabel: String,
+    onSourceClick: () -> Unit,
+    onTrackingClick: () -> Unit,
+    onJumpToChapters: () -> Unit,
+    onToggleFavorite: () -> Unit
+) {
+    val colors = KestrelTheme.colors
+    val pillBg = colors.surfaceLow.copy(alpha = 0.82f)
+    val pillBorder = colors.borderSubtle.copy(alpha = 0.75f)
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(15.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        // Cover Poster with crisp rounded frame + rating & MANGA/NOVEL pill
+        Box(
+            modifier = Modifier
+                .width(114.dp)
+                .height(166.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(colors.surfaceLow)
+                .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(16.dp))
+        ) {
+            MangaDetailsImage(
+                url = coverUrl,
+                headers = coverHeaders,
+                contentDescription = title,
+                width = 360,
+                height = 516,
+                modifier = Modifier.fillMaxSize()
+            )
+            if (rating != null && rating > 0.0) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.Black.copy(alpha = 0.68f))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Star,
+                        contentDescription = null,
+                        tint = Color(0xFFFBBF24),
+                        modifier = Modifier.size(11.dp)
+                    )
+                    Text(
+                        text = String.format(Locale.US, "%.1f", rating),
+                        color = Color.White,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(6.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color(0xFFF3DFA2))
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    text = formatBadge,
+                    color = Color(0xFF1A1408),
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 0.4.sp
+                )
+            }
+        }
+
+        // Title + Source & Tracking Pills + Quick Action Buttons
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = title,
+                color = colors.textPrimary,
+                fontSize = 22.sp,
+                lineHeight = 27.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            // Source pill
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(pillBg)
+                    .border(1.dp, pillBorder, CircleShape)
+                    .clickable(onClick = onSourceClick)
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Public,
+                    contentDescription = null,
+                    tint = colors.textSecondary,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = sourceName,
+                    color = colors.textPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = colors.textMuted,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+
+            // Tracking & info pill
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(pillBg)
+                    .border(1.dp, pillBorder, CircleShape)
+                    .clickable(onClick = onTrackingClick)
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.LibraryBooks,
+                    contentDescription = null,
+                    tint = colors.textSecondary,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = trackingLabel,
+                    color = colors.textPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = colors.textMuted,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+
+            // Circular Quick Actions: Chapters Jump | Favorite Heart | Status Pill
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(pillBg)
+                        .border(1.dp, pillBorder, CircleShape)
+                        .clickable(onClick = onJumpToChapters),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.FormatListBulleted,
+                        contentDescription = "Chapters",
+                        tint = colors.textPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(if (isFavorite) Color(0xFFE11D48) else pillBg)
+                        .border(
+                            width = 1.dp,
+                            color = if (isFavorite) Color(0xFFE11D48) else pillBorder,
+                            shape = CircleShape
+                        )
+                        .clickable(onClick = onToggleFavorite),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                        contentDescription = if (isFavorite) "Remove from library" else "Add to library",
+                        tint = if (isFavorite) Color.White else colors.textPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(pillBg)
+                        .border(1.dp, pillBorder, CircleShape)
+                        .clickable(onClick = onToggleFavorite)
+                        .padding(horizontal = 11.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isFavorite) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder,
+                        contentDescription = null,
+                        tint = if (isFavorite) colors.accent else colors.textSecondary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = statusPillLabel,
+                        color = colors.textPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun EditorialContinueCtaRow(
+    isResuming: Boolean,
+    chapterLabel: String,
+    onPrimaryClick: () -> Unit,
+    dropdownExpanded: Boolean,
+    onDropdownExpandedChange: (Boolean) -> Unit,
+    dropdownContent: @Composable () -> Unit
+) {
+    val colors = KestrelTheme.colors
+    val ctaBg = if (colors.isLightTheme) Color(0xFF007AFF) else colors.accent
+    val ctaFg = if (colors.isLightTheme) Color.White else colors.onAccent
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .height(50.dp)
+                .clip(CircleShape)
+                .background(ctaBg)
+                .clickable(onClick = onPrimaryClick)
+                .padding(horizontal = 20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Text(
+                text = if (isResuming) "Continue reading" else "Start reading",
+                color = ctaFg,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = chapterLabel,
+                color = ctaFg.copy(alpha = 0.82f),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Box {
+            Box(
+                modifier = Modifier
+                    .size(50.dp)
+                    .clip(CircleShape)
+                    .background(colors.surfaceLow)
+                    .border(1.dp, colors.borderSubtle, CircleShape)
+                    .clickable { onDropdownExpandedChange(true) },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.KeyboardArrowDown,
+                    contentDescription = "Chapter options",
+                    tint = colors.textPrimary,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            DropdownMenu(
+                expanded = dropdownExpanded,
+                onDismissRequest = { onDropdownExpandedChange(false) }
+            ) {
+                dropdownContent()
+            }
+        }
+    }
+}
+
+@Composable
+internal fun EditorialMetadataProgressCard(
+    author: String,
+    status: String,
+    formatLabel: String,
+    chapterRatio: String,
+    secondaryMetaIcon: ImageVector,
+    secondaryMetaLabel: String,
+    progressFraction: Float,
+    progressPercent: Int,
+    onChaptersRatioClick: () -> Unit
+) {
+    val colors = KestrelTheme.colors
+    val progressColor = if (colors.isLightTheme) Color(0xFF007AFF) else colors.accent
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(DetailsCard)
-            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .clip(RoundedCornerShape(22.dp))
+            .background(colors.surfaceLow)
+            .border(1.dp, colors.borderSubtle, RoundedCornerShape(22.dp))
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // Row 1: Author | Status
         Row(
             modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            EditorialMetaCell(
+                icon = Icons.Outlined.PersonOutline,
+                text = author,
+                primary = true,
+                modifier = Modifier.weight(1f)
+            )
+            EditorialMetaCell(
+                icon = Icons.Outlined.PlayArrow,
+                text = status,
+                primary = false,
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        // Row 2: Format | Chapters ratio ›
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            EditorialMetaCell(
+                icon = Icons.Outlined.MenuBook,
+                text = formatLabel,
+                primary = true,
+                modifier = Modifier.weight(1f)
+            )
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onChaptersRatioClick)
+                    .padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.FormatListBulleted,
+                    contentDescription = null,
+                    tint = colors.textSecondary,
+                    modifier = Modifier.size(17.dp)
+                )
+                Text(
+                    text = chapterRatio,
+                    color = colors.textPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1
+                )
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = colors.textMuted,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+
+        // Row 3: Time left / Downloaded / Source detail
+        EditorialMetaCell(
+            icon = secondaryMetaIcon,
+            text = secondaryMetaLabel,
+            primary = false,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        // Bottom Reading Progress Bar + %
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            LinearProgressIndicator(
+                progress = { progressFraction.coerceIn(0f, 1f) },
+                color = progressColor,
+                trackColor = colors.surfaceHigh,
+                strokeCap = StrokeCap.Round,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(5.dp)
+                    .clip(CircleShape)
+            )
+            Text(
+                text = "$progressPercent%",
+                color = colors.textSecondary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+}
+
+@Composable
+private fun EditorialMetaCell(
+    icon: ImageVector,
+    text: String,
+    primary: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val colors = KestrelTheme.colors
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = colors.textSecondary,
+            modifier = Modifier.size(17.dp)
+        )
+        Text(
+            text = text,
+            color = if (primary) colors.textPrimary else colors.textSecondary,
+            fontSize = 14.sp,
+            fontWeight = if (primary) FontWeight.Medium else FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun EditorialDescriptionCard(
+    description: String?,
+    genres: List<String>,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit
+) {
+    val colors = KestrelTheme.colors
+    val cleanDesc = description?.trim().orEmpty()
+    if (cleanDesc.isEmpty() && genres.isEmpty()) return
+
+    val expandAccent = if (colors.isLightTheme) Color(0xFF007AFF) else colors.accent
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(22.dp))
+            .background(colors.surfaceLow)
+            .border(1.dp, colors.borderSubtle, RoundedCornerShape(22.dp))
+            .clickable { if (cleanDesc.length > 140) onToggleExpand() }
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(
+            text = "Description",
+            color = colors.textPrimary,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Bold
+        )
+        if (cleanDesc.isNotEmpty()) {
+            Text(
+                text = cleanDesc,
+                color = colors.textSecondary,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+                maxLines = if (expanded) Int.MAX_VALUE else 3,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (cleanDesc.length > 140) {
+                Text(
+                    text = if (expanded) "Show less" else "Expand",
+                    color = expandAccent,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clickable(onClick = onToggleExpand)
+                )
+            }
+        }
+        if (genres.isNotEmpty()) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                genres.distinct().take(12).forEach { genre ->
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(colors.surface)
+                            .border(1.dp, colors.borderSubtle, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 11.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = genre,
+                            color = colors.textPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun EditorialFloatingBottomDock(
+    selectedTab: Int,
+    onSelectTab: (Int) -> Unit,
+    continueLabel: String,
+    canContinue: Boolean,
+    onContinueClick: () -> Unit,
+    onContinueMenuClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = KestrelTheme.colors
+    val dockBg = colors.surfaceLow.copy(alpha = 0.94f)
+    val dockBorder = colors.borderSubtle
+    val ctaBg = if (colors.isLightTheme) Color(0xFF007AFF) else colors.accent
+    val ctaFg = if (colors.isLightTheme) Color.White else colors.onAccent
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        // Left Switcher Capsule: [Chapters | Info | Related]
+        Row(
+            modifier = Modifier
+                .height(52.dp)
+                .clip(CircleShape)
+                .background(dockBg)
+                .border(1.dp, dockBorder, CircleShape)
+                .padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            DockIconTab(
+                icon = Icons.AutoMirrored.Outlined.FormatListBulleted,
+                contentDescription = "Chapters",
+                selected = selectedTab == 0,
+                onClick = { onSelectTab(0) }
+            )
+            DockIconTab(
+                icon = Icons.Outlined.Info,
+                contentDescription = "Details",
+                selected = selectedTab == 1,
+                onClick = { onSelectTab(1) }
+            )
+            DockIconTab(
+                icon = Icons.Outlined.GridView,
+                contentDescription = "Related",
+                selected = selectedTab == 2,
+                onClick = { onSelectTab(2) }
+            )
+        }
+
+        // Right Primary Continue Capsule
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .height(52.dp)
+                .clip(CircleShape)
+                .background(if (canContinue) ctaBg else colors.surfaceHigh)
+                .clickable(enabled = canContinue, onClick = onContinueClick)
+                .padding(start = 18.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -868,90 +1393,76 @@ private fun ActiveSourceCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.weight(1f)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(DetailsLavender.copy(alpha = 0.22f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.AutoStories,
-                        contentDescription = null,
-                        tint = DetailsLavenderBright,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-                Text(
-                    text = details.summary.sourceName,
-                    color = Color.White,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                Icon(
+                    imageVector = Icons.Outlined.AutoStories,
+                    contentDescription = null,
+                    tint = if (canContinue) ctaFg else colors.textMuted,
+                    modifier = Modifier.size(20.dp)
                 )
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(DetailsLavender.copy(alpha = 0.18f))
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                ) {
-                    Text(
-                        text = "Aniyomi",
-                        color = DetailsLavenderBright,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            }
-
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(DetailsCardElevated)
-                    .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(10.dp))
-                    .clickable(onClick = onWrongTitle)
-                    .padding(horizontal = 10.dp, vertical = 5.dp)
-            ) {
                 Text(
-                    text = "Wrong title?",
-                    color = DetailsLavender,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold
+                    text = continueLabel,
+                    color = if (canContinue) ctaFg else colors.textMuted,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+            }
+            IconButton(
+                onClick = onContinueMenuClick,
+                enabled = canContinue,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.KeyboardArrowDown,
+                    contentDescription = "Quick jump",
+                    tint = if (canContinue) ctaFg else colors.textMuted,
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }
-        Text(
-            text = "Found: ${details.summary.title}",
-            color = DetailsTextMuted,
-            fontSize = 12.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+    }
+}
+
+@Composable
+private fun DockIconTab(
+    icon: ImageVector,
+    contentDescription: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val colors = KestrelTheme.colors
+    val activeTint = if (colors.isLightTheme) Color(0xFF007AFF) else colors.accent
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            .background(if (selected) activeTint.copy(alpha = 0.14f) else Color.Transparent)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = if (selected) activeTint else colors.textSecondary,
+            modifier = Modifier.size(20.dp)
         )
     }
 }
 
 @Composable
-private fun ChapterRowCard(
+private fun EditorialMangaChapterRow(
     chapter: MangaChapter,
     isCurrent: Boolean,
+    chapterPercent: Int?,
     isDownloaded: Boolean,
     isDownloading: Boolean,
+    isLast: Boolean,
     onClick: () -> Unit,
     onDownloadClick: () -> Unit,
     onDeleteDownloadClick: () -> Unit
 ) {
-    val badgeText = remember(chapter.chapterNumber, chapter.name) {
-        if (chapter.chapterNumber > 0f) {
-            if (chapter.chapterNumber % 1f == 0f) {
-                chapter.chapterNumber.toInt().toString()
-            } else {
-                String.format(Locale.US, "%.1f", chapter.chapterNumber)
-            }
-        } else {
-            "CH"
-        }
-    }
+    val colors = KestrelTheme.colors
+    val accentBlue = if (colors.isLightTheme) Color(0xFF007AFF) else colors.accent
     val dateLabel = remember(chapter.dateUploadEpochMs) {
         if (chapter.dateUploadEpochMs > 0L) {
             SimpleDateFormat("MMM d, yyyy", Locale.US).format(Date(chapter.dateUploadEpochMs))
@@ -959,233 +1470,155 @@ private fun ChapterRowCard(
             null
         }
     }
+    val shape = if (isLast) {
+        RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp)
+    } else {
+        RoundedCornerShape(0.dp)
+    }
 
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(DetailsCard)
-            .border(
-                width = 1.dp,
-                color = if (isCurrent) DetailsLavender.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.07f),
-                shape = RoundedCornerShape(14.dp)
-            )
+            .padding(horizontal = 16.dp)
+            .clip(shape)
+            .background(colors.surfaceLow)
+            .border(width = 0.5.dp, color = colors.borderSubtle.copy(alpha = 0.55f), shape = shape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 11.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Box(
+        Row(
             modifier = Modifier
-                .size(38.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(if (isCurrent) DetailsLavender.copy(alpha = 0.24f) else DetailsCardElevated),
-            contentAlignment = Alignment.Center
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(
-                text = badgeText,
-                color = if (chapter.isRead) DetailsTextMuted else DetailsLavenderBright,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1
-            )
-        }
-
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Text(
-                text = chapter.name,
-                color = if (chapter.isRead) DetailsTextMuted else Color.White,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            val meta = listOfNotNull(
-                chapter.scanlator?.takeIf { it.isNotBlank() },
-                dateLabel
-            ).joinToString(" · ")
-            if (meta.isNotBlank()) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
                 Text(
-                    text = meta,
-                    color = DetailsTextMuted,
-                    fontSize = 11.sp,
-                    maxLines = 1,
+                    text = chapter.name,
+                    color = when {
+                        isCurrent -> accentBlue
+                        chapter.isRead -> colors.textMuted
+                        else -> colors.textPrimary
+                    },
+                    fontSize = 15.sp,
+                    fontWeight = if (chapter.isRead && !isCurrent) FontWeight.Normal else FontWeight.SemiBold,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
+                val meta = listOfNotNull(
+                    dateLabel,
+                    chapter.scanlator?.takeIf { it.isNotBlank() }
+                ).joinToString(" · ")
+                if (meta.isNotBlank()) {
+                    Text(
+                        text = meta,
+                        color = colors.textMuted,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
-        }
 
-        when {
-            isDownloading -> {
-                CircularProgressIndicator(
-                    color = DetailsLavender,
-                    strokeWidth = 2.dp,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
-
-            isDownloaded -> {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    IconButton(
-                        onClick = onDeleteDownloadClick,
-                        modifier = Modifier.size(34.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.CheckCircle,
-                            contentDescription = "Downloaded (tap to remove)",
-                            tint = Color(0xFF34D399),
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                when {
+                    isDownloading -> {
+                        CircularProgressIndicator(
+                            color = accentBlue,
+                            strokeWidth = 2.dp,
                             modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    isDownloaded -> {
+                        IconButton(
+                            onClick = onDeleteDownloadClick,
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.CheckCircle,
+                                contentDescription = "Downloaded",
+                                tint = colors.statusSuccess,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+                    else -> {
+                        IconButton(
+                            onClick = onDownloadClick,
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.CloudDownload,
+                                contentDescription = "Download chapter",
+                                tint = colors.textMuted,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+                }
+
+                when {
+                    chapterPercent != null -> {
+                        Text(
+                            text = "$chapterPercent%",
+                            color = accentBlue,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    chapter.isRead -> {
+                        Text(
+                            text = "Read",
+                            color = colors.textMuted,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
                         )
                     }
                 }
             }
-
-            else -> {
-                IconButton(
-                    onClick = onDownloadClick,
-                    modifier = Modifier.size(34.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.CloudDownload,
-                        contentDescription = "Download chapter",
-                        tint = DetailsTextMuted,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
         }
-    }
-}
-
-@Composable
-private fun InfoProgressCard(
-    details: MangaDetails,
-    readCount: Int,
-    lastChapterName: String?,
-    onStartOrContinue: () -> Unit
-) {
-    val total = details.chapters.size.coerceAtLeast(1)
-    val fraction = (readCount.toFloat() / total.toFloat()).coerceIn(0f, 1f)
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(DetailsCard)
-            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
-            .clickable(onClick = onStartOrContinue)
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "Reading progress",
-                color = Color.White,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                text = "$readCount / ${details.chapters.size}",
-                color = DetailsLavenderBright,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-        }
-        LinearProgressIndicator(
-            progress = { fraction },
-            color = DetailsLavender,
-            trackColor = KestrelTheme.colors.surfaceHigh,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(5.dp)
-                .clip(CircleShape)
-        )
-        Text(
-            text = lastChapterName ?: "Tap to start reading",
-            color = DetailsTextMuted,
-            fontSize = 12.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
-@Composable
-private fun InfoMetadataGrid(details: MangaDetails) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            InfoMetricBox(
-                label = "FORMAT",
-                value = "Manga",
-                modifier = Modifier.weight(1f)
-            )
-            InfoMetricBox(
-                label = "SOURCE",
-                value = details.summary.sourceName,
-                modifier = Modifier.weight(1f)
-            )
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            InfoMetricBox(
-                label = "CHAPTERS",
-                value = details.chapters.size.toString(),
-                modifier = Modifier.weight(1f)
-            )
-            InfoMetricBox(
-                label = "STATUS",
-                value = details.summary.status?.takeIf { it.isNotBlank() } ?: "Ongoing",
-                modifier = Modifier.weight(1f)
+        if (!isLast) {
+            HorizontalDivider(
+                color = colors.borderSubtle.copy(alpha = 0.6f),
+                thickness = 0.6.dp,
+                modifier = Modifier.padding(horizontal = 16.dp)
             )
         }
     }
 }
 
 @Composable
-private fun InfoMetricBox(
+private fun DetailsFilterPill(
     label: String,
-    value: String,
-    modifier: Modifier = Modifier
+    selected: Boolean,
+    onClick: () -> Unit
 ) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(DetailsCard)
-            .border(1.dp, Color.White.copy(alpha = 0.07f), RoundedCornerShape(14.dp))
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp)
+    val colors = KestrelTheme.colors
+    val activeBg = if (colors.isLightTheme) Color(0xFF007AFF) else colors.accent
+    val activeFg = if (colors.isLightTheme) Color.White else colors.onAccent
+    Box(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(if (selected) activeBg else colors.surface)
+            .border(
+                width = 1.dp,
+                color = if (selected) activeBg else colors.borderSubtle,
+                shape = CircleShape
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 5.dp)
     ) {
         Text(
             text = label,
-            color = DetailsTextMuted,
-            fontSize = 10.sp,
+            color = if (selected) activeFg else colors.textSecondary,
+            fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold
-        )
-        Text(
-            text = value,
-            color = Color.White,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -1197,50 +1630,48 @@ private fun RecommendationsStrip(
     onOpenManga: (MangaSummary) -> Unit
 ) {
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 8.dp),
+        modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text(
             text = "More from $sourceName",
-            color = Color.White,
-            fontSize = 15.sp,
+            color = DetailsTextPrimary,
+            fontSize = 16.sp,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(horizontal = 16.dp)
         )
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            items(recommendations.distinctBy { it.id }, key = { it.id }) { item ->
+            items(recommendations, key = { it.id }) { item ->
                 Column(
                     modifier = Modifier
-                        .width(106.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { onOpenManga(item) }
+                        .width(114.dp)
+                        .clickable { onOpenManga(item) },
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(2f / 3f)
-                            .clip(RoundedCornerShape(12.dp))
+                            .width(114.dp)
+                            .height(162.dp)
+                            .clip(RoundedCornerShape(14.dp))
                             .background(DetailsCard)
+                            .border(1.dp, DetailsBorder, RoundedCornerShape(14.dp))
                     ) {
                         MangaDetailsImage(
                             url = item.coverUrl,
                             headers = item.coverHeaders,
                             contentDescription = item.title,
-                            width = 240,
-                            height = 360,
+                            width = 320,
+                            height = 460,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
-                    Spacer(Modifier.height(5.dp))
                     Text(
                         text = item.title,
-                        color = Color.White,
-                        fontSize = 11.sp,
+                        color = DetailsTextPrimary,
+                        fontSize = 12.5.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
@@ -1261,12 +1692,14 @@ private fun WrongTitleSearchSheet(
     onSelectManga: (MangaSummary) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var query by remember { mutableStateOf(initialQuery) }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var query by remember(initialQuery) { mutableStateOf(initialQuery) }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        sheetState = sheetState,
         containerColor = DetailsCard,
-        contentColor = Color.White
+        contentColor = DetailsTextPrimary
     ) {
         Column(
             modifier = Modifier
@@ -1276,7 +1709,7 @@ private fun WrongTitleSearchSheet(
         ) {
             Text(
                 text = "Search across installed sources",
-                color = Color.White,
+                color = DetailsTextPrimary,
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Bold
             )
@@ -1293,8 +1726,8 @@ private fun WrongTitleSearchSheet(
                     colors = TextFieldDefaults.colors(
                         focusedContainerColor = DetailsCardElevated,
                         unfocusedContainerColor = DetailsCardElevated,
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
+                        focusedTextColor = DetailsTextPrimary,
+                        unfocusedTextColor = DetailsTextPrimary,
                         focusedIndicatorColor = Color.Transparent,
                         unfocusedIndicatorColor = Color.Transparent
                     ),
@@ -1306,18 +1739,17 @@ private fun WrongTitleSearchSheet(
                     modifier = Modifier
                         .size(48.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(DetailsLavender)
+                        .background(DetailsAccent)
                         .clickable { onSearch(query) },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Search,
                         contentDescription = "Search",
-                        tint = KestrelTheme.colors.onAccent
+                        tint = DetailsOnAccent
                     )
                 }
             }
-
             if (isSearching) {
                 Box(
                     modifier = Modifier
@@ -1325,7 +1757,7 @@ private fun WrongTitleSearchSheet(
                         .height(160.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    CircularProgressIndicator(color = DetailsLavender)
+                    CircularProgressIndicator(color = DetailsAccent)
                 }
             } else {
                 LazyColumn(
@@ -1364,7 +1796,7 @@ private fun WrongTitleSearchSheet(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = match.title,
-                                    color = Color.White,
+                                    color = DetailsTextPrimary,
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 2,
@@ -1372,7 +1804,7 @@ private fun WrongTitleSearchSheet(
                                 )
                                 Text(
                                     text = match.sourceName,
-                                    color = DetailsLavender,
+                                    color = DetailsAccent,
                                     fontSize = 12.sp
                                 )
                             }
@@ -1386,111 +1818,7 @@ private fun WrongTitleSearchSheet(
 }
 
 @Composable
-private fun FloatingTabItem(
-    icon: ImageVector,
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(if (selected) DetailsLavender.copy(alpha = 0.22f) else Color.Transparent)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = if (selected) DetailsLavenderBright else DetailsTextMuted,
-            modifier = Modifier.size(17.dp)
-        )
-        Text(
-            text = label,
-            color = if (selected) DetailsLavenderBright else DetailsTextMuted,
-            fontSize = 12.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-        )
-    }
-}
-
-@Composable
-private fun DetailsSegmentPill(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(11.dp))
-            .background(if (selected) DetailsLavender else DetailsCardElevated)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp)
-    ) {
-        Text(
-            text = label,
-            color = if (selected) KestrelTheme.colors.onAccent else DetailsTextMuted,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold
-        )
-    }
-}
-
-@Composable
-private fun DetailsSquareAction(
-    icon: ImageVector,
-    contentDescription: String,
-    onClick: () -> Unit
-) {
-    Box(
-        modifier = Modifier
-            .size(34.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(DetailsCardElevated)
-            .border(1.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = DetailsLavenderBright,
-            modifier = Modifier.size(18.dp)
-        )
-    }
-}
-
-@Composable
-private fun DetailsMiniChip(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(if (selected) DetailsLavender.copy(alpha = 0.2f) else Color.Transparent)
-            .border(
-                width = 1.dp,
-                color = if (selected) DetailsLavender else Color.White.copy(alpha = 0.1f),
-                shape = RoundedCornerShape(8.dp)
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 4.dp)
-    ) {
-        Text(
-            text = label,
-            color = if (selected) DetailsLavenderBright else DetailsTextMuted,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium
-        )
-    }
-}
-
-@Composable
-private fun MangaDetailsImage(
+internal fun MangaDetailsImage(
     url: String?,
     headers: Map<String, String>,
     contentDescription: String?,

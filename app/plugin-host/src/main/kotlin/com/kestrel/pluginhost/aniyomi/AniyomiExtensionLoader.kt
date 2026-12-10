@@ -9,8 +9,10 @@ import com.kestrel.domain.model.MangaChapter
 import com.kestrel.domain.model.MangaDetails
 import com.kestrel.domain.model.MangaExtensionMetadata
 import com.kestrel.domain.model.MangaPage
+import com.kestrel.domain.model.MangaPluginKind
 import com.kestrel.domain.model.MangaSourceDescriptor
 import com.kestrel.domain.model.MangaSummary
+import com.kestrel.domain.model.NovelChapterContent
 import com.kestrel.domain.provider.MangaSourceProvider
 import com.kestrel.domain.provider.SourceProvider
 import com.kestrel.pluginhost.AdapterRegistry
@@ -21,8 +23,10 @@ import eu.kanade.tachiyomi.animesource.AnimeCatalogueSource
 import eu.kanade.tachiyomi.animesource.AnimeSource
 import eu.kanade.tachiyomi.animesource.AnimeSourceFactory
 import eu.kanade.tachiyomi.source.CatalogueSource
+import eu.kanade.tachiyomi.source.NovelSource
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.SourceFactory
+import eu.kanade.tachiyomi.source.isNovelSource
 import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.source.model.MangasPage
 import eu.kanade.tachiyomi.source.model.Page
@@ -37,6 +41,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import org.jsoup.Jsoup
 import uy.kohesive.injekt.InjektRegistry
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -45,15 +50,27 @@ import javax.inject.Singleton
 
 data class LoadedAniyomiExtension(
     val mangaProviders: List<MangaSourceProvider> = emptyList(),
+    val novelProviders: List<TsundokuNovelSourceProvider> = emptyList(),
     val animeProviders: List<SourceProvider> = emptyList(),
     val descriptors: List<MangaSourceDescriptor> = emptyList()
 )
 
 /**
- * Loads installed Aniyomi / Keiyoushi / Tachiyomi extension APKs via isolated PathClassLoader
- * backed by Kizaku's Tachiyomi/Aniyomi runtime shims + Injekt registry.
- * Supports both Manga extensions (`tachiyomi.extension.class`) and Anime/Video extensions
- * (`tachiyomi.animeextension.class`).
+ * Novel-capable wrapper around Tsundoku / NovelSourcery Tachiyomi-based novel sources.
+ * Implements [MangaSourceProvider] for catalog/details/chapters plus [loadNovelChapterContent]
+ * using `Source.fetchPageText(Page)` and `Page.text`.
+ */
+interface TsundokuNovelSourceProvider : MangaSourceProvider {
+    suspend fun loadNovelChapterContent(chapter: MangaChapter): Result<NovelChapterContent>
+}
+
+/**
+ * Loads installed Aniyomi / Keiyoushi / Tachiyomi / Tsundoku (NovelSourcery) extension APKs via
+ * isolated PathClassLoader backed by Kestrel's Tachiyomi/Aniyomi/Tsundoku runtime shims + Injekt.
+ * Supports:
+ * - Manga extensions (`tachiyomi.extension.class`)
+ * - Tsundoku / NovelSourcery novel extensions (`tachiyomi.novelextension.class` or `isNovelSource`)
+ * - Anime/Video extensions (`tachiyomi.animeextension.class`)
  */
 @Singleton
 class AniyomiExtensionLoader @Inject constructor(
@@ -64,6 +81,7 @@ class AniyomiExtensionLoader @Inject constructor(
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher
 ) {
     private val loadedMangaProviders = ConcurrentHashMap<String, List<MangaSourceProvider>>()
+    private val loadedNovelProviders = ConcurrentHashMap<String, List<TsundokuNovelSourceProvider>>()
     private val loadedAnimeProviders = ConcurrentHashMap<String, List<SourceProvider>>()
 
     fun getProvidersForExtension(extensionId: String): List<MangaSourceProvider> =
@@ -72,8 +90,20 @@ class AniyomiExtensionLoader @Inject constructor(
     fun getAllProviders(): List<MangaSourceProvider> =
         loadedMangaProviders.values.flatten()
 
+    fun getAllNovelProviders(): List<TsundokuNovelSourceProvider> =
+        loadedNovelProviders.values.flatten()
+
+    fun findNovelProvider(extensionId: String, sourceId: String): TsundokuNovelSourceProvider? =
+        loadedNovelProviders[extensionId]?.firstOrNull { it.sourceId == sourceId }
+            ?: loadedNovelProviders.values.flatten().firstOrNull {
+                it.sourceId == sourceId || it.extensionId == extensionId
+            }
+            ?: loadedNovelProviders[extensionId]?.firstOrNull()
+
     fun isExtensionLoaded(extensionId: String): Boolean =
-        loadedMangaProviders.containsKey(extensionId) || loadedAnimeProviders.containsKey(extensionId)
+        loadedMangaProviders.containsKey(extensionId) ||
+            loadedNovelProviders.containsKey(extensionId) ||
+            loadedAnimeProviders.containsKey(extensionId)
 
     fun findProvider(extensionId: String, sourceId: String): MangaSourceProvider? =
         loadedMangaProviders[extensionId]?.firstOrNull { it.sourceId == sourceId }
@@ -85,21 +115,26 @@ class AniyomiExtensionLoader @Inject constructor(
             runCatching {
                 InjektRegistry.ensureInitialized(context, okHttpClient)
                 val apkPath = metadata.localApkPath
-                    ?: error("Extension ${metadata.name} has no downloaded APK. Reinstall it from Settings -> Manga Source.")
+                    ?: error("Extension ${metadata.name} has no downloaded APK. Reinstall it from Settings -> Novels & Manga.")
                 val apkFile = File(apkPath).takeIf { it.exists() && it.length() > 0L }
                     ?: error("Extension APK missing on disk for ${metadata.name}. Please reinstall.")
-
                 val loaded = loadSourcesFromApk(metadata, apkFile)
-                if (loaded.mangaProviders.isEmpty() && loaded.animeProviders.isEmpty()) {
+                if (loaded.mangaProviders.isEmpty() &&
+                    loaded.novelProviders.isEmpty() &&
+                    loaded.animeProviders.isEmpty()
+                ) {
                     error("No sources found inside ${metadata.name} APK.")
                 }
-
                 if (loaded.mangaProviders.isNotEmpty()) {
                     loadedMangaProviders[metadata.id] = loaded.mangaProviders
                 } else {
                     loadedMangaProviders.remove(metadata.id)
                 }
-
+                if (loaded.novelProviders.isNotEmpty()) {
+                    loadedNovelProviders[metadata.id] = loaded.novelProviders
+                } else {
+                    loadedNovelProviders.remove(metadata.id)
+                }
                 if (loaded.animeProviders.isNotEmpty()) {
                     adapterRegistry.unregisterByPlugin(metadata.id)
                     loaded.animeProviders.forEach { adapterRegistry.register(it) }
@@ -107,13 +142,13 @@ class AniyomiExtensionLoader @Inject constructor(
                 } else {
                     loadedAnimeProviders.remove(metadata.id)
                 }
-
                 loaded
             }
         }
 
     fun unloadExtension(extensionId: String) {
         loadedMangaProviders.remove(extensionId)
+        loadedNovelProviders.remove(extensionId)
         loadedAnimeProviders.remove(extensionId)
         adapterRegistry.unregisterByPlugin(extensionId)
     }
@@ -135,24 +170,33 @@ class AniyomiExtensionLoader @Inject constructor(
 
         val metaData = pkgInfo.applicationInfo?.metaData
         val animeClassAttr = metaData?.getString("tachiyomi.animeextension.class")
+        val novelClassAttr = metaData?.getString("tachiyomi.novelextension.class")
         val mangaClassAttr = metaData?.getString("tachiyomi.extension.class")
+        val sourceClassAttr = novelClassAttr?.takeIf { it.isNotBlank() }
+            ?: mangaClassAttr?.takeIf { it.isNotBlank() }
 
-        if (mangaClassAttr.isNullOrBlank() && animeClassAttr.isNullOrBlank()) {
-            error("${metadata.name} APK is missing tachiyomi.extension.class metadata.")
+        val manifestDeclaresNovel = !novelClassAttr.isNullOrBlank() ||
+            metaData?.getInt("tachiyomi.novelextension.novel", 0) == 1 ||
+            metaData?.getInt("tachiyomi.extension.novel", 0) == 1 ||
+            (pkgInfo.packageName?.contains(".novelextension.", ignoreCase = true) == true) ||
+            metadata.pluginKind == MangaPluginKind.TSUNDOKU
+
+        if (sourceClassAttr.isNullOrBlank() && animeClassAttr.isNullOrBlank()) {
+            error("${metadata.name} APK is missing tachiyomi.extension.class / tachiyomi.novelextension.class metadata.")
         }
 
         val basePackage = pkgInfo.packageName ?: metadata.packageName
         val classLoader = PathClassLoader(apkFile.absolutePath, context.classLoader)
-
         val mangaProviders = mutableListOf<MangaSourceProvider>()
+        val novelProviders = mutableListOf<TsundokuNovelSourceProvider>()
         val animeProviders = mutableListOf<SourceProvider>()
         val descriptors = mutableListOf<MangaSourceDescriptor>()
 
-        if (!mangaClassAttr.isNullOrBlank()) {
-            val classNames = parseClassNames(mangaClassAttr, basePackage)
+        if (!sourceClassAttr.isNullOrBlank()) {
+            val classNames = parseClassNames(sourceClassAttr, basePackage)
             val loadedSources = mutableListOf<Any>()
             for (className in classNames) {
-                val clazz = classLoader.loadClass(className)
+                val clazz = loadClassWithNamespaceFallback(classLoader, className)
                 val instance = clazz.getDeclaredConstructor().apply { isAccessible = true }.newInstance()
                 when (instance) {
                     is SourceFactory -> loadedSources.addAll(instance.createSources())
@@ -175,33 +219,56 @@ class AniyomiExtensionLoader @Inject constructor(
                 }
             }
             loadedSources.forEachIndexed { idx, src ->
-                val provider = if (src is Source) {
-                    DirectTachiyomiSourceProvider(
-                        source = src,
-                        extensionId = metadata.id,
-                        fallbackName = metadata.name,
-                        fallbackLang = metadata.lang
-                    )
-                } else {
-                    ReflectiveLegacySourceProvider(
+                val isNovel = manifestDeclaresNovel || detectNovelSource(src)
+                if (isNovel) {
+                    val novelProvider = DirectTsundokuNovelProvider(
                         sourceObj = src,
+                        directSource = src as? Source,
                         extensionId = metadata.id,
                         fallbackId = "${metadata.id}_$idx",
                         fallbackName = metadata.name,
                         fallbackLang = metadata.lang,
                         ioDispatcher = ioDispatcher
                     )
-                }
-                mangaProviders.add(provider)
-                descriptors.add(
-                    MangaSourceDescriptor(
-                        id = provider.sourceId,
-                        name = provider.name,
-                        lang = provider.lang,
-                        baseUrl = provider.baseUrl,
-                        isVideo = false
+                    novelProviders.add(novelProvider)
+                    descriptors.add(
+                        MangaSourceDescriptor(
+                            id = novelProvider.sourceId,
+                            name = novelProvider.name,
+                            lang = novelProvider.lang,
+                            baseUrl = novelProvider.baseUrl,
+                            isVideo = false
+                        )
                     )
-                )
+                } else {
+                    val provider = if (src is Source) {
+                        DirectTachiyomiSourceProvider(
+                            source = src,
+                            extensionId = metadata.id,
+                            fallbackName = metadata.name,
+                            fallbackLang = metadata.lang
+                        )
+                    } else {
+                        ReflectiveLegacySourceProvider(
+                            sourceObj = src,
+                            extensionId = metadata.id,
+                            fallbackId = "${metadata.id}_$idx",
+                            fallbackName = metadata.name,
+                            fallbackLang = metadata.lang,
+                            ioDispatcher = ioDispatcher
+                        )
+                    }
+                    mangaProviders.add(provider)
+                    descriptors.add(
+                        MangaSourceDescriptor(
+                            id = provider.sourceId,
+                            name = provider.name,
+                            lang = provider.lang,
+                            baseUrl = provider.baseUrl,
+                            isVideo = false
+                        )
+                    )
+                }
             }
         }
 
@@ -249,9 +316,45 @@ class AniyomiExtensionLoader @Inject constructor(
 
         return LoadedAniyomiExtension(
             mangaProviders = mangaProviders,
+            novelProviders = novelProviders,
             animeProviders = animeProviders,
             descriptors = descriptors
         )
+    }
+
+    private fun detectNovelSource(src: Any): Boolean {
+        if (src is NovelSource) return true
+        if (src is Source && runCatching { src.isNovelSource() }.getOrDefault(false)) return true
+        return runCatching {
+            src.javaClass.getMethod("isNovelSource").invoke(src) as? Boolean == true
+        }.getOrDefault(false)
+    }
+
+    private fun loadClassWithNamespaceFallback(loader: ClassLoader, className: String): Class<*> {
+        val candidates = buildList {
+            add(className)
+            if (className.startsWith("app.tsundoku.novelextension.")) {
+                add(className.replace("app.tsundoku.novelextension.", "eu.kanade.tachiyomi.novelextension."))
+            }
+            if (className.startsWith("app.tsundoku.extension.")) {
+                add(className.replace("app.tsundoku.extension.", "eu.kanade.tachiyomi.extension."))
+            }
+            if (className.startsWith("eu.kanade.tachiyomi.novelextension.")) {
+                add(className.replace("eu.kanade.tachiyomi.novelextension.", "app.tsundoku.novelextension."))
+            }
+            if (className.startsWith("eu.kanade.tachiyomi.extension.")) {
+                add(className.replace("eu.kanade.tachiyomi.extension.", "app.tsundoku.extension."))
+            }
+        }
+        var lastErr: Throwable? = null
+        for (candidate in candidates) {
+            try {
+                return loader.loadClass(candidate)
+            } catch (e: ClassNotFoundException) {
+                lastErr = e
+            }
+        }
+        throw lastErr ?: ClassNotFoundException(className)
     }
 
     private fun parseClassNames(attr: String, basePackage: String): List<String> =
@@ -261,13 +364,135 @@ class AniyomiExtensionLoader @Inject constructor(
             .map { raw -> if (raw.startsWith(".")) "$basePackage$raw" else raw }
 }
 
+private class DirectTsundokuNovelProvider(
+    private val sourceObj: Any,
+    private val directSource: Source?,
+    override val extensionId: String,
+    fallbackId: String,
+    fallbackName: String,
+    fallbackLang: String,
+    private val ioDispatcher: CoroutineDispatcher
+) : TsundokuNovelSourceProvider {
+
+    private val delegate: MangaSourceProvider = if (directSource != null) {
+        DirectTachiyomiSourceProvider(
+            source = directSource,
+            extensionId = extensionId,
+            fallbackName = fallbackName,
+            fallbackLang = fallbackLang
+        )
+    } else {
+        ReflectiveLegacySourceProvider(
+            sourceObj = sourceObj,
+            extensionId = extensionId,
+            fallbackId = fallbackId,
+            fallbackName = fallbackName,
+            fallbackLang = fallbackLang,
+            ioDispatcher = ioDispatcher
+        )
+    }
+
+    override val sourceId: String = delegate.sourceId
+    override val name: String = delegate.name
+    override val lang: String = delegate.lang
+    override val baseUrl: String = delegate.baseUrl
+    override val supportsLatest: Boolean = delegate.supportsLatest
+
+    override suspend fun getPopular(page: Int): Result<MangaCatalogPage> = delegate.getPopular(page)
+    override suspend fun getLatest(page: Int): Result<MangaCatalogPage> = delegate.getLatest(page)
+    override suspend fun search(query: String, page: Int): Result<MangaCatalogPage> = delegate.search(query, page)
+    override suspend fun getDetails(manga: MangaSummary): Result<MangaDetails> = delegate.getDetails(manga)
+    override suspend fun getChapters(manga: MangaSummary): Result<List<MangaChapter>> = delegate.getChapters(manga)
+    override suspend fun getPages(chapter: MangaChapter): Result<List<MangaPage>> = delegate.getPages(chapter)
+
+    override suspend fun loadNovelChapterContent(chapter: MangaChapter): Result<NovelChapterContent> =
+        withContext(ioDispatcher) {
+            runCatching {
+                val paragraphs = mutableListOf<String>()
+                if (directSource != null) {
+                    val sChapter = SChapter.create().apply {
+                        url = chapter.url
+                        name = chapter.name
+                        chapter_number = chapter.chapterNumber
+                        scanlator = chapter.scanlator
+                        date_upload = chapter.dateUploadEpochMs
+                    }
+                    val pages = directSource.getPageList(sChapter)
+                    for (page in pages) {
+                        val rawText = page.text?.takeIf { it.isNotBlank() }
+                            ?: runCatching { directSource.fetchPageText(page) }.getOrNull()
+                            ?: ""
+                        if (rawText.isNotBlank()) {
+                            paragraphs.addAll(htmlOrTextToParagraphs(rawText))
+                        }
+                    }
+                } else {
+                    val cls = sourceObj.javaClass
+                    val sChapterCls = cls.classLoader!!.loadClass("eu.kanade.tachiyomi.source.model.SChapter")
+                    val sChapter = sChapterCls.getMethod("create").invoke(null)
+                    sChapterCls.getMethod("setUrl", String::class.java).invoke(sChapter, chapter.url)
+                    sChapterCls.getMethod("setName", String::class.java).invoke(sChapter, chapter.name)
+                    val fetchPages = cls.methods.firstOrNull { it.name == "fetchPageList" }
+                    val obs = fetchPages?.invoke(sourceObj, sChapter)
+                    val toBlocking = obs?.javaClass?.getMethod("toBlocking")?.invoke(obs)
+                    val pages = toBlocking?.javaClass?.getMethod("first")?.invoke(toBlocking) as? List<*> ?: emptyList<Any>()
+                    for (p in pages) {
+                        if (p == null) continue
+                        val inlineText = runCatching { p.javaClass.getMethod("getText").invoke(p) as? String }.getOrNull()
+                        if (!inlineText.isNullOrBlank()) {
+                            paragraphs.addAll(htmlOrTextToParagraphs(inlineText))
+                        }
+                    }
+                }
+                if (paragraphs.isEmpty()) {
+                    error("No readable text returned for ${chapter.name}")
+                }
+                NovelChapterContent(
+                    chapterId = chapter.id,
+                    chapterTitle = chapter.name,
+                    chapterNumberLabel = if (chapter.chapterNumber > 0f) {
+                        "Chapter ${chapter.chapterNumber.toInt()}"
+                    } else {
+                        chapter.name
+                    },
+                    paragraphs = paragraphs
+                )
+            }
+        }
+
+    private fun htmlOrTextToParagraphs(raw: String): List<String> {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        if (!trimmed.contains('<') || !trimmed.contains('>')) {
+            return trimmed.split(Regex("\r?\n\s*\r?\n|\r?\n"))
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+        }
+        val doc = Jsoup.parse(trimmed)
+        doc.select("script, style, iframe, ins, .ads, .advertisement").remove()
+        doc.select("br").append("\n")
+        val blocks = doc.select("p, h1, h2, h3, h4, blockquote, li")
+            .map { it.text().replace("\n", "
+").trim() }
+            .flatMap { it.split('
+').map(String::trim) }
+            .filter { it.isNotEmpty() }
+        if (blocks.isNotEmpty()) return blocks
+        return doc.body().text()
+            .replace("\n", "
+")
+            .split(Regex("\r?\n"))
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+    }
+}
+
 private class DirectTachiyomiSourceProvider(
     private val source: Source,
     override val extensionId: String,
     fallbackName: String,
     fallbackLang: String
 ) : MangaSourceProvider {
-
     override val sourceId: String = source.id.toString()
     override val name: String = source.name.ifBlank { fallbackName }
     override val lang: String = (source as? CatalogueSource)?.lang ?: fallbackLang
@@ -374,7 +599,6 @@ private class DirectTachiyomiSourceProvider(
                             page.url.takeIf { it.isNotBlank() }
                         }
                         ?: return@async null
-
                     val resolvedUrl = resolveUrl(rawUrl) ?: return@async null
                     val pageForReq = Page(page.index, page.url, resolvedUrl, page.uri)
                     val perPageHeaders = buildMap {
@@ -446,7 +670,6 @@ private class ReflectiveLegacySourceProvider(
     fallbackLang: String,
     private val ioDispatcher: CoroutineDispatcher
 ) : MangaSourceProvider {
-
     private val cls = sourceObj.javaClass
 
     override val sourceId: String = runCatching {

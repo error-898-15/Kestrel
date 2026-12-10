@@ -29,7 +29,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.ArrowDownward
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.Check
@@ -256,6 +260,10 @@ private enum class ReaderSettingsTab(val label: String, val isNew: Boolean = fal
 fun MangaReaderSettingsSheet(
     settings: MangaReaderSettings,
     pages: List<MangaPage>,
+    isAutoScrolling: Boolean = settings.autoScroll,
+    zoomScale: Float = 1f,
+    onToggleAutoScroll: (Boolean) -> Unit = { v -> onUpdateSettings { it.copy(autoScroll = v) } },
+    onZoomScaleChange: (Float) -> Unit = {},
     onUpdateSettings: ((MangaReaderSettings) -> MangaReaderSettings) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -332,6 +340,18 @@ fun MangaReaderSettingsSheet(
             ) {
                 when (activeTab) {
                     ReaderSettingsTab.READING_MODE -> {
+                        item {
+                            ReaderAutoScrollAndZoomCard(
+                                isAutoScrolling = isAutoScrolling,
+                                autoScrollSpeed = settings.autoScrollSpeed,
+                                zoomScale = zoomScale,
+                                onToggleAutoScroll = onToggleAutoScroll,
+                                onSpeedChange = { speed ->
+                                    onUpdateSettings { it.copy(autoScrollSpeed = speed) }
+                                },
+                                onZoomChange = onZoomScaleChange
+                            )
+                        }
                         item {
                             ReaderSegmentRow(
                                 title = "Layout",
@@ -516,8 +536,8 @@ fun MangaReaderSettingsSheet(
                             ReaderSwitchRow(
                                 title = "Auto Scroll",
                                 subtitle = "Automatically scroll/advance pages",
-                                checked = settings.autoScroll,
-                                onCheckedChange = { v -> onUpdateSettings { it.copy(autoScroll = v) } }
+                                checked = isAutoScrolling,
+                                onCheckedChange = { v -> onToggleAutoScroll(v) }
                             )
                         }
                         item {
@@ -826,5 +846,170 @@ private fun ReaderCycleRow(
             Text(value, fontSize = 12.sp, color = Lavender)
         }
         Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = MutedText)
+    }
+}
+
+
+@Composable
+private fun ReaderAutoScrollAndZoomCard(
+    isAutoScrolling: Boolean,
+    autoScrollSpeed: Float,
+    zoomScale: Float,
+    onToggleAutoScroll: (Boolean) -> Unit,
+    onSpeedChange: (Float) -> Unit,
+    onZoomChange: (Float) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(RowBg)
+            .border(
+                width = 1.dp,
+                color = if (isAutoScrolling) Lavender.copy(alpha = 0.5f) else Color.White.copy(alpha = 0.08f),
+                shape = RoundedCornerShape(18.dp)
+            )
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Auto-Scroll Play / Pause Header Row
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Auto-Scroll Playback",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White
+                )
+                Text(
+                    text = if (isAutoScrolling) "Playing at ${String.format(java.util.Locale.US, "%.1fx", autoScrollSpeed)} speed" else "Paused · Tap Play to start scrolling",
+                    fontSize = 12.sp,
+                    color = if (isAutoScrolling) LavenderBright else MutedText
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(if (isAutoScrolling) Lavender else ChipBg)
+                    .clickable { onToggleAutoScroll(!isAutoScrolling) }
+                    .padding(horizontal = 16.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = if (isAutoScrolling) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                    contentDescription = if (isAutoScrolling) "Pause auto scroll" else "Play auto scroll",
+                    tint = if (isAutoScrolling) KestrelTheme.colors.onAccent else Color.White,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = if (isAutoScrolling) "Pause" else "Play",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isAutoScrolling) KestrelTheme.colors.onAccent else Color.White
+                )
+            }
+        }
+
+        // Auto-Scroll Speed Slider
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Scroll Speed", fontSize = 12.sp, color = MutedText)
+                Text(
+                    text = String.format(java.util.Locale.US, "%.1fx", autoScrollSpeed),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = LavenderBright
+                )
+            }
+            Slider(
+                value = autoScrollSpeed.coerceIn(0.4f, 3.0f),
+                onValueChange = { v -> onSpeedChange((v * 10f).roundToInt() / 10f) },
+                valueRange = 0.4f..3.0f,
+                colors = SliderDefaults.colors(
+                    thumbColor = LavenderBright,
+                    activeTrackColor = Lavender,
+                    inactiveTrackColor = ChipBg
+                )
+            )
+        }
+
+        // Page Zoom Controls (- / 100% / + / Reset)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column {
+                Text(
+                    text = "Page Zoom",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White
+                )
+                Text(
+                    text = "${(zoomScale * 100).roundToInt()}%",
+                    fontSize = 12.sp,
+                    color = LavenderBright
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(ChipBg)
+                        .clickable { onZoomChange((zoomScale - 0.15f).coerceAtLeast(0.75f)) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Remove,
+                        contentDescription = "Zoom out",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(ChipBg)
+                        .clickable { onZoomChange(1.0f) }
+                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                ) {
+                    Text(
+                        text = "Reset",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (zoomScale == 1.0f) MutedText else Color.White
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(ChipBg)
+                        .clickable { onZoomChange((zoomScale + 0.15f).coerceAtMost(2.2f)) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Add,
+                        contentDescription = "Zoom in",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
     }
 }

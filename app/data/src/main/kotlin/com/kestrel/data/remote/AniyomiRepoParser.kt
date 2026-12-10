@@ -10,6 +10,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
@@ -235,6 +236,28 @@ class AniyomiRepoParser @Inject constructor(
                 return parseLnReaderArray(rawInputUrl, resolvedUrl, root, nowEpochMs)
             }
 
+            // 1b. Detect IReader novel extensions JSON array (`pkg` starts with "ireader." or `apk` starts with "ireader-" or `sourceDir` present)
+            val isIReader = firstObj != null && (
+                firstObj.str("pkg")?.startsWith("ireader.", ignoreCase = true) == true ||
+                    firstObj.str("apk")?.startsWith("ireader-", ignoreCase = true) == true ||
+                    firstObj["sourceDir"] != null ||
+                    resolvedUrl.contains("ireader", ignoreCase = true)
+                )
+            if (isIReader) {
+                return parseIReaderArray(rawInputUrl, resolvedUrl, root, nowEpochMs)
+            }
+
+            // 1c. Detect Tsundoku flat JSON array (`isNovel: true` or `.novelextension.` package)
+            val isTsundokuFlat = root.any { el ->
+                val o = el as? JsonObject ?: return@any false
+                o.bool("isNovel") == true ||
+                    o.str("pkg")?.contains(".novelextension.", ignoreCase = true) == true
+            } || resolvedUrl.contains("tsundoku", ignoreCase = true) ||
+                resolvedUrl.contains("novelsourcery", ignoreCase = true)
+            if (isTsundokuFlat) {
+                return parseTsundokuFlatArray(rawInputUrl, resolvedUrl, root, nowEpochMs)
+            }
+
             // Standard Aniyomi / Tachiyomi JSON array
             val name = deriveRepoName(resolvedUrl)
             val extensions = root.mapIndexedNotNull { _, el ->
@@ -297,30 +320,56 @@ class AniyomiRepoParser @Inject constructor(
             return parseKotatsuGitTree(rawInputUrl, resolvedUrl, obj["tree"]!!.jsonArray, nowEpochMs)
         }
 
-        // 3. Keiyoushi / Aniyomi v2 object schema
+        // 3. Keiyoushi / Aniyomi v2 / Tsundoku (NovelSourcery) object schema
         val rawExts = (obj["extensionList"] as? JsonObject)?.get("extensions")?.jsonArray
             ?: obj["extensions"]?.jsonArray
             ?: error("Unrecognized repository JSON schema")
         val rawName = obj.str("name") ?: deriveRepoName(resolvedUrl)
-        val displayRepoName = if (rawName.equals("Keiyoushi", ignoreCase = true)) {
-            "Keiyoushi (manga)"
-        } else {
-            rawName
+        val isTsundokuRepo = rawName.contains("NovelSourcery", ignoreCase = true) ||
+            rawName.contains("Tsundoku", ignoreCase = true) ||
+            resolvedUrl.contains("novelsourcery", ignoreCase = true) ||
+            resolvedUrl.contains("tsundoku", ignoreCase = true) ||
+            rawExts.any { el ->
+                val o = el as? JsonObject ?: return@any false
+                o.bool("isNovel") == true ||
+                    o.str("packageName")?.contains(".novelextension.", ignoreCase = true) == true
+            }
+        val displayRepoName = when {
+            rawName.equals("Keiyoushi", ignoreCase = true) -> "Keiyoushi (manga)"
+            rawName.equals("NovelSourcery", ignoreCase = true) -> "Tsundoku Novels (NovelSourcery)"
+            isTsundokuRepo && !rawName.contains("novel", ignoreCase = true) -> "$rawName (Tsundoku Novels)"
+            else -> rawName
         }
         val extensions = rawExts.mapIndexedNotNull { idx, el ->
             val extObj = el as? JsonObject ?: return@mapIndexedNotNull null
-            val pkg = extObj.str("packageName") ?: extObj.str("pkg") ?: "ext.$idx"
+            val rawPkg = extObj.str("packageName") ?: extObj.str("pkg") ?: "ext.$idx"
+            val entryIsNovel = extObj.bool("isNovel") == true ||
+                rawPkg.contains(".novelextension.", ignoreCase = true) ||
+                isTsundokuRepo
+            val pkg = if (entryIsNovel && !rawPkg.contains(".novelextension.", ignoreCase = true)) {
+                "eu.kanade.tachiyomi.novelextension.${rawPkg.substringAfterLast('.')}"
+            } else {
+                rawPkg
+            }
             val name = extObj.str("name")?.ifBlank { null } ?: pkg
             val res = extObj["resources"] as? JsonObject
-            val apkUrl = res?.str("apkUrl") ?: extObj.str("apkUrl").orEmpty()
+            val rawApk = res?.str("apkUrl") ?: extObj.str("apkUrl") ?: extObj.str("apk").orEmpty()
+            val apkUrl = when {
+                rawApk.startsWith("http", ignoreCase = true) -> rawApk
+                rawApk.isNotBlank() -> "$repoBase/apk/$rawApk"
+                else -> "$repoBase/apk/$rawPkg.apk"
+            }
             val jarUrl = res?.str("jarUrl")
-            val iconUrl = res?.str("iconUrl") ?: "$repoBase/icon/$pkg.png"
+            val iconUrl = res?.str("iconUrl") ?: extObj.str("iconUrl") ?: "$repoBase/icon/$rawPkg.png"
             val versionName = extObj.str("versionName") ?: extObj.str("version") ?: "1.0"
             val versionCode = extObj.str("versionCode")?.toIntOrNull()
                 ?: extObj.int("versionCode")
                 ?: 1
             val contentWarning = extObj.str("contentWarning").orEmpty()
-            val nsfw = contentWarning.contains("NSFW", ignoreCase = true) || contentWarning.contains("18")
+            val nsfw = contentWarning.contains("NSFW", ignoreCase = true) ||
+                contentWarning.contains("18") ||
+                extObj.int("nsfw") == 1 ||
+                extObj.bool("nsfw") == true
             val sources = parseSources(extObj["sources"] as? JsonArray, name, "ALL", pkg)
             val distinctLangs = sources.map { it.lang.uppercase() }.filter { it.isNotBlank() }.distinct()
             val lang = if (distinctLangs.size == 1) distinctLangs.first() else "ALL"
@@ -340,18 +389,175 @@ class AniyomiRepoParser @Inject constructor(
                 installState = MangaExtensionInstallState.NOT_INSTALLED
             )
         }
+        val customBadge = obj.str("badgeLabel")?.takeIf { it.isNotBlank() }
         return ParsedAniyomiRepo(
             repo = MangaRepoConfig(
                 id = repoId,
                 url = rawInputUrl,
                 resolvedUrl = resolvedUrl,
                 name = displayRepoName,
-                description = if (rawName.equals("Keiyoushi", ignoreCase = true)) {
-                    "The community manga extension repo for Tachiyomi / Mihon / Aniyomi"
-                } else {
-                    "Extension repository (${extensions.size} sources)"
+                description = when {
+                    rawName.equals("Keiyoushi", ignoreCase = true) ->
+                        "The community manga extension repo for Tachiyomi / Mihon / Aniyomi"
+                    isTsundokuRepo ->
+                        "Official Tsundoku / NovelSourcery light novel & web novel extensions (${extensions.size} sources)"
+                    else ->
+                        "Extension repository (${extensions.size} sources)"
                 },
-                badgeLabel = if (rawName.equals("Keiyoushi", ignoreCase = true)) "KEI" else displayRepoName.take(3).uppercase(),
+                badgeLabel = when {
+                    rawName.equals("Keiyoushi", ignoreCase = true) -> "KEI"
+                    isTsundokuRepo -> "TSU"
+                    customBadge != null -> customBadge.take(4).uppercase()
+                    else -> displayRepoName.take(3).uppercase()
+                },
+                addedAtEpochMs = nowEpochMs,
+                lastCheckedEpochMs = nowEpochMs,
+                isHealthy = true
+            ),
+            extensions = extensions
+        )
+    }
+
+
+    private fun parseIReaderArray(
+        rawInputUrl: String,
+        resolvedUrl: String,
+        root: JsonArray,
+        nowEpochMs: Long
+    ): ParsedAniyomiRepo {
+        val repoId = stableId("IREADER:$resolvedUrl")
+        val repoBase = resolvedUrl.substringBefore('?').substringBeforeLast('/')
+        val extensions = root.mapIndexedNotNull { idx, el ->
+            val obj = el as? JsonObject ?: return@mapIndexedNotNull null
+            val rawPkg = obj.str("pkg")?.trim()?.takeIf { it.isNotBlank() }
+                ?: obj.str("packageName")?.trim()?.takeIf { it.isNotBlank() }
+                ?: "ireader.source.$idx"
+            val pkg = if (rawPkg.startsWith("ireader.", ignoreCase = true)) rawPkg else "ireader.$rawPkg"
+            val name = obj.str("name")?.trim()?.takeIf { it.isNotBlank() } ?: rawPkg
+            val apk = obj.str("apk")?.trim().orEmpty()
+            val apkUrl = when {
+                apk.startsWith("http://", ignoreCase = true) || apk.startsWith("https://", ignoreCase = true) -> apk
+                apk.isNotBlank() -> "$repoBase/apk/$apk"
+                else -> "$repoBase/apk/$rawPkg.apk"
+            }
+            val jarUrl = when {
+                apk.endsWith(".apk", ignoreCase = true) && !apk.startsWith("http", ignoreCase = true) ->
+                    "$repoBase/jar/${apk.removeSuffix(".apk")}.jar"
+                else -> obj.str("jarUrl")
+            }
+            val iconUrl = obj.str("iconUrl")?.takeIf { it.isNotBlank() }
+                ?: if (apk.endsWith(".apk", ignoreCase = true) && !apk.startsWith("http", ignoreCase = true)) {
+                    "$repoBase/icon/${apk.removeSuffix(".apk")}.png"
+                } else {
+                    "$repoBase/icon/$rawPkg.png"
+                }
+            val lang = obj.str("lang")?.trim()?.uppercase(Locale.US)?.ifBlank { "EN" } ?: "EN"
+            val version = obj.str("version")?.trim()?.ifBlank { "1.0" } ?: "1.0"
+            val code = obj.int("code") ?: obj.int("versionCode") ?: 1
+            val nsfw = obj.bool("nsfw") == true || obj.int("nsfw") == 1
+            val sourceId = obj.str("id")?.takeIf { it.isNotBlank() } ?: pkg
+            MangaExtensionMetadata(
+                id = stableId("$repoId:$pkg"),
+                repoId = repoId,
+                name = name,
+                packageName = pkg,
+                apkUrl = apkUrl,
+                jarUrl = jarUrl,
+                iconUrl = iconUrl,
+                versionName = version,
+                versionCode = code,
+                lang = lang,
+                isNsfw = nsfw,
+                sources = listOf(
+                    MangaSourceDescriptor(
+                        id = sourceId,
+                        name = name,
+                        lang = lang.lowercase(Locale.US),
+                        baseUrl = "",
+                        isVideo = false
+                    )
+                ),
+                installState = MangaExtensionInstallState.NOT_INSTALLED
+            )
+        }.distinctBy { it.id }
+
+        return ParsedAniyomiRepo(
+            repo = MangaRepoConfig(
+                id = repoId,
+                url = rawInputUrl,
+                resolvedUrl = resolvedUrl,
+                name = deriveRepoName(resolvedUrl),
+                description = "Official IReader novel extensions repository (${extensions.size} sources)",
+                badgeLabel = "IRD",
+                addedAtEpochMs = nowEpochMs,
+                lastCheckedEpochMs = nowEpochMs,
+                isHealthy = true
+            ),
+            extensions = extensions
+        )
+    }
+
+    private fun parseTsundokuFlatArray(
+        rawInputUrl: String,
+        resolvedUrl: String,
+        root: JsonArray,
+        nowEpochMs: Long
+    ): ParsedAniyomiRepo {
+        val repoId = stableId("TSUNDOKU:$resolvedUrl")
+        val repoBase = resolvedUrl.substringBefore('?').substringBeforeLast('/')
+        val extensions = root.mapIndexedNotNull { _, el ->
+            val obj = el as? JsonObject ?: return@mapIndexedNotNull null
+            val rawPkg = obj.str("pkg") ?: obj.str("packageName") ?: return@mapIndexedNotNull null
+            val isNovel = obj.bool("isNovel") == true ||
+                rawPkg.contains(".novelextension.", ignoreCase = true)
+            if (!isNovel && root.any { (it as? JsonObject)?.bool("isNovel") == true }) {
+                return@mapIndexedNotNull null
+            }
+            val pkg = if (rawPkg.contains(".novelextension.", ignoreCase = true)) {
+                rawPkg
+            } else {
+                "eu.kanade.tachiyomi.novelextension.${rawPkg.substringAfterLast('.')}"
+            }
+            val rawName = obj.str("name").orEmpty().ifBlank { pkg }
+            val displayName = rawName
+                .replace(Regex("^(Tsundoku|Tachiyomi|Aniyomi):\s*", RegexOption.IGNORE_CASE), "")
+                .ifBlank { rawName }
+            val apk = obj.str("apk").orEmpty()
+            val apkUrl = when {
+                apk.startsWith("http", ignoreCase = true) -> apk
+                apk.isNotBlank() -> "$repoBase/apk/$apk"
+                else -> ""
+            }
+            val iconUrl = obj.str("iconUrl") ?: "$repoBase/icon/$rawPkg.png"
+            val lang = obj.str("lang")?.uppercase(Locale.US) ?: "ALL"
+            val version = obj.str("version") ?: "1.0"
+            val code = obj.int("code") ?: 1
+            val nsfw = obj.int("nsfw") == 1 || obj.bool("nsfw") == true
+            val sources = parseSources(obj["sources"] as? JsonArray, displayName, lang, pkg)
+            MangaExtensionMetadata(
+                id = stableId("$repoId:$pkg"),
+                repoId = repoId,
+                name = displayName,
+                packageName = pkg,
+                apkUrl = apkUrl,
+                iconUrl = iconUrl,
+                versionName = version,
+                versionCode = code,
+                lang = lang,
+                isNsfw = nsfw,
+                sources = sources,
+                installState = MangaExtensionInstallState.NOT_INSTALLED
+            )
+        }.distinctBy { it.id }
+
+        return ParsedAniyomiRepo(
+            repo = MangaRepoConfig(
+                id = repoId,
+                url = rawInputUrl,
+                resolvedUrl = resolvedUrl,
+                name = deriveRepoName(resolvedUrl),
+                description = "Tsundoku novel extensions repository (${extensions.size} sources)",
+                badgeLabel = "TSU",
                 addedAtEpochMs = nowEpochMs,
                 lastCheckedEpochMs = nowEpochMs,
                 isHealthy = true
@@ -678,6 +884,9 @@ class AniyomiRepoParser @Inject constructor(
     }
 
     private fun deriveRepoName(url: String): String = when {
+        "ireader" in url.lowercase(Locale.US) -> "IReader Novels"
+        "novelsourcery" in url.lowercase(Locale.US) -> "Tsundoku Novels (NovelSourcery)"
+        "tsundoku" in url.lowercase(Locale.US) -> "Tsundoku Novels"
         "lnreader" in url.lowercase(Locale.US) -> "LNReader Novels"
         "kotatsu" in url.lowercase(Locale.US) -> "Kotatsu Parsers"
         "aniyomiorg" in url -> "Aniyomi Extensions"
@@ -692,6 +901,9 @@ class AniyomiRepoParser @Inject constructor(
 
     private fun JsonObject.int(key: String): Int? =
         (this[key] as? JsonPrimitive)?.intOrNull
+
+    private fun JsonObject.bool(key: String): Boolean? =
+        (this[key] as? JsonPrimitive)?.booleanOrNull
 
     private fun stableId(seed: String): String =
         MessageDigest.getInstance("SHA-256").digest(seed.toByteArray())

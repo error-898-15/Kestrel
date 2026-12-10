@@ -81,12 +81,18 @@ class MangasPage(val mangas: List<SManga>, val hasNextPage: Boolean) {
     ): MangasPage = MangasPage(mangas, hasNextPage)
 }
 
-class Page @JvmOverloads constructor(
+open class Page @JvmOverloads constructor(
     val index: Int,
     val url: String = "",
     var imageUrl: String? = null,
     var uri: Uri? = null,
-)
+) {
+    /**
+     * Novel text content (Tsundoku / NovelSourcery extensions-lib 1.5+).
+     * Kept as a body property to preserve binary compatibility with the 4-arg constructor.
+     */
+    var text: String? = null
+}
 
 class SMangaUpdate(val manga: SManga, val chapters: List<SChapter>)
 

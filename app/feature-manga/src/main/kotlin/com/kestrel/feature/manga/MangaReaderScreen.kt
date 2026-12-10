@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.feature.manga
 
-import com.kestrel.core.designsystem.KestrelTheme
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -31,13 +30,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
-import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.Pause
-import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material.icons.outlined.SkipPrevious
@@ -76,6 +71,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.SubcomposeAsyncImage
 import coil3.compose.SubcomposeAsyncImageContent
 import com.kestrel.core.designsystem.EmptyStateView
+import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.rememberKestrelOriginalImageRequest
 import com.kestrel.domain.model.MangaPage
 import com.kestrel.domain.model.MangaReaderBackground
@@ -91,6 +87,7 @@ fun MangaReaderScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val settings = state.readerSettings
     val scope = rememberCoroutineScope()
+
     var controlsVisible by remember { mutableStateOf(true) }
     var showChaptersSheet by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
@@ -99,6 +96,11 @@ fun MangaReaderScreen(
 
     val listState = rememberLazyListState()
     val pagerState = rememberPagerState(pageCount = { maxOf(1, state.pages.size) })
+
+    LaunchedEffect(settings.autoScroll) {
+        autoScrolling = settings.autoScroll
+    }
+
     val currentPageIndex = if (settings.layout == MangaReadingLayout.CONTINUOUS) {
         listState.firstVisibleItemIndex
     } else {
@@ -111,14 +113,21 @@ fun MangaReaderScreen(
         }
     }
 
-    LaunchedEffect(autoScrolling, settings.layout) {
+    LaunchedEffect(autoScrolling, settings.layout, settings.autoScrollSpeed) {
+        val speed = settings.autoScrollSpeed.coerceIn(0.4f, 3.0f)
         while (autoScrolling) {
-            delay(32L)
             if (settings.layout == MangaReadingLayout.CONTINUOUS) {
-                listState.dispatchRawDelta(5f)
-            } else if (pagerState.currentPage + 1 < state.pages.size) {
-                delay(2400L)
-                pagerState.animateScrollToPage(pagerState.currentPage + 1)
+                delay(28L)
+                listState.dispatchRawDelta(5f * speed)
+            } else {
+                val intervalMs = (2400f / speed).toLong().coerceAtLeast(650L)
+                delay(intervalMs)
+                if (pagerState.currentPage + 1 < state.pages.size) {
+                    pagerState.animateScrollToPage(pagerState.currentPage + 1)
+                } else {
+                    autoScrolling = false
+                    viewModel.updateReaderSettings { it.copy(autoScroll = false) }
+                }
             }
         }
     }
@@ -173,7 +182,6 @@ fun MangaReaderScreen(
                     modifier = Modifier.align(Alignment.Center)
                 )
             }
-
             state.pagesError != null || state.pages.isEmpty() -> {
                 EmptyStateView(
                     icon = Icons.Outlined.ErrorOutline,
@@ -183,7 +191,6 @@ fun MangaReaderScreen(
                     onAction = viewModel::reloadCurrentChapter
                 )
             }
-
             settings.layout == MangaReadingLayout.CONTINUOUS -> {
                 LazyColumn(
                     state = listState,
@@ -207,7 +214,6 @@ fun MangaReaderScreen(
                     }
                 }
             }
-
             else -> {
                 HorizontalPager(
                     state = pagerState,
@@ -224,7 +230,7 @@ fun MangaReaderScreen(
                             page = page,
                             pageIndex = pageIdx,
                             isContinuous = false,
-                            fitToWidth = false,
+                            fitToWidth = settings.fitToScreenWidth,
                             canvasColor = canvasColor,
                             colorFilter = colorFilter
                         )
@@ -233,166 +239,138 @@ fun MangaReaderScreen(
             }
         }
 
-        // Color filter overlay tint
-        if (settings.colorFilterEnabled) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(settings.colorFilterArgb))
-            )
-        }
-
-        // Top Bar + Page Indicator Pill
-        AnimatedVisibility(
-            visible = controlsVisible || settings.persistentPageIndicator,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .statusBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 10.dp)
-        ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                AnimatedVisibility(visible = controlsVisible) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(KestrelTheme.colors.surfaceLow.copy(alpha = 0.92f))
-                                .border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape)
-                                .clickable(onClick = onBack),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
-                                contentDescription = "Back",
-                                tint = Color.White
-                            )
-                        }
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(46.dp)
-                                .clip(RoundedCornerShape(23.dp))
-                                .background(KestrelTheme.colors.surfaceLow.copy(alpha = 0.92f))
-                                .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(23.dp))
-                                .clickable { showChaptersSheet = true }
-                                .padding(horizontal = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            val ringTrackColor = KestrelTheme.colors.accentDim
-                            val ringArcColor = KestrelTheme.colors.accent
-                            Canvas(modifier = Modifier.size(20.dp)) {
-                                drawArc(
-                                    color = ringTrackColor,
-                                    startAngle = 0f,
-                                    sweepAngle = 360f,
-                                    useCenter = false,
-                                    style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
-                                )
-                                drawArc(
-                                    color = ringArcColor,
-                                    startAngle = -90f,
-                                    sweepAngle = 240f,
-                                    useCenter = false,
-                                    style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
-                                )
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = state.currentChapter?.name ?: state.mangaTitle,
-                                    color = Color.White,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "Chapter ${state.currentChapterIndex + 1} of ${maxOf(1, state.chapters.size)}",
-                                    color = KestrelTheme.colors.textSecondary,
-                                    fontSize = 11.sp,
-                                    maxLines = 1
-                                )
-                            }
-                            Icon(
-                                imageVector = Icons.Outlined.KeyboardArrowDown,
-                                contentDescription = "Select chapter",
-                                tint = KestrelTheme.colors.textSecondary
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(KestrelTheme.colors.surfaceLow.copy(alpha = 0.92f))
-                                .border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape)
-                                .clickable { showSettingsSheet = true },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Settings,
-                                contentDescription = "Reader settings",
-                                tint = Color.White
-                            )
-                        }
-                    }
-                }
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(KestrelTheme.colors.surfaceLow.copy(alpha = 0.90f))
-                        .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(50))
-                        .padding(horizontal = 14.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        text = "Page ${currentPageIndex + 1} of ${maxOf(1, state.pages.size)}",
-                        color = Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            }
-        }
-
-        // Right-Side Floating Zoom / Auto-Scroll Pill
+        // Top Floating Controls: Back | Chapter Pill | Settings Gear
         AnimatedVisibility(
             visible = controlsVisible,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .padding(end = 12.dp)
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
             Column(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(KestrelTheme.colors.surfaceLow.copy(alpha = 0.92f))
-                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(24.dp))
-                    .padding(6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                IconButton(onClick = { zoomScale = (zoomScale + 0.15f).coerceAtMost(2.2f) }) {
-                    Icon(Icons.Outlined.Add, contentDescription = "Zoom in", tint = Color.White)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(KestrelTheme.colors.surfaceLow.copy(alpha = 0.92f))
+                            .border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape)
+                            .clickable(onClick = onBack),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
+                            contentDescription = "Back",
+                            tint = Color.White
+                        )
+                    }
+
+                    val progressFraction = if (state.pages.isNotEmpty()) {
+                        (currentPageIndex + 1).toFloat() / state.pages.size.toFloat()
+                    } else 0f
+
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(KestrelTheme.colors.surfaceLow.copy(alpha = 0.92f))
+                            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(24.dp))
+                            .clickable { showChaptersSheet = true }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        val ringColor = KestrelTheme.colors.accent
+                        Canvas(modifier = Modifier.size(22.dp)) {
+                            drawArc(
+                                color = Color.White.copy(alpha = 0.18f),
+                                startAngle = -90f,
+                                sweepAngle = 360f,
+                                useCenter = false,
+                                style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
+                            )
+                            drawArc(
+                                color = ringColor,
+                                startAngle = -90f,
+                                sweepAngle = 360f * progressFraction.coerceIn(0f, 1f),
+                                useCenter = false,
+                                style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = state.currentChapter?.name ?: state.mangaTitle.ifBlank { "Chapter" },
+                                color = Color.White,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Chapter ${state.currentChapterIndex + 1} of ${maxOf(1, state.chapters.size)}",
+                                color = KestrelTheme.colors.textSecondary,
+                                fontSize = 11.sp,
+                                maxLines = 1
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Outlined.KeyboardArrowDown,
+                            contentDescription = "Select chapter",
+                            tint = KestrelTheme.colors.textSecondary
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (autoScrolling) KestrelTheme.colors.accent.copy(alpha = 0.22f)
+                                else KestrelTheme.colors.surfaceLow.copy(alpha = 0.92f)
+                            )
+                            .border(
+                                width = 1.dp,
+                                color = if (autoScrolling) KestrelTheme.colors.accent
+                                else Color.White.copy(alpha = 0.12f),
+                                shape = CircleShape
+                            )
+                            .clickable { showSettingsSheet = true },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Settings,
+                            contentDescription = "Reader settings",
+                            tint = if (autoScrolling) KestrelTheme.colors.accent else Color.White
+                        )
+                    }
                 }
-                IconButton(onClick = { autoScrolling = !autoScrolling }) {
-                    Icon(
-                        imageVector = if (autoScrolling) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
-                        contentDescription = "Auto scroll",
-                        tint = if (autoScrolling) KestrelTheme.colors.accent else Color.White
+
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(KestrelTheme.colors.surfaceLow.copy(alpha = 0.9f))
+                        .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(16.dp))
+                        .padding(horizontal = 14.dp, vertical = 5.dp)
+                ) {
+                    val pageIndicatorText = buildString {
+                        append("Page ${minOf(currentPageIndex + 1, maxOf(1, state.pages.size))} of ${maxOf(1, state.pages.size)}")
+                        if (autoScrolling) append("  •  Auto-Scrolling")
+                    }
+                    Text(
+                        text = pageIndicatorText,
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
                     )
-                }
-                IconButton(onClick = { zoomScale = (zoomScale - 0.15f).coerceAtLeast(0.75f) }) {
-                    Icon(Icons.Outlined.Remove, contentDescription = "Zoom out", tint = Color.White)
                 }
             }
         }
@@ -424,6 +402,7 @@ fun MangaReaderScreen(
                 ) {
                     Icon(Icons.Outlined.SkipPrevious, contentDescription = "Previous chapter", tint = Color.White)
                 }
+
                 val maxIdx = maxOf(1, state.pages.size - 1)
                 Slider(
                     value = currentPageIndex.toFloat().coerceIn(0f, maxIdx.toFloat()),
@@ -445,6 +424,7 @@ fun MangaReaderScreen(
                     ),
                     modifier = Modifier.weight(1f)
                 )
+
                 IconButton(
                     onClick = viewModel::nextChapter,
                     enabled = state.currentChapterIndex + 1 < state.chapters.size
@@ -471,6 +451,15 @@ fun MangaReaderScreen(
         MangaReaderSettingsSheet(
             settings = settings,
             pages = state.pages,
+            isAutoScrolling = autoScrolling,
+            zoomScale = zoomScale,
+            onToggleAutoScroll = { next ->
+                autoScrolling = next
+                viewModel.updateReaderSettings { it.copy(autoScroll = next) }
+            },
+            onZoomScaleChange = { scale ->
+                zoomScale = scale.coerceIn(0.75f, 2.2f)
+            },
             onUpdateSettings = viewModel::updateReaderSettings,
             onDismiss = { showSettingsSheet = false }
         )
@@ -511,9 +500,7 @@ private fun MangaReaderPageItem(
                         .height(420.dp)
                         .background(canvasColor)
                 } else {
-                    Modifier
-                        .fillMaxSize()
-                        .background(canvasColor)
+                    Modifier.fillMaxSize().background(canvasColor)
                 },
                 contentAlignment = Alignment.Center
             ) {

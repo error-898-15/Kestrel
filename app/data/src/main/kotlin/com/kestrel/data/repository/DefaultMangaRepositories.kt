@@ -3,6 +3,8 @@ package com.kestrel.data.repository
 
 /**
  * Default Novels & Manga extension repositories pre-installed in Settings -> Novels & Manga:
+ * - IReader official novel extensions repository (IReaderorg/IReader-extensions)
+ * - Tsundoku / NovelSourcery official novel extensions repository
  * - Legado 3.0 BookSource Novel collections (English + Community XIU2)
  * - AnymeX / Mangayomi Novel JS indexes
  * - AnymeX / Kegareta / Mangayomi Manga JS indexes
@@ -10,6 +12,10 @@ package com.kestrel.data.repository
  * All URLs verified live HTTP 200.
  */
 object DefaultMangaRepositories {
+    const val IREADER_NOVELS_URL =
+        "https://raw.githubusercontent.com/IReaderorg/IReader-extensions/repov2/index.min.json"
+    const val TSUNDOKU_NOVELS_URL =
+        "https://raw.githubusercontent.com/NovelSourcery/extensions/repo/index.json"
     const val LEGADO_ENGLISH_NOVELS_URL =
         "https://raw.githubusercontent.com/rektpartyaftermath/Legado-booksource-collection/main/AllBooksource.json"
     const val LEGADO_XIU2_NOVELS_URL =
@@ -35,6 +41,9 @@ object DefaultMangaRepositories {
     )
 
     val ALL: List<String> = listOf(
+        // IReader & Tsundoku (NovelSourcery) Novel Sources (pre-installed by default)
+        IREADER_NOVELS_URL,
+        TSUNDOKU_NOVELS_URL,
         // Legado 3.0 & AnymeX Novel Sources (pre-installed by default)
         LEGADO_ENGLISH_NOVELS_URL,
         LEGADO_XIU2_NOVELS_URL,

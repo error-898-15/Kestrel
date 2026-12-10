@@ -90,6 +90,8 @@ enum class SourceCatalogScope {
 private enum class NovelsMangaFilterChip(val label: String) {
     ALL("All"),
     NOVELS("Novels"),
+    IREADER("IReader"),
+    TSUNDOKU("Tsundoku"),
     KOTATSU("Kotatsu"),
     MANGA("Manga")
 }
@@ -110,7 +112,7 @@ private fun MangaRepoConfig.matchesScope(
             extensionsInRepo.any { !it.isNovelExtension }
         } else {
             val u = (url + " " + resolvedUrl + " " + name).lowercase(Locale.US)
-            !u.contains("lnreader") && !u.contains("novel_index") && !u.contains("shuyuan")
+            !u.contains("lnreader") && !u.contains("novel_index") && !u.contains("shuyuan") && !u.contains("ireader") && !u.contains("novelsourcery") && !u.contains("tsundoku")
         }
     }
     SourceCatalogScope.NOVELS_ONLY -> {
@@ -118,7 +120,7 @@ private fun MangaRepoConfig.matchesScope(
             extensionsInRepo.any { it.isNovelExtension }
         } else {
             val u = (url + " " + resolvedUrl + " " + name).lowercase(Locale.US)
-            u.contains("lnreader") || u.contains("novel") || u.contains("legado") || u.contains("shuyuan") || u.contains("booksource")
+            u.contains("lnreader") || u.contains("ireader") || u.contains("tsundoku") || u.contains("novelsourcery") || u.contains("novel") || u.contains("legado") || u.contains("shuyuan") || u.contains("booksource")
         }
     }
 }
@@ -676,6 +678,8 @@ internal fun NovelsAndMangaDownloadPage(
             val catOk = when (selectedFilter) {
                 NovelsMangaFilterChip.ALL -> true
                 NovelsMangaFilterChip.NOVELS -> ext.isNovelExtension
+                NovelsMangaFilterChip.IREADER -> ext.pluginKind == MangaPluginKind.IREADER
+                NovelsMangaFilterChip.TSUNDOKU -> ext.pluginKind == MangaPluginKind.TSUNDOKU
                 NovelsMangaFilterChip.KOTATSU -> ext.pluginKind == MangaPluginKind.KOTATSU
                 NovelsMangaFilterChip.MANGA -> !ext.isNovelExtension
             }
@@ -857,7 +861,11 @@ internal fun NovelsAndMangaDownloadPage(
                 when (scope) {
                     SourceCatalogScope.ALL -> NovelsMangaFilterChip.entries
                     SourceCatalogScope.MANGA_ONLY -> listOf(NovelsMangaFilterChip.MANGA, NovelsMangaFilterChip.KOTATSU)
-                    SourceCatalogScope.NOVELS_ONLY -> listOf(NovelsMangaFilterChip.NOVELS)
+                    SourceCatalogScope.NOVELS_ONLY -> listOf(
+                        NovelsMangaFilterChip.NOVELS,
+                        NovelsMangaFilterChip.IREADER,
+                        NovelsMangaFilterChip.TSUNDOKU
+                    )
                 }
             }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1331,6 +1339,8 @@ private fun PluginMonogramIcon(
         MangaPluginKind.ANYMEX_NOVEL -> Color(0xFFDB2777)
         MangaPluginKind.LEGADO -> Color(0xFF059669)
         MangaPluginKind.LEGADO_MANGA -> Color(0xFF0EA5E9)
+        MangaPluginKind.IREADER -> Color(0xFF2563EB)
+        MangaPluginKind.TSUNDOKU -> Color(0xFF7C3AED)
     }
     Box(
         modifier = Modifier

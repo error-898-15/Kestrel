@@ -59,3 +59,11 @@
 -keep enum androidx.compose.** { *; }
 -keep class androidx.lifecycle.viewmodel.compose.** { *; }
 -dontwarn androidx.compose.**
+
+# IReader native novel extension runtime shims (ireader.core.*) - IReader APKs resolve these by original package name via PathClassLoader
+-keep class ireader.** { *; }
+-keep interface ireader.** { *; }
+-keep enum ireader.** { *; }
+-dontwarn ireader.**
+-dontwarn io.ktor.**
+-dontwarn com.fleeksoft.ksoup.**

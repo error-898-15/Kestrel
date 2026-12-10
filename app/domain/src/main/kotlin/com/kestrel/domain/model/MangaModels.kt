@@ -18,7 +18,9 @@ enum class MangaPluginKind(val badge: String) {
     ANYMEX_MANGA("AnymeX Manga"),
     ANYMEX_NOVEL("AnymeX Novel"),
     LEGADO("Legado Novel"),
-    LEGADO_MANGA("Legado Manga")
+    LEGADO_MANGA("Legado Manga"),
+    IREADER("IReader Novel"),
+    TSUNDOKU("Tsundoku Novel")
 }
 
 @Serializable
@@ -75,6 +77,14 @@ data class MangaExtensionMetadata(
                 MangaPluginKind.ANYMEX_MANGA
             packageName.startsWith("lnreader.") || apkUrl.endsWith(".js", ignoreCase = true) ->
                 MangaPluginKind.LNREADER
+            packageName.startsWith("ireader.", ignoreCase = true) ||
+                apkUrl.contains("/ireader-", ignoreCase = true) ||
+                apkUrl.contains("IReader-extensions", ignoreCase = true) ->
+                MangaPluginKind.IREADER
+            packageName.contains(".novelextension.", ignoreCase = true) ||
+                packageName.startsWith("app.tsundoku.novelextension.", ignoreCase = true) ||
+                apkUrl.contains("NovelSourcery", ignoreCase = true) ->
+                MangaPluginKind.TSUNDOKU
             packageName.startsWith("kotatsu.") || apkUrl.contains("kotatsu-parsers", ignoreCase = true) ->
                 MangaPluginKind.KOTATSU
             else -> MangaPluginKind.ANIYOMI
@@ -83,7 +93,9 @@ data class MangaExtensionMetadata(
     val isNovelExtension: Boolean
         get() = pluginKind == MangaPluginKind.LNREADER ||
             pluginKind == MangaPluginKind.LEGADO ||
-            pluginKind == MangaPluginKind.ANYMEX_NOVEL
+            pluginKind == MangaPluginKind.ANYMEX_NOVEL ||
+            pluginKind == MangaPluginKind.IREADER ||
+            pluginKind == MangaPluginKind.TSUNDOKU
 }
 
 @Serializable
@@ -274,6 +286,7 @@ data class MangaReaderSettings(
     val volumeKeysNavigation: Boolean = false,
     val invertVolumeKeys: Boolean = false,
     val autoScroll: Boolean = false,
+    val autoScrollSpeed: Float = 1.0f,
     val preloadPages: Int = 3,
     val customBrightness: Boolean = false,
     val brightnessLevel: Float = 0.85f,
