@@ -45,7 +45,6 @@ import androidx.compose.material.icons.outlined.WaterDrop
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
@@ -105,7 +104,14 @@ internal fun KestrelPlugPage(
     val navClearance = kestrelNavClearance()
     var searchQuery by remember { mutableStateOf("") }
     var sortMode by remember { mutableStateOf(PlugSortMode.INSTALLED) }
-    var selectedCategory by remember { mutableStateOf<KestrelPlugCategory?>(null) }
+    var selectedSlot by remember { mutableStateOf<KestrelUiSlot?>(null) }
+    val availableSlots = remember {
+        listOf(
+            KestrelUiSlot.HEADER_UI,
+            KestrelUiSlot.PLAYER_CONTROL_UI,
+            KestrelUiSlot.BUFFERING_UI
+        )
+    }
     var refreshSpinCount by remember { mutableIntStateOf(0) }
     val refreshRotation by animateFloatAsState(
         targetValue = refreshSpinCount * 360f,
@@ -117,16 +123,15 @@ internal fun KestrelPlugPage(
     // Follow the app's active theme (pure OLED black by default) instead of forcing tinted glass
     val previewGlass = KestrelTheme.liquidGlass
 
-    val filteredPacks = remember(searchQuery, sortMode, selectedCategory, plugState) {
+    val filteredPacks = remember(searchQuery, sortMode, selectedSlot, plugState) {
         val q = searchQuery.trim().lowercase(Locale.US)
         val base = KestrelPlugCatalog.allPacks.filter { pack ->
-            val matchesCategory = selectedCategory == null || pack.category == selectedCategory
+            val matchesSlot = selectedSlot == null || pack.uiPack?.slot == selectedSlot
             val matchesQuery = q.isEmpty() ||
                 pack.title.lowercase(Locale.US).contains(q) ||
                 pack.description.lowercase(Locale.US).contains(q) ||
-                pack.category.label.lowercase(Locale.US).contains(q) ||
                 pack.subCategoryLabel.lowercase(Locale.US).contains(q)
-            matchesCategory && matchesQuery
+            matchesSlot && matchesQuery
         }
         when (sortMode) {
             PlugSortMode.INSTALLED -> base.sortedWith(
@@ -234,7 +239,7 @@ internal fun KestrelPlugPage(
                         textStyle = TextStyle(fontSize = 15.sp, color = KestrelTheme.colors.textPrimary),
                         placeholder = {
                             Text(
-                                text = "Search UI, player, buffering & glass packs",
+                                text = "Search header, player & buffering packs",
                                 color = KestrelTheme.colors.textPrimary.copy(alpha = 0.55f),
                                 fontSize = 14.sp
                             )
@@ -285,85 +290,6 @@ internal fun KestrelPlugPage(
                 }
             }
 
-            // Active Liquid Glass Control Card
-            if (plugState.enabled && plugState.activeColorPack != null) {
-                val activePack = plugState.activeColorPack!!
-                item(key = "plug_active_bar") {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(22.dp))
-                            .kestrelSettingsGlass(tokens = previewGlass, cornerRadius = 22.dp, elevated = true)
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Active everywhere on Phone",
-                                    fontSize = 12.sp,
-                                    color = KestrelTheme.colors.textPrimary.copy(alpha = 0.72f)
-                                )
-                                Text(
-                                    text = activePack.displayName,
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = KestrelTheme.colors.textPrimary
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(KestrelTheme.colors.accentDim)
-                                    .border(1.dp, KestrelTheme.colors.accentBorder, CircleShape)
-                                    .clickable(onClick = onDisableGlass)
-                                    .padding(horizontal = 14.dp, vertical = 7.dp)
-                            ) {
-                                Text(
-                                    text = "Disable",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = KestrelTheme.colors.textPrimary
-                                )
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "Glass Frost Intensity",
-                                fontSize = 12.sp,
-                                color = KestrelTheme.colors.textPrimary.copy(alpha = 0.78f)
-                            )
-                            Text(
-                                text = "${(plugState.frostIntensity * 100f).roundToInt()}%",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = KestrelTheme.colors.textPrimary
-                            )
-                        }
-
-                        Slider(
-                            value = plugState.frostIntensity,
-                            onValueChange = onFrostIntensityChange,
-                            valueRange = 0.45f..1.10f,
-                            colors = SliderDefaults.colors(
-                                thumbColor = KestrelTheme.colors.accent,
-                                activeTrackColor = KestrelTheme.colors.accent,
-                                inactiveTrackColor = KestrelTheme.colors.accent.copy(alpha = 0.24f)
-                            )
-                        )
-                    }
-                }
-            }
-
             // Sort Row 1: Installed · A - Z · Type
             item(key = "plug_sort_row") {
                 Row(
@@ -383,7 +309,7 @@ internal fun KestrelPlugPage(
                 }
             }
 
-            // Category Row 2: All · UI · Liquid Glass · Look & rounding · Dock preset
+            // Category Row 2: All · Header UI · Player Controls · Buffering UI
             item(key = "plug_category_row") {
                 Row(
                     modifier = Modifier
@@ -393,16 +319,16 @@ internal fun KestrelPlugPage(
                 ) {
                     PlugFilterPill(
                         label = "All",
-                        selected = selectedCategory == null,
+                        selected = selectedSlot == null,
                         tokens = previewGlass,
-                        onClick = { selectedCategory = null }
+                        onClick = { selectedSlot = null }
                     )
-                    KestrelPlugCategory.entries.forEach { category ->
+                    availableSlots.forEach { slot ->
                         PlugFilterPill(
-                            label = category.label,
-                            selected = selectedCategory == category,
+                            label = slot.badgeLabel,
+                            selected = selectedSlot == slot,
                             tokens = previewGlass,
-                            onClick = { selectedCategory = category }
+                            onClick = { selectedSlot = slot }
                         )
                     }
                 }

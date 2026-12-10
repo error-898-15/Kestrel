@@ -77,17 +77,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -115,6 +121,7 @@ private val DetailsOnAccent: Color @Composable get() = KestrelTheme.colors.onAcc
 private val DetailsTextPrimary: Color @Composable get() = KestrelTheme.colors.textPrimary
 private val DetailsTextMuted: Color @Composable get() = KestrelTheme.colors.textSecondary
 private val DetailsBorder: Color @Composable get() = KestrelTheme.colors.borderSubtle
+internal val EditorialBlueAccent: Color = Color(0xFF0A84FF)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -212,7 +219,7 @@ fun MangaDetailsScreen(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 112.dp)
+                    contentPadding = PaddingValues(bottom = 148.dp)
                 ) {
                     // 1. Top Floating Action Bar (< | [Share | Download | More])
                     item(key = "top_bar") {
@@ -488,7 +495,7 @@ fun MangaDetailsScreen(
                                             Icon(
                                                 imageVector = Icons.Outlined.SwapVert,
                                                 contentDescription = "Sort chapters",
-                                                tint = DetailsAccent,
+                                                tint = EditorialBlueAccent,
                                                 modifier = Modifier.size(22.dp)
                                             )
                                         }
@@ -654,30 +661,39 @@ internal fun EditorialDetailBackdrop(
     coverUrl: String?,
     headers: Map<String, String> = emptyMap()
 ) {
-    val bg = KestrelTheme.colors.canvas
+    val colors = KestrelTheme.colors
+    val bg = colors.canvas
+    val isLight = colors.isLightTheme
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(340.dp)
+            .height(470.dp)
+            .clip(RoundedCornerShape(0.dp))
     ) {
         MangaDetailsImage(
             url = coverUrl,
             headers = headers,
             contentDescription = null,
-            width = 360,
-            height = 510,
+            width = 180,
+            height = 260,
             modifier = Modifier
                 .fillMaxSize()
-                .blur(26.dp)
-                .alpha(if (KestrelTheme.colors.isLightTheme) 0.42f else 0.36f)
+                .graphicsLayer {
+                    scaleX = 1.26f
+                    scaleY = 1.26f
+                }
+                .blur(32.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
+                .alpha(if (isLight) 0.88f else 0.80f)
         )
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        0.0f to bg.copy(alpha = 0.22f),
-                        0.55f to bg.copy(alpha = 0.72f),
+                        0.0f to Color.Black.copy(alpha = if (isLight) 0.08f else 0.22f),
+                        0.22f to bg.copy(alpha = if (isLight) 0.12f else 0.18f),
+                        0.52f to bg.copy(alpha = if (isLight) 0.40f else 0.44f),
+                        0.82f to bg.copy(alpha = 0.86f),
                         1.0f to bg
                     )
                 )
@@ -696,9 +712,10 @@ internal fun EditorialDetailTopBar(
     onOverflowExpandedChange: (Boolean) -> Unit,
     overflowContent: @Composable () -> Unit
 ) {
-    val pillBg = KestrelTheme.colors.surfaceLow.copy(alpha = 0.84f)
-    val pillBorder = KestrelTheme.colors.borderSubtle.copy(alpha = 0.7f)
-    val iconTint = KestrelTheme.colors.textPrimary
+    val isLight = KestrelTheme.colors.isLightTheme
+    val pillBg = if (isLight) Color.White.copy(alpha = 0.74f) else Color.Black.copy(alpha = 0.36f)
+    val pillBorder = Color.White.copy(alpha = if (isLight) 0.62f else 0.24f)
+    val iconTint = if (isLight) KestrelTheme.colors.textPrimary else Color.White
 
     Row(
         modifier = Modifier
@@ -790,24 +807,28 @@ internal fun EditorialDetailHero(
     onToggleFavorite: () -> Unit
 ) {
     val colors = KestrelTheme.colors
-    val pillBg = colors.surfaceLow.copy(alpha = 0.82f)
-    val pillBorder = colors.borderSubtle.copy(alpha = 0.75f)
+    val isLight = colors.isLightTheme
+    val pillBg = if (isLight) Color.White.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.14f)
+    val pillBorder = Color.White.copy(alpha = if (isLight) 0.56f else 0.24f)
+    val heroTextPrimary = if (isLight) colors.textPrimary else Color.White
+    val heroTextSecondary = if (isLight) colors.textSecondary else Color.White.copy(alpha = 0.85f)
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(15.dp),
         verticalAlignment = Alignment.Top
     ) {
-        // Cover Poster with crisp rounded frame + rating & MANGA/NOVEL pill
+        // Cover Poster with crisp rounded frame + soft shadow + rating & MANGA/NOVEL pill
         Box(
             modifier = Modifier
-                .width(114.dp)
-                .height(166.dp)
+                .width(116.dp)
+                .height(170.dp)
+                .shadow(14.dp, RoundedCornerShape(16.dp), clip = false)
                 .clip(RoundedCornerShape(16.dp))
                 .background(colors.surfaceLow)
-                .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(16.dp))
+                .border(1.dp, Color.White.copy(alpha = 0.34f), RoundedCornerShape(16.dp))
         ) {
             MangaDetailsImage(
                 url = coverUrl,
@@ -867,10 +888,21 @@ internal fun EditorialDetailHero(
         ) {
             Text(
                 text = title,
-                color = colors.textPrimary,
+                color = heroTextPrimary,
                 fontSize = 22.sp,
                 lineHeight = 27.sp,
                 fontWeight = FontWeight.Bold,
+                style = if (isLight) {
+                    TextStyle.Default
+                } else {
+                    TextStyle(
+                        shadow = Shadow(
+                            color = Color.Black.copy(alpha = 0.55f),
+                            offset = Offset(0f, 2f),
+                            blurRadius = 6f
+                        )
+                    )
+                },
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis
             )
@@ -889,12 +921,12 @@ internal fun EditorialDetailHero(
                 Icon(
                     imageVector = Icons.Outlined.Public,
                     contentDescription = null,
-                    tint = colors.textSecondary,
+                    tint = heroTextSecondary,
                     modifier = Modifier.size(14.dp)
                 )
                 Text(
                     text = sourceName,
-                    color = colors.textPrimary,
+                    color = heroTextPrimary,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
@@ -904,7 +936,7 @@ internal fun EditorialDetailHero(
                 Icon(
                     imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
                     contentDescription = null,
-                    tint = colors.textMuted,
+                    tint = heroTextSecondary,
                     modifier = Modifier.size(14.dp)
                 )
             }
@@ -923,12 +955,12 @@ internal fun EditorialDetailHero(
                 Icon(
                     imageVector = Icons.Outlined.LibraryBooks,
                     contentDescription = null,
-                    tint = colors.textSecondary,
+                    tint = heroTextSecondary,
                     modifier = Modifier.size(14.dp)
                 )
                 Text(
                     text = trackingLabel,
-                    color = colors.textPrimary,
+                    color = heroTextPrimary,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
@@ -937,7 +969,7 @@ internal fun EditorialDetailHero(
                 Icon(
                     imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
                     contentDescription = null,
-                    tint = colors.textMuted,
+                    tint = heroTextSecondary,
                     modifier = Modifier.size(14.dp)
                 )
             }
@@ -959,7 +991,7 @@ internal fun EditorialDetailHero(
                     Icon(
                         imageVector = Icons.AutoMirrored.Outlined.FormatListBulleted,
                         contentDescription = "Chapters",
-                        tint = colors.textPrimary,
+                        tint = heroTextPrimary,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -968,10 +1000,10 @@ internal fun EditorialDetailHero(
                     modifier = Modifier
                         .size(38.dp)
                         .clip(CircleShape)
-                        .background(if (isFavorite) Color(0xFFE11D48) else pillBg)
+                        .background(if (isFavorite) EditorialBlueAccent else pillBg)
                         .border(
                             width = 1.dp,
-                            color = if (isFavorite) Color(0xFFE11D48) else pillBorder,
+                            color = if (isFavorite) EditorialBlueAccent else pillBorder,
                             shape = CircleShape
                         )
                         .clickable(onClick = onToggleFavorite),
@@ -980,7 +1012,7 @@ internal fun EditorialDetailHero(
                     Icon(
                         imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                         contentDescription = if (isFavorite) "Remove from library" else "Add to library",
-                        tint = if (isFavorite) Color.White else colors.textPrimary,
+                        tint = if (isFavorite) Color.White else heroTextPrimary,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -998,12 +1030,12 @@ internal fun EditorialDetailHero(
                     Icon(
                         imageVector = if (isFavorite) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder,
                         contentDescription = null,
-                        tint = if (isFavorite) colors.accent else colors.textSecondary,
+                        tint = if (isFavorite) EditorialBlueAccent else heroTextSecondary,
                         modifier = Modifier.size(14.dp)
                     )
                     Text(
                         text = statusPillLabel,
-                        color = colors.textPrimary,
+                        color = heroTextPrimary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1
@@ -1024,8 +1056,8 @@ internal fun EditorialContinueCtaRow(
     dropdownContent: @Composable () -> Unit
 ) {
     val colors = KestrelTheme.colors
-    val ctaBg = if (colors.isLightTheme) Color(0xFF007AFF) else colors.accent
-    val ctaFg = if (colors.isLightTheme) Color.White else colors.onAccent
+    val ctaBg = EditorialBlueAccent
+    val ctaFg = Color.White
 
     Row(
         modifier = Modifier
@@ -1068,8 +1100,15 @@ internal fun EditorialContinueCtaRow(
                 modifier = Modifier
                     .size(50.dp)
                     .clip(CircleShape)
-                    .background(colors.surfaceLow)
-                    .border(1.dp, colors.borderSubtle, CircleShape)
+                    .background(
+                        if (colors.isLightTheme) Color.White.copy(alpha = 0.76f)
+                        else Color.White.copy(alpha = 0.14f)
+                    )
+                    .border(
+                        1.dp,
+                        Color.White.copy(alpha = if (colors.isLightTheme) 0.58f else 0.24f),
+                        CircleShape
+                    )
                     .clickable { onDropdownExpandedChange(true) },
                 contentAlignment = Alignment.Center
             ) {
@@ -1103,16 +1142,16 @@ internal fun EditorialMetadataProgressCard(
     onChaptersRatioClick: () -> Unit
 ) {
     val colors = KestrelTheme.colors
-    val progressColor = if (colors.isLightTheme) Color(0xFF007AFF) else colors.accent
+    val progressColor = EditorialBlueAccent
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .padding(horizontal = 16.dp, vertical = 5.dp)
             .clip(RoundedCornerShape(22.dp))
-            .background(colors.surfaceLow)
-            .border(1.dp, colors.borderSubtle, RoundedCornerShape(22.dp))
-            .padding(16.dp),
+            .background(colors.surfaceLow.copy(alpha = 0.86f))
+            .border(1.dp, colors.borderSubtle.copy(alpha = 0.78f), RoundedCornerShape(22.dp))
+            .padding(15.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // Row 1: Author | Status
@@ -1256,17 +1295,17 @@ internal fun EditorialDescriptionCard(
     val cleanDesc = description?.trim().orEmpty()
     if (cleanDesc.isEmpty() && genres.isEmpty()) return
 
-    val expandAccent = if (colors.isLightTheme) Color(0xFF007AFF) else colors.accent
+    val expandAccent = EditorialBlueAccent
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .padding(horizontal = 16.dp, vertical = 5.dp)
             .clip(RoundedCornerShape(22.dp))
-            .background(colors.surfaceLow)
-            .border(1.dp, colors.borderSubtle, RoundedCornerShape(22.dp))
+            .background(colors.surfaceLow.copy(alpha = 0.88f))
+            .border(1.dp, colors.borderSubtle.copy(alpha = 0.78f), RoundedCornerShape(22.dp))
             .clickable { if (cleanDesc.length > 140) onToggleExpand() }
-            .padding(16.dp),
+            .padding(15.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text(
@@ -1331,16 +1370,26 @@ internal fun EditorialFloatingBottomDock(
     modifier: Modifier = Modifier
 ) {
     val colors = KestrelTheme.colors
-    val dockBg = colors.surfaceLow.copy(alpha = 0.94f)
-    val dockBorder = colors.borderSubtle
-    val ctaBg = if (colors.isLightTheme) Color(0xFF007AFF) else colors.accent
-    val ctaFg = if (colors.isLightTheme) Color.White else colors.onAccent
+    val dockBg = colors.surfaceLow.copy(alpha = if (colors.isLightTheme) 0.94f else 0.92f)
+    val dockBorder = Color.White.copy(alpha = if (colors.isLightTheme) 0.65f else 0.16f)
+    val ctaBg = EditorialBlueAccent
+    val ctaFg = Color.White
 
-    Row(
+    Box(
         modifier = modifier
             .fillMaxWidth()
+            .background(
+                Brush.verticalGradient(
+                    0.0f to Color.Transparent,
+                    0.35f to colors.canvas.copy(alpha = 0.78f),
+                    1.0f to colors.canvas
+                )
+            )
             .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 12.dp)
+    ) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1420,6 +1469,7 @@ internal fun EditorialFloatingBottomDock(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -1430,7 +1480,7 @@ private fun DockIconTab(
     onClick: () -> Unit
 ) {
     val colors = KestrelTheme.colors
-    val activeTint = if (colors.isLightTheme) Color(0xFF007AFF) else colors.accent
+    val activeTint = EditorialBlueAccent
     Box(
         modifier = Modifier
             .size(40.dp)
@@ -1599,8 +1649,8 @@ private fun DetailsFilterPill(
     onClick: () -> Unit
 ) {
     val colors = KestrelTheme.colors
-    val activeBg = if (colors.isLightTheme) Color(0xFF007AFF) else colors.accent
-    val activeFg = if (colors.isLightTheme) Color.White else colors.onAccent
+    val activeBg = EditorialBlueAccent
+    val activeFg = Color.White
     Box(
         modifier = Modifier
             .clip(CircleShape)

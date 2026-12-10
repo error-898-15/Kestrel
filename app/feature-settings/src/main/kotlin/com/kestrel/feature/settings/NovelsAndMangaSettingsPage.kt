@@ -267,7 +267,7 @@ internal fun NovelsAndMangaInstallsPage(
                     text = when (scope) {
                         SourceCatalogScope.MANGA_ONLY -> "Manage Kotatsu, Aniyomi, AnymeX & Legado manga plugins"
                         SourceCatalogScope.NOVELS_ONLY -> "Manage LNReader, Legado & AnymeX novel plugins"
-                        SourceCatalogScope.ALL -> "Manage your LNReader, Kotatsu, Aniyomi, AnymeX & Legado plugins"
+                        SourceCatalogScope.ALL -> "Manage IReader, Tsundoku, LNReader, Kotatsu, Aniyomi, AnymeX & Legado plugins"
                     },
                     fontSize = 13.sp,
                     color = headerSubtextColor,
@@ -1036,8 +1036,20 @@ private fun NovelsRepoRowCard(
     var menuExpanded by remember { mutableStateOf(false) }
 
     val (badgeBg, badgeLabel, kindLabel) = when {
+        repo.url.contains("ireader", ignoreCase = true) || repo.name.contains("IReader", ignoreCase = true) ->
+            Triple(Color(0xFF2563EB), "IR", "IReader Novels")
+        repo.url.contains("novelsourcery", ignoreCase = true) ||
+            repo.url.contains("tsundoku", ignoreCase = true) ||
+            repo.name.contains("Tsundoku", ignoreCase = true) ||
+            repo.name.contains("NovelSourcery", ignoreCase = true) ->
+            Triple(Color(0xFF7C3AED), "TSU", "Tsundoku Novels")
         repo.url.contains("lnreader", ignoreCase = true) || repo.name.contains("LNReader", ignoreCase = true) ->
-            Triple(Color(0xFF6D28D9), "LN", "Novels")
+            Triple(Color(0xFF6D28D9), "LN", "LNReader Novels")
+        repo.url.contains("legado", ignoreCase = true) || repo.url.contains("yuedu", ignoreCase = true) ||
+            repo.name.contains("Legado", ignoreCase = true) || repo.name.contains("Yuedu", ignoreCase = true) ->
+            Triple(Color(0xFF059669), "LG", "Legado")
+        repo.url.contains("anymex", ignoreCase = true) || repo.name.contains("AnymeX", ignoreCase = true) ->
+            Triple(Color(0xFFE11D48), "AX", "AnymeX")
         repo.url.contains("kotatsu", ignoreCase = true) || repo.name.contains("Kotatsu", ignoreCase = true) ->
             Triple(Color(0xFF0284C7), "KT", "Kotatsu Manga")
         else ->

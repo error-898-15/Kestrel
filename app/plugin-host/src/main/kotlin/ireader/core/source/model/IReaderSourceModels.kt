@@ -178,20 +178,26 @@ typealias FilterList = List<Filter<*>>
 
 sealed class Command<V>(val name: String, val initialValue: V) {
     var value: V = initialValue
-    open fun isDefaultValue(): Boolean = initialValue == value
+    open fun isDefaultValue(): Boolean = value == initialValue
+    fun reset() { value = initialValue }
+    open fun getValueDescription(): String = value.toString()
 
-    open class Fetchers(val url: String = "", val html: String = "") : Command<String>("Fetchers", html)
+    open class Fetchers(open val url: String = "", open val html: String = "") : Command<String>(url, html)
+
     sealed class Detail {
-        class Fetch(val url: String = "", val html: String = "") : Command<String>("Fetch Detail", html)
+        open class Fetch(override val url: String = "", override val html: String = "") : Fetchers(url, html)
     }
+
     sealed class Chapter {
-        class Fetch(val url: String = "", val html: String = "") : Command<String>("Fetch Chapters", html)
+        open class Fetch(override val url: String = "", override val html: String = "") : Fetchers(url, html)
     }
+
     sealed class Content {
-        class Fetch(val url: String = "", val html: String = "") : Command<String>("Fetch Content", html)
+        open class Fetch(override val url: String = "", override val html: String = "") : Fetchers(url, html)
     }
+
     sealed class Explore {
-        class Fetch(val url: String = "", val html: String = "") : Command<String>("Fetch Explore", html)
+        open class Fetch(override val url: String = "", override val html: String = "") : Fetchers(url, html)
     }
 }
 

@@ -155,7 +155,7 @@ internal fun AppCustomizePage(
                             color = inkPrimary
                         )
                         Text(
-                            text = "Transforms Settings and the floating navigation bar into real frosted Liquid Glass with a 160Hz sliding black glass lens that shrinks on scroll down and expands on scroll up.",
+                            text = "Enable frosted Liquid Glass backdrop across Settings (sliding glass bar is on by default)",
                             style = MaterialTheme.typography.bodyMedium,
                             color = inkSecondary
                         )

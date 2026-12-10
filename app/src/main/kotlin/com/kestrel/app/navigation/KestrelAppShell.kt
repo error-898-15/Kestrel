@@ -98,18 +98,13 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.kestrel.core.designsystem.GlassDockItem
-import com.kestrel.core.designsystem.GlassNavBar
-import com.kestrel.core.designsystem.GlassNavItem
-import com.kestrel.core.designsystem.HubBottomDock
 import com.kestrel.core.designsystem.LiquidGlassDock
 import com.kestrel.core.designsystem.kestrelScreenEnterTransition
 import com.kestrel.core.designsystem.kestrelScreenExitTransition
 import com.kestrel.core.designsystem.LiquidGlassUiConfig
 import com.kestrel.core.designsystem.glassBackdropSource
 import com.kestrel.core.designsystem.rememberGlassBackdrop
-import com.kestrel.core.designsystem.HubNavTab
 import com.kestrel.core.designsystem.HubTopBar
-import com.kestrel.core.designsystem.KestrelGlassDock
 import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.ProfileAvatarBadge
 import com.kestrel.core.designsystem.ProviderLogoBadge
@@ -348,10 +343,9 @@ fun KestrelAppShell(
     val appUpdateState by shellViewModel.appUpdateState.collectAsStateWithLifecycle()
     val isTvLayout = rememberIsTvLayout(customize.appDeviceMode)
     val plugState by shellViewModel.kestrelPlug.collectAsStateWithLifecycle(initialValue = KestrelPlugState())
-    val useAmbientCinemaUi = !isTvLayout && plugState.isAmbientCinemaUiActive
-    val isSpotlightSimple = !isTvLayout && !useAmbientCinemaUi &&
+    val useAmbientCinemaUi = false
+    val isSpotlightSimple = !isTvLayout &&
         customize.uiLayoutMode == UiLayoutMode.SPOTLIGHT_SIMPLE
-    var showAmbientProfileMenu by remember { mutableStateOf(false) }
 
     val activeProfile = profilesState.profiles.firstOrNull { it.id == profilesState.activeProfileId }
         ?: profilesState.profiles.first()
@@ -390,9 +384,9 @@ fun KestrelAppShell(
         customize.uiLayoutMode == UiLayoutMode.MODERN_HUB &&
         currentRoute == KestrelRoute.Home.route
 
-    // ---- Liquid Glass UI (App Customize -> Liquid Glass UI): glass nav bar, shrinks on scroll ----
-    val liquidUiActive = !isTvLayout && customize.liquidGlassUiEnabled
-    val liquidDockVisible = liquidUiActive &&
+    // ---- Sliding Liquid Glass Navigation Bar (default on phone, shrinks on scroll) ----
+    // Note: customize.liquidGlassUiEnabled remains false by default and only toggles full Liquid Glass UI styling.
+    val liquidDockVisible = !isTvLayout &&
         (isTopLevelModern || currentRoute == KestrelRoute.Settings.route)
     val liquidGlassConfig = remember(customize.liquidGlassBlurPercent) {
         LiquidGlassUiConfig(enabled = true, blurPercent = customize.liquidGlassBlurPercent)
@@ -435,12 +429,6 @@ fun KestrelAppShell(
     }
     LaunchedEffect(currentRoute, liquidDockVisible) { liquidDockShrunk = false }
 
-    val classicSelectedIndex = ClassicTopLevelRoutes.indexOfFirst { route ->
-        currentDestination?.hierarchy?.any {
-            it.route == route.route || (route == KestrelRoute.Search && it.route?.startsWith("search") == true)
-        } == true
-    }
-
     val navigateToTopTab: (String) -> Unit = { route ->
         navController.navigate(route) {
             popUpTo(navController.graph.findStartDestination().id) { saveState = true }
@@ -476,20 +464,6 @@ fun KestrelAppShell(
             }
         }
         onConsumeNavTarget()
-    }
-
-    // Bottom dock tabs including dedicated Live TV and Novels tabs
-    val hubTabs = remember {
-        listOf(
-            HubNavTab("all", "Home", Icons.Outlined.Home),
-            HubNavTab("movies", "Movies", Icons.Outlined.Movie),
-            HubNavTab("series", "Series", Icons.Outlined.Tv),
-            HubNavTab("livetv", "Live TV", Icons.Outlined.LiveTv),
-            HubNavTab("music", "Music", Icons.Outlined.MusicNote),
-            HubNavTab("manga", "Manga", Icons.Outlined.AutoStories),
-            HubNavTab("novels", "Novels", Icons.Outlined.MenuBook),
-            HubNavTab("library", "Library", Icons.Outlined.VideoLibrary)
-        )
     }
 
     Box(
@@ -787,7 +761,7 @@ fun KestrelAppShell(
                 modifier = Modifier
                     .fillMaxSize()
                     .then(
-                        if (liquidUiActive) Modifier.nestedScroll(liquidScrollConnection) else Modifier
+                        if (liquidDockVisible) Modifier.nestedScroll(liquidScrollConnection) else Modifier
                     )
                     .glassBackdropSource(backdrop = liquidBackdrop, enabled = liquidDockVisible, bottomStripDp = 96.dp)
             ) {
@@ -874,280 +848,9 @@ fun KestrelAppShell(
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
             )
-        } else if (useAmbientCinemaUi && isTopLevelModern) {
-            AmbientCinemaBottomCapsuleDock(
-                currentRoute = currentRoute,
-                isSearchRoute = isSearchRoute,
-                activeProfile = activeProfile,
-                onSelectHome = { navigateToTopTab(KestrelRoute.Home.route) },
-                onSelectSearch = { navigateToTopTab(searchRoute(providerId = null, singleProvider = false)) },
-                onSelectLibrary = { navigateToTopTab(KestrelRoute.Library.route) },
-                onSelectMusic = { navigateToTopTab(KestrelRoute.Music.route) },
-                onSelectLiveTv = { navigateToTopTab(KestrelRoute.LiveTv.route) },
-                onSelectProfile = { showAmbientProfileMenu = true },
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(bottom = 14.dp)
-            )
-        } else if (isSpotlightSimple && isTopLevelModern) {
-            // Liquid-glass floating dock with Live TV, Music, Manga, Novels, Settings, Library and sliding glass lens.
-            val profileAvatarUrl = activeProfile.avatarUrl?.takeIf { it.isNotBlank() }
-            val dockItems = remember(profileAvatarUrl, activeProfile.name) {
-                listOf(
-                    GlassDockItem("home", "Home", Icons.Outlined.Home, Icons.Filled.Home),
-                    GlassDockItem("livetv", "Live TV", Icons.Outlined.LiveTv, Icons.Filled.LiveTv),
-                    GlassDockItem("music", "Music", Icons.Outlined.MusicNote, Icons.Filled.MusicNote),
-                    GlassDockItem("manga", "Manga", Icons.Outlined.AutoStories, Icons.Filled.AutoStories),
-                    GlassDockItem("novels", "Novels", Icons.Outlined.MenuBook, Icons.Filled.MenuBook),
-                    GlassDockItem("library", "Library", Icons.Outlined.Subscriptions, Icons.Filled.Subscriptions),
-                    // Profile slot opens Settings: shows user's profile icon if set, else default Settings icon
-                    GlassDockItem(
-                        id = "profile_settings",
-                        label = if (profileAvatarUrl != null) activeProfile.name else "Settings",
-                        icon = Icons.Outlined.Settings,
-                        selectedIcon = Icons.Filled.Settings,
-                        profileAvatarUrl = profileAvatarUrl
-                    )
-                )
-            }
-            val dockSelectedIndex = when {
-                isSearchRoute -> -1
-                currentRoute == KestrelRoute.Home.route -> 0
-                currentRoute == KestrelRoute.LiveTv.route -> 1
-                currentRoute == KestrelRoute.Music.route -> 2
-                currentRoute == KestrelRoute.Manga.route -> 3
-                currentRoute == KestrelRoute.Novels.route -> 4
-                currentRoute == KestrelRoute.Library.route -> 5
-                currentRoute == KestrelRoute.Settings.route -> 6
-                else -> -1
-            }
-            KestrelGlassDock(
-                items = dockItems,
-                selectedIndex = dockSelectedIndex,
-                onSelect = { index ->
-                    when (index) {
-                        0 -> navigateToTopTab(KestrelRoute.Home.route)
-                        1 -> navigateToTopTab(KestrelRoute.LiveTv.route)
-                        2 -> navigateToTopTab(KestrelRoute.Music.route)
-                        3 -> navigateToTopTab(KestrelRoute.Manga.route)
-                        4 -> navigateToTopTab(KestrelRoute.Novels.route)
-                        5 -> navigateToTopTab(KestrelRoute.Library.route)
-                        6 -> openSettingsAt(SettingsDestination.HUB)
-                    }
-                },
-                dockHeightDp = if (customize.studio.enabled) customize.studio.dockHeightDp else 64,
-                dockCornerRadiusDp = if (customize.studio.enabled) customize.studio.dockCornerRadiusDp else 32,
-                dockCompactMode = customize.studio.enabled && customize.studio.dockCompactMode,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(bottom = 14.dp)
-            )
-        } else if (!isTvLayout && customize.uiLayoutMode == UiLayoutMode.MODERN_HUB && isTopLevelModern) {
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (customize.showProviderButton && currentRoute == KestrelRoute.Home.route && shellProviders.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .then(
-                                if (liquid.enabled) {
-                                    Modifier.iosLiquidGlass(tokens = liquid, cornerRadius = 50.dp, elevated = true)
-                                } else {
-                                    Modifier
-                                        .background(colors.surfaceLow.copy(alpha = 0.94f))
-                                        .border(1.dp, colors.accent.copy(alpha = 0.42f), CircleShape)
-                                }
-                            )
-                            .clickable { showProviderSheet = true }
-                            .padding(start = 10.dp, end = 14.dp, top = 7.dp, bottom = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (activeProvider != null) {
-                            ProviderLogoBadge(
-                                name = activeProvider.name,
-                                iconUrl = activeProvider.iconUrl,
-                                size = 22.dp,
-                                cornerRadius = 11.dp
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Outlined.List,
-                                contentDescription = "Select Provider",
-                                tint = colors.accent,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                        Text(
-                            text = activeProvider?.name ?: "All Providers",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colors.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                val selectedDockId = when (currentRoute) {
-                    KestrelRoute.LiveTv.route -> "livetv"
-                    KestrelRoute.Music.route -> "music"
-                    KestrelRoute.Library.route -> "library"
-                    KestrelRoute.Manga.route -> "manga"
-                    KestrelRoute.Novels.route -> "novels"
-                    else -> when (modernFeedTab) {
-                        HomeFeedFilter.MOVIES -> "movies"
-                        HomeFeedFilter.SERIES -> "series"
-                        else -> "all"
-                    }
-                }
-                HubBottomDock(
-                    tabs = hubTabs,
-                    selectedTabId = selectedDockId,
-                    isSearchSelected = isSearchRoute,
-                    navBarStyle = customize.navBarStyle,
-                    glassGlow = customize.navBarGlassGlow,
-                    onSelectTab = { id ->
-                        when (id) {
-                            "livetv" -> navigateToTopTab(KestrelRoute.LiveTv.route)
-                            "music" -> navigateToTopTab(KestrelRoute.Music.route)
-                            "library" -> navigateToTopTab(KestrelRoute.Library.route)
-                            "manga" -> navigateToTopTab(KestrelRoute.Manga.route)
-                            "novels" -> navigateToTopTab(KestrelRoute.Novels.route)
-                            "movies" -> {
-                                modernFeedTab = HomeFeedFilter.MOVIES
-                                navigateToTopTab(KestrelRoute.Home.route)
-                            }
-                            "series" -> {
-                                modernFeedTab = HomeFeedFilter.SERIES
-                                navigateToTopTab(KestrelRoute.Home.route)
-                            }
-                            else -> {
-                                modernFeedTab = HomeFeedFilter.ALL
-                                navigateToTopTab(KestrelRoute.Home.route)
-                            }
-                        }
-                    },
-                    onOpenSearch = {
-                        navigateToTopTab(searchRoute(providerId = null, singleProvider = false))
-                    }
-                )
-            }
-        } else if (!isTvLayout && customize.uiLayoutMode == UiLayoutMode.CLASSIC_KESTREL && classicSelectedIndex >= 0) {
-            val profileAvatarUrl = activeProfile.avatarUrl?.takeIf { it.isNotBlank() }
-            val navItems = remember(profileAvatarUrl, activeProfile.name) {
-                ClassicTopLevelRoutes.map { route ->
-                    if (route == KestrelRoute.Settings) {
-                        GlassNavItem(
-                            label = if (profileAvatarUrl != null) "Profile" else "Settings",
-                            icon = Icons.Outlined.Settings,
-                            selectedIcon = Icons.Filled.Settings,
-                            profileAvatarUrl = profileAvatarUrl
-                        )
-                    } else {
-                        GlassNavItem(route.label, route.icon, route.selectedIcon)
-                    }
-                }
-            }
-            GlassNavBar(
-                items = navItems,
-                selectedIndex = classicSelectedIndex,
-                onSelect = { index ->
-                    val dest = ClassicTopLevelRoutes[index]
-                    if (dest == KestrelRoute.Settings) pendingSettingsDestination = null
-                    val target = if (dest == KestrelRoute.Search) searchRoute() else dest.route
-                    navigateToTopTab(target)
-                },
-                collapsed = false,
-                navBarStyle = customize.navBarStyle,
-                glassGlow = customize.navBarGlassGlow,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(horizontal = 24.dp, vertical = 14.dp)
-            )
         }
 
-        if (showAmbientProfileMenu) {
-            androidx.compose.material3.AlertDialog(
-                onDismissRequest = { showAmbientProfileMenu = false },
-                containerColor = colors.surfaceLow,
-                title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        ProfileAvatarBadge(
-                            name = activeProfile.name,
-                            avatarUrl = activeProfile.avatarUrl,
-                            avatarColorHex = activeProfile.avatarColorHex,
-                            size = 40.dp
-                        )
-                        Column {
-                            Text(activeProfile.name, color = colors.textPrimary, fontWeight = FontWeight.Bold)
-                            Text(activeProfile.subtitle, color = colors.textSecondary, fontSize = 12.sp)
-                        }
-                    }
-                },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = "App Mode (Manage UI & Glass Packs)",
-                            color = colors.accent,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable {
-                                    showAmbientProfileMenu = false
-                                    openSettingsAt(SettingsDestination.KESTREL_PLUG)
-                                }
-                                .padding(horizontal = 12.dp, vertical = 10.dp)
-                        )
-                        Text(
-                            text = "Switch Profile",
-                            color = colors.textPrimary,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable {
-                                    showAmbientProfileMenu = false
-                                    showProfileDialog = true
-                                }
-                                .padding(horizontal = 12.dp, vertical = 10.dp)
-                        )
-                        Text(
-                            text = "Settings",
-                            color = colors.textPrimary,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable {
-                                    showAmbientProfileMenu = false
-                                    openSettingsAt(SettingsDestination.HUB)
-                                }
-                                .padding(horizontal = 12.dp, vertical = 10.dp)
-                        )
-                    }
-                },
-                confirmButton = {
-                    androidx.compose.material3.TextButton(onClick = { showAmbientProfileMenu = false }) {
-                        Text("Close", color = colors.textSecondary)
-                    }
-                }
-            )
-        }
-
-        if (showTvProfilePicker) {
+                if (showTvProfilePicker) {
             TvProfileSelectorScreen(
                 profiles = profilesState.profiles,
                 activeProfileId = activeProfile.id,
@@ -1245,16 +948,8 @@ fun KestrelAppShell(
 
         val inFullscreenVideoRoute = currentRoute == "player" || currentRoute?.startsWith("iptv_player") == true
         if (!isTvLayout && musicPlayerState.currentTrack != null && !isMusicExpanded && !inFullscreenVideoRoute) {
-            val hasBottomDock = liquidDockVisible ||
-                (useAmbientCinemaUi && isTopLevelModern) ||
-                (isSpotlightSimple && isTopLevelModern) ||
-                (customize.uiLayoutMode == UiLayoutMode.MODERN_HUB && isTopLevelModern) ||
-                (customize.uiLayoutMode == UiLayoutMode.CLASSIC_KESTREL && classicSelectedIndex >= 0)
-            val hasProviderChipAboveDock = !useAmbientCinemaUi && !isSpotlightSimple &&
-                customize.uiLayoutMode == UiLayoutMode.MODERN_HUB &&
-                customize.showProviderButton &&
-                currentRoute == KestrelRoute.Home.route &&
-                shellProviders.isNotEmpty()
+            val hasBottomDock = liquidDockVisible
+            val hasProviderChipAboveDock = false
             val miniPlayerBottomPad = when {
                 hasProviderChipAboveDock -> 132.dp
                 hasBottomDock -> 90.dp
@@ -1289,245 +984,5 @@ fun KestrelAppShell(
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun AmbientCinemaBottomCapsuleDock(
-    currentRoute: String?,
-    isSearchRoute: Boolean,
-    activeProfile: UserProfile,
-    onSelectHome: () -> Unit,
-    onSelectSearch: () -> Unit,
-    onSelectLibrary: () -> Unit,
-    onSelectMusic: () -> Unit,
-    onSelectLiveTv: () -> Unit,
-    onSelectProfile: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val liquid = KestrelTheme.liquidGlass
-    val colors = KestrelTheme.colors
-    val density = LocalDensity.current
-
-    val selectedIndex = when {
-        isSearchRoute -> 1
-        currentRoute == KestrelRoute.Library.route -> 2
-        currentRoute == KestrelRoute.Music.route -> 3
-        currentRoute == KestrelRoute.LiveTv.route -> 4
-        currentRoute == KestrelRoute.Home.route -> 0
-        else -> -1
-    }
-
-    BoxWithConstraints(
-        modifier = modifier
-            .padding(horizontal = 14.dp)
-            .widthIn(max = 420.dp)
-            .fillMaxWidth()
-            .height(66.dp)
-            .clip(CircleShape)
-            .then(
-                if (liquid.enabled) {
-                    Modifier.iosLiquidGlass(tokens = liquid, cornerRadius = 33.dp, elevated = true)
-                } else {
-                    Modifier
-                        .background(Color(0xCC181B20))
-                        .border(1.1.dp, Color.White.copy(alpha = 0.28f), CircleShape)
-                }
-            )
-    ) {
-        val barWidthPx = with(density) { maxWidth.toPx() }
-        val padPx = with(density) { 4.dp.toPx() }
-        val insetPx = with(density) { 2.dp.toPx() }
-        val slotCount = 6
-        val slotPx = ((barWidthPx - padPx * 2f) / slotCount).coerceAtLeast(1f)
-
-        val lensLeft = remember { Animatable(0f) }
-        val lensRight = remember { Animatable(0f) }
-        var placed by remember { mutableStateOf(false) }
-        val lensAlpha by animateFloatAsState(
-            targetValue = if (selectedIndex in 0 until slotCount) 1f else 0f,
-            animationSpec = tween(durationMillis = 150),
-            label = "ambientLensAlpha"
-        )
-
-        LaunchedEffect(selectedIndex, slotPx) {
-            if (selectedIndex !in 0 until slotCount) return@LaunchedEffect
-            val targetLeft = padPx + selectedIndex * slotPx + insetPx
-            val targetRight = padPx + (selectedIndex + 1) * slotPx - insetPx
-            if (!placed) {
-                lensLeft.snapTo(targetLeft)
-                lensRight.snapTo(targetRight)
-                placed = true
-                return@LaunchedEffect
-            }
-            val movingRight = targetLeft > lensLeft.value
-            val fast = spring<Float>(dampingRatio = 0.80f, stiffness = 1150f)
-            val slow = spring<Float>(dampingRatio = 0.85f, stiffness = 460f)
-            coroutineScope {
-                launch { lensLeft.animateTo(targetLeft, if (movingRight) slow else fast) }
-                launch { lensRight.animateTo(targetRight, if (movingRight) fast else slow) }
-            }
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .drawBehind {
-                    val a = lensAlpha
-                    if (a <= 0.01f) return@drawBehind
-                    val l = lensLeft.value
-                    val r = lensRight.value
-                    val w = (r - l).coerceAtLeast(1f)
-                    val restW = (slotPx - insetPx * 2f).coerceAtLeast(1f)
-                    val stretch = ((w - restW) / restW).coerceIn(0f, 1.2f)
-                    val vInset = 3.dp.toPx()
-                    val h = (size.height - vInset * 2f) * (1f - 0.08f * stretch)
-                    val top = (size.height - h) / 2f
-                    val corner = CornerRadius(h / 2f, h / 2f)
-
-                    val glowPad = 3.dp.toPx()
-                    drawRoundRect(
-                        color = colors.accent.copy(alpha = 0.14f * a),
-                        topLeft = Offset(l - glowPad, top - glowPad),
-                        size = Size(w + glowPad * 2f, h + glowPad * 2f),
-                        cornerRadius = CornerRadius(h / 2f + glowPad)
-                    )
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = 0.30f * a),
-                                colors.accent.copy(alpha = 0.16f * a),
-                                Color.White.copy(alpha = 0.14f * a)
-                            ),
-                            startY = top,
-                            endY = top + h
-                        ),
-                        topLeft = Offset(l, top),
-                        size = Size(w, h),
-                        cornerRadius = corner
-                    )
-                    val rim = 1.15.dp.toPx()
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = 0.72f * a),
-                                Color.White.copy(alpha = 0.28f * a),
-                                Color.White.copy(alpha = 0.18f * a)
-                            ),
-                            startY = top,
-                            endY = top + h
-                        ),
-                        topLeft = Offset(l + rim / 2f, top + rim / 2f),
-                        size = Size(w - rim, h - rim),
-                        cornerRadius = CornerRadius(h / 2f - rim / 2f),
-                        style = Stroke(width = rim)
-                    )
-                }
-                .padding(horizontal = 4.dp, vertical = 3.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            AmbientDockSlot(
-                label = "Home",
-                icon = if (selectedIndex == 0) Icons.Filled.Home else Icons.Outlined.Home,
-                selected = selectedIndex == 0,
-                modifier = Modifier.weight(1f),
-                onClick = onSelectHome
-            )
-            AmbientDockSlot(
-                label = "Search",
-                icon = if (selectedIndex == 1) Icons.Filled.Search else Icons.Outlined.Search,
-                selected = selectedIndex == 1,
-                modifier = Modifier.weight(1f),
-                onClick = onSelectSearch
-            )
-            AmbientDockSlot(
-                label = "Library",
-                icon = if (selectedIndex == 2) Icons.Filled.Subscriptions else Icons.Outlined.Subscriptions,
-                selected = selectedIndex == 2,
-                modifier = Modifier.weight(1f),
-                onClick = onSelectLibrary
-            )
-            AmbientDockSlot(
-                label = "Music",
-                icon = if (selectedIndex == 3) Icons.Filled.MusicNote else Icons.Outlined.MusicNote,
-                selected = selectedIndex == 3,
-                modifier = Modifier.weight(1f),
-                onClick = onSelectMusic
-            )
-            AmbientDockSlot(
-                label = "Live TV",
-                icon = if (selectedIndex == 4) Icons.Filled.LiveTv else Icons.Outlined.LiveTv,
-                selected = selectedIndex == 4,
-                modifier = Modifier.weight(1f),
-                onClick = onSelectLiveTv
-            )
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .clip(CircleShape)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onSelectProfile
-                    ),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                ProfileAvatarBadge(
-                    name = activeProfile.name,
-                    avatarUrl = activeProfile.avatarUrl,
-                    avatarColorHex = activeProfile.avatarColorHex,
-                    size = 24.dp,
-                    borderColor = Color.White.copy(alpha = 0.55f)
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = "Profile",
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = Color.White.copy(alpha = 0.72f),
-                    maxLines = 1
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun AmbientDockSlot(
-    label: String,
-    icon: ImageVector,
-    selected: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    Column(
-        modifier = modifier
-            .fillMaxHeight()
-            .clip(CircleShape)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick
-            ),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = if (selected) Color.White else Color.White.copy(alpha = 0.72f),
-            modifier = Modifier.size(22.dp)
-        )
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-            text = label,
-            fontSize = 10.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = if (selected) Color.White else Color.White.copy(alpha = 0.72f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
     }
 }

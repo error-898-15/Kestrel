@@ -350,11 +350,16 @@ class AniyomiExtensionLoader @Inject constructor(
         for (candidate in candidates) {
             try {
                 return loader.loadClass(candidate)
-            } catch (e: ClassNotFoundException) {
+            } catch (e: Throwable) {
                 lastErr = e
             }
         }
-        throw lastErr ?: ClassNotFoundException(className)
+        val err = lastErr ?: ClassNotFoundException(className)
+        val extra = err.cause?.message ?: err.suppressed.firstOrNull()?.message
+        if (!extra.isNullOrBlank()) {
+            throw ClassNotFoundException("${err.message} (caused by: $extra)", err)
+        }
+        throw err
     }
 
     private fun parseClassNames(attr: String, basePackage: String): List<String> =
@@ -398,10 +403,41 @@ private class DirectTsundokuNovelProvider(
     override val baseUrl: String = delegate.baseUrl
     override val supportsLatest: Boolean = delegate.supportsLatest
 
-    override suspend fun getPopular(page: Int): Result<MangaCatalogPage> = delegate.getPopular(page)
-    override suspend fun getLatest(page: Int): Result<MangaCatalogPage> = delegate.getLatest(page)
-    override suspend fun search(query: String, page: Int): Result<MangaCatalogPage> = delegate.search(query, page)
-    override suspend fun getDetails(manga: MangaSummary): Result<MangaDetails> = delegate.getDetails(manga)
+    private fun normalizeSummary(summary: MangaSummary): MangaSummary {
+        val rawCover = summary.coverUrl?.trim()
+        val resolvedCover = when {
+            rawCover.isNullOrBlank() || rawCover.startsWith("data:image/svg", ignoreCase = true) -> null
+            rawCover.startsWith("https://", ignoreCase = true) -> rawCover
+            rawCover.startsWith("http://", ignoreCase = true) -> "https://${rawCover.removePrefix("http://")}"
+            rawCover.startsWith("//") -> "https:$rawCover"
+            baseUrl.isNotBlank() -> "${baseUrl.trimEnd('/')}/${rawCover.trimStart('/')}"
+            else -> rawCover
+        }
+        val cleanHeaders = buildMap {
+            summary.coverHeaders.forEach { (k, v) ->
+                if (!k.equals("Origin", ignoreCase = true) && v.isNotBlank()) put(k, v)
+            }
+            if (keys.none { it.equals("User-Agent", ignoreCase = true) }) {
+                put("User-Agent", "Mozilla/5.0 (Linux; Android 14; Pixel 8 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36")
+            }
+            if (baseUrl.isNotBlank() && keys.none { it.equals("Referer", ignoreCase = true) }) {
+                put("Referer", "${baseUrl.trimEnd('/')}/")
+            }
+        }
+        return summary.copy(coverUrl = resolvedCover, coverHeaders = cleanHeaders)
+    }
+
+    override suspend fun getPopular(page: Int): Result<MangaCatalogPage> =
+        delegate.getPopular(page).map { p -> p.copy(items = p.items.map(::normalizeSummary)) }
+
+    override suspend fun getLatest(page: Int): Result<MangaCatalogPage> =
+        delegate.getLatest(page).map { p -> p.copy(items = p.items.map(::normalizeSummary)) }
+
+    override suspend fun search(query: String, page: Int): Result<MangaCatalogPage> =
+        delegate.search(query, page).map { p -> p.copy(items = p.items.map(::normalizeSummary)) }
+
+    override suspend fun getDetails(manga: MangaSummary): Result<MangaDetails> =
+        delegate.getDetails(manga).map { d -> d.copy(summary = normalizeSummary(d.summary)) }
     override suspend fun getChapters(manga: MangaSummary): Result<List<MangaChapter>> = delegate.getChapters(manga)
     override suspend fun getPages(chapter: MangaChapter): Result<List<MangaPage>> = delegate.getPages(chapter)
 

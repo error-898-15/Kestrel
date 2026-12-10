@@ -1519,7 +1519,7 @@ fun NovelDetailsScreen(
                 val estimatedMinutesLeft = remember(totalChapters, readCount) {
                     ((totalChapters - readCount).coerceAtLeast(0)) * 5
                 }
-                val accentBlue = if (colors.isLightTheme) Color(0xFF007AFF) else colors.accent
+                val accentBlue = EditorialBlueAccent
 
                 EditorialDetailBackdrop(
                     coverUrl = details.summary.coverUrl,
@@ -1529,7 +1529,7 @@ fun NovelDetailsScreen(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 112.dp)
+                    contentPadding = PaddingValues(bottom = 148.dp)
                 ) {
                     // 1. Top Floating Action Bar
                     item(key = "novel_top_bar") {
@@ -1769,9 +1769,7 @@ fun NovelDetailsScreen(
                                 ) {
                                     Text(
                                         text = "All",
-                                        color = if (!showUnreadOnly) {
-                                            if (colors.isLightTheme) Color.White else colors.onAccent
-                                        } else colors.textSecondary,
+                                        color = if (!showUnreadOnly) Color.White else colors.textSecondary,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.SemiBold
                                     )
@@ -1790,9 +1788,7 @@ fun NovelDetailsScreen(
                                 ) {
                                     Text(
                                         text = "Unread",
-                                        color = if (showUnreadOnly) {
-                                            if (colors.isLightTheme) Color.White else colors.onAccent
-                                        } else colors.textSecondary,
+                                        color = if (showUnreadOnly) Color.White else colors.textSecondary,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.SemiBold
                                     )

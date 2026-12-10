@@ -1,9 +1,12 @@
 @file:Suppress("unused", "unused_parameter")
+
 package ireader.core.source
 
+import com.fleeksoft.ksoup.Ksoup
 import com.fleeksoft.ksoup.nodes.Document
 import com.fleeksoft.ksoup.nodes.Element
 import io.ktor.client.HttpClient
+import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.get
 import io.ktor.client.request.headers
@@ -28,13 +31,41 @@ import ireader.core.source.model.PageComplete
 import ireader.core.source.model.PageUrl
 import ireader.core.source.model.RecommendationInfo
 import ireader.core.source.model.Text
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
-import java.net.URLEncoder
+import kotlinx.coroutines.withContext
+import java.security.MessageDigest
 
 class Dependencies(
     val httpClients: HttpClientsInterface,
-    val preferences: PreferenceStore
+    val preferences: PreferenceStore,
 )
+
+object SourceHelpers {
+    fun buildAbsoluteUrl(baseUrl: String, path: String): String {
+        val clean = path.trim()
+        if (clean.isBlank()) return ""
+        if (clean.startsWith("http://", ignoreCase = true) || clean.startsWith("https://", ignoreCase = true)) {
+            return clean
+        }
+        if (clean.startsWith("//")) return "https:$clean"
+        val cleanBase = baseUrl.trimEnd('/')
+        if (cleanBase.isBlank()) return clean
+        return if (clean.startsWith("/")) "$cleanBase$clean" else "$cleanBase/$clean"
+    }
+}
+
+private val defaultFallbackClient: HttpClient by lazy {
+    HttpClient(OkHttp) {
+        followRedirects = true
+    }
+}
+
+internal fun generateSourceId(key: String): Long {
+    val bytes = MessageDigest.getInstance("MD5").digest(key.toByteArray(Charsets.UTF_8))
+    return (0..7).map { bytes[it].toLong() and 0xff shl 8 * (7 - it) }
+        .reduce(Long::or) and Long.MAX_VALUE
+}
 
 interface Source {
     val id: Long
@@ -43,50 +74,81 @@ interface Source {
 
     suspend fun getMangaDetails(manga: MangaInfo, commands: List<Command<*>>): MangaInfo
     suspend fun getChapterList(manga: MangaInfo, commands: List<Command<*>>): List<ChapterInfo>
+    suspend fun getPageList(chapter: ChapterInfo, commands: List<Command<*>>): List<Page>
+
     suspend fun getChapterListPaged(
         manga: MangaInfo,
         page: Int,
-        commands: List<Command<*>>
-    ): ChaptersPageInfo = ChaptersPageInfo.singlePage(getChapterList(manga, commands))
+        commands: List<Command<*>>,
+    ): ChaptersPageInfo {
+        val chapters = getChapterList(manga, commands)
+        return ChaptersPageInfo.singlePage(chapters)
+    }
 
-    suspend fun getChapterPageCount(manga: MangaInfo): Int = 1
     fun supportsPaginatedChapters(): Boolean = false
-    suspend fun getPageList(chapter: ChapterInfo, commands: List<Command<*>>): List<Page>
-    fun getRegex(): Regex = Regex("")
-    fun getSourceKey(): String = "$name-$lang-$id"
-    fun matchesId(sourceId: Long): Boolean = this.id == sourceId
-    suspend fun getRecommendations(manga: MangaInfo, commands: List<Command<*>>): List<RecommendationInfo> =
-        emptyList()
+
+    suspend fun getRecommendations(
+        manga: MangaInfo,
+        commands: List<Command<*>>,
+    ): List<RecommendationInfo> = emptyList()
+
+    fun supportsRecommendations(): Boolean = false
+
+    fun getCoverRequest(url: String): Pair<String, Map<String, String>> = url to emptyMap()
+
+    fun getCapabilities(): SourceCapabilities = SourceCapabilities(
+        supportsPaginatedChapters = supportsPaginatedChapters(),
+        supportsRecommendations = supportsRecommendations(),
+    )
+
+    fun isValid(): Boolean = name.isNotBlank() && lang.isNotBlank()
 }
+
+data class SourceCapabilities(
+    val supportsPaginatedChapters: Boolean = false,
+    val supportsRecommendations: Boolean = false,
+    val supportsSearch: Boolean = true,
+    val supportsFilters: Boolean = false,
+    val supportsLatest: Boolean = false,
+)
 
 interface CatalogSource : Source {
     companion object {
         const val TYPE_NOVEL = 0
         const val TYPE_MANGA = 1
         const val TYPE_MOVIE = 2
+
+        fun getTypeName(type: Int): String = when (type) {
+            TYPE_NOVEL -> "Novel"
+            TYPE_MANGA -> "Manga"
+            TYPE_MOVIE -> "Movie"
+            else -> "Unknown"
+        }
     }
 
     override val lang: String
+
     suspend fun getMangaList(sort: Listing?, page: Int): MangasPageInfo
     suspend fun getMangaList(filters: FilterList, page: Int): MangasPageInfo
     fun getListings(): List<Listing>
     fun getFilters(): FilterList
     fun getCommands(): CommandList
+
+    fun supportsSearch(): Boolean = getFilters().isNotEmpty()
+    fun supportsLatest(): Boolean = getListings().isNotEmpty()
+    fun hasFilters(): Boolean = getFilters().isNotEmpty()
+    fun hasCommands(): Boolean = getCommands().isNotEmpty()
 }
 
-data class SourceCapabilities(
-    val supportsLatest: Boolean = true,
-    val supportsSearch: Boolean = true,
-    val supportsFilters: Boolean = true
-)
-
 abstract class HttpSource(private val dependencies: Dependencies? = null) : CatalogSource {
+
     abstract val baseUrl: String
     open val versionId: Int = 1
     val eventFlow = MutableSharedFlow<String>()
 
     override val id: Long by lazy {
-        generateSourceId("${name.lowercase()}/$lang/$versionId")
+        val key = "${name.lowercase()}/$lang/$versionId"
+        generateSourceId(key)
     }
 
     open val client: HttpClient
@@ -97,119 +159,42 @@ abstract class HttpSource(private val dependencies: Dependencies? = null) : Cata
     override fun toString(): String = "$name (${lang.uppercase()})"
 
     open suspend fun getPage(page: PageUrl): PageComplete {
-        throw UnsupportedOperationException("getPage not implemented")
+        throw Exception("Incomplete source implementation. Please override getPage when using PageUrl")
     }
 
-    open fun getImageRequest(page: ImageUrl): Pair<HttpClient, HttpRequestBuilder> =
-        client to HttpRequestBuilder().apply { url(page.url) }
+    open fun getImageRequest(page: ImageUrl): Pair<HttpClient, HttpRequestBuilder> {
+        return client to HttpRequestBuilder().apply { url(page.url) }
+    }
 
-    open fun getCoverRequest(url: String): Pair<HttpClient, HttpRequestBuilder> =
-        client to HttpRequestBuilder().apply { url(url) }
+    override fun getCoverRequest(url: String): Pair<String, Map<String, String>> {
+        val headers = mutableMapOf("User-Agent" to DEFAULT_USER_AGENT)
+        if (baseUrl.isNotBlank()) headers["Referer"] = "${baseUrl.trimEnd('/')}/"
+        return url to headers
+    }
 
     override fun getListings(): List<Listing> = emptyList()
-    override fun getCommands(): CommandList = emptyList()
     override fun getFilters(): FilterList = emptyList()
+    override fun getCommands(): CommandList = emptyList()
 
-    protected fun getAbsoluteUrl(path: String): String = when {
-        path.startsWith("http://") || path.startsWith("https://") -> path
-        path.startsWith("//") -> "https:$path"
-        path.startsWith("/") -> "${baseUrl.trimEnd('/')}$path"
-        else -> "${baseUrl.trimEnd('/')}/$path"
-    }
+    override suspend fun getMangaList(sort: Listing?, page: Int): MangasPageInfo =
+        MangasPageInfo.empty()
 
-    protected suspend fun emitEvent(event: String) {
-        eventFlow.emit(event)
-    }
+    override suspend fun getMangaList(filters: FilterList, page: Int): MangasPageInfo =
+        MangasPageInfo.empty()
 
-    open suspend fun isAvailable(): Boolean = true
-    open fun getCapabilities(): SourceCapabilities = SourceCapabilities()
-
-    companion object {
-        val defaultFallbackClient: HttpClient by lazy { HttpClient() }
-        fun generateSourceId(key: String): Long {
-            var hash = 0L
-            for (c in key) hash = 31 * hash + c.code
-            return hash and Long.MAX_VALUE
-        }
-    }
+    override suspend fun getMangaDetails(manga: MangaInfo, commands: List<Command<*>>): MangaInfo = manga
+    override suspend fun getChapterList(manga: MangaInfo, commands: List<Command<*>>): List<ChapterInfo> = emptyList()
+    override suspend fun getPageList(chapter: ChapterInfo, commands: List<Command<*>>): List<Page> = emptyList()
 }
 
 abstract class ParsedHttpSource(private val dependencies: Dependencies) : HttpSource(dependencies) {
+
+    override val id: Long by lazy {
+        val key = "${name.lowercase()}/$lang/$versionId"
+        generateSourceId(key)
+    }
+
     open fun getUserAgent(): String = DEFAULT_USER_AGENT
-
-    open fun HttpRequestBuilder.headersBuilder(
-        block: HeadersBuilder.() -> Unit = {
-            append(HttpHeaders.UserAgent, getUserAgent())
-            append(HttpHeaders.CacheControl, "max-age=0")
-        }
-    ) {
-        headers(block)
-    }
-
-    fun requestBuilder(
-        url: String,
-        block: HeadersBuilder.() -> Unit = {
-            append(HttpHeaders.UserAgent, getUserAgent())
-            append(HttpHeaders.CacheControl, "max-age=0")
-        }
-    ): HttpRequestBuilder = HttpRequestBuilder().apply {
-        url(url)
-        headers(block)
-    }
-
-    protected open fun detailRequest(manga: MangaInfo): HttpRequestBuilder = requestBuilder(manga.key)
-
-    override suspend fun getMangaDetails(manga: MangaInfo, commands: List<Command<*>>): MangaInfo =
-        detailParse(client.get(detailRequest(manga)).asJsoup())
-
-    open fun chaptersRequest(book: MangaInfo): HttpRequestBuilder = requestBuilder(book.key)
-
-    override suspend fun getChapterList(manga: MangaInfo, commands: List<Command<*>>): List<ChapterInfo> =
-        chaptersParse(client.get(chaptersRequest(manga)).asJsoup())
-
-    override suspend fun getPageList(chapter: ChapterInfo, commands: List<Command<*>>): List<Page> =
-        getContents(chapter).map { Text(it) }
-
-    open suspend fun getContents(chapter: ChapterInfo): List<String> =
-        pageContentParse(client.get(contentRequest(chapter)).asJsoup())
-
-    open fun contentRequest(chapter: ChapterInfo): HttpRequestBuilder = requestBuilder(chapter.key)
-
-    abstract fun chapterFromElement(element: Element): ChapterInfo
-    abstract fun chaptersSelector(): String
-    open fun chaptersParse(document: Document): List<ChapterInfo> =
-        document.select(chaptersSelector()).map { chapterFromElement(it) }
-
-    abstract fun pageContentParse(document: Document): List<String>
-    abstract fun detailParse(document: Document): MangaInfo
-
-    fun bookListParse(
-        document: Document,
-        elementSelector: String,
-        nextPageSelector: String?,
-        parser: (element: Element) -> MangaInfo
-    ): MangasPageInfo {
-        val books = document.select(elementSelector).map(parser)
-        val hasNextPage = nextPageSelector?.let { document.select(it).firstOrNull() } != null
-        return MangasPageInfo(books, hasNextPage)
-    }
-}
-
-abstract class SourceFactory(
-    private val deps: Dependencies
-) : HttpSource(deps) {
-    open val detailFetcher: Detail = Detail()
-    open val chapterFetcher: Chapters = Chapters()
-    open val contentFetcher: Content = Content()
-    open val exploreFetchers: List<BaseExploreFetcher> = listOf()
-
-    class LatestListing : Listing(name = "Latest")
-    class FetcherListing(val key: String, name: String) : Listing(name)
-
-    open fun getCustomBaseUrl(): String = baseUrl
-    open fun getUserAgent(): String = DEFAULT_USER_AGENT
-    open val page: String = "{page}"
-    open val query: String = "{query}"
 
     open fun HttpRequestBuilder.headersBuilder(
         block: HeadersBuilder.() -> Unit = {
@@ -231,245 +216,409 @@ abstract class SourceFactory(
         headers(block)
     }
 
+    protected open fun detailRequest(manga: MangaInfo): HttpRequestBuilder =
+        requestBuilder(manga.key)
+
+    override suspend fun getMangaDetails(manga: MangaInfo, commands: List<Command<*>>): MangaInfo {
+        return detailParse(client.get(detailRequest(manga)).asJsoup())
+    }
+
+    abstract fun detailParse(document: Document): MangaInfo
+
+    open fun chaptersRequest(book: MangaInfo): HttpRequestBuilder =
+        requestBuilder(book.key)
+
+    open fun chaptersSelector(): String = ""
+    open fun chapterFromElement(element: Element): ChapterInfo = ChapterInfo("", "")
+    open fun chaptersParse(document: Document): List<ChapterInfo> =
+        if (chaptersSelector().isBlank()) emptyList()
+        else document.select(chaptersSelector()).map { chapterFromElement(it) }
+
+    override suspend fun getChapterList(manga: MangaInfo, commands: List<Command<*>>): List<ChapterInfo> {
+        return chaptersParse(client.get(chaptersRequest(manga)).asJsoup())
+    }
+
+    open fun contentRequest(chapter: ChapterInfo): HttpRequestBuilder =
+        requestBuilder(chapter.key)
+
+    abstract fun pageContentParse(document: Document): List<String>
+
+    open suspend fun getContents(chapter: ChapterInfo): List<String> =
+        pageContentParse(client.get(contentRequest(chapter)).asJsoup())
+
+    override suspend fun getPageList(chapter: ChapterInfo, commands: List<Command<*>>): List<Page> {
+        return getContents(chapter).map { Text(it) }
+    }
+}
+
+/**
+ * Binary-compatible implementation of IReader's declarative [SourceFactory].
+ * Every data class constructor parameter name, type, order, and default matches
+ * `ireader.core.source.SourceFactory` in IReader `source-api` so compiled v2.1 APKs
+ * invoke synthetic `$default` constructors cleanly without `NoSuchMethodError`.
+ */
+abstract class SourceFactory(
+    private val deps: Dependencies,
+) : HttpSource(deps) {
+
+    open val detailFetcher: Detail = Detail()
+    open val chapterFetcher: Chapters = Chapters()
+    open val contentFetcher: Content = Content()
+    open val exploreFetchers: List<BaseExploreFetcher> = listOf()
+
+    class LatestListing() : Listing(name = "Latest")
+    class FetcherListing(val key: String, name: String) : Listing(name)
+
+    open fun getCustomBaseUrl(): String = baseUrl
+
     override fun getListings(): List<Listing> {
-        val nonSearch = exploreFetchers.filter { it.type != Type.Search }
-        return if (nonSearch.isNotEmpty()) {
-            nonSearch.map { FetcherListing(it.key, it.key.replaceFirstChar { c -> c.uppercase() }) }
-        } else {
+        val nonSearchFetchers = exploreFetchers.filter { it.type != Type.Search }
+        return if (nonSearchFetchers.isEmpty()) {
             listOf(LatestListing())
-        }
-    }
-
-    override fun getFilters(): FilterList = listOf(Filter.Title())
-
-    open suspend fun getListRequest(
-        baseExploreFetcher: BaseExploreFetcher,
-        page: Int,
-        query: String = ""
-    ): Document {
-        val encodedQuery = runCatching { URLEncoder.encode(baseExploreFetcher.onQuery(query), "UTF-8") }
-            .getOrDefault(query)
-        val pageStr = baseExploreFetcher.onPage(page.toString())
-        val rawEndpoint = (baseExploreFetcher.endpoint ?: "")
-            .replace(this.page, pageStr)
-            .replace(this.query, encodedQuery)
-        val targetUrl = if (rawEndpoint.startsWith("http://") || rawEndpoint.startsWith("https://")) {
-            rawEndpoint
         } else {
-            "${getCustomBaseUrl().trimEnd('/')}/${rawEndpoint.trimStart('/')}"
+            nonSearchFetchers.map { FetcherListing(it.key, it.key) }
         }
-        return client.get(requestBuilder(targetUrl)).asJsoup()
     }
 
-    override suspend fun getMangaList(sort: Listing?, page: Int): MangasPageInfo {
-        val fetcher = when (sort) {
-            is FetcherListing -> exploreFetchers.firstOrNull { it.key == sort.key }
-            else -> null
-        } ?: exploreFetchers.firstOrNull { it.type != Type.Search }
-            ?: exploreFetchers.firstOrNull()
-            ?: return MangasPageInfo.empty()
-        val doc = getListRequest(fetcher, page, "")
-        return parseExploreDocument(doc, fetcher, page)
+    override fun getFilters(): FilterList {
+        val nonSearch = exploreFetchers.filter { it.type != Type.Search }
+        return buildList {
+            if (exploreFetchers.any { it.type == Type.Search }) {
+                add(Filter.Title())
+            }
+            if (nonSearch.isNotEmpty()) {
+                add(Filter.Sort("Sort By", nonSearch.map { it.key }.toTypedArray()))
+            }
+        }
     }
 
-    override suspend fun getMangaList(filters: FilterList, page: Int): MangasPageInfo {
-        val queryText = filters.filterIsInstance<Filter.Title>().firstOrNull()?.value
-            ?: filters.filterIsInstance<Filter.Text>().firstOrNull()?.value
-            ?: ""
-        if (queryText.isNotBlank()) {
-            val searchFetcher = exploreFetchers.firstOrNull { it.type == Type.Search }
-                ?: return MangasPageInfo.empty()
-            val doc = getListRequest(searchFetcher, page, queryText)
-            return parseExploreDocument(doc, searchFetcher, page)
-        }
-        return getMangaList(getListings().firstOrNull(), page)
-    }
+    override fun getCommands(): CommandList = listOf(
+        Command.Detail.Fetch(),
+        Command.Chapter.Fetch(),
+        Command.Content.Fetch(),
+    )
 
     open fun bookListParse(
         document: Document,
         elementSelector: String,
         baseExploreFetcher: BaseExploreFetcher,
         parser: (element: Element) -> MangaInfo,
-        page: Int
+        page: Int,
     ): MangasPageInfo {
-        val books = document.select(elementSelector).mapNotNull { el ->
-            runCatching { parser(el) }.getOrNull()?.takeIf { it.isValid() }
-        }
-        val hasNext = when {
-            baseExploreFetcher.infinitePage -> books.isNotEmpty()
-            baseExploreFetcher.maxPage != -1 -> page < baseExploreFetcher.maxPage
-            else -> {
-                val txt = selectorString(document, baseExploreFetcher.nextPageSelector, baseExploreFetcher.nextPageAtt).trim()
-                baseExploreFetcher.nextPageValue?.let { it == txt } ?: txt.isNotBlank()
+        val books = document.select(elementSelector).mapNotNull { element ->
+            runCatching { parser(element) }.getOrNull()?.takeIf {
+                it.title.isNotBlank() && it.key.isNotBlank()
             }
         }
-        return MangasPageInfo(books, hasNext)
+
+        val hasNextPage = when {
+            baseExploreFetcher.infinitePage -> books.isNotEmpty()
+            baseExploreFetcher.maxPage > 0 -> page < baseExploreFetcher.maxPage && books.isNotEmpty()
+            !baseExploreFetcher.nextPageSelector.isNullOrBlank() -> {
+                val nextText = selectorReturnerStringType(
+                    document,
+                    baseExploreFetcher.nextPageSelector,
+                    baseExploreFetcher.nextPageAtt
+                )
+                val expected = baseExploreFetcher.nextPageValue
+                if (expected.isNullOrBlank()) {
+                    nextText.isNotBlank() || document.selectFirst(baseExploreFetcher.nextPageSelector) != null
+                } else {
+                    nextText.contains(expected, ignoreCase = true)
+                }
+            }
+            else -> books.isNotEmpty()
+        }
+
+        return MangasPageInfo(books, hasNextPage)
     }
 
-    private fun parseExploreDocument(
-        doc: Document,
+    open fun getUserAgent(): String = DEFAULT_USER_AGENT
+
+    open fun HttpRequestBuilder.headersBuilder(
+        block: HeadersBuilder.() -> Unit = {
+            append(HttpHeaders.UserAgent, getUserAgent())
+            append(HttpHeaders.CacheControl, "max-age=0")
+        }
+    ) {
+        headers(block)
+    }
+
+    open fun requestBuilder(
+        url: String,
+        block: HeadersBuilder.() -> Unit = {
+            append(HttpHeaders.UserAgent, getUserAgent())
+            append(HttpHeaders.CacheControl, "max-age=0")
+        }
+    ): HttpRequestBuilder = HttpRequestBuilder().apply {
+        url(url)
+        headers(block)
+    }
+
+    open val page: String = "{page}"
+    open val query: String = "{query}"
+
+    open suspend fun getListRequest(
+        baseExploreFetcher: BaseExploreFetcher,
+        page: Int,
+        query: String = "",
+    ): Document {
+        val url = buildFetcherUrl(baseExploreFetcher, page, query)
+        return client.get(requestBuilder(url)).asJsoup()
+    }
+
+    protected fun buildFetcherUrl(
         fetcher: BaseExploreFetcher,
-        page: Int
-    ): MangasPageInfo {
-        val sel = fetcher.selector ?: return MangasPageInfo.empty()
-        return bookListParse(doc, sel, fetcher, { el ->
-            val rawLink = selectorString(el, fetcher.linkSelector, fetcher.linkAtt)
-            val resolvedLink = if (fetcher.addBaseUrlToLink) getAbsoluteUrl(rawLink) else rawLink
-            val link = fetcher.onLink(resolvedLink, fetcher.key)
-            val rawName = selectorString(el, fetcher.nameSelector, fetcher.nameAtt)
-            val name = fetcher.onName(rawName, fetcher.key)
-            val rawCover = selectorString(el, fetcher.coverSelector, fetcher.coverAtt)
-            val resolvedCover = if (fetcher.addBaseurlToCoverLink) getAbsoluteUrl(rawCover) else rawCover
-            val cover = fetcher.onCover(resolvedCover, fetcher.key)
-            MangaInfo(key = link, title = name, cover = cover)
-        }, page)
-    }
-
-    override suspend fun getMangaDetails(manga: MangaInfo, commands: List<Command<*>>): MangaInfo {
-        val doc = client.get(requestBuilder(getAbsoluteUrl(manga.key))).asJsoup()
-        return detailParse(doc).let { parsed ->
-            parsed.copy(
-                key = manga.key,
-                title = parsed.title.ifBlank { manga.title },
-                cover = parsed.cover.ifBlank { manga.cover }
-            )
+        page: Int,
+        query: String = "",
+    ): String {
+        val endpoint = fetcher.endpoint.orEmpty()
+        val processedQuery = fetcher.onQuery(query)
+        val processedPage = fetcher.onPage(page.toString())
+        return buildString {
+            append(getCustomBaseUrl().trimEnd('/'))
+            val resolvedEndpoint = endpoint
+                .replace(this@SourceFactory.page, processedPage)
+                .replace(this@SourceFactory.query, processedQuery)
+            if (resolvedEndpoint.isNotEmpty() && !resolvedEndpoint.startsWith("/")) {
+                append('/')
+            }
+            append(resolvedEndpoint)
         }
     }
 
-    open fun detailParse(document: Document): MangaInfo {
-        val d = detailFetcher
-        val name = d.onName(selectorString(document, d.nameSelector, d.nameAtt))
-        val rawCover = selectorString(document, d.coverSelector, d.coverAtt)
-        val cover = d.onCover(if (d.addBaseurlToCoverLink) getAbsoluteUrl(rawCover) else rawCover)
-        val desc = d.onDescription(selectorList(document, d.descriptionSelector, d.descriptionAtt)).joinToString("\n")
-        val author = d.onAuthor(selectorString(document, d.authorBookSelector, d.authorBookAtt))
-        val genres = d.onCategory(selectorList(document, d.categorySelector, d.categoryAtt))
-        val status = d.onStatus(selectorString(document, d.statusSelector, d.statusAtt))
-        return MangaInfo(
-            key = "",
-            title = name,
-            cover = cover,
-            description = desc,
-            author = author,
-            genres = genres,
-            status = status
+    open suspend fun getLists(
+        baseExploreFetcher: BaseExploreFetcher,
+        page: Int,
+        query: String = "",
+        filters: FilterList,
+    ): MangasPageInfo {
+        val selector = baseExploreFetcher.selector
+            ?: return MangasPageInfo(emptyList(), false)
+        val document = getListRequest(baseExploreFetcher, page, query)
+        return bookListParse(
+            document = document,
+            elementSelector = selector,
+            baseExploreFetcher = baseExploreFetcher,
+            parser = { element -> parseMangaFromElement(element, baseExploreFetcher) },
+            page = page,
         )
     }
 
-    override suspend fun getChapterList(manga: MangaInfo, commands: List<Command<*>>): List<ChapterInfo> {
-        val doc = client.get(requestBuilder(getAbsoluteUrl(manga.key))).asJsoup()
-        return chaptersParse(doc)
+    protected open fun parseMangaFromElement(
+        element: Element,
+        fetcher: BaseExploreFetcher,
+    ): MangaInfo {
+        val title = selectorReturnerStringType(element, fetcher.nameSelector, fetcher.nameAtt)
+            .trim()
+            .let { fetcher.onName(it, fetcher.key) }
+
+        val url = selectorReturnerStringType(element, fetcher.linkSelector, fetcher.linkAtt)
+            .trim()
+            .let { fetcher.onLink(it, fetcher.key) }
+            .let { if (fetcher.addBaseUrlToLink) buildAbsoluteUrl(it) else it }
+
+        val cover = selectorReturnerStringType(element, fetcher.coverSelector, fetcher.coverAtt)
+            .trim()
+            .let { fetcher.onCover(it, fetcher.key) }
+            .let { if (fetcher.addBaseurlToCoverLink) buildAbsoluteUrl(it) else it }
+
+        return MangaInfo(key = url, title = title, cover = cover)
+    }
+
+    protected fun buildAbsoluteUrl(path: String): String =
+        SourceHelpers.buildAbsoluteUrl(getCustomBaseUrl(), path)
+
+    override suspend fun getMangaList(sort: Listing?, page: Int): MangasPageInfo {
+        val nonSearchFetchers = exploreFetchers.filter { it.type != Type.Search }
+        val fetcher = when (sort) {
+            is FetcherListing -> nonSearchFetchers.find { it.key == sort.key }
+            else -> nonSearchFetchers.firstOrNull()
+        } ?: return emptyMangaPage()
+        return getLists(fetcher, page, "", emptyList())
+    }
+
+    override suspend fun getMangaList(filters: FilterList, page: Int): MangasPageInfo {
+        val titleFilter = filters.findInstance<Filter.Title>()
+        val sortFilter = filters.findInstance<Filter.Sort>()
+
+        titleFilter?.value?.takeIf { it.isNotBlank() }?.let { q ->
+            val searchFetcher = exploreFetchers.firstOrNull { it.type == Type.Search }
+                ?: return emptyMangaPage()
+            return getLists(searchFetcher, page, q, filters)
+        }
+
+        sortFilter?.value?.index?.let { sortIndex ->
+            val nonSearchFetchers = exploreFetchers.filter { it.type != Type.Search }
+            val sortFetcher = nonSearchFetchers.getOrNull(sortIndex)
+                ?: return emptyMangaPage()
+            return getLists(sortFetcher, page, "", filters)
+        }
+
+        return emptyMangaPage()
+    }
+
+    protected fun emptyMangaPage(): MangasPageInfo = MangasPageInfo(emptyList(), false)
+
+    open fun chapterFromElement(element: Element): ChapterInfo {
+        val link = selectorReturnerStringType(element, chapterFetcher.linkSelector, chapterFetcher.linkAtt)
+            .trim()
+            .let { chapterFetcher.onLink(it) }
+            .let { if (chapterFetcher.addBaseUrlToLink) buildAbsoluteUrl(it) else it }
+
+        val name = selectorReturnerStringType(element, chapterFetcher.nameSelector, chapterFetcher.nameAtt)
+            .trim()
+            .let { chapterFetcher.onName(it) }
+
+        val numberText = selectorReturnerStringType(element, chapterFetcher.numberSelector, chapterFetcher.numberAtt)
+            .trim()
+            .let { chapterFetcher.onNumber(it) }
+        val number = numberText.toFloatOrNull() ?: ChapterInfo.extractChapterNumber(name)
+
+        val uploadDateText = selectorReturnerStringType(element, chapterFetcher.uploadDateSelector, chapterFetcher.uploadDateAtt)
+            .trim()
+        val uploadDate = runCatching { chapterFetcher.uploadDateParser(uploadDateText) }.getOrDefault(0L)
+
+        val translator = selectorReturnerStringType(element, chapterFetcher.translatorSelector, chapterFetcher.translatorAtt)
+            .trim()
+            .let { chapterFetcher.onTranslator(it) }
+
+        return ChapterInfo(
+            key = link,
+            name = name,
+            dateUpload = uploadDate,
+            number = number,
+            scanlator = translator,
+        )
     }
 
     open fun chaptersParse(document: Document): List<ChapterInfo> {
-        val c = chapterFetcher
-        val sel = c.selector ?: return emptyList()
-        val list = document.select(sel).mapNotNull { el ->
-            val rawLink = selectorString(el, c.linkSelector, c.linkAtt)
-            val link = c.onLink(if (c.addBaseUrlToLink) getAbsoluteUrl(rawLink) else rawLink)
-            val name = c.onName(selectorString(el, c.nameSelector, c.nameAtt))
-            if (link.isBlank() && name.isBlank()) return@mapNotNull null
-            val numStr = c.onNumber(selectorString(el, c.numberSelector, c.numberAtt))
-            val num = numStr.toFloatOrNull() ?: ChapterInfo.extractChapterNumber(name)
-            val dateStr = selectorString(el, c.uploadDateSelector, c.uploadDateAtt)
-            val scanlator = c.onTranslator(selectorString(el, c.translatorSelector, c.translatorAtt))
-            ChapterInfo(
-                key = link,
-                name = name,
-                number = num,
-                dateUpload = if (dateStr.isNotBlank()) c.uploadDateParser(dateStr) else 0L,
-                scanlator = scanlator
-            )
+        val sel = chapterFetcher.selector ?: return emptyList()
+        return document.select(sel).mapNotNull { el ->
+            runCatching { chapterFromElement(el) }.getOrNull()?.takeIf {
+                it.key.isNotBlank() && it.name.isNotBlank()
+            }
         }
-        return if (c.reverseChapterList) list.reversed() else list
     }
+
+    open suspend fun getChapterListRequest(
+        manga: MangaInfo,
+        commands: List<Command<*>>,
+    ): Document {
+        return client.get(requestBuilder(manga.key)).asJsoup()
+    }
+
+    override suspend fun getChapterList(
+        manga: MangaInfo,
+        commands: List<Command<*>>,
+    ): List<ChapterInfo> = withContext(Dispatchers.IO) {
+        commands.findInstance<Command.Chapter.Fetch>()?.let { cmd ->
+            if (cmd.html.isNotBlank()) {
+                return@withContext applyChapterSorting(chaptersParse(Ksoup.parse(cmd.html)))
+            }
+        }
+        val document = getChapterListRequest(manga, commands)
+        val chapters = chaptersParse(document)
+        applyChapterSorting(chapters)
+    }
+
+    protected open fun applyChapterSorting(chapters: List<ChapterInfo>): List<ChapterInfo> {
+        return if (chapterFetcher.reverseChapterList) chapters else chapters.reversed()
+    }
+
+    open fun statusParser(text: String): Long = detailFetcher.onStatus(text)
+
+    open fun detailParse(document: Document): MangaInfo {
+        val title = selectorReturnerStringType(document, detailFetcher.nameSelector, detailFetcher.nameAtt)
+            .trim()
+            .let { detailFetcher.onName(it) }
+
+        val cover = selectorReturnerStringType(document, detailFetcher.coverSelector, detailFetcher.coverAtt)
+            .trim()
+            .let { detailFetcher.onCover(it) }
+            .let { if (detailFetcher.addBaseurlToCoverLink) buildAbsoluteUrl(it) else it }
+
+        val author = selectorReturnerStringType(document, detailFetcher.authorBookSelector, detailFetcher.authorBookAtt)
+            .trim()
+            .let { detailFetcher.onAuthor(it) }
+
+        val status = selectorReturnerStringType(document, detailFetcher.statusSelector, detailFetcher.statusAtt)
+            .trim()
+            .let { statusParser(it) }
+
+        val description = selectorReturnerListType(document, detailFetcher.descriptionSelector, detailFetcher.descriptionBookAtt)
+            .let { detailFetcher.onDescription(it) }
+            .filter { it.isNotBlank() }
+            .joinToString("\n\n")
+
+        val genres = selectorReturnerListType(document, detailFetcher.categorySelector, detailFetcher.categoryAtt)
+            .let { detailFetcher.onCategory(it) }
+            .filter { it.isNotBlank() }
+
+        return MangaInfo(
+            key = "",
+            title = title,
+            cover = cover,
+            description = description,
+            author = author,
+            genres = genres,
+            status = status,
+        )
+    }
+
+    open suspend fun getMangaDetailsRequest(
+        manga: MangaInfo,
+        commands: List<Command<*>>,
+    ): Document {
+        return client.get(requestBuilder(manga.key)).asJsoup()
+    }
+
+    override suspend fun getMangaDetails(manga: MangaInfo, commands: List<Command<*>>): MangaInfo {
+        commands.findInstance<Command.Detail.Fetch>()?.let { cmd ->
+            if (cmd.html.isNotBlank()) {
+                return detailParse(Ksoup.parse(cmd.html)).copy(key = cmd.url.ifBlank { manga.key })
+            }
+        }
+        val document = getMangaDetailsRequest(manga, commands)
+        return detailParse(document).copy(key = manga.key)
+    }
+
+    open suspend fun getContentRequest(chapter: ChapterInfo, commands: List<Command<*>>): Document {
+        return client.get(requestBuilder(chapter.key)).asJsoup()
+    }
+
+    open suspend fun getContents(chapter: ChapterInfo, commands: List<Command<*>>): List<Page> {
+        return pageContentParse(getContentRequest(chapter, commands))
+    }
+
+    open fun pageContentParse(document: Document): List<Page> {
+        val content = selectorReturnerListType(document, contentFetcher.pageContentSelector, contentFetcher.pageContentAtt)
+            .let { contentFetcher.onContent(it) }
+            .filter { it.isNotBlank() }
+
+        val title = selectorReturnerStringType(document, contentFetcher.pageTitleSelector, contentFetcher.pageTitleAtt)
+            .trim()
+            .let { contentFetcher.onTitle(it) }
+
+        return buildList {
+            if (title.isNotBlank()) add(title.toPage())
+            addAll(content.map { it.toPage() })
+        }
+    }
+
+    open fun String.toPage(): Page = Text(this)
+    open fun List<String>.toPage(): List<Page> = map { it.toPage() }
 
     override suspend fun getPageList(chapter: ChapterInfo, commands: List<Command<*>>): List<Page> {
-        val doc = client.get(requestBuilder(getAbsoluteUrl(chapter.key))).asJsoup()
-        return pageContentParse(doc).map { Text(it) }
-    }
-
-    open fun pageContentParse(document: Document): List<String> {
-        val c = contentFetcher
-        val title = c.onTitle(selectorString(document, c.pageTitleSelector, c.pageTitleAtt))
-        val paragraphs = c.onContent(selectorList(document, c.pageContentSelector, c.pageContentAtt))
-        return buildList {
-            if (title.isNotBlank()) add(title)
-            addAll(paragraphs.filter { it.isNotBlank() })
+        commands.findInstance<Command.Content.Fetch>()?.let { cmd ->
+            if (cmd.html.isNotBlank()) {
+                return pageContentParse(Ksoup.parse(cmd.html))
+            }
         }
+        return getContents(chapter, commands)
     }
 
-    protected fun selectorString(root: Element, selector: String?, att: String?): String {
-        val target = if (selector.isNullOrBlank()) root else root.selectFirst(selector) ?: return ""
-        return if (!att.isNullOrBlank()) target.attr(att) else target.text()
-    }
-
-    protected fun selectorList(root: Element, selector: String?, att: String?): List<String> {
-        if (selector.isNullOrBlank()) return emptyList()
-        return root.select(selector).mapNotNull { el ->
-            val v = if (!att.isNullOrBlank()) el.attr(att) else el.text()
-            v.trim().takeIf { it.isNotEmpty() }
-        }
-    }
-
-    enum class Type { Search, Others }
-
-    open class Detail(
-        val nameSelector: String? = null,
-        val nameAtt: String? = null,
-        val onName: (String) -> String = { it },
-        val coverSelector: String? = null,
-        val coverAtt: String? = null,
-        val onCover: (String) -> String = { it },
-        val addBaseurlToCoverLink: Boolean = false,
-        val descriptionSelector: String? = null,
-        val descriptionAtt: String? = null,
-        val onDescription: (List<String>) -> List<String> = { it },
-        val authorBookSelector: String? = null,
-        val authorBookAtt: String? = null,
-        val onAuthor: (String) -> String = { it },
-        val categorySelector: String? = null,
-        val categoryAtt: String? = null,
-        val onCategory: (List<String>) -> List<String> = { it },
-        val statusSelector: String? = null,
-        val statusAtt: String? = null,
-        val onStatus: (String) -> Long = { MangaInfo.parseStatus(it) },
-        val type: Type = Type.Others
-    )
-
-    open class Chapters(
-        val selector: String? = null,
-        val addBaseUrlToLink: Boolean = false,
-        val reverseChapterList: Boolean = false,
-        val linkSelector: String? = null,
-        val linkAtt: String? = null,
-        val onLink: (String) -> String = { it },
-        val nameSelector: String? = null,
-        val nameAtt: String? = null,
-        val onName: (String) -> String = { it },
-        val numberSelector: String? = null,
-        val numberAtt: String? = null,
-        val onNumber: (String) -> String = { it },
-        val uploadDateSelector: String? = null,
-        val uploadDateAtt: String? = null,
-        val uploadDateParser: (String) -> Long = { 0L },
-        val translatorSelector: String? = null,
-        val translatorAtt: String? = null,
-        val onTranslator: (String) -> String = { it },
-        val type: Type = Type.Others
-    )
-
-    open class Content(
-        val pageTitleSelector: String? = null,
-        val pageTitleAtt: String? = null,
-        val onTitle: (String) -> String = { it },
-        val pageContentSelector: String? = null,
-        val pageContentAtt: String? = null,
-        val onContent: (List<String>) -> List<String> = { it },
-        val type: Type = Type.Others
-    )
-
-    open class BaseExploreFetcher(
+    data class BaseExploreFetcher(
         val key: String,
         val endpoint: String? = null,
         val selector: String? = null,
@@ -483,14 +632,164 @@ abstract class SourceFactory(
         val onLink: (url: String, key: String) -> String = { url, _ -> url },
         val nameSelector: String? = null,
         val nameAtt: String? = null,
-        val onName: (name: String, key: String) -> String = { name, _ -> name },
+        val onName: (String, key: String) -> String = { url, _ -> url },
         val coverSelector: String? = null,
         val coverAtt: String? = null,
-        val onCover: (cover: String, key: String) -> String = { cover, _ -> cover },
-        val onQuery: (query: String) -> String = { it },
-        val onPage: (page: String) -> String = { it },
+        val onCover: (String, key: String) -> String = { url, _ -> url },
+        val onQuery: (query: String) -> String = { query -> query },
+        val onPage: (page: String) -> String = { page -> page },
         val infinitePage: Boolean = false,
         val maxPage: Int = -1,
-        val type: Type = Type.Others
+        val type: Type = Type.Others,
     )
+
+    data class Detail(
+        val addBaseurlToCoverLink: Boolean = false,
+        val nameSelector: String? = null,
+        val nameAtt: String? = null,
+        val onName: (String) -> String = { it },
+        val coverSelector: String? = null,
+        val coverAtt: String? = null,
+        val onCover: (String) -> String = { it },
+        val descriptionSelector: String? = null,
+        val descriptionBookAtt: String? = null,
+        val onDescription: (List<String>) -> List<String> = { it },
+        val authorBookSelector: String? = null,
+        val authorBookAtt: String? = null,
+        val onAuthor: (String) -> String = { it },
+        val categorySelector: String? = null,
+        val categoryAtt: String? = null,
+        val onCategory: (List<String>) -> List<String> = { it },
+        val statusSelector: String? = null,
+        val statusAtt: String? = null,
+        val onStatus: (String) -> Long = { MangaInfo.UNKNOWN },
+        val type: Type = Type.Detail,
+    )
+
+    data class Chapters(
+        val selector: String? = null,
+        val addBaseUrlToLink: Boolean = false,
+        val reverseChapterList: Boolean = false,
+        val linkSelector: String? = null,
+        val onLink: ((String) -> String) = { it },
+        val linkAtt: String? = null,
+        val nameSelector: String? = null,
+        val nameAtt: String? = null,
+        val onName: ((String) -> String) = { it },
+        val numberSelector: String? = null,
+        val numberAtt: String? = null,
+        val onNumber: ((String) -> String) = { it },
+        val uploadDateSelector: String? = null,
+        val uploadDateAtt: String? = null,
+        val uploadDateParser: (String) -> Long = { 0L },
+        val translatorSelector: String? = null,
+        val translatorAtt: String? = null,
+        val onTranslator: ((String) -> String) = { it },
+        val type: Type = Type.Chapters,
+    )
+
+    data class Content(
+        val pageTitleSelector: String? = null,
+        val pageTitleAtt: String? = null,
+        val onTitle: (String) -> String = { it },
+        val pageContentSelector: String? = null,
+        val pageContentAtt: String? = null,
+        val onContent: (List<String>) -> List<String> = { it },
+        val type: Type = Type.Content,
+    )
+
+    enum class Type {
+        Search,
+        Detail,
+        Chapters,
+        Content,
+        Others,
+    }
+
+    open fun selectorReturnerStringType(
+        document: Document,
+        selector: String? = null,
+        att: String? = null,
+    ): String {
+        return try {
+            when {
+                selector.isNullOrBlank() && !att.isNullOrBlank() -> document.attr(att)
+                !selector.isNullOrBlank() && att.isNullOrBlank() -> document.select(selector).text()
+                !selector.isNullOrBlank() && !att.isNullOrBlank() -> document.select(selector).attr(att)
+                else -> ""
+            }
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    open fun selectorReturnerStringType(
+        element: Element,
+        selector: String? = null,
+        att: String? = null,
+    ): String {
+        return try {
+            when {
+                selector.isNullOrBlank() && !att.isNullOrBlank() -> element.attr(att)
+                !selector.isNullOrBlank() && att.isNullOrBlank() -> element.select(selector).text()
+                !selector.isNullOrBlank() && !att.isNullOrBlank() -> element.select(selector).attr(att)
+                else -> ""
+            }
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    open fun selectorReturnerListType(
+        element: Element,
+        selector: String? = null,
+        att: String? = null,
+    ): List<String> {
+        return try {
+            when {
+                selector.isNullOrBlank() && !att.isNullOrBlank() -> {
+                    val value = element.attr(att)
+                    if (value.isNotBlank()) listOf(value) else emptyList()
+                }
+                !selector.isNullOrBlank() && att.isNullOrBlank() -> {
+                    element.select(selector).eachText().filter { it.isNotBlank() }
+                }
+                !selector.isNullOrBlank() && !att.isNullOrBlank() -> {
+                    val value = element.select(selector).attr(att)
+                    if (value.isNotBlank()) listOf(value) else emptyList()
+                }
+                else -> emptyList()
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    open fun selectorReturnerListType(
+        document: Document,
+        selector: String? = null,
+        att: String? = null,
+    ): List<String> {
+        return try {
+            when {
+                selector.isNullOrBlank() && !att.isNullOrBlank() -> {
+                    val value = document.attr(att)
+                    if (value.isNotBlank()) listOf(value) else emptyList()
+                }
+                !selector.isNullOrBlank() && att.isNullOrBlank() -> {
+                    document.select(selector).mapNotNull {
+                        val text = it.text()
+                        if (text.isNotBlank()) text else null
+                    }
+                }
+                !selector.isNullOrBlank() && !att.isNullOrBlank() -> {
+                    val value = document.select(selector).attr(att)
+                    if (value.isNotBlank()) listOf(value) else emptyList()
+                }
+                else -> emptyList()
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
 }

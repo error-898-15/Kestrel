@@ -321,67 +321,31 @@ data class KestrelPlugPack(
 }
 
 object KestrelPlugCatalog {
+    // Ambient Cinema UI and Glass effect plugs have been removed from App Mode;
+    // only non-glass Header, Player Controls, and Buffering UI packs are listed.
+    private val removedUiPacks = setOf(
+        KestrelUiPack.AMBIENT_CINEMA,
+        KestrelUiPack.GLASS_TRANSPARENT_PLAYER
+    )
+
     val allPacks: List<KestrelPlugPack> = buildList {
-        KestrelUiPack.entries.forEach { pack ->
-            add(
-                KestrelPlugPack(
-                    id = pack.packId,
-                    title = pack.displayName,
-                    version = "v1.0.0",
-                    category = KestrelPlugCategory.UI_PACK,
-                    description = pack.description,
-                    swatchHex = pack.swatchHex,
-                    iconContainerHex = pack.iconContainerHex,
-                    sizeKb = pack.sizeKb,
-                    uiPack = pack
+        KestrelUiPack.entries
+            .filterNot { it in removedUiPacks }
+            .forEach { pack ->
+                add(
+                    KestrelPlugPack(
+                        id = pack.packId,
+                        title = pack.displayName,
+                        version = "v1.0.0",
+                        category = KestrelPlugCategory.UI_PACK,
+                        description = pack.description,
+                        swatchHex = pack.swatchHex,
+                        iconContainerHex = pack.iconContainerHex,
+                        sizeKb = pack.sizeKb,
+                        uiPack = pack
+                    )
                 )
-            )
-        }
-        LiquidGlassColorPack.entries.forEach { pack ->
-            add(
-                KestrelPlugPack(
-                    id = pack.packId,
-                    title = pack.displayName,
-                    version = "v1.0.0",
-                    category = KestrelPlugCategory.LIQUID_GLASS,
-                    description = pack.description,
-                    swatchHex = pack.swatchHex,
-                    iconContainerHex = pack.iconContainerHex,
-                    sizeKb = 48,
-                    colorPack = pack
-                )
-            )
-        }
-        GlassRoundingPack.entries.forEach { pack ->
-            add(
-                KestrelPlugPack(
-                    id = pack.packId,
-                    title = pack.displayName,
-                    version = "v1.0.0",
-                    category = KestrelPlugCategory.LOOK_AND_ROUNDING,
-                    description = pack.description,
-                    swatchHex = 0xFFE2E8F0,
-                    iconContainerHex = 0xFF202636,
-                    sizeKb = 24,
-                    roundingPack = pack
-                )
-            )
-        }
-        GlassDockPreset.entries.forEach { pack ->
-            add(
-                KestrelPlugPack(
-                    id = pack.packId,
-                    title = pack.displayName,
-                    version = "v1.0.0",
-                    category = KestrelPlugCategory.DOCK_PRESET,
-                    description = pack.description,
-                    swatchHex = 0xFFCBD5E1,
-                    iconContainerHex = 0xFF1E2433,
-                    sizeKb = 32,
-                    dockPreset = pack
-                )
-            )
-        }
+            }
     }
 
     fun findById(id: String): KestrelPlugPack? = allPacks.firstOrNull { it.id == id }
@@ -405,7 +369,7 @@ data class KestrelPlugState(
         get() = KestrelUiPack.fromPackId(activeUiPackId)
 
     val isAmbientCinemaUiActive: Boolean
-        get() = activeUiPack == KestrelUiPack.AMBIENT_CINEMA
+        get() = false
 
     val activeHeaderUiPack: KestrelUiPack?
         get() = KestrelUiPack.fromPackId(activeHeaderUiPackId)
@@ -417,7 +381,7 @@ data class KestrelPlugState(
         get() = KestrelUiPack.fromPackId(activePlayerUiPackId)
 
     val isGlassTransparentPlayerActive: Boolean
-        get() = activePlayerUiPack == KestrelUiPack.GLASS_TRANSPARENT_PLAYER
+        get() = false
 
     val activePlayerControlPack: KestrelUiPack?
         get() = KestrelUiPack.fromPackId(activePlayerControlPackId)
@@ -429,13 +393,13 @@ data class KestrelPlugState(
         get() = KestrelUiPack.fromPackId(activeBufferingUiPackId)
 
     val activeColorPack: LiquidGlassColorPack?
-        get() = if (enabled) LiquidGlassColorPack.fromPackId(activeGlassPackId) else null
+        get() = null
 
     val activeRoundingPack: GlassRoundingPack?
-        get() = GlassRoundingPack.fromPackId(activeRoundingPackId)
+        get() = null
 
     val activeDockPreset: GlassDockPreset?
-        get() = GlassDockPreset.fromPackId(activeDockPresetId)
+        get() = null
 
     fun isPackActive(pack: KestrelPlugPack): Boolean = when (pack.category) {
         KestrelPlugCategory.UI_PACK -> when (pack.uiPack?.slot) {
