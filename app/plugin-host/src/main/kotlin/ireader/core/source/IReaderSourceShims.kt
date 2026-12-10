@@ -313,7 +313,7 @@ abstract class SourceFactory(
         val elements = document.select(elementSelector)
         if (elements.isEmpty() && KestrelCookieJar.isCloudflareOrWafHtml(document.outerHtml())) {
             throw IReaderCloudflareException(
-                targetUrl = baseUrl.ifBlank { document.location() },
+                targetUrl = baseUrl.ifBlank { document.location().orEmpty() },
                 message = "Captcha error, please open in webview"
             )
         }

@@ -1091,7 +1091,7 @@ class AnymeXJsEngine @Inject constructor(
                   if (low === 'referer' && reqHeaders[k]) hasRef = true;
                 }
                 if (!hasUa) {
-                  reqHeaders['User-Agent'] = ${JSONObject.quote(KestrelCookieJar.getEffectiveUserAgent(source.baseUrl))};
+                  reqHeaders['User-Agent'] = ${JSONObject.quote(KestrelCookieJar.getEffectiveUserAgent(descriptor.baseUrl))};
                 }
                 if (!hasRef && __source.baseUrl) {
                   reqHeaders['Referer'] = String(__source.baseUrl).replace(/\/+$/, '') + '/';
@@ -1157,7 +1157,7 @@ class AnymeXJsEngine @Inject constructor(
                     for (var bk2 in browserHeaders) {
                       if (bk2.toLowerCase() === 'user-agent') delete browserHeaders[bk2];
                     }
-                    browserHeaders['User-Agent'] = ${JSONObject.quote(KestrelCookieJar.getEffectiveUserAgent(source.baseUrl))};
+                    browserHeaders['User-Agent'] = ${JSONObject.quote(KestrelCookieJar.getEffectiveUserAgent(descriptor.baseUrl))};
                     var bResp = await global.fetch(targetUrl, Object.assign({}, opts, { headers: browserHeaders }));
                     var bBody = bResp ? await bResp.text() : '';
                     if (bResp && Number(bResp.status || 0) >= 200 && Number(bResp.status || 0) < 300 && bBody) {
