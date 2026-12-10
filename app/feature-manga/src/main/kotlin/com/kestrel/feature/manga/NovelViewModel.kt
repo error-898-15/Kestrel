@@ -200,7 +200,7 @@ class NovelCatalogViewModel @Inject constructor(
                 .onSuccess { page ->
                     if (catalogRequestSeq.get() != requestId) return@onSuccess
                     val emptyMsg = if (page.items.isEmpty()) {
-                        "No novels found for "$q" in the selected source."
+                        "No novels found for \"$q\" in the selected source."
                     } else null
                     _uiState.update {
                         it.copy(
