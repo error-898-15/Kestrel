@@ -9,6 +9,7 @@ import com.dokar.quickjs.binding.AsyncFunctionBinding
 import com.dokar.quickjs.binding.FunctionBinding
 import com.dokar.quickjs.quickJs
 import com.hikari.app.net.Http
+import com.kestrel.core.network.KestrelCookieJar
 import com.kestrel.domain.model.ProviderSettingField
 import com.kestrel.domain.model.ProviderSettingOption
 import com.kestrel.domain.model.ProviderSettingType
@@ -1185,10 +1186,10 @@ class NuvioJsEngine @Inject constructor(
         val key = "$bucketMs:$followRedirects"
         return fetchClients.computeIfAbsent(key) {
             okHttpClient.newBuilder()
-                .connectTimeout(10_000L.coerceAtMost(bucketMs), TimeUnit.MILLISECONDS)
+                .connectTimeout(8_000L.coerceAtMost(bucketMs), TimeUnit.MILLISECONDS)
                 .readTimeout(bucketMs, TimeUnit.MILLISECONDS)
-                .writeTimeout(15_000L, TimeUnit.MILLISECONDS)
-                .callTimeout(bucketMs + 5_000L, TimeUnit.MILLISECONDS)
+                .writeTimeout(12_000L, TimeUnit.MILLISECONDS)
+                .callTimeout((bucketMs + 4_000L).coerceAtMost(35_000L), TimeUnit.MILLISECONDS)
                 .followRedirects(followRedirects)
                 .followSslRedirects(followRedirects)
                 .build()
@@ -1231,8 +1232,13 @@ class NuvioJsEngine @Inject constructor(
             val requestedTimeout = payload.optLong("timeoutMs", payload.optLong("timeout", 18_000L))
             val timeoutMs = if (requestedTimeout > 0L) requestedTimeout.coerceIn(5_000L, 35_000L) else 18_000L
             val rendered = Http.renderPageForWaf(url = url, headers = headersMap, timeoutMs = timeoutMs)
+            val finalUrl = rendered.finalUrl.ifBlank { url }
             val respHeaders = JSONObject()
             if (rendered.cookies.isNotBlank()) {
+                KestrelCookieJar.importCookieHeader(finalUrl, rendered.cookies)
+                if (finalUrl != url) {
+                    KestrelCookieJar.importCookieHeader(url, rendered.cookies)
+                }
                 respHeaders.put("set-cookie", rendered.cookies)
             }
             val ok = rendered.html.isNotBlank()

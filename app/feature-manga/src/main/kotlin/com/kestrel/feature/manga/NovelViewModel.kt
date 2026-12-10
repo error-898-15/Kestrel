@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.net.URLDecoder
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 
 enum class NovelCategoryChip(val label: String, val searchToken: String?) {
@@ -68,6 +69,7 @@ class NovelCatalogViewModel @Inject constructor(
 
     private var catalogJob: Job? = null
     private var loadMoreJob: Job? = null
+    private val catalogRequestSeq = AtomicLong(0L)
 
     init {
         viewModelScope.launch {
@@ -111,7 +113,11 @@ class NovelCatalogViewModel @Inject constructor(
                         entry.extensionId.startsWith("lnreader.", ignoreCase = true) ||
                         entry.extensionId.startsWith("legado.novel.", ignoreCase = true) ||
                         entry.extensionId.startsWith("anymex.novel.", ignoreCase = true) ||
-                        entry.sourceId.startsWith("lnreader:", ignoreCase = true)
+                        entry.extensionId.startsWith("ireader.", ignoreCase = true) ||
+                        entry.extensionId.contains(".novelextension.", ignoreCase = true) ||
+                        entry.sourceId.startsWith("lnreader:", ignoreCase = true) ||
+                        entry.sourceId.startsWith("ireader:", ignoreCase = true) ||
+                        entry.sourceId.startsWith("legado:", ignoreCase = true)
                 }.sortedByDescending { it.updatedAtEpochMs }
             }.collect { novelEntries ->
                 _uiState.update { it.copy(continueReading = novelEntries) }
@@ -121,26 +127,43 @@ class NovelCatalogViewModel @Inject constructor(
 
     fun selectSource(sourceId: String?) {
         if (_uiState.value.selectedSourceId == sourceId) return
+        catalogJob?.cancel()
+        loadMoreJob?.cancel()
+        // Immediately clear previous provider's titles so stale items can never remain on screen.
         _uiState.update {
             it.copy(
                 selectedSourceId = sourceId,
+                trendingNovels = emptyList(),
+                newReleases = emptyList(),
+                searchResults = emptyList(),
                 currentPage = 1,
                 hasNextPage = false,
                 isLoading = true,
+                isSearching = false,
+                isLoadingMore = false,
                 error = null
             )
         }
-        loadCatalog()
+        if (_uiState.value.query.isNotBlank()) {
+            submitSearch()
+        } else {
+            loadCatalog()
+        }
     }
 
     fun selectCategory(category: NovelCategoryChip) {
         if (_uiState.value.selectedCategory == category) return
+        catalogJob?.cancel()
+        loadMoreJob?.cancel()
         _uiState.update {
             it.copy(
                 selectedCategory = category,
+                trendingNovels = emptyList(),
+                newReleases = emptyList(),
                 currentPage = 1,
                 hasNextPage = false,
                 isLoading = true,
+                isLoadingMore = false,
                 error = null
             )
         }
@@ -161,22 +184,38 @@ class NovelCatalogViewModel @Inject constructor(
             return
         }
         catalogJob?.cancel()
+        loadMoreJob?.cancel()
+        val requestId = catalogRequestSeq.incrementAndGet()
+        val requestedSourceId = _uiState.value.selectedSourceId
         catalogJob = viewModelScope.launch {
-            _uiState.update { it.copy(isSearching = true, error = null) }
-            mangaRepository.searchNovels(q, _uiState.value.selectedSourceId, 1)
+            _uiState.update {
+                it.copy(
+                    searchResults = emptyList(),
+                    isSearching = true,
+                    isLoading = false,
+                    error = null
+                )
+            }
+            mangaRepository.searchNovels(q, requestedSourceId, 1)
                 .onSuccess { page ->
+                    if (catalogRequestSeq.get() != requestId) return@onSuccess
+                    val emptyMsg = if (page.items.isEmpty()) {
+                        "No novels found for "$q" in the selected source."
+                    } else null
                     _uiState.update {
                         it.copy(
                             searchResults = page.items,
                             hasNextPage = page.hasNextPage,
                             isSearching = false,
-                            error = null
+                            error = emptyMsg
                         )
                     }
                 }
                 .onFailure { err ->
+                    if (catalogRequestSeq.get() != requestId) return@onFailure
                     _uiState.update {
                         it.copy(
+                            searchResults = emptyList(),
                             isSearching = false,
                             error = err.message ?: "Novel search failed"
                         )
@@ -186,7 +225,11 @@ class NovelCatalogViewModel @Inject constructor(
     }
 
     fun refresh() {
-        loadCatalog()
+        if (_uiState.value.query.isNotBlank()) {
+            submitSearch()
+        } else {
+            loadCatalog()
+        }
     }
 
     fun loadCatalog() {
@@ -199,29 +242,34 @@ class NovelCatalogViewModel @Inject constructor(
                     isLoading = false,
                     trendingNovels = emptyList(),
                     newReleases = emptyList(),
+                    searchResults = emptyList(),
                     error = null
                 )
             }
             return
         }
 
+        val requestId = catalogRequestSeq.incrementAndGet()
+        val requestedSourceId = state.selectedSourceId
+        val requestedCategory = state.selectedCategory
         catalogJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, error = null) }
-            val categoryToken = state.selectedCategory.searchToken
+            val categoryToken = requestedCategory.searchToken
             val result = if (categoryToken != null) {
-                mangaRepository.searchNovels(categoryToken, state.selectedSourceId, 1)
+                mangaRepository.searchNovels(categoryToken, requestedSourceId, 1)
             } else {
-                mangaRepository.browseNovelsPopular(state.selectedSourceId, 1)
+                mangaRepository.browseNovelsPopular(requestedSourceId, 1)
             }
             result
                 .onSuccess { page ->
+                    if (catalogRequestSeq.get() != requestId) return@onSuccess
                     val items = page.items
                     val splitAt = (items.size / 2).coerceAtLeast(minOf(8, items.size))
                     val trending = items.take(splitAt)
                     val releases = if (items.size > splitAt) items.drop(splitAt) else items
                     val emptyMsg = if (items.isEmpty()) {
-                        if (state.selectedCategory != NovelCategoryChip.ALL) {
-                            "No ${state.selectedCategory.label} novels returned by the selected source. Try switching source or choosing All."
+                        if (requestedCategory != NovelCategoryChip.ALL) {
+                            "No ${requestedCategory.label} novels returned by the selected source. Try switching source or choosing All."
                         } else {
                             "This novel source returned no titles right now. Tap Retry or switch to another installed novel source."
                         }
@@ -238,8 +286,12 @@ class NovelCatalogViewModel @Inject constructor(
                     }
                 }
                 .onFailure { err ->
+                    if (catalogRequestSeq.get() != requestId) return@onFailure
                     _uiState.update {
                         it.copy(
+                            trendingNovels = emptyList(),
+                            newReleases = emptyList(),
+                            hasNextPage = false,
                             isLoading = false,
                             error = err.message ?: "Failed to load novel catalog"
                         )

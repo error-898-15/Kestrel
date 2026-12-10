@@ -34,6 +34,7 @@ import ireader.core.source.model.Text
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.withContext
+import java.net.URLEncoder
 import java.security.MessageDigest
 
 class Dependencies(
@@ -373,13 +374,23 @@ abstract class SourceFactory(
         query: String = "",
     ): String {
         val endpoint = fetcher.endpoint.orEmpty()
-        val processedQuery = fetcher.onQuery(query)
+        val rawProcessedQuery = fetcher.onQuery(query)
+        val processedQuery = if (' ' in rawProcessedQuery) {
+            runCatching { URLEncoder.encode(rawProcessedQuery, "UTF-8") }.getOrDefault(rawProcessedQuery)
+        } else {
+            rawProcessedQuery
+        }
         val processedPage = fetcher.onPage(page.toString())
+        val resolvedEndpoint = endpoint
+            .replace(this@SourceFactory.page, processedPage)
+            .replace(this@SourceFactory.query, processedQuery)
+        if (resolvedEndpoint.startsWith("http://", ignoreCase = true) ||
+            resolvedEndpoint.startsWith("https://", ignoreCase = true)
+        ) {
+            return resolvedEndpoint
+        }
         return buildString {
             append(getCustomBaseUrl().trimEnd('/'))
-            val resolvedEndpoint = endpoint
-                .replace(this@SourceFactory.page, processedPage)
-                .replace(this@SourceFactory.query, processedQuery)
             if (resolvedEndpoint.isNotEmpty() && !resolvedEndpoint.startsWith("/")) {
                 append('/')
             }
@@ -523,7 +534,7 @@ abstract class SourceFactory(
     }
 
     protected open fun applyChapterSorting(chapters: List<ChapterInfo>): List<ChapterInfo> {
-        return if (chapterFetcher.reverseChapterList) chapters else chapters.reversed()
+        return if (chapterFetcher.reverseChapterList) chapters.reversed() else chapters
     }
 
     open fun statusParser(text: String): Long = detailFetcher.onStatus(text)
@@ -723,6 +734,32 @@ abstract class SourceFactory(
         }
     }
 
+    private fun extractImageAttrWithFallback(target: Element?, att: String): String {
+        if (target == null) return ""
+        val primary = target.attr(att).trim()
+        val isPlaceholder = primary.isBlank() ||
+            primary.startsWith("data:image/", ignoreCase = true) ||
+            primary.endsWith("blank.gif", ignoreCase = true)
+        if (!isPlaceholder || !att.equals("src", ignoreCase = true)) {
+            return primary
+        }
+        val fallbackAttrs = listOf("data-src", "data-lazy-src", "data-original", "data-cfsrc", "data-echo")
+        for (fb in fallbackAttrs) {
+            val v = target.attr(fb).trim()
+            if (v.isNotBlank() && !v.startsWith("data:image/", ignoreCase = true)) {
+                return v
+            }
+        }
+        val srcset = target.attr("srcset").trim()
+        if (srcset.isNotBlank()) {
+            val first = srcset.substringBefore(',').trim().substringBefore(' ').trim()
+            if (first.isNotBlank() && !first.startsWith("data:image/", ignoreCase = true)) {
+                return first
+            }
+        }
+        return primary
+    }
+
     open fun selectorReturnerStringType(
         element: Element,
         selector: String? = null,
@@ -730,9 +767,11 @@ abstract class SourceFactory(
     ): String {
         return try {
             when {
-                selector.isNullOrBlank() && !att.isNullOrBlank() -> element.attr(att)
+                selector.isNullOrBlank() && !att.isNullOrBlank() ->
+                    extractImageAttrWithFallback(element, att)
                 !selector.isNullOrBlank() && att.isNullOrBlank() -> element.select(selector).text()
-                !selector.isNullOrBlank() && !att.isNullOrBlank() -> element.select(selector).attr(att)
+                !selector.isNullOrBlank() && !att.isNullOrBlank() ->
+                    extractImageAttrWithFallback(element.selectFirst(selector), att)
                 else -> ""
             }
         } catch (_: Exception) {

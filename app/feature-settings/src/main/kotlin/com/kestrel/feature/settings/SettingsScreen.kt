@@ -1,20 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.feature.settings
 
-import com.kestrel.core.designsystem.KestrelPlugAmbientBackground
+import com.kestrel.core.designsystem.KestrelColorTokens
+import com.kestrel.core.designsystem.KestrelLiquidGlassTokens
 import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.LiquidGlassUiConfig
-import com.kestrel.core.designsystem.LocalGlassBackdrop
+import com.kestrel.core.designsystem.LocalKestrelColors
+import com.kestrel.core.designsystem.LocalKestrelLiquidGlass
 import com.kestrel.core.designsystem.LocalLiquidGlassUi
-import com.kestrel.core.designsystem.glassBackdropSource
-import com.kestrel.core.designsystem.liquidGlassSurface
-import com.kestrel.core.designsystem.posterReveal
-import com.kestrel.core.designsystem.rememberGlassBackdrop
+import com.kestrel.core.designsystem.computeOnAccent
+import com.kestrel.core.designsystem.parseAccentHex
+import com.kestrel.domain.model.AppAppearanceSettings
+import com.kestrel.domain.model.AppThemeMode
+import com.kestrel.domain.model.AppThemePreset
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.Dp
 import androidx.compose.material.icons.outlined.Palette
 import android.annotation.SuppressLint
@@ -99,8 +102,6 @@ import androidx.compose.material.icons.outlined.Brush
 import androidx.compose.material.icons.outlined.DesignServices
 import androidx.compose.material.icons.outlined.DisplaySettings
 import androidx.compose.material.icons.outlined.Group
-import com.kestrel.core.designsystem.CrystalGlassAmbientBackdrop
-import com.kestrel.core.designsystem.kestrelCrystalGlass
 import androidx.compose.material.icons.outlined.Subtitles
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.VolumeUp
@@ -108,7 +109,6 @@ import com.kestrel.domain.model.DefaultPlaybackQuality
 import com.kestrel.domain.model.PlayerCustomizationSettings
 import com.kestrel.domain.model.PlayerIconSlot
 import com.kestrel.domain.model.PreferredAudioLanguage
-import com.kestrel.core.designsystem.kestrelSettingsGlass
 import com.kestrel.core.designsystem.rememberKestrelFling
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -168,7 +168,6 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
-import com.kestrel.core.designsystem.iosLiquidGlass
 import com.kestrel.core.designsystem.kestrelNavClearance
 import com.kestrel.core.designsystem.rememberKestrelImageRequest
 import androidx.compose.material.icons.outlined.DashboardCustomize
@@ -247,6 +246,119 @@ private val PluginGreen = Color(0xFF4ADE80)
 private val InkPrimary: Color @Composable get() = KestrelTheme.colors.textPrimary
 private val InkSecondary: Color @Composable get() = KestrelTheme.colors.textSecondary
 private val InkMuted: Color @Composable get() = KestrelTheme.colors.textMuted
+
+@Immutable
+private data class SettingsIconPalette(
+    val container: Color = Color(0xFF282C36),
+    val iconTint: Color = Color.White,
+    val eyebrow: Color = Color(0xFFA0A4B4)
+)
+
+private val LocalSettingsIconPalette = staticCompositionLocalOf { SettingsIconPalette() }
+
+/**
+ * Derives a clean, flat, non-glass Settings color palette that preserves the user's dark/black
+ * theme while visibly tinting the Settings canvas background, grouped cards, dividers, eyebrows,
+ * and solid rounded-square icon tiles to match whichever Appearance color theme is selected
+ * (e.g. Emerald/Green -> deep dark green Settings background & lifted dark green cards).
+ */
+private fun buildSettingsPalette(
+    base: KestrelColorTokens,
+    appearance: AppAppearanceSettings
+): Pair<KestrelColorTokens, SettingsIconPalette> {
+    val rawSeed = when {
+        appearance.themeMode == AppThemeMode.PURPLE && appearance.themePreset == AppThemePreset.WHITE ->
+            Color(0xFF9333EA)
+        appearance.themePreset == AppThemePreset.CUSTOM ->
+            parseAccentHex(appearance.customAccentHex, base.accent)
+        appearance.themePreset == AppThemePreset.WHITE ->
+            null
+        else ->
+            Color(appearance.themePreset.swatchHex)
+    }
+    // Treat near-white / near-black custom colors as neutral monochrome so black theme stays crisp.
+    val colorSeed = rawSeed?.takeIf { c ->
+        val maxCh = maxOf(c.red, c.green, c.blue)
+        val minCh = minOf(c.red, c.green, c.blue)
+        (maxCh - minCh) > 0.08f
+    }
+
+    if (base.isLightTheme) {
+        val seed = colorSeed ?: Color(0xFF6B5340)
+        val canvas = lerp(Color(0xFFF5F4EF), seed, 0.11f)
+        val card = lerp(Color(0xFFFFFFFF), seed, 0.03f)
+        val elevated = lerp(Color(0xFFFFFFFF), seed, 0.07f)
+        val high = lerp(Color(0xFFEDEAE2), seed, 0.13f)
+        val divider = lerp(card, seed, 0.16f)
+        val iconBg = lerp(seed, Color(0xFF1F1914), 0.24f)
+        val iconTint = computeOnAccent(iconBg)
+        val eyebrow = lerp(Color(0xFF5A564D), seed, 0.30f)
+        val tokens = base.copy(
+            canvas = canvas,
+            surfaceLow = card,
+            surface = elevated,
+            surfaceHigh = high,
+            borderSubtle = divider,
+            borderStrong = lerp(card, seed, 0.28f)
+        )
+        return tokens to SettingsIconPalette(container = iconBg, iconTint = iconTint, eyebrow = eyebrow)
+    }
+
+    // Dark / Black Theme (default)
+    if (colorSeed == null) {
+        val canvas = if (appearance.amoledBlack) Color(0xFF000000) else Color(0xFF0B0C10)
+        val card = if (appearance.amoledBlack) Color(0xFF13151B) else Color(0xFF161820)
+        val elevated = if (appearance.amoledBlack) Color(0xFF1A1D25) else Color(0xFF1E212B)
+        val high = Color(0xFF252936)
+        val divider = Color(0xFF242733)
+        val iconBg = Color(0xFF2B2F3C)
+        val tokens = base.copy(
+            canvas = canvas,
+            surfaceLow = card,
+            surface = elevated,
+            surfaceHigh = high,
+            borderSubtle = divider,
+            borderStrong = Color(0xFF3A3F50)
+        )
+        return tokens to SettingsIconPalette(
+            container = iconBg,
+            iconTint = Color.White,
+            eyebrow = Color(0xFF9EA4B5)
+        )
+    }
+
+    // Dark theme tinted to the selected Appearance color (e.g. Emerald Green -> deep dark green bg).
+    val bgBase = if (appearance.amoledBlack) Color(0xFF030506) else Color(0xFF07090C)
+    val bgTintRatio = if (appearance.amoledBlack) 0.12f else 0.16f
+    val canvas = lerp(bgBase, colorSeed, bgTintRatio)
+    val card = lerp(Color(0xFF101318), colorSeed, 0.21f)
+    val elevated = lerp(Color(0xFF151920), colorSeed, 0.27f)
+    val high = lerp(Color(0xFF1C212A), colorSeed, 0.33f)
+    val divider = lerp(card, Color.White, 0.10f)
+    val borderStrong = lerp(card, colorSeed, 0.42f)
+    val iconBg = if (colorSeed.luminance() > 0.55f) {
+        lerp(colorSeed, Color(0xFF0A0D10), 0.34f)
+    } else {
+        lerp(colorSeed, Color(0xFF0A0D10), 0.18f)
+    }
+    val iconTint = computeOnAccent(iconBg)
+    val eyebrow = lerp(Color(0xFFA0A7B8), colorSeed, 0.42f)
+    val tokens = base.copy(
+        canvas = canvas,
+        surfaceLow = card,
+        surface = elevated,
+        surfaceHigh = high,
+        borderSubtle = divider,
+        borderStrong = borderStrong,
+        textSecondary = lerp(Color(0xFFA3AAB8), colorSeed, 0.18f),
+        textMuted = lerp(Color(0xFF72798A), colorSeed, 0.22f)
+    )
+    return tokens to SettingsIconPalette(
+        container = iconBg,
+        iconTint = iconTint,
+        eyebrow = eyebrow
+    )
+}
 
 @Composable
 fun SettingsScreen(
@@ -859,44 +971,21 @@ fun SettingsScreen(
         }
     }
 
-    if (!isTvLayout) {
-        val glassUiEnabled = state.appCustomize.liquidGlassUiEnabled
-        val glassUiBlur = state.appCustomize.liquidGlassBlurPercent
-        val glassConfig = remember(glassUiEnabled, glassUiBlur) {
-            LiquidGlassUiConfig(enabled = glassUiEnabled, blurPercent = glassUiBlur)
-        }
-        val glassBackdrop = rememberGlassBackdrop(preBlurred = true)
-        val glassDensity = LocalDensity.current
-        if (glassConfig.enabled) {
-            CompositionLocalProvider(
-                LocalLiquidGlassUi provides glassConfig,
-                LocalGlassBackdrop provides glassBackdrop
-            ) {
-                Box(modifier = modifier.fillMaxSize()) {
-                    // The wallpaper is a SIBLING of the content (never its parent) so the glass
-                    // cards can safely sample and blur it.
-                    LiquidGlassWallpaper(
-                        blurPercent = glassUiBlur,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .glassBackdropSource(
-                                backdrop = glassBackdrop,
-                                blurRadiusPx = with(glassDensity) { glassConfig.blurRadiusDp.dp.toPx() }
-                            )
-                    )
-                    settingsRootContent()
-                }
-            }
-        } else {
-            CrystalGlassAmbientBackdrop(modifier = modifier) {
-                settingsRootContent()
-            }
-        }
-    } else {
+    val baseThemeColors = KestrelTheme.colors
+    val (settingsColors, settingsIconPalette) = remember(baseThemeColors, state.appAppearance) {
+        buildSettingsPalette(baseThemeColors, state.appAppearance)
+    }
+    // Flat, opaque, zero-glass Settings root for locked 120Hz/130Hz scroll performance.
+    CompositionLocalProvider(
+        LocalKestrelColors provides settingsColors,
+        LocalKestrelLiquidGlass provides KestrelLiquidGlassTokens.Disabled,
+        LocalLiquidGlassUi provides LiquidGlassUiConfig(enabled = false),
+        LocalSettingsIconPalette provides settingsIconPalette
+    ) {
         Box(
             modifier = modifier
                 .fillMaxSize()
-                .background(OledBlack)
+                .background(settingsColors.canvas)
         ) {
             settingsRootContent()
         }
@@ -1161,7 +1250,8 @@ private fun SettingsHubPage(
                     modifier = Modifier
                         .size(42.dp)
                         .clip(CircleShape)
-                        .settingsGlass(cornerRadius = 21.dp, elevated = true)
+                        .background(CardSurface)
+                        .border(1.dp, DividerLine.copy(alpha = 0.7f), CircleShape)
                         .clickable(onClick = onExitSettings),
                     contentAlignment = Alignment.Center
                 ) {
@@ -1190,29 +1280,25 @@ private fun SettingsHubPage(
             }
         }
 
-        // FlixHUB Account / Profile Switcher Card
-        item(key = "hub_profile_card") {
+        // Account / Profile Switcher Card
+        item(key = "hub_profile_card", contentType = "settings_card") {
+            val iconPalette = LocalSettingsIconPalette.current
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(22.dp))
-                    .settingsGlass(cornerRadius = 22.dp, elevated = true)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(CardSurface)
+                    .border(1.dp, DividerLine.copy(alpha = 0.65f), RoundedCornerShape(24.dp))
                     .clickable(onClick = onSwitchProfile)
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                    .padding(horizontal = 16.dp, vertical = 15.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                val isGlassUi = LocalLiquidGlassUi.current.enabled
                 Box(
                     modifier = Modifier
-                        .size(46.dp)
-                        .clip(CircleShape)
-                        .background(if (isGlassUi) Color.White.copy(alpha = 0.14f) else CrimsonIconBg)
-                        .border(
-                            width = if (isGlassUi) 1.2.dp else 1.5.dp,
-                            color = if (isGlassUi) Color.White.copy(alpha = 0.58f) else CrimsonAccent.copy(alpha = 0.6f),
-                            shape = CircleShape
-                        ),
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(iconPalette.container),
                     contentAlignment = Alignment.Center
                 ) {
                     if (activeProfile != null && !activeProfile.avatarUrl.isNullOrBlank()) {
@@ -1220,13 +1306,13 @@ private fun SettingsHubPage(
                             model = rememberKestrelImageRequest(activeProfile.avatarUrl, emptyMap(), 92, 92),
                             contentDescription = activeProfile.name,
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize().clip(CircleShape)
+                            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp))
                         )
                     } else {
                         Icon(
                             imageVector = Icons.Outlined.Person,
                             contentDescription = null,
-                            tint = if (isGlassUi) Color.White else CrimsonAccent,
+                            tint = iconPalette.iconTint,
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -1298,7 +1384,7 @@ private fun SettingsHubPage(
                             if (idx < filteredResults.lastIndex) {
                                 HorizontalDivider(
                                     color = DividerLine,
-                                    modifier = Modifier.padding(start = 68.dp, end = 16.dp)
+                                    modifier = Modifier.padding(start = 72.dp, end = 16.dp)
                                 )
                             }
                         }
@@ -1344,7 +1430,7 @@ private fun SettingsHubPage(
                     )
                     HorizontalDivider(
                         color = DividerLine,
-                        modifier = Modifier.padding(start = 68.dp, end = 16.dp)
+                        modifier = Modifier.padding(start = 72.dp, end = 16.dp)
                     )
                     val appearanceSummary = "${state.appAppearance.themePreset.displayName} • ${if (state.appAppearance.amoledBlack) "AMOLED Black" else "Dark Slate"}"
                     SettingsMenuRow(
@@ -1355,7 +1441,7 @@ private fun SettingsHubPage(
                     )
                     HorizontalDivider(
                         color = DividerLine,
-                        modifier = Modifier.padding(start = 68.dp, end = 16.dp)
+                        modifier = Modifier.padding(start = 72.dp, end = 16.dp)
                     )
                     val navGlowLabel = if (state.appCustomize.navBarGlassGlow) "Glow on" else "Glow off"
                     val layoutSummary = "${state.appAppearance.themeMode.displayName} • Nav: ${state.appCustomize.navBarStyle.displayName} ($navGlowLabel)"
@@ -1367,7 +1453,7 @@ private fun SettingsHubPage(
                     )
                     HorizontalDivider(
                         color = DividerLine,
-                        modifier = Modifier.padding(start = 68.dp, end = 16.dp)
+                        modifier = Modifier.padding(start = 72.dp, end = 16.dp)
                     )
                     val modeLabel = when (state.appCustomize.uiLayoutMode) {
                         UiLayoutMode.SPOTLIGHT_SIMPLE -> "Spotlight Simple"
@@ -1397,7 +1483,7 @@ private fun SettingsHubPage(
                     )
                     HorizontalDivider(
                         color = DividerLine,
-                        modifier = Modifier.padding(start = 68.dp, end = 16.dp)
+                        modifier = Modifier.padding(start = 72.dp, end = 16.dp)
                     )
                     SettingsMenuRow(
                         icon = Icons.Outlined.Download,
@@ -1407,7 +1493,7 @@ private fun SettingsHubPage(
                     )
                     HorizontalDivider(
                         color = DividerLine,
-                        modifier = Modifier.padding(start = 68.dp, end = 16.dp)
+                        modifier = Modifier.padding(start = 72.dp, end = 16.dp)
                     )
                     val addonCount = state.stremioAddons.size
                     val addonActive = state.stremioAddons.count { it.isEnabled }
@@ -1423,7 +1509,7 @@ private fun SettingsHubPage(
                     )
                     HorizontalDivider(
                         color = DividerLine,
-                        modifier = Modifier.padding(start = 68.dp, end = 16.dp)
+                        modifier = Modifier.padding(start = 72.dp, end = 16.dp)
                     )
                     SettingsMenuRow(
                         icon = Icons.Outlined.AutoStories,
@@ -1433,7 +1519,7 @@ private fun SettingsHubPage(
                     )
                     HorizontalDivider(
                         color = DividerLine,
-                        modifier = Modifier.padding(start = 68.dp, end = 16.dp)
+                        modifier = Modifier.padding(start = 72.dp, end = 16.dp)
                     )
                     val s = state.settings
                     val modeSummary = if (s.searchAllInstalled) {
@@ -1454,7 +1540,7 @@ private fun SettingsHubPage(
                     )
                     HorizontalDivider(
                         color = DividerLine,
-                        modifier = Modifier.padding(start = 68.dp, end = 16.dp)
+                        modifier = Modifier.padding(start = 72.dp, end = 16.dp)
                     )
                     SettingsMenuRow(
                         icon = Icons.Outlined.Dns,
@@ -1482,7 +1568,7 @@ private fun SettingsHubPage(
                         if (index < folders.lastIndex) {
                             HorizontalDivider(
                                 color = DividerLine,
-                                modifier = Modifier.padding(start = 68.dp, end = 16.dp)
+                                modifier = Modifier.padding(start = 72.dp, end = 16.dp)
                             )
                         }
                     }
@@ -1513,7 +1599,7 @@ private fun SettingsHubPage(
                     )
                     HorizontalDivider(
                         color = DividerLine,
-                        modifier = Modifier.padding(start = 68.dp, end = 16.dp)
+                        modifier = Modifier.padding(start = 72.dp, end = 16.dp)
                     )
                     SettingsMenuRow(
                         icon = Icons.Outlined.DisplaySettings,
@@ -1523,7 +1609,7 @@ private fun SettingsHubPage(
                     )
                     HorizontalDivider(
                         color = DividerLine,
-                        modifier = Modifier.padding(start = 68.dp, end = 16.dp)
+                        modifier = Modifier.padding(start = 72.dp, end = 16.dp)
                     )
                     val boostBadge = if (playerCustomization.volumeBoosterEnabled) "200% Boost" else "100% Vol"
                     val qualityBadge = playerCustomization.defaultPlaybackQuality.displayName
@@ -1535,7 +1621,7 @@ private fun SettingsHubPage(
                     )
                     HorizontalDivider(
                         color = DividerLine,
-                        modifier = Modifier.padding(start = 68.dp, end = 16.dp)
+                        modifier = Modifier.padding(start = 72.dp, end = 16.dp)
                     )
                     SettingsMenuRow(
                         icon = Icons.Outlined.NotificationsActive,
@@ -1549,7 +1635,7 @@ private fun SettingsHubPage(
                     )
                     HorizontalDivider(
                         color = DividerLine,
-                        modifier = Modifier.padding(start = 68.dp, end = 16.dp)
+                        modifier = Modifier.padding(start = 72.dp, end = 16.dp)
                     )
                     SettingsMenuRow(
                         icon = Icons.Outlined.SystemUpdate,
@@ -1559,7 +1645,7 @@ private fun SettingsHubPage(
                     )
                     HorizontalDivider(
                         color = DividerLine,
-                        modifier = Modifier.padding(start = 68.dp, end = 16.dp)
+                        modifier = Modifier.padding(start = 72.dp, end = 16.dp)
                     )
                     SettingsMenuRow(
                         icon = Icons.Outlined.Refresh,
@@ -1825,7 +1911,7 @@ private fun PlayerSettingsPage(
                 )
                 HorizontalDivider(
                     color = DividerLine,
-                    modifier = Modifier.padding(start = 68.dp, end = 16.dp)
+                    modifier = Modifier.padding(start = 72.dp, end = 16.dp)
                 )
                 SettingsMenuRow(
                     icon = Icons.Outlined.Lock,
@@ -1994,28 +2080,30 @@ private fun PlayerGlassPickerTile(
     subtitle: String,
     onClick: () -> Unit
 ) {
+    val iconPalette = LocalSettingsIconPalette.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .kestrelCrystalGlass(cornerRadius = 18.dp, elevated = false)
+            .clip(RoundedCornerShape(22.dp))
+            .background(CardSurface)
+            .border(1.dp, DividerLine.copy(alpha = 0.65f), RoundedCornerShape(22.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 14.dp),
+            .padding(horizontal = 16.dp, vertical = 15.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Box(
             modifier = Modifier
-                .size(40.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(CrimsonIconBg),
+                .size(42.dp)
+                .clip(RoundedCornerShape(13.dp))
+                .background(iconPalette.container),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = CrimsonAccent,
-                modifier = Modifier.size(20.dp)
+                tint = iconPalette.iconTint,
+                modifier = Modifier.size(21.dp)
             )
         }
         Column(
@@ -3368,138 +3456,33 @@ private fun OledSubPageHeader(
 
 @Composable
 private fun SectionEyebrow(text: String) {
+    val iconPalette = LocalSettingsIconPalette.current
     Text(
-        text = text,
-        style = MaterialTheme.typography.labelLarge,
+        text = text.uppercase(Locale.US),
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
         fontWeight = FontWeight.SemiBold,
-        letterSpacing = 0.8.sp,
-        color = InkSecondary,
-        modifier = Modifier.padding(horizontal = 4.dp)
+        letterSpacing = 1.15.sp,
+        color = iconPalette.eyebrow,
+        modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 0.dp)
     )
 }
 
 /**
- * Settings card surface: real blurred Liquid Glass when "Liquid Glass UI" is on
- * (App Customize), otherwise the regular crystal glass.
+ * Clean, flat, zero-blur grouped settings card styled for locked 120Hz/130Hz scrolling.
  */
-@Composable
-private fun Modifier.settingsGlass(cornerRadius: Dp, elevated: Boolean): Modifier {
-    val glassConfig = LocalLiquidGlassUi.current
-    val glassBackdrop = LocalGlassBackdrop.current
-    return if (glassConfig.enabled && glassBackdrop != null) {
-        this.liquidGlassSurface(
-            cornerRadius = cornerRadius,
-            elevated = elevated,
-            backdrop = glassBackdrop,
-            config = glassConfig
-        )
-    } else {
-        this.kestrelCrystalGlass(cornerRadius = cornerRadius, elevated = elevated)
-    }
-}
-
-/**
- * Dark, soft, fully blurred colour backdrop behind the Liquid Glass settings cards. No picture and
- * no hard shape edges: every colour is a wide radial gradient that melts into the next one, so it
- * looks like a heavily blurred photo on every Android version. The frosted glass cards then blur
- * it once more (blur slider) and add their milky veil on top.
- */
-@Composable
-private fun LiquidGlassWallpaper(
-    blurPercent: Int,
-    modifier: Modifier = Modifier
-) {
-    val light = KestrelTheme.colors.isLightTheme
-    val blurFrac = blurPercent.coerceIn(0, 100) / 100f
-    Box(
-        modifier = modifier.drawWithCache {
-            val w = size.width
-            val h = size.height
-            // As blur increases, bokeh orbs expand and soften; as blur decreases, they sharpen
-            // so Increase/Decrease Blur is unmistakably visible behind every glass card.
-            val softness = 0.42f + 0.58f * blurFrac
-
-            fun blob(color: Color, cx: Float, cy: Float, radius: Float, a: Float): Brush =
-                Brush.radialGradient(
-                    colorStops = arrayOf(
-                        0.00f to color.copy(alpha = a),
-                        (0.26f + 0.14f * softness) to color.copy(alpha = a * 0.82f),
-                        (0.56f + 0.16f * softness) to color.copy(alpha = a * 0.34f),
-                        0.88f to color.copy(alpha = a * 0.08f),
-                        1.00f to Color.Transparent
-                    ),
-                    center = Offset(cx, cy),
-                    radius = radius * (0.78f + 0.38f * blurFrac)
-                )
-
-            fun bokehOrb(color: Color, cx: Float, cy: Float, baseRadius: Float, a: Float): Brush =
-                Brush.radialGradient(
-                    colorStops = arrayOf(
-                        0.00f to color.copy(alpha = a),
-                        (0.62f - 0.36f * blurFrac) to color.copy(alpha = a * 0.75f),
-                        (0.84f - 0.18f * blurFrac) to color.copy(alpha = a * 0.22f),
-                        1.00f to Color.Transparent
-                    ),
-                    center = Offset(cx, cy),
-                    radius = baseRadius * (0.85f + 0.75f * blurFrac)
-                )
-
-            val base: Color
-            val blobs: List<Brush>
-            if (light) {
-                base = Color(0xFFEAEDF5)
-                blobs = listOf(
-                    blob(Color(0xFFE8A24A), w * 0.04f, h * 0.18f, w * 0.90f, 0.54f),
-                    blob(Color(0xFF4DB59A), w * 0.68f, h * 0.32f, w * 0.78f, 0.44f),
-                    blob(Color(0xFF9B7CF0), w * 0.96f, h * 0.62f, w * 0.85f, 0.45f),
-                    blob(Color(0xFF5C8EE6), w * 0.08f, h * 0.82f, w * 0.80f, 0.42f),
-                    bokehOrb(Color(0xFFFFCF86), w * 0.24f, h * 0.24f, w * 0.20f, 0.42f),
-                    bokehOrb(Color(0xFF8EF0D6), w * 0.74f, h * 0.52f, w * 0.22f, 0.38f)
-                )
-            } else {
-                // Cool obsidian-sapphire & twilight-indigo smoked glass palette (zero muddy olive/brown)
-                base = Color(0xFF05070E)
-                blobs = listOf(
-                    // deep midnight sapphire glow, top-right
-                    blob(Color(0xFF1A2F63), w * 0.76f, h * 0.12f, w * 0.92f, 0.58f),
-                    // soft twilight indigo veil, upper-left
-                    blob(Color(0xFF1B2344), w * 0.08f, h * 0.18f, w * 0.86f, 0.54f),
-                    // royal amethyst-violet depth, right-middle
-                    blob(Color(0xFF3C255E), w * 0.82f, h * 0.42f, w * 0.82f, 0.50f),
-                    // cool steel-cobalt atmospheric haze, left-middle
-                    blob(Color(0xFF1D3558), w * 0.12f, h * 0.52f, w * 0.78f, 0.46f),
-                    // subtle deep teal-slate refraction, lower-right
-                    blob(Color(0xFF163D52), w * 0.78f, h * 0.76f, w * 0.76f, 0.44f),
-                    // midnight indigo anchor, bottom-left
-                    blob(Color(0xFF1F2248), w * 0.14f, h * 0.88f, w * 0.76f, 0.48f),
-                    // crisp cool bokeh accents that visibly soften/blur as blurPercent increases
-                    bokehOrb(Color(0xFF5678C8), w * 0.22f, h * 0.20f, w * 0.18f, 0.30f),
-                    bokehOrb(Color(0xFF7D5CC8), w * 0.78f, h * 0.36f, w * 0.20f, 0.30f),
-                    bokehOrb(Color(0xFF4C8BB8), w * 0.28f, h * 0.62f, w * 0.17f, 0.26f),
-                    bokehOrb(Color(0xFF6A84B8), w * 0.74f, h * 0.80f, w * 0.19f, 0.24f)
-                )
-            }
-            onDrawBehind {
-                drawRect(color = base)
-                blobs.forEach { drawRect(brush = it) }
-            }
-        }
-    )
-}
-
 @Composable
 private fun OledGroupCard(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val liquid = KestrelTheme.liquidGlass
-    val corner = if (liquid.enabled) liquid.cardCornerDp else 22.dp
+    val cardShape = RoundedCornerShape(24.dp)
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .posterReveal()
-            .clip(RoundedCornerShape(corner))
-            .settingsGlass(cornerRadius = corner, elevated = true),
+            .clip(cardShape)
+            .background(CardSurface)
+            .border(1.dp, DividerLine.copy(alpha = 0.65f), cardShape),
         content = content
     )
 }
@@ -3512,44 +3495,34 @@ private fun SettingsMenuRow(
     onClick: () -> Unit,
     showChevron: Boolean = true
 ) {
+    val iconPalette = LocalSettingsIconPalette.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(horizontal = 16.dp, vertical = 15.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp)
+        horizontalArrangement = Arrangement.spacedBy(15.dp)
     ) {
-        val isLiquidGlass = LocalLiquidGlassUi.current.enabled
         Box(
             modifier = Modifier
-                .size(38.dp)
-                .clip(RoundedCornerShape(11.dp))
-                .background(if (isLiquidGlass) Color.White.copy(alpha = 0.15f) else CrimsonIconBg)
-                .then(
-                    if (isLiquidGlass) {
-                        Modifier.border(
-                            width = 0.85.dp,
-                            color = Color.White.copy(alpha = 0.42f),
-                            shape = RoundedCornerShape(11.dp)
-                        )
-                    } else {
-                        Modifier
-                    }
-                ),
+                .size(42.dp)
+                .clip(RoundedCornerShape(13.dp))
+                .background(iconPalette.container),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (isLiquidGlass) Color.White else CrimsonAccent,
-                modifier = Modifier.size(20.dp)
+                tint = iconPalette.iconTint,
+                modifier = Modifier.size(21.dp)
             )
         }
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleMedium,
+                fontSize = 16.sp,
+                lineHeight = 21.sp,
                 fontWeight = FontWeight.Medium,
                 color = InkPrimary,
                 maxLines = 1,
@@ -3557,7 +3530,8 @@ private fun SettingsMenuRow(
             )
             Text(
                 text = subtitle,
-                style = MaterialTheme.typography.bodyMedium,
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
                 color = InkSecondary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
@@ -3616,32 +3590,16 @@ private fun OledSearchField(
     placeholder: String,
     onClear: () -> Unit
 ) {
-    val liquid = KestrelTheme.liquidGlass
-    val shape = CircleShape
-    val liquidGlassConfig = LocalLiquidGlassUi.current
-    val liquidGlassBackdrop = LocalGlassBackdrop.current
-    val liquidGlassActive = liquidGlassConfig.enabled
+    val shape = RoundedCornerShape(22.dp)
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .then(
-                if (liquidGlassActive && liquidGlassBackdrop != null) {
-                    Modifier.liquidGlassSurface(
-                        cornerRadius = 26.dp,
-                        elevated = false,
-                        backdrop = liquidGlassBackdrop,
-                        config = liquidGlassConfig
-                    )
-                } else {
-                    Modifier.kestrelSettingsGlass(
-                        tokens = liquid,
-                        cornerRadius = 26.dp,
-                        elevated = value.isNotEmpty(),
-                        accentTint = if (value.isNotEmpty()) CrimsonAccent else null,
-                        fast = true
-                    )
-                }
+            .background(if (value.isNotEmpty()) InputSurface else CardSurface)
+            .border(
+                width = 1.dp,
+                color = if (value.isNotEmpty()) CrimsonAccent.copy(alpha = 0.55f) else DividerLine.copy(alpha = 0.7f),
+                shape = shape
             )
     ) {
         TextField(

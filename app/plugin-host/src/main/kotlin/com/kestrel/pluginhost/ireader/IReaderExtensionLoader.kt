@@ -227,20 +227,39 @@ class IReaderNovelProvider(
                     it.name.contains("trending", ignoreCase = true)
             } ?: listings.firstOrNull()
 
+            fun isFatalNetworkFailure(t: Throwable?): Boolean {
+                if (t == null) return false
+                val msg = t.message.orEmpty().lowercase()
+                return t is java.net.SocketTimeoutException ||
+                    t is java.net.UnknownHostException ||
+                    t is java.net.ConnectException ||
+                    "failed to connect" in msg ||
+                    "unable to resolve host" in msg ||
+                    "timed out" in msg ||
+                    "timeout" in msg
+            }
+
             var lastErr: Throwable? = null
             var result = runCatching { catalog.getMangaList(sort = preferredListing, page = page) }
                 .onFailure { lastErr = it; Log.w(TAG, "IReader getPopular($name, listing=${preferredListing?.name}) failed", it) }
                 .getOrNull()
 
+            // Fail fast on unreachable/timed-out sites instead of sequentially retrying 5+ listings.
+            if (result == null && isFatalNetworkFailure(lastErr)) {
+                throw lastErr!!
+            }
+
             if (result == null || result.mangas.isEmpty()) {
-                for (alt in listings) {
-                    if (alt == preferredListing) continue
+                for (alt in listings.filter { it != preferredListing }.take(2)) {
                     val altRes = runCatching { catalog.getMangaList(sort = alt, page = page) }
                         .onFailure { lastErr = it }
                         .getOrNull()
                     if (altRes != null && altRes.mangas.isNotEmpty()) {
                         result = altRes
                         break
+                    }
+                    if (altRes == null && isFatalNetworkFailure(lastErr)) {
+                        throw lastErr!!
                     }
                 }
             }
@@ -254,7 +273,7 @@ class IReaderNovelProvider(
                 }
             }
 
-            if (result == null || result.mangas.isEmpty()) {
+            if ((result == null || result.mangas.isEmpty()) && !isFatalNetworkFailure(lastErr)) {
                 val filters = runCatching { catalog.getFilters() }.getOrDefault(emptyList())
                 val sortFilter = filters.filterIsInstance<Filter.Sort>().firstOrNull()
                 if (sortFilter != null && sortFilter.options.isNotEmpty()) {

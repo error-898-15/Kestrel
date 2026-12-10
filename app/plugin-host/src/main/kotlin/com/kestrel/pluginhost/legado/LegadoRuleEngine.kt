@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.pluginhost.legado
 
+import com.hikari.app.net.Http
+import com.kestrel.core.network.KestrelCookieJar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -15,12 +17,15 @@ import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
 import org.mozilla.javascript.Context
 import org.mozilla.javascript.ScriptableObject
 import java.net.URI
 import java.net.URLEncoder
+import java.nio.charset.Charset
+import java.util.concurrent.TimeUnit
 import java.security.MessageDigest
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -115,29 +120,82 @@ class LegadoRuleEngine @Inject constructor(
     private val okHttpClient: OkHttpClient,
     private val json: Json
 ) {
+    // Dedicated fast client so unreachable Legado domains fail in ~8s instead of 25-35s.
+    private val legadoClient: OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
+            .writeTimeout(10, TimeUnit.SECONDS)
+            .callTimeout(15, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+    }
+
+    private fun isFatalTransportFailure(t: Throwable): Boolean {
+        val msg = t.message.orEmpty().lowercase()
+        return t is java.net.SocketTimeoutException ||
+            t is java.net.UnknownHostException ||
+            t is java.net.ConnectException ||
+            "failed to connect" in msg ||
+            "unable to resolve host" in msg ||
+            "timeout" in msg ||
+            "timed out" in msg
+    }
+
     suspend fun explore(source: LegadoBookSource, page: Int = 1): List<LegadoSearchBook> =
         withContext(Dispatchers.IO) {
             val rawExplore = source.exploreUrl.orEmpty().trim()
-            if (rawExplore.isBlank()) {
-                return@withContext search(source, "a", page)
+            val rule = source.ruleExplore ?: source.ruleSearch
+            val candidates = if (rawExplore.isNotBlank()) {
+                parseExploreCandidateUrls(source, rawExplore)
+            } else {
+                emptyList()
             }
-            val firstEntryUrl = parseFirstExploreUrl(rawExplore) ?: return@withContext emptyList()
-            val rule = source.ruleExplore ?: source.ruleSearch ?: return@withContext emptyList()
-            val (html, resolvedUrl) = fetchUrlSpecWithUrl(
-                source,
-                firstEntryUrl.replace("{{page}}", page.toString())
-            )
-            extractBookList(source, html, resolvedUrl, rule)
+
+            var lastErr: Throwable? = null
+            if (rule != null && candidates.isNotEmpty()) {
+                for (entryUrl in candidates.take(3)) {
+                    val expanded = expandTemplateUrl(entryUrl, key = "", page = page, source = source)
+                    val fetchRes = runCatching { fetchUrlSpecWithUrl(source, expanded) }
+                    val pair = fetchRes.getOrNull()
+                    if (pair == null) {
+                        val err = fetchRes.exceptionOrNull()
+                        lastErr = err
+                        if (err != null && isFatalTransportFailure(err)) {
+                            throw err
+                        }
+                        continue
+                    }
+                    val books = extractBookList(source, pair.first, pair.second, rule)
+                    if (books.isNotEmpty()) return@withContext books
+                }
+            }
+
+            // Fallback to search probes when exploreUrl is absent, category-only, or returned 0 books.
+            if (!source.searchUrl.isNullOrBlank() && source.ruleSearch != null) {
+                val probeTokens = if (looksChineseSource(source)) listOf("一", "a") else listOf("a", "the")
+                for (token in probeTokens) {
+                    val searchRes = runCatching { search(source, token, page) }
+                    val found = searchRes.getOrNull().orEmpty()
+                    if (found.isNotEmpty()) return@withContext found
+                    val err = searchRes.exceptionOrNull()
+                    if (err != null) {
+                        lastErr = err
+                        if (isFatalTransportFailure(err)) throw err
+                    }
+                }
+            }
+
+            if (lastErr != null) throw lastErr
+            emptyList()
         }
 
     suspend fun search(source: LegadoBookSource, query: String, page: Int = 1): List<LegadoSearchBook> =
         withContext(Dispatchers.IO) {
             val searchSpec = source.searchUrl ?: return@withContext emptyList()
             val rule = source.ruleSearch ?: return@withContext emptyList()
-            val encodedKey = URLEncoder.encode(query, "UTF-8")
-            val expanded = searchSpec
-                .replace("{{key}}", encodedKey)
-                .replace("{{page}}", page.toString())
+            val expanded = expandTemplateUrl(searchSpec, key = query, page = page, source = source)
             val (html, resolvedUrl) = fetchUrlSpecWithUrl(source, expanded)
             extractBookList(source, html, resolvedUrl, rule)
         }
@@ -304,7 +362,7 @@ class LegadoRuleEngine @Inject constructor(
         }
     }
 
-    private fun fetchUrlSpecWithUrl(
+    private suspend fun fetchUrlSpecWithUrl(
         source: LegadoBookSource,
         rawSpec: String
     ): Pair<String, String> {
@@ -321,30 +379,117 @@ class LegadoRuleEngine @Inject constructor(
         }
         var method = "GET"
         var bodyStr: String? = null
+        var explicitCharset: String? = null
+        var forceWebView = false
         if (!optJson.isNullOrBlank()) {
             runCatching {
                 val obj = json.parseToJsonElement(optJson) as? JsonObject
                 (obj?.get("method") as? JsonPrimitive)?.contentOrNull?.let { method = it.uppercase() }
                 (obj?.get("body") as? JsonPrimitive)?.contentOrNull?.let { bodyStr = it }
+                (obj?.get("charset") as? JsonPrimitive)?.contentOrNull?.let { explicitCharset = it }
+                (obj?.get("webView") as? JsonPrimitive)?.contentOrNull?.let {
+                    if (it.equals("true", ignoreCase = true)) forceWebView = true
+                }
                 (obj?.get("headers") as? JsonObject)?.forEach { (k, v) ->
                     (v as? JsonPrimitive)?.contentOrNull?.let { headers[k] = it }
                 }
             }
         }
+
+        if (forceWebView && method == "GET") {
+            val rendered = Http.renderPageForWaf(url = fullUrl, headers = headers, timeoutMs = 15_000L)
+            if (rendered.cookies.isNotBlank()) {
+                KestrelCookieJar.importCookieHeader(rendered.finalUrl.ifBlank { fullUrl }, rendered.cookies)
+            }
+            if (rendered.html.isNotBlank()) {
+                return rendered.html to rendered.finalUrl.ifBlank { fullUrl }
+            }
+        }
+
         val reqBuilder = Request.Builder().url(fullUrl).headers(headers.toHeaders())
         if (method == "POST") {
+            val charsetName = normalizeCharsetName(explicitCharset) ?: "utf-8"
             val contentType = headers.entries.firstOrNull { it.key.equals("Content-Type", true) }?.value
-                ?: if (bodyStr?.trimStart()?.startsWith("{") == true) "application/json; charset=utf-8"
-                else "application/x-www-form-urlencoded; charset=utf-8"
-            reqBuilder.post((bodyStr ?: "").toRequestBody(contentType.toMediaTypeOrNull()))
+                ?: if (bodyStr?.trimStart()?.startsWith("{") == true) "application/json; charset=$charsetName"
+                else "application/x-www-form-urlencoded; charset=$charsetName"
+            val payloadBytes = (bodyStr ?: "").toByteArray(resolveCharsetOrUtf8(explicitCharset))
+            reqBuilder.post(payloadBytes.toRequestBody(contentType.toMediaTypeOrNull()))
         } else {
             reqBuilder.get()
         }
-        return okHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
-            val finalUrl = resp.request.url.toString()
-            val body = resp.body?.string().orEmpty()
-            body to finalUrl
+
+        val (statusCode, finalUrl, decodedBody) = legadoClient.newCall(reqBuilder.build()).execute().use { resp ->
+            val resolved = resp.request.url.toString()
+            val bytes = resp.body?.bytes() ?: ByteArray(0)
+            val headerCharset = resp.body?.contentType()?.charset()?.name()
+            val decoded = decodeHtmlBytes(bytes, explicitCharset ?: headerCharset)
+            Triple(resp.code, resolved, decoded)
         }
+
+        val needsWafFallback = (statusCode == 403 || statusCode == 503 || statusCode == 429) ||
+            isLegadoWafPage(decodedBody)
+        if (needsWafFallback) {
+            val rendered = Http.renderPageForWaf(
+                url = if (method == "GET") fullUrl else source.bookSourceUrl,
+                headers = headers,
+                timeoutMs = 15_000L
+            )
+            if (rendered.cookies.isNotBlank()) {
+                KestrelCookieJar.importCookieHeader(rendered.finalUrl.ifBlank { fullUrl }, rendered.cookies)
+                KestrelCookieJar.importCookieHeader(fullUrl, rendered.cookies)
+            }
+            if (method == "GET" && rendered.html.isNotBlank() && !isLegadoWafPage(rendered.html)) {
+                return rendered.html to rendered.finalUrl.ifBlank { finalUrl }
+            }
+            if (method == "POST" && rendered.cookies.isNotBlank()) {
+                return legadoClient.newCall(reqBuilder.build()).execute().use { retryResp ->
+                    val retryBytes = retryResp.body?.bytes() ?: ByteArray(0)
+                    val retryCharset = retryResp.body?.contentType()?.charset()?.name()
+                    decodeHtmlBytes(retryBytes, explicitCharset ?: retryCharset) to retryResp.request.url.toString()
+                }
+            }
+        }
+
+        return decodedBody to finalUrl
+    }
+
+    private fun isLegadoWafPage(html: String): Boolean {
+        if (html.isBlank()) return false
+        val head = html.take(6144).lowercase()
+        return ("just a moment" in head && ("cloudflare" in head || "cf-browser-verification" in head || "__cf_chl" in head)) ||
+            "challenge-platform" in head ||
+            "checking your browser" in head ||
+            "ddos-guard" in head ||
+            "attention required! | cloudflare" in head
+    }
+
+    private fun normalizeCharsetName(raw: String?): String? {
+        val clean = raw?.trim()?.lowercase()?.replace("_", "-") ?: return null
+        if (clean.isBlank()) return null
+        return when (clean) {
+            "gb2312", "gbk", "gb-2312", "gb18030", "cp936", "ms936" -> "GB18030"
+            "big5", "big5-hkscs" -> "Big5"
+            else -> raw.trim()
+        }
+    }
+
+    private fun resolveCharsetOrUtf8(raw: String?): Charset {
+        val normalized = normalizeCharsetName(raw) ?: return Charsets.UTF_8
+        return runCatching { Charset.forName(normalized) }.getOrDefault(Charsets.UTF_8)
+    }
+
+    private fun decodeHtmlBytes(bytes: ByteArray, preferredCharset: String?): String {
+        if (bytes.isEmpty()) return ""
+        val chosen = preferredCharset?.takeIf { it.isNotBlank() } ?: detectHtmlMetaCharset(bytes)
+        return String(bytes, resolveCharsetOrUtf8(chosen))
+    }
+
+    private fun detectHtmlMetaCharset(bytes: ByteArray): String? {
+        val headAscii = String(bytes, 0, minOf(bytes.size, 4096), Charsets.ISO_8859_1)
+        val m1 = Regex("""<meta[^>]+charset\s*=\s*["']?([a-zA-Z0-9_\-]+)""", RegexOption.IGNORE_CASE).find(headAscii)
+        if (m1 != null) return m1.groupValues[1]
+        val m2 = Regex("""content\s*=\s*["'][^"']*charset\s*=\s*([a-zA-Z0-9_\-]+)""", RegexOption.IGNORE_CASE).find(headAscii)
+        return m2?.groupValues?.getOrNull(1)
     }
 
     private sealed interface RuleNode {
@@ -822,7 +967,7 @@ class LegadoRuleEngine @Inject constructor(
             ScriptableObject.putProperty(scope, "result", resultInput)
             ScriptableObject.putProperty(scope, "baseUrl", baseUrl)
             ScriptableObject.putProperty(scope, "_bookSourceUrl", source?.bookSourceUrl.orEmpty())
-            ScriptableObject.putProperty(scope, "_javaBridge", LegadoRhinoJavaBridge(okHttpClient))
+            ScriptableObject.putProperty(scope, "_javaBridge", LegadoRhinoJavaBridge(legadoClient))
             val prelude = """
                 var source = {
                   getKey: function() { return _bookSourceUrl || baseUrl || ''; },
@@ -886,14 +1031,86 @@ class LegadoRuleEngine @Inject constructor(
         return out
     }
 
-    private fun parseFirstExploreUrl(exploreUrl: String): String? {
-        if (exploreUrl.startsWith("[")) {
-            val arr = runCatching { json.parseToJsonElement(exploreUrl) as? JsonArray }.getOrNull()
-            val firstObj = arr?.firstOrNull() as? JsonObject
-            return (firstObj?.get("url") as? JsonPrimitive)?.contentOrNull
+    private fun parseExploreCandidateUrls(source: LegadoBookSource, rawExplore: String): List<String> {
+        val trimmed = rawExplore.trim()
+        if (trimmed.isBlank()) return emptyList()
+
+        // Evaluate Legado dynamic exploreUrl scripts (<js>...</js> or @js:...)
+        val resolvedText = when {
+            trimmed.startsWith("@js:", ignoreCase = true) -> {
+                runCatching {
+                    evalInlineJs(trimmed.substring(4), "", source.bookSourceUrl, source)
+                }.getOrDefault("")
+            }
+            trimmed.contains("<js>", ignoreCase = true) -> {
+                val jsCode = trimmed.substringAfter("<js>").substringBefore("</js>")
+                runCatching {
+                    evalInlineJs(jsCode, "", source.bookSourceUrl, source)
+                }.getOrDefault("")
+            }
+            else -> trimmed
+        }.trim()
+
+        if (resolvedText.isBlank()) return emptyList()
+
+        val out = LinkedHashSet<String>()
+        if (resolvedText.startsWith("[")) {
+            val arr = runCatching { json.parseToJsonElement(resolvedText) as? JsonArray }.getOrNull()
+            arr?.forEach { el ->
+                val obj = el as? JsonObject ?: return@forEach
+                val u = (obj["url"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+                if (u.isNotBlank() && u != "#") out.add(u)
+            }
+        } else {
+            resolvedText.lines().forEach { line ->
+                val clean = line.trim()
+                if (clean.isBlank()) return@forEach
+                val urlPart = if ("::" in clean) clean.substringAfter("::").trim() else clean
+                if (urlPart.isNotBlank() && urlPart != "#") {
+                    out.add(urlPart)
+                }
+            }
         }
-        val firstLine = exploreUrl.lines().firstOrNull { "::" in it } ?: return exploreUrl.lines().firstOrNull()
-        return firstLine.substringAfter("::").trim()
+        return out.toList()
+    }
+
+    private fun expandTemplateUrl(
+        rawSpec: String,
+        key: String,
+        page: Int,
+        source: LegadoBookSource
+    ): String {
+        val (_, optJson) = splitUrlAndOptions(rawSpec)
+        val charsetOpt = optJson?.let { rawOpt ->
+            runCatching {
+                ((json.parseToJsonElement(rawOpt) as? JsonObject)?.get("charset") as? JsonPrimitive)?.contentOrNull
+            }.getOrNull()
+        }
+        val encodeCharset = normalizeCharsetName(charsetOpt) ?: "UTF-8"
+        val encodedKey = runCatching { URLEncoder.encode(key, encodeCharset) }
+            .getOrElse { URLEncoder.encode(key, "UTF-8") }
+
+        var expanded = rawSpec
+            .replace("{{key}}", encodedKey)
+            .replace("{{page}}", page.toString())
+
+        // Evaluate simple Legado {{...}} inline expressions (e.g. {{page - 1}}, {{(page-1)*20}})
+        val exprRegex = Regex("""\{\{([^}]+)\}\}""")
+        expanded = exprRegex.replace(expanded) { match ->
+            val expr = match.groupValues[1].trim()
+            val replacedExpr = expr
+                .replace("page", page.toString())
+                .replace("key", JSONObject.quote(key))
+            runCatching {
+                evalInlineJs(replacedExpr, "", source.bookSourceUrl, source).trim()
+            }.getOrDefault(page.toString())
+        }
+        return expanded
+    }
+
+    private fun looksChineseSource(source: LegadoBookSource): Boolean {
+        val sample = "${source.bookSourceName} ${source.bookSourceGroup.orEmpty()} ${source.exploreUrl.orEmpty()}"
+        return sample.any { ch -> ch.code in 0x4E00..0x9FFF }
     }
 
     private fun splitUrlAndOptions(rawSpec: String): Pair<String, String?> {

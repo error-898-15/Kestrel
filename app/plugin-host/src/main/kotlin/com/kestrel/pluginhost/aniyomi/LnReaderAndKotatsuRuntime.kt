@@ -56,6 +56,7 @@ import java.net.URLEncoder
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -295,6 +296,34 @@ class LoadedNovelSource(
 
     private val coverCache = ConcurrentHashMap<String, String>()
 
+    // Fast bounded HTTP client for fallback HTML scraping so unreachable/blocked sites fail
+    // quickly instead of hanging for 25-35s per candidate URL.
+    private val fallbackClient: OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .writeTimeout(8, TimeUnit.SECONDS)
+            .callTimeout(10, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+    }
+
+    private fun isFatalNetworkOrWafError(msg: String): Boolean {
+        val low = msg.lowercase(Locale.US)
+        return "cloudflare" in low ||
+            "captcha" in low ||
+            "just a moment" in low ||
+            "timed out" in low ||
+            "timeout" in low ||
+            "unable to resolve host" in low ||
+            "failed to connect" in low ||
+            "connection refused" in low ||
+            "reset by peer" in low ||
+            "403" in low ||
+            "503" in low
+    }
+
     private fun readPluginScript(): String {
         cachedScriptCode?.let { return it }
         val text = runCatching { jsFile.readText() }.getOrDefault("")
@@ -345,49 +374,6 @@ class LoadedNovelSource(
                               }
                             }
                             var normalized = __normalizeNovelItems(list, siteBase);
-                            // Some LNReader plugins (e.g. Anime Center BR) return text-only catalogue in popularNovels
-                            // while showLatestNovels:true returns full featured-media covers. Cross-fill matching covers.
-                            if (normalized.length > 0 && !$latestLiteral && !$genreJson) {
-                              var missingCount = 0;
-                              for (var mi = 0; mi < normalized.length; mi++) {
-                                if (!normalized[mi].cover) missingCount++;
-                              }
-                              if (missingCount > normalized.length / 2) {
-                                try {
-                                  var latestList = await plugin.popularNovels($page, {
-                                    showLatestNovels: true,
-                                    filters: filters
-                                  });
-                                  var latestNorm = __normalizeNovelItems(latestList, siteBase);
-                                  var coverByPath = {};
-                                  var coverByName = {};
-                                  for (var li = 0; li < latestNorm.length; li++) {
-                                    var itL = latestNorm[li];
-                                    if (itL.cover) {
-                                      coverByPath[itL.path] = itL.cover;
-                                      coverByName[itL.name.toLowerCase()] = itL.cover;
-                                    }
-                                  }
-                                  var filled = 0;
-                                  for (var ni = 0; ni < normalized.length; ni++) {
-                                    if (!normalized[ni].cover) {
-                                      var matchC = coverByPath[normalized[ni].path] || coverByName[normalized[ni].name.toLowerCase()];
-                                      if (matchC) {
-                                        normalized[ni].cover = matchC;
-                                        filled++;
-                                      }
-                                    }
-                                  }
-                                  // If catalogue had zero covers at all and latest has rich covers, prefer latest items first
-                                  if (missingCount === normalized.length && filled === 0 && latestNorm.length > 0) {
-                                    var latestWithCovers = latestNorm.filter(function(x) { return !!x.cover; });
-                                    if (latestWithCovers.length > 0) {
-                                      normalized = latestWithCovers;
-                                    }
-                                  }
-                                } catch (e2) {}
-                              }
-                            }
                             __nuvioResult({
                               site: siteBase,
                               items: normalized
@@ -404,19 +390,20 @@ class LoadedNovelSource(
                         setupScript = buildLnReaderSetupScript(baseUrl),
                         scriptCode = script,
                         callScript = callScript,
-                        timeoutMs = 28_000L,
+                        timeoutMs = 16_000L,
                         lane = JsExecutionLane.INTERACTIVE
                     )
-                    val effectiveSite = res.optString("site").trim().ifBlank { baseUrl }
-                    val items = enrichMissingCovers(parseNovelItemsJson(res), effectiveSite)
+                    val items = applyCachedCoversOnly(parseNovelItemsJson(res))
                     if (items.isNotEmpty()) {
                         return@runCatching MangaCatalogPage(items = items, hasNextPage = items.size >= 8)
                     }
                     val errMsg = res.optString("error").trim()
                     if (errMsg.isNotBlank()) {
                         Log.w(TAG, "LNReader JS popularNovels($name) error: $errMsg")
-                        val fb = runCatching { fallbackPopular(page) }.getOrNull()
-                        if (fb != null && fb.items.isNotEmpty()) return@runCatching fb
+                        if (!isFatalNetworkOrWafError(errMsg)) {
+                            val fb = runCatching { fallbackPopular(page) }.getOrNull()
+                            if (fb != null && fb.items.isNotEmpty()) return@runCatching fb
+                        }
                         error(errMsg)
                     }
                 }
@@ -424,12 +411,13 @@ class LoadedNovelSource(
             }
         }
 
-    private suspend fun enrichMissingCovers(
-        items: List<MangaSummary>,
-        siteBase: String
-    ): List<MangaSummary> {
+    /**
+     * Applies any previously cached covers immediately in O(N) without firing blocking
+     * per-item HTTP detail-page requests before catalog rendering.
+     */
+    private fun applyCachedCoversOnly(items: List<MangaSummary>): List<MangaSummary> {
         if (items.isEmpty()) return items
-        val withCache = items.map { item ->
+        return items.map { item ->
             val current = item.coverUrl?.takeIf { it.isNotBlank() }
             if (current != null) {
                 coverCache[item.url] = current
@@ -437,32 +425,6 @@ class LoadedNovelSource(
             } else {
                 val cached = coverCache[item.url]
                 if (!cached.isNullOrBlank()) item.copy(coverUrl = cached) else item
-            }
-        }
-        val missingIndices = withCache.indices.filter { withCache[it].coverUrl.isNullOrBlank() }.take(8)
-        if (missingIndices.isEmpty() || siteBase.isBlank()) return withCache
-
-        val sem = Semaphore(4)
-        val fetched = coroutineScope {
-            missingIndices.map { idx ->
-                async {
-                    sem.withPermit {
-                        val item = withCache[idx]
-                        val cover = runCatching { fetchCoverFromDetailPage(siteBase, item.url) }.getOrNull()
-                        if (!cover.isNullOrBlank()) {
-                            coverCache[item.url] = cover
-                        }
-                        idx to cover
-                    }
-                }
-            }.awaitAll().toMap()
-        }
-        return withCache.mapIndexed { idx, item ->
-            val found = fetched[idx]
-            if (item.coverUrl.isNullOrBlank() && !found.isNullOrBlank()) {
-                item.copy(coverUrl = found)
-            } else {
-                item
             }
         }
     }
@@ -552,17 +514,19 @@ class LoadedNovelSource(
                         setupScript = buildLnReaderSetupScript(baseUrl),
                         scriptCode = script,
                         callScript = callScript,
-                        timeoutMs = 28_000L,
+                        timeoutMs = 16_000L,
                         lane = JsExecutionLane.INTERACTIVE
                     )
-                    val effectiveSite = res.optString("site").trim().ifBlank { baseUrl }
-                    val items = enrichMissingCovers(parseNovelItemsJson(res), effectiveSite)
+                    val items = applyCachedCoversOnly(parseNovelItemsJson(res))
                     if (items.isNotEmpty()) {
                         return@runCatching MangaCatalogPage(items = items, hasNextPage = items.size >= 8)
                     }
                     val errMsg = res.optString("error").trim()
                     if (errMsg.isNotBlank()) {
                         Log.w(TAG, "LNReader JS searchNovels($name) error: $errMsg")
+                        if (isFatalNetworkOrWafError(errMsg)) {
+                            error(errMsg)
+                        }
                     }
                 }
                 fallbackSearch(trimmed, page)
@@ -1018,7 +982,7 @@ class LoadedNovelSource(
             .header("Referer", "$baseUrl/")
             .build()
         return runCatching {
-            okHttpClient.newCall(req).execute().use { resp ->
+            fallbackClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return null
                 val html = resp.body?.string().orEmpty()
                 if (html.isBlank()) null else Jsoup.parse(html, url)
@@ -1698,6 +1662,7 @@ private fun buildLnReaderSetupScript(defaultSite: String): String = """
     var textStart = 0;
     var rawTag = null;
     var self = this;
+    var sLower = s.toLowerCase();
 
     function flushText(endIdx) {
       if (endIdx > textStart) {
@@ -1710,10 +1675,10 @@ private fun buildLnReaderSetupScript(defaultSite: String): String = """
     while (i < len) {
       if (rawTag) {
         var closeNeedle = '</' + rawTag;
-        var relPos = s.slice(i).toLowerCase().indexOf(closeNeedle);
-        if (relPos === -1) { flushText(len); break; }
-        flushText(i + relPos);
-        var gtPos = s.indexOf('>', i + relPos + closeNeedle.length);
+        var closePos = sLower.indexOf(closeNeedle, i);
+        if (closePos === -1) { flushText(len); break; }
+        flushText(closePos);
+        var gtPos = s.indexOf('>', closePos + closeNeedle.length);
         if (typeof h.onclosetag === 'function') h.onclosetag(rawTag);
         rawTag = null;
         i = gtPos === -1 ? len : gtPos + 1;
@@ -1834,9 +1799,48 @@ private fun buildLnReaderSetupScript(defaultSite: String): String = """
     if (typeof h.onend === 'function') h.onend();
   };
 
+  function __isLnWafHtml(txt) {
+    if (!txt || typeof txt !== 'string') return false;
+    var head = txt.slice(0, 6144).toLowerCase();
+    return head.indexOf('just a moment') !== -1 ||
+      head.indexOf('cf-browser-verification') !== -1 ||
+      head.indexOf('attention required! | cloudflare') !== -1 ||
+      head.indexOf('challenge-platform') !== -1 ||
+      head.indexOf('__cf_chl') !== -1 ||
+      head.indexOf('checking your browser') !== -1 ||
+      head.indexOf('ddos-guard') !== -1 ||
+      (head.indexOf('cloudflare') !== -1 && head.indexOf('ray id') !== -1);
+  }
+
+  function __extractLnHeaders(raw) {
+    var out = {};
+    if (!raw) return out;
+    if (typeof raw.forEach === 'function') {
+      try { raw.forEach(function(v, k) { if (k && v != null) out[String(k)] = String(v); }); } catch (_) {}
+      return out;
+    }
+    if (Array.isArray(raw)) {
+      for (var i = 0; i < raw.length; i++) {
+        var pair = raw[i];
+        if (pair && pair.length >= 2 && pair[0] != null && pair[1] != null) {
+          out[String(pair[0])] = String(pair[1]);
+        }
+      }
+      return out;
+    }
+    if (typeof raw === 'object') {
+      for (var k in raw) {
+        if (Object.prototype.hasOwnProperty.call(raw, k) && raw[k] != null) {
+          out[String(k)] = String(raw[k]);
+        }
+      }
+    }
+    return out;
+  }
+
   async function __lnFetchApi(url, init) {
     var opts = Object.assign({}, init || {});
-    var headers = Object.assign({}, opts.headers || {});
+    var headers = __extractLnHeaders(opts.headers);
     var hasUa = false, hasRef = false, hasCt = false;
     for (var hk in headers) {
       var low = hk.toLowerCase();
@@ -1849,26 +1853,36 @@ private fun buildLnReaderSetupScript(defaultSite: String): String = """
     if (opts.body && typeof global.FormData !== 'undefined' && opts.body instanceof global.FormData) {
       opts.body = opts.body.toString();
       if (!hasCt) headers['Content-Type'] = 'application/x-www-form-urlencoded';
+    } else if (opts.body && typeof global.URLSearchParams !== 'undefined' && opts.body instanceof global.URLSearchParams) {
+      opts.body = opts.body.toString();
+      if (!hasCt) headers['Content-Type'] = 'application/x-www-form-urlencoded';
     }
     opts.headers = headers;
 
+    var method = String(opts.method || 'GET').toUpperCase();
     var resp = await global.fetch(String(url), opts);
     var status = resp ? Number(resp.status || 0) : 0;
     var textCache = null;
     if ((status === 403 || status === 503 || status === 429) && !opts.browser) {
       try {
-        var retryOpts = Object.assign({}, opts, { browser: true });
-        var wvResp = await global.fetch(String(url), retryOpts);
-        if (wvResp && Number(wvResp.status || 0) > 0 && Number(wvResp.status || 0) < 400) {
+        var wvTarget = method === 'GET' ? String(url) : (global.__lnSiteBase || String(url));
+        var wvResp = await global.fetch(wvTarget, { method: 'GET', headers: headers, browser: true, timeoutMs: 14000 });
+        if (method === 'GET' && wvResp && Number(wvResp.status || 0) > 0 && Number(wvResp.status || 0) < 400) {
           resp = wvResp;
+        } else {
+          // Cookies solved in WebView are now synced into KestrelCookieJar — retry original request.
+          var retried = await global.fetch(String(url), opts);
+          if (retried && Number(retried.status || 0) > 0) {
+            resp = retried;
+          }
         }
       } catch (e) {}
-    } else if (resp && resp.ok && !opts.browser && (!opts.method || String(opts.method).toUpperCase() === 'GET')) {
+    } else if (resp && resp.ok && !opts.browser && method === 'GET') {
       textCache = await resp.text();
-      if (textCache && (textCache.indexOf('Just a moment...') !== -1 || textCache.indexOf('cf-browser-verification') !== -1 || textCache.indexOf('Attention Required! | Cloudflare') !== -1)) {
+      if (__isLnWafHtml(textCache)) {
         try {
-          var cfResp = await global.fetch(String(url), Object.assign({}, opts, { browser: true }));
-          if (cfResp) {
+          var cfResp = await global.fetch(String(url), Object.assign({}, opts, { browser: true, timeoutMs: 14000 }));
+          if (cfResp && cfResp.ok) {
             resp = cfResp;
             textCache = await cfResp.text();
           }

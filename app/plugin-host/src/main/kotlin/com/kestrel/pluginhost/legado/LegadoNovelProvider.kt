@@ -24,6 +24,7 @@ class LegadoNovelProvider(
     override val name: String = bookSource.bookSourceName
     override val lang: String = "multi"
     override val baseUrl: String = bookSource.bookSourceUrl
+    override val supportsLatest: Boolean = false
 
     private fun buildHeaders(): Map<String, String> = buildMap {
         put(

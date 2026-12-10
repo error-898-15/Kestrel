@@ -378,64 +378,23 @@ fun Modifier.kestrelSettingsGlass(
                 )
             }
         } else {
-            val rawSurface = if (colors.surfaceLow.red > 0.07f || colors.surfaceLow.blue > 0.11f) {
-                // Midnight Purple or tinted dark surfaces
-                if (elevated) colors.surface else colors.surfaceLow
+            // Flat, opaque theme-tinted surface for zero-jank 120Hz/130Hz Settings & sub-pages.
+            val baseSurface = if (elevated) colors.surface else colors.surfaceLow
+            val fillColor = if (accentTint != null) {
+                blendOver(baseSurface, accentTint.copy(alpha = 0.12f))
             } else {
-                if (elevated) Color(0xCC19191E) else Color(0xB8141418)
+                baseSurface
             }
-            val bodyBase = if (accentTint != null) {
-                blendOver(rawSurface, accentTint.copy(alpha = 0.14f))
-            } else {
-                rawSurface
-            }
-            val topColor = blendOver(
-                bodyBase,
-                Color.White.copy(alpha = if (elevated) 0.10f else 0.065f)
-            )
-            val bottomColor = blendOver(bodyBase, Color.Black.copy(alpha = 0.22f))
-            val fillBrush = Brush.verticalGradient(
-                0.0f to topColor,
-                0.50f to bodyBase,
-                1.0f to bottomColor
-            )
-            val rimHighlight = accentTint?.copy(alpha = 0.45f)
-                ?: colors.borderSubtle.copy(alpha = 0.85f)
-            val rimBrush = if (fast) {
-                null
-            } else {
-                Brush.linearGradient(
-                    colors = listOf(
-                        rimHighlight,
-                        Color.White.copy(alpha = 0.05f),
-                        Color.White.copy(alpha = 0.04f),
-                        rimHighlight.copy(alpha = rimHighlight.alpha * 0.65f)
-                    ),
-                    start = Offset.Zero,
-                    end = Offset(w, h)
-                )
-            }
-            val fastRimColor = rimHighlight.copy(alpha = rimHighlight.alpha * 0.68f)
-
+            val borderColor = accentTint?.copy(alpha = 0.44f) ?: colors.borderSubtle.copy(alpha = 0.72f)
             onDrawBehind {
-                drawRoundRect(brush = fillBrush, cornerRadius = radius)
-                if (rimBrush != null) {
-                    drawRoundRect(
-                        brush = rimBrush,
-                        topLeft = strokeTopLeft,
-                        size = strokeSize,
-                        cornerRadius = strokeRadius,
-                        style = strokeStyle
-                    )
-                } else {
-                    drawRoundRect(
-                        color = fastRimColor,
-                        topLeft = strokeTopLeft,
-                        size = strokeSize,
-                        cornerRadius = strokeRadius,
-                        style = strokeStyle
-                    )
-                }
+                drawRoundRect(color = fillColor, cornerRadius = radius)
+                drawRoundRect(
+                    color = borderColor,
+                    topLeft = strokeTopLeft,
+                    size = strokeSize,
+                    cornerRadius = strokeRadius,
+                    style = strokeStyle
+                )
             }
         }
     }

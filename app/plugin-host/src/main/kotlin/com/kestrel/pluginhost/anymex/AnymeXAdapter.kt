@@ -366,15 +366,27 @@ class AnymeXMangaNovelAdapter(
                 hasNextPage = popularItems.size >= 10
             )
         }
-        // Some AnymeX manga/novel sources only populate getLatestUpdates; try it before surfacing an error.
-        val latestItems = runCatching { engine.getLatest(descriptor, scriptCode, page) }.getOrDefault(emptyList())
-        if (latestItems.isNotEmpty()) {
-            return@runCatching MangaCatalogPage(
-                items = latestItems.map { it.toMangaSummary() },
-                hasNextPage = latestItems.size >= 10
+        val popErr = popularResult.exceptionOrNull()
+        val popMsg = popErr?.message.orEmpty().lowercase()
+        val fatalNetwork = popErr != null && (
+            "timed out" in popMsg ||
+                "timeout" in popMsg ||
+                "unable to resolve host" in popMsg ||
+                "failed to connect" in popMsg ||
+                "cloudflare" in popMsg ||
+                "captcha" in popMsg
             )
+        if (!fatalNetwork) {
+            // Some AnymeX manga/novel sources only populate getLatestUpdates; try it before surfacing an error.
+            val latestItems = runCatching { engine.getLatest(descriptor, scriptCode, page) }.getOrDefault(emptyList())
+            if (latestItems.isNotEmpty()) {
+                return@runCatching MangaCatalogPage(
+                    items = latestItems.map { it.toMangaSummary() },
+                    hasNextPage = latestItems.size >= 10
+                )
+            }
         }
-        popularResult.exceptionOrNull()?.let { throw it }
+        popErr?.let { throw it }
         MangaCatalogPage(items = emptyList(), hasNextPage = false)
     }
 

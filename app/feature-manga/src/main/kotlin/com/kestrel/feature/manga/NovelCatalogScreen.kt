@@ -128,7 +128,6 @@ fun NovelCatalogScreen(
     var showSearchBar by remember { mutableStateOf(false) }
     var showGenreMenu by remember { mutableStateOf(false) }
     var showProviderSheet by remember { mutableStateOf(false) }
-    var bannerIndex by remember { mutableIntStateOf(0) }
 
     val canvasBg = colors.canvas
     val cardBg = colors.surfaceLow
@@ -341,48 +340,6 @@ fun NovelCatalogScreen(
                 }
             }
 
-            // Hero Banner — "Continue Your Last Journey" matching reference screenshot
-            item(key = "novel_hero_banner") {
-                val activeEntry = state.continueReading.getOrNull(bannerIndex % state.continueReading.size.coerceAtLeast(1))
-                val fallbackNovel = state.trendingNovels.firstOrNull()
-                NovelJourneyHeroCard(
-                    continueEntry = activeEntry,
-                    fallbackNovel = fallbackNovel,
-                    dotCount = maxOf(3, state.continueReading.size.coerceAtMost(4)),
-                    activeDot = bannerIndex % maxOf(3, state.continueReading.size.coerceAtMost(4)),
-                    onSelectDot = { bannerIndex = it },
-                    onContinueClick = {
-                        val continueChapterId = activeEntry?.lastChapterId
-                        when {
-                            activeEntry != null && !continueChapterId.isNullOrBlank() -> {
-                                onContinueChapter(
-                                    activeEntry.extensionId,
-                                    activeEntry.sourceId,
-                                    activeEntry.url,
-                                    continueChapterId
-                                )
-                            }
-                            activeEntry != null -> {
-                                onOpenNovel(
-                                    MangaSummary(
-                                        id = activeEntry.mangaId,
-                                        extensionId = activeEntry.extensionId,
-                                        sourceId = activeEntry.sourceId,
-                                        sourceName = activeEntry.sourceName,
-                                        title = activeEntry.title,
-                                        url = activeEntry.url,
-                                        coverUrl = activeEntry.coverUrl
-                                    )
-                                )
-                            }
-                            fallbackNovel != null -> onOpenNovel(fallbackNovel)
-                            else -> onOpenNovelSources()
-                        }
-                    },
-                    modifier = Modifier.padding(horizontal = 18.dp)
-                )
-            }
-
             // Empty state if no LNReader plugin is installed yet
             if (state.installedNovelPlugins.isEmpty()) {
                 item(key = "novel_empty_plugins") {
@@ -418,7 +375,7 @@ fun NovelCatalogScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "LNReader v3 plugins are pre-configured in Settings → Novels & Manga. Install any novel source to explore Trending novels & start reading.",
+                            text = "LNReader, Legado, IReader, AnymeX Novel, and Tsundoku repositories are available in Settings → Novels & Manga. Install any novel source to start reading.",
                             color = colors.textSecondary,
                             fontSize = 13.sp,
                             lineHeight = 19.sp
@@ -431,7 +388,7 @@ fun NovelCatalogScreen(
                                 .padding(horizontal = 22.dp, vertical = 12.dp)
                         ) {
                             Text(
-                                text = "Install LNReader Plugins",
+                                text = "Install Novel Sources",
                                 color = NovelOnAccent,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.SemiBold
@@ -695,142 +652,6 @@ fun NovelCatalogScreen(
                 },
                 onDismiss = { showProviderSheet = false }
             )
-        }
-    }
-}
-
-@Composable
-private fun NovelJourneyHeroCard(
-    continueEntry: MangaProgressInfo?,
-    fallbackNovel: MangaSummary?,
-    dotCount: Int,
-    activeDot: Int,
-    onSelectDot: (Int) -> Unit,
-    onContinueClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val coverUrl = continueEntry?.coverUrl ?: fallbackNovel?.coverUrl
-    val heading = if (continueEntry != null) "Continue Your\nLast Journey" else "Discover Your\nNext World"
-    val subtitle = when {
-        continueEntry != null -> continueEntry.lastChapterName
-            ?.takeIf { it.isNotBlank() }
-            ?.let { "${continueEntry.title} • $it" }
-            ?: "Stories you love,\njust where you left off."
-        fallbackNovel != null -> fallbackNovel.title
-        else -> "Stories you love,\njust where you left off."
-    }
-
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        val themeColors = KestrelTheme.colors
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(192.dp)
-                .clip(RoundedCornerShape(22.dp))
-                .background(
-                    Brush.linearGradient(
-                        listOf(
-                            themeColors.surfaceLow,
-                            themeColors.surface,
-                            themeColors.accent.copy(alpha = if (themeColors.isLightTheme) 0.14f else 0.22f)
-                        )
-                    )
-                )
-                .border(1.dp, themeColors.borderSubtle, RoundedCornerShape(22.dp))
-                .clickable(onClick = onContinueClick)
-        ) {
-            val heroReq = rememberKestrelImageRequest(
-                url = coverUrl,
-                headers = fallbackNovel?.coverHeaders.orEmpty(),
-                width = 480,
-                height = 384
-            )
-            if (heroReq != null) {
-                AsyncImage(
-                    model = heroReq,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .fillMaxWidth(0.58f)
-                        .align(Alignment.CenterEnd)
-                )
-            }
-            // Smooth atmospheric blend from active theme surface into right artwork
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.horizontalGradient(
-                            0.0f to themeColors.surfaceLow,
-                            0.46f to themeColors.surfaceLow.copy(alpha = 0.92f),
-                            0.74f to themeColors.surfaceLow.copy(alpha = 0.42f),
-                            1.0f to themeColors.surfaceLow.copy(alpha = 0.12f)
-                        )
-                    )
-            )
-            Column(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .fillMaxWidth(0.68f)
-                    .padding(horizontal = 20.dp, vertical = 18.dp),
-                verticalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = heading,
-                        color = themeColors.textPrimary,
-                        fontFamily = FontFamily.Serif,
-                        fontSize = 23.sp,
-                        lineHeight = 27.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = subtitle,
-                        color = themeColors.textSecondary,
-                        fontSize = 12.5.sp,
-                        lineHeight = 17.sp,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(themeColors.accent)
-                        .clickable(onClick = onContinueClick)
-                        .padding(horizontal = 18.dp, vertical = 9.dp)
-                ) {
-                    Text(
-                        text = if (continueEntry != null) "Continue Reading" else "Start Reading",
-                        color = themeColors.onAccent,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            }
-        }
-
-        // Pagination dots
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            repeat(dotCount) { idx ->
-                val active = idx == activeDot
-                Box(
-                    modifier = Modifier
-                        .height(5.dp)
-                        .width(if (active) 18.dp else 5.dp)
-                        .clip(CircleShape)
-                        .background(if (active) themeColors.accent else themeColors.borderStrong)
-                        .clickable { onSelectDot(idx) }
-                )
-            }
         }
     }
 }
@@ -1189,7 +1010,9 @@ private fun NovelProviderSelectorSheet(
         val q = filterQuery.trim().lowercase(Locale.US)
         if (q.isEmpty()) plugins
         else plugins.filter {
-            it.name.lowercase(Locale.US).contains(q) || it.lang.lowercase(Locale.US).contains(q)
+            it.name.lowercase(Locale.US).contains(q) ||
+                it.lang.lowercase(Locale.US).contains(q) ||
+                it.pluginKind.badge.lowercase(Locale.US).contains(q)
         }
     }
     Dialog(
@@ -1219,7 +1042,7 @@ private fun NovelProviderSelectorSheet(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "${plugins.size} installed LNReader plugin${if (plugins.size == 1) "" else "s"}",
+                        text = "${plugins.size} installed novel source${if (plugins.size == 1) "" else "s"}",
                         color = colors.textSecondary,
                         fontSize = 12.sp
                     )
@@ -1333,8 +1156,8 @@ private fun NovelProviderSelectorSheet(
                     }
                 }
                 items(filteredPlugins, key = { it.id }) { ext ->
-                    val sid = ext.sources.firstOrNull()?.id ?: ext.id
-                    val isSelected = selectedSourceId == sid || selectedSourceId == ext.id
+                    val isSelected = selectedSourceId == ext.id ||
+                        ext.sources.any { it.id == selectedSourceId }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1348,32 +1171,44 @@ private fun NovelProviderSelectorSheet(
                                 if (isSelected) NovelAccentBright.copy(alpha = 0.55f) else colors.borderSubtle,
                                 RoundedCornerShape(14.dp)
                             )
-                            .clickable { onSelectSource(sid) }
+                            .clickable { onSelectSource(ext.id) }
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text(
-                                text = ext.name,
-                                color = colors.textPrimary,
-                                fontSize = 14.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (ext.lang.isNotBlank()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
                                 Text(
-                                    text = ext.lang.uppercase(Locale.US),
-                                    color = colors.textMuted,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold
+                                    text = ext.name,
+                                    color = colors.textPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
                                 )
+                                if (ext.lang.isNotBlank()) {
+                                    Text(
+                                        text = ext.lang.uppercase(Locale.US),
+                                        color = colors.textMuted,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
                             }
+                            Text(
+                                text = ext.pluginKind.badge,
+                                color = if (isSelected) NovelAccentBright else colors.textSecondary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1
+                            )
                         }
                         if (isSelected) {
                             Icon(

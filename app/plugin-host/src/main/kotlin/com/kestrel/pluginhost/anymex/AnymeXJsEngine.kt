@@ -634,7 +634,7 @@ class AnymeXJsEngine @Inject constructor(
             setupScript = buildAnymeXSetupScript(hydrated),
             scriptCode = sanitizeScriptForQuickJs(scriptCode),
             callScript = callScript,
-            timeoutMs = 28_000L,
+            timeoutMs = 16_000L,
             lane = JsExecutionLane.INTERACTIVE
         )
         extractErrorIfFatal(res)?.let { throw IllegalStateException(it) }
@@ -806,7 +806,7 @@ class AnymeXJsEngine @Inject constructor(
             setupScript = buildAnymeXSetupScript(descriptor),
             scriptCode = sanitizeScriptForQuickJs(scriptCode),
             callScript = callScript,
-            timeoutMs = 28_000L,
+            timeoutMs = 16_000L,
             lane = lane
         )
     }
@@ -844,7 +844,7 @@ class AnymeXJsEngine @Inject constructor(
             setupScript = buildAnymeXSetupScript(descriptor),
             scriptCode = sanitizeScriptForQuickJs(scriptCode),
             callScript = callScript,
-            timeoutMs = 28_000L,
+            timeoutMs = 16_000L,
             lane = JsExecutionLane.INTERACTIVE
         )
     }

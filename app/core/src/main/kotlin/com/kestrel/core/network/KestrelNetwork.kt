@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.core.network
 
+import android.webkit.CookieManager
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.Dns
 import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -14,8 +16,9 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /**
- * Thread-safe in-memory CookieJar so scraping providers, Cloudflare cookies,
- * and video CDNs retain session/verification cookies across redirects.
+ * Thread-safe CookieJar synchronized with Android WebView's [CookieManager] so
+ * Cloudflare clearances (`cf_clearance`), login sessions, and scraping cookies solved
+ * in WebView are immediately reused by OkHttp, LNReader, IReader, Legado, and AnymeX.
  */
 object KestrelCookieJar : CookieJar {
     private val store = ConcurrentHashMap<String, MutableList<Cookie>>()
@@ -34,23 +37,108 @@ object KestrelCookieJar : CookieJar {
                 }
             }
         }
+        runCatching {
+            val cm = CookieManager.getInstance()
+            val urlStr = url.toString()
+            for (cookie in cookies) {
+                cm.setCookie(urlStr, cookie.toString())
+            }
+        }
+    }
+
+    /**
+     * Imports a raw `Cookie` header string (e.g. from `CookieManager.getCookie(url)` after
+     * solving a Cloudflare / WAF WebView challenge) into the in-memory jar for [url].
+     */
+    fun importCookieHeader(url: String, cookieHeader: String) {
+        if (url.isBlank() || cookieHeader.isBlank()) return
+        val httpUrl = url.toHttpUrlOrNull() ?: return
+        val host = httpUrl.host.lowercase()
+        val expiry = System.currentTimeMillis() + TimeUnit.HOURS.toMillis(6)
+        val parsed = cookieHeader.split(';')
+            .map { it.trim() }
+            .filter { '=' in it }
+            .mapNotNull { pair ->
+                val idx = pair.indexOf('=')
+                val name = pair.substring(0, idx).trim()
+                val value = pair.substring(idx + 1).trim()
+                if (name.isEmpty()) return@mapNotNull null
+                runCatching {
+                    Cookie.Builder()
+                        .name(name)
+                        .value(value)
+                        .domain(host)
+                        .path("/")
+                        .expiresAt(expiry)
+                        .apply { if (httpUrl.isHttps) secure() }
+                        .build()
+                }.getOrNull()
+            }
+        if (parsed.isEmpty()) return
+        val existing = store.getOrPut(host) { mutableListOf() }
+        synchronized(existing) {
+            val now = System.currentTimeMillis()
+            existing.removeAll { it.expiresAt < now }
+            for (incoming in parsed) {
+                existing.removeAll { it.name == incoming.name && it.domain == incoming.domain }
+                existing.add(incoming)
+            }
+        }
+        runCatching {
+            val cm = CookieManager.getInstance()
+            for (c in parsed) {
+                cm.setCookie(url, "${c.name}=${c.value}; path=/")
+            }
+            cm.flush()
+        }
     }
 
     override fun loadForRequest(url: HttpUrl): List<Cookie> {
         val now = System.currentTimeMillis()
         val host = url.host.lowercase()
-        val matched = mutableListOf<Cookie>()
+        val merged = LinkedHashMap<String, Cookie>()
+
+        // 1. Pull fresh cookies from Android WebView CookieManager (e.g. cf_clearance).
+        val webViewHeader = runCatching {
+            CookieManager.getInstance().getCookie(url.toString())
+        }.getOrNull()
+        if (!webViewHeader.isNullOrBlank()) {
+            val expiry = now + TimeUnit.HOURS.toMillis(6)
+            webViewHeader.split(';').forEach { part ->
+                val trimmed = part.trim()
+                val idx = trimmed.indexOf('=')
+                if (idx <= 0) return@forEach
+                val name = trimmed.substring(0, idx).trim()
+                val value = trimmed.substring(idx + 1).trim()
+                if (name.isEmpty()) return@forEach
+                runCatching {
+                    Cookie.Builder()
+                        .name(name)
+                        .value(value)
+                        .domain(host)
+                        .path("/")
+                        .expiresAt(expiry)
+                        .build()
+                }.getOrNull()?.let { c ->
+                    merged[name] = c
+                }
+            }
+        }
+
+        // 2. Overlay in-memory cookies saved by OkHttp responses.
         for ((domainKey, list) in store) {
             if (host == domainKey || host.endsWith(".$domainKey")) {
                 synchronized(list) {
                     list.removeAll { it.expiresAt < now }
                     for (c in list) {
-                        if (c.matches(url)) matched.add(c)
+                        if (c.matches(url)) {
+                            merged[c.name] = c
+                        }
                     }
                 }
             }
         }
-        return matched
+        return merged.values.toList()
     }
 }
 

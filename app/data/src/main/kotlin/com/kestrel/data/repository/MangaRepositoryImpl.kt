@@ -54,6 +54,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
@@ -87,6 +88,7 @@ class MangaRepositoryImpl @Inject constructor(
     private val summaryCache = ConcurrentHashMap<String, MangaSummary>()
     private val anymeXMangaProviders = ConcurrentHashMap<String, MangaSourceProvider>()
     private val scriptNovelProviders = ConcurrentHashMap<String, MangaSourceProvider>()
+    private val failedLoadCooldownUntil = ConcurrentHashMap<String, Long>()
 
     override val repositories: Flow<List<MangaRepoConfig>> =
         mangaRepoDao.observeAll().map { list -> list.map { it.toDomain() } }
@@ -852,34 +854,40 @@ class MangaRepositoryImpl @Inject constructor(
         return provider.getPages(chapter)
     }
 
-    // ==================== NOVELS (LNREADER + LEGADO + ANYMEX) ====================
+    // ==================== NOVELS (LNREADER + LEGADO + IREADER + ANYMEX + TSUNDOKU) ====================
 
     override suspend fun browseNovelsPopular(sourceId: String?, page: Int): Result<MangaCatalogPage> {
-        val loadErr = ensureInstalledExtensionsLoadedInternal()
         if (sourceId != null) {
-            resolveNovelTarget(sourceId, loadErr?.exceptionOrNull())?.let { target ->
+            // Fast path: resolve & load ONLY the selected novel provider instead of all installed extensions.
+            val target = resolveNovelTarget(sourceId, null) ?: run {
+                val loadErr = ensureInstalledExtensionsLoadedInternal()
+                resolveNovelTarget(sourceId, loadErr?.exceptionOrNull())
+            }
+            if (target != null) {
                 return when (target) {
                     is NovelTarget.Ln -> target.source.getPopular(page).onSuccess { p -> cacheSummaries(p.items) }
                     is NovelTarget.Script -> {
                         val pop = target.provider.getPopular(page)
+                        if (pop.isFailure) return pop
                         val popItems = pop.getOrNull()?.items.orEmpty()
-                        if (popItems.isNotEmpty()) {
+                        if (popItems.isNotEmpty() || !target.provider.supportsLatest) {
                             pop.onSuccess { p -> cacheSummaries(p.items) }
                         } else {
                             val latest = target.provider.getLatest(page)
                             if (latest.getOrNull()?.items?.isNotEmpty() == true) {
                                 latest.onSuccess { p -> cacheSummaries(p.items) }
                             } else {
-                                pop.onSuccess { p -> cacheSummaries(p.items) }
+                                pop
                             }
                         }
                     }
                 }
             }
-            val reason = loadErr?.exceptionOrNull()?.message
-                ?: "Selected novel plugin is not loaded. Try reinstalling it from Novel Sources."
-            return Result.failure(IllegalStateException(reason))
+            return Result.failure(
+                IllegalStateException("Selected novel plugin is not loaded. Try reinstalling it from Novel Sources.")
+            )
         }
+        val loadErr = ensureInstalledExtensionsLoadedInternal()
         val lnSources = lnKotatsuRuntime.getAllNovelSources()
         val nativeNovelProviders: List<MangaSourceProvider> =
             scriptNovelProviders.values.toList() +
@@ -888,19 +896,28 @@ class MangaRepositoryImpl @Inject constructor(
         if (lnSources.isEmpty() && nativeNovelProviders.isEmpty()) {
             return loadErr ?: Result.success(MangaCatalogPage(emptyList(), false))
         }
-        val semaphore = Semaphore(3)
+        val semaphore = Semaphore(6)
         val results = coroutineScope {
-            val lnTasks = lnSources.map { src -> async { semaphore.withPermit { src.getPopular(page) } } }
+            val lnTasks = lnSources.map { src ->
+                async {
+                    semaphore.withPermit {
+                        withTimeoutOrNull(12_000L) { src.getPopular(page) }
+                            ?: Result.failure(IllegalStateException("${src.name} timed out"))
+                    }
+                }
+            }
             val providerTasks = nativeNovelProviders.map { src ->
                 async {
                     semaphore.withPermit {
-                        val pop = src.getPopular(page)
-                        if (pop.getOrNull()?.items?.isNotEmpty() == true) {
-                            pop
-                        } else {
-                            val latest = src.getLatest(page)
-                            if (latest.getOrNull()?.items?.isNotEmpty() == true) latest else pop
-                        }
+                        withTimeoutOrNull(12_000L) {
+                            val pop = src.getPopular(page)
+                            if (pop.isFailure || pop.getOrNull()?.items?.isNotEmpty() == true || !src.supportsLatest) {
+                                pop
+                            } else {
+                                val latest = src.getLatest(page)
+                                if (latest.getOrNull()?.items?.isNotEmpty() == true) latest else pop
+                            }
+                        } ?: Result.failure(IllegalStateException("${src.name} timed out"))
                     }
                 }
             }
@@ -915,18 +932,22 @@ class MangaRepositoryImpl @Inject constructor(
     }
 
     override suspend fun searchNovels(query: String, sourceId: String?, page: Int): Result<MangaCatalogPage> {
-        val loadErr = ensureInstalledExtensionsLoadedInternal()
         if (sourceId != null) {
-            resolveNovelTarget(sourceId, loadErr?.exceptionOrNull())?.let { target ->
+            val target = resolveNovelTarget(sourceId, null) ?: run {
+                val loadErr = ensureInstalledExtensionsLoadedInternal()
+                resolveNovelTarget(sourceId, loadErr?.exceptionOrNull())
+            }
+            if (target != null) {
                 return when (target) {
                     is NovelTarget.Ln -> target.source.search(query, page).onSuccess { p -> cacheSummaries(p.items) }
                     is NovelTarget.Script -> target.provider.search(query, page).onSuccess { p -> cacheSummaries(p.items) }
                 }
             }
-            val reason = loadErr?.exceptionOrNull()?.message
-                ?: "Selected novel plugin is not loaded. Try reinstalling it from Novel Sources."
-            return Result.failure(IllegalStateException(reason))
+            return Result.failure(
+                IllegalStateException("Selected novel plugin is not loaded. Try reinstalling it from Novel Sources.")
+            )
         }
+        val loadErr = ensureInstalledExtensionsLoadedInternal()
         val lnSources = lnKotatsuRuntime.getAllNovelSources()
         val nativeNovelProviders: List<MangaSourceProvider> =
             scriptNovelProviders.values.toList() +
@@ -935,10 +956,24 @@ class MangaRepositoryImpl @Inject constructor(
         if (lnSources.isEmpty() && nativeNovelProviders.isEmpty()) {
             return loadErr ?: Result.success(MangaCatalogPage(emptyList(), false))
         }
-        val semaphore = Semaphore(3)
+        val semaphore = Semaphore(6)
         val results = coroutineScope {
-            val lnTasks = lnSources.map { src -> async { semaphore.withPermit { src.search(query, page) } } }
-            val providerTasks = nativeNovelProviders.map { src -> async { semaphore.withPermit { src.search(query, page) } } }
+            val lnTasks = lnSources.map { src ->
+                async {
+                    semaphore.withPermit {
+                        withTimeoutOrNull(12_000L) { src.search(query, page) }
+                            ?: Result.failure(IllegalStateException("${src.name} search timed out"))
+                    }
+                }
+            }
+            val providerTasks = nativeNovelProviders.map { src ->
+                async {
+                    semaphore.withPermit {
+                        withTimeoutOrNull(12_000L) { src.search(query, page) }
+                            ?: Result.failure(IllegalStateException("${src.name} search timed out"))
+                    }
+                }
+            }
             (lnTasks + providerTasks).awaitAll()
         }
         val combined = interleaveSuccessful(results)
@@ -956,18 +991,27 @@ class MangaRepositoryImpl @Inject constructor(
 
     private suspend fun resolveNovelTarget(sourceId: String, loadError: Throwable?): NovelTarget? {
         fun matchNow(): NovelTarget? {
+            // Pass 1: Match unique extensionId FIRST so providers with duplicate names across engines never collide.
+            lnKotatsuRuntime.getAllNovelSources().firstOrNull { it.extensionId == sourceId }
+                ?.let { return NovelTarget.Ln(it) }
+            scriptNovelProviders[sourceId]?.let { return NovelTarget.Script(it) }
+            scriptNovelProviders.values.firstOrNull { it.extensionId == sourceId }
+                ?.let { return NovelTarget.Script(it) }
+            ireaderExtensionLoader.getAllProviders().firstOrNull { it.extensionId == sourceId }
+                ?.let { return NovelTarget.Script(it) }
+            extensionLoader.getAllNovelProviders().firstOrNull { it.extensionId == sourceId }
+                ?.let { return NovelTarget.Script(it) }
+
+            // Pass 2: Match runtime sourceId.
             lnKotatsuRuntime.getAllNovelSources().firstOrNull {
-                it.sourceId == sourceId || it.extensionId == sourceId || it.sourceId == "lnreader:$sourceId"
+                it.sourceId == sourceId || it.sourceId == "lnreader:$sourceId"
             }?.let { return NovelTarget.Ln(it) }
-            scriptNovelProviders.values.firstOrNull {
-                it.sourceId == sourceId || it.extensionId == sourceId
-            }?.let { return NovelTarget.Script(it) }
-            ireaderExtensionLoader.getAllProviders().firstOrNull {
-                it.sourceId == sourceId || it.extensionId == sourceId
-            }?.let { return NovelTarget.Script(it) }
-            extensionLoader.getAllNovelProviders().firstOrNull {
-                it.sourceId == sourceId || it.extensionId == sourceId
-            }?.let { return NovelTarget.Script(it) }
+            scriptNovelProviders.values.firstOrNull { it.sourceId == sourceId }
+                ?.let { return NovelTarget.Script(it) }
+            ireaderExtensionLoader.getAllProviders().firstOrNull { it.sourceId == sourceId }
+                ?.let { return NovelTarget.Script(it) }
+            extensionLoader.getAllNovelProviders().firstOrNull { it.sourceId == sourceId }
+                ?.let { return NovelTarget.Script(it) }
             return null
         }
 
@@ -1236,8 +1280,12 @@ class MangaRepositoryImpl @Inject constructor(
             val installed = mangaExtensionDao.observeAll().first()
                 .map { it.toDomain(json) }
                 .filter { it.installState == MangaExtensionInstallState.INSTALLED }
+            val now = System.currentTimeMillis()
             var lastError: Throwable? = null
             for (ext in installed) {
+                val cooldownUntil = failedLoadCooldownUntil[ext.id] ?: 0L
+                if (cooldownUntil > now) continue
+                val beforeErr = lastError
                 when (ext.pluginKind) {
                     MangaPluginKind.LNREADER -> {
                         if (!lnKotatsuRuntime.isLoaded(ext.id)) {
@@ -1320,6 +1368,9 @@ class MangaRepositoryImpl @Inject constructor(
                                 .onFailure { lastError = it }
                         }
                     }
+                }
+                if (lastError !== beforeErr) {
+                    failedLoadCooldownUntil[ext.id] = System.currentTimeMillis() + 60_000L
                 }
             }
             lastError?.let { Result.failure(it) }
