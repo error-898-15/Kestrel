@@ -146,3 +146,9 @@
 -keep enum androidx.compose.** { *; }
 -keep class androidx.lifecycle.viewmodel.compose.** { *; }
 -dontwarn androidx.compose.**
+
+# ktor-client-okhttp (IReader/Tsundoku runtime) pulls okhttp-sse:4.12, which references okhttp3.internal.Util
+# that no longer exists in OkHttp 5.x. SSE is never used, so silence the missing-class check for it.
+-dontwarn okhttp3.internal.Util
+-dontwarn okhttp3.internal.sse.**
+-dontwarn okhttp3.sse.**
