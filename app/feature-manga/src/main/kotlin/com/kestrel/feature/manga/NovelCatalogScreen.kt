@@ -78,8 +78,16 @@ import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.foundation.lazy.rememberLazyListState
+import android.annotation.SuppressLint
 import android.content.Intent
+import android.webkit.CookieManager
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.viewinterop.AndroidView
+import com.kestrel.core.network.KestrelCookieJar
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -128,6 +136,28 @@ fun NovelCatalogScreen(
     var showSearchBar by remember { mutableStateOf(false) }
     var showGenreMenu by remember { mutableStateOf(false) }
     var showProviderSheet by remember { mutableStateOf(false) }
+    var webViewSolverUrl by remember { mutableStateOf<String?>(null) }
+
+    val activeWebViewUrl = remember(state.selectedSourceId, state.installedNovelPlugins, state.error) {
+        val selectedPlugin = state.selectedSourceId?.let { sel ->
+            state.installedNovelPlugins.firstOrNull { ext ->
+                ext.id == sel || ext.sources.any { it.id == sel }
+            }
+        }
+        val selectedBase = selectedPlugin?.sources
+            ?.firstOrNull { it.baseUrl.startsWith("http", ignoreCase = true) }
+            ?.baseUrl
+            ?.trim()
+        val errorUrl = state.error?.let { msg ->
+            Regex("""https?://[^\s)"'>]+""").find(msg)?.value
+        }
+        val fallbackBase = state.installedNovelPlugins
+            .asSequence()
+            .flatMap { it.sources.asSequence() }
+            .map { it.baseUrl.trim() }
+            .firstOrNull { it.startsWith("http", ignoreCase = true) }
+        selectedBase ?: errorUrl ?: fallbackBase
+    }
 
     val canvasBg = colors.canvas
     val cardBg = colors.surfaceLow
@@ -263,6 +293,24 @@ fun NovelCatalogScreen(
                                 tint = colors.textPrimary,
                                 modifier = Modifier.size(20.dp)
                             )
+                        }
+                        if (activeWebViewUrl != null) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(orbBg)
+                                    .border(1.dp, orbBorder, CircleShape)
+                                    .clickable { webViewSolverUrl = activeWebViewUrl },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Public,
+                                    contentDescription = "Open Source in WebView",
+                                    tint = colors.textPrimary,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
                         }
                         Box(
                             modifier = Modifier
@@ -450,6 +498,31 @@ fun NovelCatalogScreen(
                                     .padding(horizontal = 16.dp, vertical = 8.dp)
                             )
                         }
+                        if (activeWebViewUrl != null) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(colors.surfaceHigh)
+                                    .border(1.dp, NovelAccentBright.copy(alpha = 0.55f), CircleShape)
+                                    .clickable { webViewSolverUrl = activeWebViewUrl }
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Public,
+                                    contentDescription = null,
+                                    tint = NovelAccentBright,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = "Open in WebView",
+                                    color = colors.textPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
                     }
                 }
             } else if (state.query.isNotBlank() && state.searchResults.isNotEmpty()) {
@@ -558,6 +631,31 @@ fun NovelCatalogScreen(
                                     .padding(horizontal = 16.dp, vertical = 8.dp)
                             )
                         }
+                        if (activeWebViewUrl != null) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(colors.surfaceHigh)
+                                    .border(1.dp, NovelAccentBright.copy(alpha = 0.55f), CircleShape)
+                                    .clickable { webViewSolverUrl = activeWebViewUrl }
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Public,
+                                    contentDescription = null,
+                                    tint = NovelAccentBright,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = "Open in WebView",
+                                    color = colors.textPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
                     }
                 }
             } else {
@@ -651,6 +749,163 @@ fun NovelCatalogScreen(
                     onOpenNovelSources()
                 },
                 onDismiss = { showProviderSheet = false }
+            )
+        }
+        val targetWebViewUrl = webViewSolverUrl
+        if (targetWebViewUrl != null) {
+            NovelWebViewSolverDialog(
+                initialUrl = targetWebViewUrl,
+                onDoneAndReload = {
+                    webViewSolverUrl = null
+                    viewModel.refresh()
+                },
+                onDismiss = { webViewSolverUrl = null }
+            )
+        }
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun NovelWebViewSolverDialog(
+    initialUrl: String,
+    onDoneAndReload: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = KestrelTheme.colors
+    var currentUrl by remember(initialUrl) { mutableStateOf(initialUrl) }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+
+    fun syncCookiesAndUa(view: WebView?, loadedUrl: String? = null) {
+        val ua = runCatching { view?.settings?.userAgentString }.getOrNull()
+        if (!ua.isNullOrBlank()) {
+            KestrelCookieJar.defaultWebViewUserAgent = ua
+        }
+        val target = loadedUrl?.takeIf { it.startsWith("http", ignoreCase = true) } ?: currentUrl
+        KestrelCookieJar.syncFromWebView(target, ua)
+        if (target != initialUrl) {
+            KestrelCookieJar.syncFromWebView(initialUrl, ua)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching {
+                syncCookiesAndUa(webViewRef)
+                webViewRef?.stopLoading()
+                webViewRef?.destroy()
+                webViewRef = null
+            }
+        }
+    }
+
+    Dialog(
+        onDismissRequest = {
+            syncCookiesAndUa(webViewRef)
+            onDismiss()
+        },
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(colors.canvas)
+                .statusBarsPadding()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(colors.surfaceLow)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                IconButton(
+                    onClick = {
+                        syncCookiesAndUa(webViewRef)
+                        onDismiss()
+                    },
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = "Close WebView",
+                        tint = colors.textPrimary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Verify in WebView",
+                        color = colors.textPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = currentUrl,
+                        color = colors.textSecondary,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(
+                    onClick = { webViewRef?.reload() },
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Refresh,
+                        contentDescription = "Reload",
+                        tint = colors.textPrimary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Text(
+                    text = "Done",
+                    color = NovelOnAccent,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(NovelAccentSoft)
+                        .clickable {
+                            syncCookiesAndUa(webViewRef)
+                            onDoneAndReload()
+                        }
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                )
+            }
+            HorizontalDivider(color = colors.borderSubtle, thickness = 0.8.dp)
+            AndroidView(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                factory = { ctx ->
+                    val cm = runCatching { CookieManager.getInstance() }.getOrNull()
+                    runCatching { cm?.setAcceptCookie(true) }
+                    WebView(ctx).apply {
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.databaseEnabled = true
+                        settings.loadsImagesAutomatically = true
+                        settings.useWideViewPort = true
+                        settings.loadWithOverviewMode = true
+                        settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                        runCatching { cm?.setAcceptThirdPartyCookies(this, true) }
+                        webViewClient = object : WebViewClient() {
+                            override fun onPageFinished(view: WebView?, url: String?) {
+                                super.onPageFinished(view, url)
+                                if (!url.isNullOrBlank()) {
+                                    currentUrl = url
+                                }
+                                syncCookiesAndUa(view, url)
+                            }
+                        }
+                        webViewRef = this
+                        loadUrl(initialUrl)
+                    }
+                }
             )
         }
     }

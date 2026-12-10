@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.util.Log
 import com.kestrel.core.di.IoDispatcher
+import com.kestrel.core.network.KestrelCookieJar
 import com.kestrel.domain.model.MangaCatalogPage
 import com.kestrel.domain.model.MangaChapter
 import com.kestrel.domain.model.MangaDetails
@@ -390,7 +391,7 @@ class LoadedNovelSource(
                         setupScript = buildLnReaderSetupScript(baseUrl),
                         scriptCode = script,
                         callScript = callScript,
-                        timeoutMs = 16_000L,
+                        timeoutMs = 26_000L,
                         lane = JsExecutionLane.INTERACTIVE
                     )
                     val items = applyCachedCoversOnly(parseNovelItemsJson(res))
@@ -514,7 +515,7 @@ class LoadedNovelSource(
                         setupScript = buildLnReaderSetupScript(baseUrl),
                         scriptCode = script,
                         callScript = callScript,
-                        timeoutMs = 16_000L,
+                        timeoutMs = 26_000L,
                         lane = JsExecutionLane.INTERACTIVE
                     )
                     val items = applyCachedCoversOnly(parseNovelItemsJson(res))
@@ -765,13 +766,14 @@ class LoadedNovelSource(
 
     private fun buildHeaders(site: String): Map<String, String> {
         val clean = site.trimEnd('/')
+        val ua = KestrelCookieJar.getEffectiveUserAgent(clean.ifBlank { baseUrl })
         return if (clean.startsWith("http://", ignoreCase = true) || clean.startsWith("https://", ignoreCase = true)) {
             mapOf(
-                "User-Agent" to DEFAULT_UA,
+                "User-Agent" to ua,
                 "Referer" to "$clean/"
             )
         } else {
-            mapOf("User-Agent" to DEFAULT_UA)
+            mapOf("User-Agent" to ua)
         }
     }
 
@@ -1801,13 +1803,17 @@ private fun buildLnReaderSetupScript(defaultSite: String): String = """
 
   function __isLnWafHtml(txt) {
     if (!txt || typeof txt !== 'string') return false;
-    var head = txt.slice(0, 6144).toLowerCase();
+    var head = txt.slice(0, 8192).toLowerCase();
     return head.indexOf('just a moment') !== -1 ||
+      head.indexOf('one moment, please') !== -1 ||
       head.indexOf('cf-browser-verification') !== -1 ||
       head.indexOf('attention required! | cloudflare') !== -1 ||
       head.indexOf('challenge-platform') !== -1 ||
+      head.indexOf('cf-turnstile') !== -1 ||
       head.indexOf('__cf_chl') !== -1 ||
       head.indexOf('checking your browser') !== -1 ||
+      head.indexOf('verify you are human') !== -1 ||
+      head.indexOf('enable javascript and cookies to continue') !== -1 ||
       head.indexOf('ddos-guard') !== -1 ||
       (head.indexOf('cloudflare') !== -1 && head.indexOf('ray id') !== -1);
   }
@@ -1848,7 +1854,7 @@ private fun buildLnReaderSetupScript(defaultSite: String): String = """
       if (low === 'referer') hasRef = true;
       if (low === 'content-type') hasCt = true;
     }
-    if (!hasUa) headers['User-Agent'] = ${JSONObject.quote(DEFAULT_UA)};
+    if (!hasUa) headers['User-Agent'] = ${JSONObject.quote(KestrelCookieJar.getEffectiveUserAgent(defaultSite))};
     if (!hasRef && global.__lnSiteBase) headers['Referer'] = global.__lnSiteBase.replace(/\/+$/, '') + '/';
     if (opts.body && typeof global.FormData !== 'undefined' && opts.body instanceof global.FormData) {
       opts.body = opts.body.toString();
@@ -1866,25 +1872,34 @@ private fun buildLnReaderSetupScript(defaultSite: String): String = """
     if ((status === 403 || status === 503 || status === 429) && !opts.browser) {
       try {
         var wvTarget = method === 'GET' ? String(url) : (global.__lnSiteBase || String(url));
-        var wvResp = await global.fetch(wvTarget, { method: 'GET', headers: headers, browser: true, timeoutMs: 14000 });
-        if (method === 'GET' && wvResp && Number(wvResp.status || 0) > 0 && Number(wvResp.status || 0) < 400) {
+        var wvResp = await global.fetch(wvTarget, { method: 'GET', headers: headers, browser: true, timeoutMs: 18000 });
+        var wvStatus = wvResp ? Number(wvResp.status || 0) : 0;
+        var wvBody = wvResp ? await wvResp.text() : '';
+        if (method === 'GET' && wvStatus >= 200 && wvStatus < 400 && wvBody && !__isLnWafHtml(wvBody)) {
           resp = wvResp;
-        } else {
-          // Cookies solved in WebView are now synced into KestrelCookieJar — retry original request.
+          textCache = wvBody;
+        } else if (wvBody && !__isLnWafHtml(wvBody)) {
+          // Cookies + User-Agent solved in WebView are now synced into KestrelCookieJar — retry original request.
           var retried = await global.fetch(String(url), opts);
           if (retried && Number(retried.status || 0) > 0) {
             resp = retried;
           }
+        } else if (wvBody) {
+          resp = wvResp;
+          textCache = wvBody;
         }
       } catch (e) {}
     } else if (resp && resp.ok && !opts.browser && method === 'GET') {
       textCache = await resp.text();
       if (__isLnWafHtml(textCache)) {
         try {
-          var cfResp = await global.fetch(String(url), Object.assign({}, opts, { browser: true, timeoutMs: 14000 }));
-          if (cfResp && cfResp.ok) {
-            resp = cfResp;
-            textCache = await cfResp.text();
+          var cfResp = await global.fetch(String(url), Object.assign({}, opts, { browser: true, timeoutMs: 18000 }));
+          if (cfResp) {
+            var cfBody = await cfResp.text();
+            if (cfResp.ok && cfBody && !__isLnWafHtml(cfBody)) {
+              resp = cfResp;
+              textCache = cfBody;
+            }
           }
         } catch (e) {}
       }

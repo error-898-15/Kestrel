@@ -18,10 +18,20 @@ import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 const val DEFAULT_USER_AGENT: String =
     "Mozilla/5.0 (Linux; Android 14; Pixel 8 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+
+/**
+ * Thrown when a site enforces an interactive Cloudflare / Turnstile / Captcha check that
+ * headless WebView could not clear automatically, prompting Kestrel's UI to offer Open in WebView.
+ */
+class IReaderCloudflareException(
+    val targetUrl: String,
+    message: String = "Captcha error, please open in webview ($targetUrl)"
+) : IOException(message)
 
 open class BrowserEngine {
     open suspend fun fetch(
@@ -95,14 +105,12 @@ class KestrelIReaderHttpClients(
             val rendered = Http.renderPageForWaf(
                 url = url,
                 headers = effectiveHeaders,
-                timeoutMs = timeout.coerceIn(8_000L, 20_000L)
+                timeoutMs = timeout.coerceIn(8_000L, 22_000L)
             )
             val finalUrl = rendered.finalUrl.ifBlank { url }
-            if (rendered.cookies.isNotBlank()) {
-                KestrelCookieJar.importCookieHeader(finalUrl, rendered.cookies)
-                if (finalUrl != url) {
-                    KestrelCookieJar.importCookieHeader(url, rendered.cookies)
-                }
+            KestrelCookieJar.syncFromWebView(finalUrl, rendered.userAgent, rendered.cookies)
+            if (finalUrl != url) {
+                KestrelCookieJar.syncFromWebView(url, rendered.userAgent, rendered.cookies)
             }
             val cookieList = rendered.cookies
                 .split(';')
@@ -131,60 +139,101 @@ class KestrelIReaderHttpClients(
 
     override val cloudflareBypassHandler: CloudflareBypassHandler = object : CloudflareBypassHandler {
         override suspend fun bypass(url: String, headers: Map<String, String>): String? {
-            val rendered = Http.renderPageForWaf(url = url, headers = headers, timeoutMs = 15_000L)
-            if (rendered.cookies.isNotBlank()) {
-                KestrelCookieJar.importCookieHeader(rendered.finalUrl.ifBlank { url }, rendered.cookies)
-                KestrelCookieJar.importCookieHeader(url, rendered.cookies)
+            val rendered = Http.renderPageForWaf(url = url, headers = headers, timeoutMs = 18_000L)
+            val finalUrl = rendered.finalUrl.ifBlank { url }
+            KestrelCookieJar.syncFromWebView(finalUrl, rendered.userAgent, rendered.cookies)
+            if (finalUrl != url) {
+                KestrelCookieJar.syncFromWebView(url, rendered.userAgent, rendered.cookies)
             }
-            return rendered.html.takeIf { it.isNotBlank() }
+            return rendered.html.takeIf { it.isNotBlank() && !isWafChallengeHtml(it) }
         }
+    }
+
+    /**
+     * Ensures every IReader request uses the exact WebView User-Agent whenever Cloudflare cookies
+     * were solved for that host (preventing 403 rejection when plugins hardcode Chrome/104 or 126).
+     */
+    private val userAgentConsistencyInterceptor = Interceptor { chain ->
+        val req = chain.request()
+        val urlStr = req.url.toString()
+        val solvedUa = KestrelCookieJar.getUserAgentForHost(urlStr)
+        val existingUa = req.header("User-Agent")
+        val targetUa = when {
+            solvedUa != null -> solvedUa
+            existingUa.isNullOrBlank() || existingUa == DEFAULT_USER_AGENT ->
+                KestrelCookieJar.getEffectiveUserAgent(urlStr)
+            else -> existingUa
+        }
+        val updated = if (targetUa != existingUa) {
+            req.newBuilder().header("User-Agent", targetUa).build()
+        } else {
+            req
+        }
+        chain.proceed(updated)
     }
 
     private val configuredOkHttp: OkHttpClient by lazy {
         okHttpClient.newBuilder()
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
-            .writeTimeout(12, TimeUnit.SECONDS)
-            .callTimeout(20, TimeUnit.SECONDS)
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(18, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(32, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
+            .addInterceptor(userAgentConsistencyInterceptor)
             .build()
     }
 
     private val cloudflareInterceptor = Interceptor { chain ->
         val req = chain.request()
         val resp = chain.proceed(req)
-        if (!req.method.equals("GET", ignoreCase = true)) {
-            return@Interceptor resp
-        }
         val status = resp.code
         val contentType = resp.header("Content-Type").orEmpty().lowercase()
         val isHtmlLike = contentType.isBlank() || "html" in contentType || "text" in contentType
         val isCfStatus = status == 403 || status == 503 || status == 429
-        val peekBody = if (!isCfStatus && isHtmlLike && resp.isSuccessful) {
-            runCatching { resp.peekBody(6144L).string() }.getOrDefault("")
+        val peekBody = if (isHtmlLike) {
+            runCatching { resp.peekBody(8192L).string() }.getOrDefault("")
         } else {
             ""
         }
-        if (!isCfStatus && !isWafChallengeHtml(peekBody)) {
+        val hasCfHeader = !resp.header("cf-mitigated").isNullOrBlank() ||
+            (isCfStatus && resp.header("Server").orEmpty().contains("cloudflare", ignoreCase = true))
+        val isWafBody = isWafChallengeHtml(peekBody)
+        if (!hasCfHeader && !isWafBody && !(isCfStatus && isHtmlLike)) {
             return@Interceptor resp
         }
 
         val url = req.url.toString()
+        val isGet = req.method.equals("GET", ignoreCase = true)
+        val wafTargetUrl = if (isGet) {
+            url
+        } else {
+            req.header("Referer")?.takeIf { it.startsWith("http", ignoreCase = true) }
+                ?: "${req.url.scheme}://${req.url.host}/"
+        }
+
         val reqHeaders = LinkedHashMap<String, String>()
         for (i in 0 until req.headers.size) {
-            reqHeaders[req.headers.name(i)] = req.headers.value(i)
+            val name = req.headers.name(i)
+            if (!name.equals("User-Agent", ignoreCase = true) && !name.equals("Cookie", ignoreCase = true)) {
+                reqHeaders[name] = req.headers.value(i)
+            }
         }
         val rendered = runCatching {
-            runBlocking { Http.renderPageForWaf(url = url, headers = reqHeaders, timeoutMs = 15_000L) }
+            runBlocking { Http.renderPageForWaf(url = wafTargetUrl, headers = reqHeaders, timeoutMs = 18_000L) }
         }.getOrNull()
 
         if (rendered != null) {
-            if (rendered.cookies.isNotBlank()) {
-                KestrelCookieJar.importCookieHeader(rendered.finalUrl.ifBlank { url }, rendered.cookies)
-                KestrelCookieJar.importCookieHeader(url, rendered.cookies)
+            val finalUrl = rendered.finalUrl.ifBlank { wafTargetUrl }
+            KestrelCookieJar.syncFromWebView(finalUrl, rendered.userAgent, rendered.cookies)
+            if (finalUrl != wafTargetUrl) {
+                KestrelCookieJar.syncFromWebView(wafTargetUrl, rendered.userAgent, rendered.cookies)
             }
-            if (rendered.html.isNotBlank() && !isWafChallengeHtml(rendered.html)) {
+            if (wafTargetUrl != url) {
+                KestrelCookieJar.syncFromWebView(url, rendered.userAgent, rendered.cookies)
+            }
+
+            if (isGet && rendered.html.isNotBlank() && !isWafChallengeHtml(rendered.html)) {
                 resp.close()
                 return@Interceptor Response.Builder()
                     .request(req)
@@ -195,6 +244,37 @@ class KestrelIReaderHttpClients(
                     .body(rendered.html.toResponseBody("text/html; charset=utf-8".toMediaType()))
                     .build()
             }
+
+            // For POST AJAX requests (e.g. Madara admin-ajax.php / ArNovel ajax/chapters) or when
+            // WebView cleared cookies on a redirect, retry the original request with the solved UA + cookies.
+            if (rendered.cookies.isNotBlank() && !isWafChallengeHtml(rendered.html)) {
+                resp.close()
+                val retryReq = req.newBuilder()
+                    .header("User-Agent", rendered.userAgent.ifBlank { KestrelCookieJar.getEffectiveUserAgent(url) })
+                    .build()
+                val retried = chain.proceed(retryReq)
+                val retryPeek = if (retried.code in listOf(403, 503, 429) || retried.isSuccessful) {
+                    runCatching { retried.peekBody(6144L).string() }.getOrDefault("")
+                } else ""
+                if (retried.isSuccessful && !isWafChallengeHtml(retryPeek)) {
+                    return@Interceptor retried
+                }
+                retried.close()
+                throw IReaderCloudflareException(
+                    targetUrl = wafTargetUrl,
+                    message = "Captcha error, please open in webview"
+                )
+            }
+        }
+
+        // Do NOT silently hand a 403/503 Cloudflare challenge page to Ktor asJsoup() where it
+        // parses 0 novels and shows a misleading "returned no titles" error.
+        if (hasCfHeader || isWafBody || isCfStatus) {
+            resp.close()
+            throw IReaderCloudflareException(
+                targetUrl = wafTargetUrl,
+                message = "Captcha error, please open in webview"
+            )
         }
         resp
     }
@@ -205,21 +285,16 @@ class KestrelIReaderHttpClients(
             .build()
     }
 
-    private fun isWafChallengeHtml(html: String): Boolean {
-        if (html.isBlank()) return false
-        val head = html.take(6144).lowercase()
-        return ("just a moment" in head && ("cloudflare" in head || "cf-browser-verification" in head || "__cf_chl" in head)) ||
-            "challenge-platform" in head ||
-            "checking your browser" in head ||
-            "ddos-guard" in head ||
-            "attention required! | cloudflare" in head
-    }
+    private fun isWafChallengeHtml(html: String): Boolean =
+        KestrelCookieJar.isCloudflareOrWafHtml(html)
 
+    // Route BOTH `default` and `cloudflareClient` through the Cloudflare+UA-aware OkHttp client
+    // because IReader's HttpSource.client & SourceFactory use `default` for Madara/ArNovel/Rewayahfans.
     override val default: HttpClient by lazy {
         HttpClient(OkHttp) {
             followRedirects = true
             engine {
-                preconfigured = configuredOkHttp
+                preconfigured = cloudflareOkHttp
             }
             install(ContentNegotiation) {
                 json(sharedJson)

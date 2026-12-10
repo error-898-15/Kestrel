@@ -479,7 +479,7 @@ class AniyomiRepoParser @Inject constructor(
                 ),
                 installState = MangaExtensionInstallState.NOT_INSTALLED
             )
-        }.distinctBy { it.id }
+        }.let(::deduplicateKeepingNewest)
 
         return ParsedAniyomiRepo(
             repo = MangaRepoConfig(
@@ -548,7 +548,7 @@ class AniyomiRepoParser @Inject constructor(
                 sources = sources,
                 installState = MangaExtensionInstallState.NOT_INSTALLED
             )
-        }.distinctBy { it.id }
+        }.let(::deduplicateKeepingNewest)
 
         return ParsedAniyomiRepo(
             repo = MangaRepoConfig(
@@ -609,7 +609,7 @@ class AniyomiRepoParser @Inject constructor(
                 ),
                 installState = MangaExtensionInstallState.NOT_INSTALLED
             )
-        }
+        }.let(::deduplicateKeepingNewest)
         return ParsedAniyomiRepo(
             repo = MangaRepoConfig(
                 id = repoId,
@@ -904,6 +904,43 @@ class AniyomiRepoParser @Inject constructor(
 
     private fun JsonObject.bool(key: String): Boolean? =
         (this[key] as? JsonPrimitive)?.booleanOrNull
+
+    /**
+     * Deduplicates repo entries by [MangaExtensionMetadata.id], keeping the newest release
+     * (highest [MangaExtensionMetadata.versionCode], breaking ties by semantic versionName).
+     * Fixes repos like IReader repov2 where older broken APKs (e.g. AllNovelFull v2.1 novgo.net)
+     * appear earlier in index.min.json than the newer fixed APK (v2.3 allnovelfull.com).
+     */
+    private fun deduplicateKeepingNewest(
+        items: List<MangaExtensionMetadata>
+    ): List<MangaExtensionMetadata> {
+        val bestById = LinkedHashMap<String, MangaExtensionMetadata>(items.size)
+        for (item in items) {
+            val prev = bestById[item.id]
+            if (prev == null || isNewerExtensionVersion(item, prev)) {
+                bestById[item.id] = item
+            }
+        }
+        return bestById.values.toList()
+    }
+
+    private fun isNewerExtensionVersion(
+        candidate: MangaExtensionMetadata,
+        current: MangaExtensionMetadata
+    ): Boolean {
+        if (candidate.versionCode != current.versionCode) {
+            return candidate.versionCode > current.versionCode
+        }
+        val candParts = candidate.versionName.split(Regex("[^0-9]+")).mapNotNull { it.toIntOrNull() }
+        val currParts = current.versionName.split(Regex("[^0-9]+")).mapNotNull { it.toIntOrNull() }
+        val maxLen = maxOf(candParts.size, currParts.size)
+        for (i in 0 until maxLen) {
+            val c = candParts.getOrElse(i) { 0 }
+            val p = currParts.getOrElse(i) { 0 }
+            if (c != p) return c > p
+        }
+        return false
+    }
 
     private fun stableId(seed: String): String =
         MessageDigest.getInstance("SHA-256").digest(seed.toByteArray())

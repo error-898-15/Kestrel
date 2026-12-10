@@ -901,7 +901,7 @@ class MangaRepositoryImpl @Inject constructor(
             val lnTasks = lnSources.map { src ->
                 async {
                     semaphore.withPermit {
-                        withTimeoutOrNull(12_000L) { src.getPopular(page) }
+                        withTimeoutOrNull(24_000L) { src.getPopular(page) }
                             ?: Result.failure(IllegalStateException("${src.name} timed out"))
                     }
                 }
@@ -909,7 +909,7 @@ class MangaRepositoryImpl @Inject constructor(
             val providerTasks = nativeNovelProviders.map { src ->
                 async {
                     semaphore.withPermit {
-                        withTimeoutOrNull(12_000L) {
+                        withTimeoutOrNull(24_000L) {
                             val pop = src.getPopular(page)
                             if (pop.isFailure || pop.getOrNull()?.items?.isNotEmpty() == true || !src.supportsLatest) {
                                 pop
@@ -1040,6 +1040,15 @@ class MangaRepositoryImpl @Inject constructor(
                         val loaded = ireaderExtensionLoader.loadExtension(matchingExt).getOrNull()
                         if (loaded == null) {
                             installIReaderApk(matchingExt)
+                        } else {
+                            val synced = if (loaded.descriptors.isNotEmpty()) {
+                                loaded.descriptors
+                            } else {
+                                providersToDescriptors(loaded.providers, matchingExt.sources)
+                            }
+                            if (synced != matchingExt.sources) {
+                                mangaExtensionDao.upsert(matchingExt.copy(sources = synced).toEntity(json))
+                            }
                         }
                     }
                     MangaPluginKind.TSUNDOKU -> {

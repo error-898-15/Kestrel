@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.pluginhost.scraper
 
-import android.webkit.CookieManager
+import com.kestrel.core.network.KestrelCookieJar
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
@@ -68,8 +68,17 @@ class DisguisedHlsMediaInterceptor : Interceptor {
             resp = chain.proceed(noRangeReq)
         }
 
-        // Adaptive CDN header self-healing on 403 / 401 / 400
-        if (resp.code in listOf(403, 401, 400)) {
+        // Skip media CDN header retries for Cloudflare/WAF or HTML/JSON API responses so
+        // novel/manga/web scrapers don't burn 4x redundant round-trips on a 403 challenge.
+        val initialCt = resp.header("Content-Type").orEmpty().lowercase()
+        val isWafOrDocument = !resp.header("cf-mitigated").isNullOrBlank() ||
+            resp.header("Server").orEmpty().contains("cloudflare", ignoreCase = true) ||
+            initialCt.contains("text/html") ||
+            initialCt.contains("application/xhtml") ||
+            initialCt.contains("application/json")
+
+        // Adaptive CDN header self-healing on 403 / 401 / 400 for media streams only
+        if (resp.code in listOf(403, 401, 400) && !isWafOrDocument) {
             val fallbacks = listOf(
                 HeaderStrategy.REFERER_ONLY,
                 HeaderStrategy.UA_ONLY,
@@ -189,23 +198,19 @@ class DisguisedHlsMediaInterceptor : Interceptor {
     ): Request {
         val builder = baseReq.newBuilder()
         val urlStr = baseReq.url.toString()
-        val existingUa = baseReq.header("User-Agent")?.takeIf { it.isNotBlank() } ?: DEFAULT_UA
+        val solvedUa = KestrelCookieJar.getUserAgentForHost(urlStr)
+        val existingUa = solvedUa
+            ?: baseReq.header("User-Agent")?.takeIf { it.isNotBlank() }
+            ?: KestrelCookieJar.getEffectiveUserAgent(urlStr)
         val existingRef = baseReq.header("Referer")?.takeIf { it.isNotBlank() }
 
         builder.header("User-Agent", existingUa)
-        builder.header("Accept", baseReq.header("Accept") ?: "*/*")
+        if (baseReq.header("Accept").isNullOrBlank()) {
+            builder.header("Accept", "*/*")
+        }
 
         if (stripRange) {
             builder.removeHeader("Range")
-        }
-
-        if (baseReq.header("Cookie").isNullOrBlank()) {
-            runCatching {
-                val cookie = CookieManager.getInstance()?.getCookie(urlStr)
-                if (!cookie.isNullOrBlank()) {
-                    builder.header("Cookie", cookie)
-                }
-            }
         }
 
         when (strategy) {

@@ -21,7 +21,103 @@ import java.util.concurrent.TimeUnit
  * in WebView are immediately reused by OkHttp, LNReader, IReader, Legado, and AnymeX.
  */
 object KestrelCookieJar : CookieJar {
+    private const val FALLBACK_MOBILE_UA =
+        "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+
+    /**
+     * Real device Android WebView Chromium User-Agent captured at startup so OkHttp, Ktor,
+     * LNReader, IReader, Legado, and AnymeX send the exact same UA + Sec-CH-UA fingerprint as
+     * WebView — critical because Cloudflare binds `cf_clearance` strictly to the solving UA.
+     */
+    @Volatile
+    var defaultWebViewUserAgent: String = FALLBACK_MOBILE_UA
+
     private val store = ConcurrentHashMap<String, MutableList<Cookie>>()
+    private val hostUserAgents = ConcurrentHashMap<String, String>()
+
+    fun setUserAgentForHost(url: String, userAgent: String) {
+        val ua = userAgent.trim()
+        if (url.isBlank() || ua.isBlank()) return
+        val host = url.toHttpUrlOrNull()?.host?.lowercase() ?: return
+        hostUserAgents[host] = ua
+        if (host.startsWith("www.") && host.length > 4) {
+            hostUserAgents[host.removePrefix("www.")] = ua
+        }
+    }
+
+    fun getUserAgentForHost(url: String?): String? {
+        if (url.isNullOrBlank()) return null
+        val host = url.toHttpUrlOrNull()?.host?.lowercase() ?: return null
+        hostUserAgents[host]?.let { return it }
+        if (host.startsWith("www.") && host.length > 4) {
+            hostUserAgents[host.removePrefix("www.")]?.let { return it }
+        }
+        val parts = host.split('.')
+        if (parts.size >= 3) {
+            val parent = parts.takeLast(2).joinToString(".")
+            hostUserAgents[parent]?.let { return it }
+        }
+        return null
+    }
+
+    fun getEffectiveUserAgent(url: String? = null): String =
+        getUserAgentForHost(url) ?: defaultWebViewUserAgent
+
+    /**
+     * Flushes Android WebView's [CookieManager], imports all cookies for [url] into the
+     * in-memory jar, and records the exact WebView [userAgent] for that host so subsequent
+     * OkHttp / Ktor / JS requests reuse `cf_clearance` with a 100% matching User-Agent.
+     */
+    fun syncFromWebView(
+        url: String,
+        userAgent: String? = null,
+        extraCookieHeader: String? = null
+    ) {
+        if (url.isBlank()) return
+        if (!userAgent.isNullOrBlank()) {
+            setUserAgentForHost(url, userAgent)
+        }
+        val cmCookie = runCatching {
+            val cm = CookieManager.getInstance()
+            cm.flush()
+            cm.getCookie(url)
+        }.getOrNull().orEmpty()
+        val combined = listOfNotNull(
+            cmCookie.takeIf { it.isNotBlank() },
+            extraCookieHeader?.takeIf { it.isNotBlank() }
+        ).joinToString("; ")
+        if (combined.isNotBlank()) {
+            importCookieHeader(url, combined)
+        }
+    }
+
+    /**
+     * Centralized Cloudflare / Turnstile / DDoS-Guard / WAF challenge page detector shared
+     * across WebView, IReader, LNReader, Legado, and AnymeX engines.
+     */
+    fun isCloudflareOrWafHtml(html: String): Boolean {
+        if (html.isBlank()) return false
+        val head = html.take(8192).lowercase()
+        val hasJustAMoment = "just a moment" in head || "one moment, please" in head || "wait a moment" in head
+        val hasCfMarker = "cloudflare" in head ||
+            "cf-browser-verification" in head ||
+            "__cf_chl" in head ||
+            "challenge-platform" in head ||
+            "cf-turnstile" in head ||
+            "challenges.cloudflare.com" in head ||
+            "ray id" in head
+        if (hasJustAMoment && hasCfMarker) return true
+        return "challenge-platform" in head ||
+            "cf-browser-verification" in head ||
+            "__cf_chl_opt" in head ||
+            "attention required! | cloudflare" in head ||
+            "checking your browser" in head ||
+            "verify you are human" in head ||
+            "enable javascript and cookies to continue" in head ||
+            "ddos-guard" in head ||
+            ("turnstile" in head && "cloudflare" in head) ||
+            ("captcha" in head && "cloudflare" in head)
+    }
 
     override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
         if (cookies.isEmpty()) return
@@ -75,13 +171,31 @@ object KestrelCookieJar : CookieJar {
                 }.getOrNull()
             }
         if (parsed.isEmpty()) return
-        val existing = store.getOrPut(host) { mutableListOf() }
-        synchronized(existing) {
-            val now = System.currentTimeMillis()
-            existing.removeAll { it.expiresAt < now }
-            for (incoming in parsed) {
-                existing.removeAll { it.name == incoming.name && it.domain == incoming.domain }
-                existing.add(incoming)
+        val hostsToStore = buildList {
+            add(host)
+            if (host.startsWith("www.") && host.length > 4) {
+                add(host.removePrefix("www."))
+            }
+        }
+        for (targetHost in hostsToStore) {
+            val existing = store.getOrPut(targetHost) { mutableListOf() }
+            synchronized(existing) {
+                val now = System.currentTimeMillis()
+                existing.removeAll { it.expiresAt < now }
+                for (incoming in parsed) {
+                    val hostCookie = if (targetHost == host) incoming else runCatching {
+                        Cookie.Builder()
+                            .name(incoming.name)
+                            .value(incoming.value)
+                            .domain(targetHost)
+                            .path("/")
+                            .expiresAt(incoming.expiresAt)
+                            .apply { if (httpUrl.isHttps) secure() }
+                            .build()
+                    }.getOrDefault(incoming)
+                    existing.removeAll { it.name == hostCookie.name && it.domain == hostCookie.domain }
+                    existing.add(hostCookie)
+                }
             }
         }
         runCatching {

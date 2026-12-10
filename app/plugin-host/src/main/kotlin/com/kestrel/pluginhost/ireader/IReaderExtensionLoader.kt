@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.util.Log
 import com.kestrel.core.di.IoDispatcher
+import com.kestrel.core.network.KestrelCookieJar
 import com.kestrel.domain.model.MangaCatalogPage
 import com.kestrel.domain.model.MangaChapter
 import com.kestrel.domain.model.MangaDetails
@@ -16,6 +17,7 @@ import com.kestrel.domain.provider.MangaSourceProvider
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dalvik.system.PathClassLoader
 import ireader.core.http.DEFAULT_USER_AGENT
+import ireader.core.http.IReaderCloudflareException
 import ireader.core.http.KestrelIReaderHttpClients
 import ireader.core.prefs.AndroidIReaderPreferenceStore
 import ireader.core.source.CatalogSource
@@ -229,10 +231,14 @@ class IReaderNovelProvider(
 
             fun isFatalNetworkFailure(t: Throwable?): Boolean {
                 if (t == null) return false
+                if (t is IReaderCloudflareException) return true
                 val msg = t.message.orEmpty().lowercase()
                 return t is java.net.SocketTimeoutException ||
                     t is java.net.UnknownHostException ||
                     t is java.net.ConnectException ||
+                    "captcha" in msg ||
+                    "cloudflare" in msg ||
+                    "webview" in msg ||
                     "failed to connect" in msg ||
                     "unable to resolve host" in msg ||
                     "timed out" in msg ||
@@ -514,12 +520,18 @@ class IReaderNovelProvider(
     }
 
     private fun buildCoverHeaders(coverUrl: String?): Map<String, String> {
-        val out = linkedMapOf("User-Agent" to DEFAULT_USER_AGENT)
+        val target = coverUrl?.takeIf { it.isNotBlank() } ?: baseUrl
+        val effectiveUa = KestrelCookieJar.getEffectiveUserAgent(target)
+        val out = linkedMapOf("User-Agent" to effectiveUa)
         if (!coverUrl.isNullOrBlank()) {
             val fromSource = runCatching { source.getCoverRequest(coverUrl).second }.getOrDefault(emptyMap())
             fromSource.forEach { (k, v) ->
                 if (!k.equals("Origin", ignoreCase = true) && v.isNotBlank()) {
-                    out[k] = v
+                    out[k] = if (k.equals("User-Agent", ignoreCase = true)) {
+                        KestrelCookieJar.getUserAgentForHost(target) ?: v
+                    } else {
+                        v
+                    }
                 }
             }
         }

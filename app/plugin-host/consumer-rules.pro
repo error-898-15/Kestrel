@@ -27,6 +27,8 @@
 -keep class com.fleeksoft.ksoup.** { *; }
 -keep class io.ktor.** { *; }
 -keep class kotlinx.serialization.** { *; }
+-keep class kotlinx.datetime.** { *; }
+-keep class kotlin.time.** { *; }
 
 # Keep AndroidX & Material UI classes used reflectively / via XML inflation inside plugin settings sheets
 -keep class androidx.appcompat.** { *; }
@@ -67,3 +69,4 @@
 -dontwarn ireader.**
 -dontwarn io.ktor.**
 -dontwarn com.fleeksoft.ksoup.**
+-dontwarn kotlinx.datetime.**

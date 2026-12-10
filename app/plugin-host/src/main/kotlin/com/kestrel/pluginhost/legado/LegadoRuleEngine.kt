@@ -137,6 +137,9 @@ class LegadoRuleEngine @Inject constructor(
         return t is java.net.SocketTimeoutException ||
             t is java.net.UnknownHostException ||
             t is java.net.ConnectException ||
+            "captcha" in msg ||
+            "cloudflare" in msg ||
+            "webview" in msg ||
             "failed to connect" in msg ||
             "unable to resolve host" in msg ||
             "timeout" in msg ||
@@ -369,8 +372,14 @@ class LegadoRuleEngine @Inject constructor(
         val (urlPart, optJson) = splitUrlAndOptions(rawSpec)
         val fullUrl = resolveUrl(source.bookSourceUrl, urlPart.trim())
         val headers = parseHeadersJson(source.header).toMutableMap()
-        if (!headers.keys.any { it.equals("User-Agent", ignoreCase = true) }) {
-            headers["User-Agent"] = DEFAULT_UA
+        val solvedUa = KestrelCookieJar.getUserAgentForHost(fullUrl)
+            ?: KestrelCookieJar.getUserAgentForHost(source.bookSourceUrl)
+        val existingUaKey = headers.keys.firstOrNull { it.equals("User-Agent", ignoreCase = true) }
+        if (solvedUa != null) {
+            if (existingUaKey != null) headers.remove(existingUaKey)
+            headers["User-Agent"] = solvedUa
+        } else if (existingUaKey == null) {
+            headers["User-Agent"] = KestrelCookieJar.getEffectiveUserAgent(fullUrl)
         }
         if (!headers.keys.any { it.equals("Referer", ignoreCase = true) } &&
             source.bookSourceUrl.startsWith("http", ignoreCase = true)
@@ -397,12 +406,14 @@ class LegadoRuleEngine @Inject constructor(
         }
 
         if (forceWebView && method == "GET") {
-            val rendered = Http.renderPageForWaf(url = fullUrl, headers = headers, timeoutMs = 15_000L)
-            if (rendered.cookies.isNotBlank()) {
-                KestrelCookieJar.importCookieHeader(rendered.finalUrl.ifBlank { fullUrl }, rendered.cookies)
+            val rendered = Http.renderPageForWaf(url = fullUrl, headers = headers, timeoutMs = 18_000L)
+            val resolvedFinal = rendered.finalUrl.ifBlank { fullUrl }
+            KestrelCookieJar.syncFromWebView(resolvedFinal, rendered.userAgent, rendered.cookies)
+            if (resolvedFinal != fullUrl) {
+                KestrelCookieJar.syncFromWebView(fullUrl, rendered.userAgent, rendered.cookies)
             }
-            if (rendered.html.isNotBlank()) {
-                return rendered.html to rendered.finalUrl.ifBlank { fullUrl }
+            if (rendered.html.isNotBlank() && !isLegadoWafPage(rendered.html)) {
+                return rendered.html to resolvedFinal
             }
         }
 
@@ -429,39 +440,40 @@ class LegadoRuleEngine @Inject constructor(
         val needsWafFallback = (statusCode == 403 || statusCode == 503 || statusCode == 429) ||
             isLegadoWafPage(decodedBody)
         if (needsWafFallback) {
+            val wafTarget = if (method == "GET") fullUrl else source.bookSourceUrl
             val rendered = Http.renderPageForWaf(
-                url = if (method == "GET") fullUrl else source.bookSourceUrl,
+                url = wafTarget,
                 headers = headers,
-                timeoutMs = 15_000L
+                timeoutMs = 18_000L
             )
-            if (rendered.cookies.isNotBlank()) {
-                KestrelCookieJar.importCookieHeader(rendered.finalUrl.ifBlank { fullUrl }, rendered.cookies)
-                KestrelCookieJar.importCookieHeader(fullUrl, rendered.cookies)
+            val resolvedFinal = rendered.finalUrl.ifBlank { fullUrl }
+            KestrelCookieJar.syncFromWebView(resolvedFinal, rendered.userAgent, rendered.cookies)
+            if (resolvedFinal != fullUrl) {
+                KestrelCookieJar.syncFromWebView(fullUrl, rendered.userAgent, rendered.cookies)
             }
             if (method == "GET" && rendered.html.isNotBlank() && !isLegadoWafPage(rendered.html)) {
-                return rendered.html to rendered.finalUrl.ifBlank { finalUrl }
+                return rendered.html to resolvedFinal
             }
-            if (method == "POST" && rendered.cookies.isNotBlank()) {
-                return legadoClient.newCall(reqBuilder.build()).execute().use { retryResp ->
+            if (method == "POST" && rendered.cookies.isNotBlank() && !isLegadoWafPage(rendered.html)) {
+                val retryReq = reqBuilder
+                    .header("User-Agent", rendered.userAgent.ifBlank { KestrelCookieJar.getEffectiveUserAgent(fullUrl) })
+                    .build()
+                return legadoClient.newCall(retryReq).execute().use { retryResp ->
                     val retryBytes = retryResp.body?.bytes() ?: ByteArray(0)
                     val retryCharset = retryResp.body?.contentType()?.charset()?.name()
                     decodeHtmlBytes(retryBytes, explicitCharset ?: retryCharset) to retryResp.request.url.toString()
                 }
+            }
+            if (isLegadoWafPage(rendered.html) || isLegadoWafPage(decodedBody) || statusCode in listOf(403, 503)) {
+                throw IllegalStateException("Captcha error, please open in webview")
             }
         }
 
         return decodedBody to finalUrl
     }
 
-    private fun isLegadoWafPage(html: String): Boolean {
-        if (html.isBlank()) return false
-        val head = html.take(6144).lowercase()
-        return ("just a moment" in head && ("cloudflare" in head || "cf-browser-verification" in head || "__cf_chl" in head)) ||
-            "challenge-platform" in head ||
-            "checking your browser" in head ||
-            "ddos-guard" in head ||
-            "attention required! | cloudflare" in head
-    }
+    private fun isLegadoWafPage(html: String): Boolean =
+        KestrelCookieJar.isCloudflareOrWafHtml(html)
 
     private fun normalizeCharsetName(raw: String?): String? {
         val clean = raw?.trim()?.lowercase()?.replace("_", "-") ?: return null
@@ -995,7 +1007,7 @@ class LegadoRuleEngine @Inject constructor(
 
     private class LegadoRhinoJavaBridge(private val client: OkHttpClient) {
         fun ajax(url: String): String = runCatching {
-            val req = Request.Builder().url(url).header("User-Agent", DEFAULT_UA).get().build()
+            val req = Request.Builder().url(url).header("User-Agent", KestrelCookieJar.getEffectiveUserAgent(url)).get().build()
             client.newCall(req).execute().use { it.body?.string().orEmpty() }
         }.getOrDefault("")
 
@@ -1003,7 +1015,7 @@ class LegadoRuleEngine @Inject constructor(
             val ct = if (body.trimStart().startsWith("{")) "application/json; charset=utf-8" else "application/x-www-form-urlencoded; charset=utf-8"
             val req = Request.Builder()
                 .url(url)
-                .header("User-Agent", DEFAULT_UA)
+                .header("User-Agent", KestrelCookieJar.getEffectiveUserAgent(url))
                 .post(body.toRequestBody(ct.toMediaTypeOrNull()))
                 .build()
             client.newCall(req).execute().use { it.body?.string().orEmpty() }
@@ -1090,7 +1102,12 @@ class LegadoRuleEngine @Inject constructor(
         val encodedKey = runCatching { URLEncoder.encode(key, encodeCharset) }
             .getOrElse { URLEncoder.encode(key, "UTF-8") }
 
-        var expanded = rawSpec
+        // Legado conditional page syntax: <page1Part,pageNPart> (e.g. <,?page={{page}}>)
+        val condPageRegex = Regex("""<([^,<>]*),([^<>]*)>""")
+        var expanded = condPageRegex.replace(rawSpec) { match ->
+            if (page <= 1) match.groupValues[1] else match.groupValues[2]
+        }
+        expanded = expanded
             .replace("{{key}}", encodedKey)
             .replace("{{page}}", page.toString())
 

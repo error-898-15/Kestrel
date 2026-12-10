@@ -1110,6 +1110,7 @@ class NuvioJsEngine @Inject constructor(
             }
             val method = payload.optString("method", "GET").uppercase()
             val builder = Request.Builder().url(url)
+            val solvedUa = KestrelCookieJar.getUserAgentForHost(url)
             var hasUa = false
             var contentType: String? = null
             val headersObj = payload.optJSONObject("headers")
@@ -1120,13 +1121,18 @@ class NuvioJsEngine @Inject constructor(
                     if (headersObj.isNull(k)) continue
                     val v = headersObj.optString(k)
                     if (v.isBlank()) continue
-                    if (k.equals("user-agent", ignoreCase = true)) hasUa = true
-                    if (k.equals("content-type", ignoreCase = true)) contentType = v
-                    builder.header(k, v)
+                    if (k.equals("user-agent", ignoreCase = true)) {
+                        hasUa = true
+                        // Always match the exact WebView User-Agent when cf_clearance was solved for this host.
+                        builder.header(k, solvedUa ?: v)
+                    } else {
+                        if (k.equals("content-type", ignoreCase = true)) contentType = v
+                        builder.header(k, v)
+                    }
                 }
             }
             if (!hasUa) {
-                builder.header("User-Agent", DEFAULT_USER_AGENT)
+                builder.header("User-Agent", solvedUa ?: KestrelCookieJar.getEffectiveUserAgent(url))
             }
             val bodyStr = if (payload.has("body") && !payload.isNull("body")) {
                 payload.optString("body")
@@ -1234,18 +1240,27 @@ class NuvioJsEngine @Inject constructor(
             val rendered = Http.renderPageForWaf(url = url, headers = headersMap, timeoutMs = timeoutMs)
             val finalUrl = rendered.finalUrl.ifBlank { url }
             val respHeaders = JSONObject()
+            KestrelCookieJar.syncFromWebView(finalUrl, rendered.userAgent, rendered.cookies)
+            if (finalUrl != url) {
+                KestrelCookieJar.syncFromWebView(url, rendered.userAgent, rendered.cookies)
+            }
             if (rendered.cookies.isNotBlank()) {
-                KestrelCookieJar.importCookieHeader(finalUrl, rendered.cookies)
-                if (finalUrl != url) {
-                    KestrelCookieJar.importCookieHeader(url, rendered.cookies)
-                }
                 respHeaders.put("set-cookie", rendered.cookies)
             }
-            val ok = rendered.html.isNotBlank()
+            val stillWaf = KestrelCookieJar.isCloudflareOrWafHtml(rendered.html)
+            val ok = rendered.html.isNotBlank() && !stillWaf
             JSONObject()
-                .put("status", if (ok) 200 else 503)
+                .put("status", when {
+                    ok -> 200
+                    stillWaf -> 403
+                    else -> 503
+                })
                 .put("ok", ok)
-                .put("statusText", if (ok) "OK" else "WebView returned empty page")
+                .put("statusText", when {
+                    ok -> "OK"
+                    stillWaf -> "Cloudflare challenge requires interactive WebView verification"
+                    else -> "WebView returned empty page"
+                })
                 .put("url", rendered.finalUrl.ifBlank { url })
                 .put("redirected", rendered.finalUrl.isNotBlank() && rendered.finalUrl != url)
                 .put("headers", respHeaders)

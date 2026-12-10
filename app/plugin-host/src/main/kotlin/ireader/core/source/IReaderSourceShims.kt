@@ -13,8 +13,10 @@ import io.ktor.client.request.headers
 import io.ktor.client.request.url
 import io.ktor.http.HeadersBuilder
 import io.ktor.http.HttpHeaders
+import com.kestrel.core.network.KestrelCookieJar
 import ireader.core.http.DEFAULT_USER_AGENT
 import ireader.core.http.HttpClientsInterface
+import ireader.core.http.IReaderCloudflareException
 import ireader.core.prefs.PreferenceStore
 import ireader.core.source.model.ChapterInfo
 import ireader.core.source.model.ChaptersPageInfo
@@ -153,7 +155,9 @@ abstract class HttpSource(private val dependencies: Dependencies? = null) : Cata
     }
 
     open val client: HttpClient
-        get() = dependencies?.httpClients?.default ?: defaultFallbackClient
+        get() = dependencies?.httpClients?.cloudflareClient
+            ?: dependencies?.httpClients?.default
+            ?: defaultFallbackClient
 
     open val type: Int = CatalogSource.TYPE_NOVEL
 
@@ -168,7 +172,7 @@ abstract class HttpSource(private val dependencies: Dependencies? = null) : Cata
     }
 
     override fun getCoverRequest(url: String): Pair<String, Map<String, String>> {
-        val headers = mutableMapOf("User-Agent" to DEFAULT_USER_AGENT)
+        val headers = mutableMapOf("User-Agent" to KestrelCookieJar.getEffectiveUserAgent(url.ifBlank { baseUrl }))
         if (baseUrl.isNotBlank()) headers["Referer"] = "${baseUrl.trimEnd('/')}/"
         return url to headers
     }
@@ -195,7 +199,7 @@ abstract class ParsedHttpSource(private val dependencies: Dependencies) : HttpSo
         generateSourceId(key)
     }
 
-    open fun getUserAgent(): String = DEFAULT_USER_AGENT
+    open fun getUserAgent(): String = KestrelCookieJar.getEffectiveUserAgent(baseUrl)
 
     open fun HttpRequestBuilder.headersBuilder(
         block: HeadersBuilder.() -> Unit = {
@@ -306,9 +310,20 @@ abstract class SourceFactory(
         parser: (element: Element) -> MangaInfo,
         page: Int,
     ): MangasPageInfo {
-        val books = document.select(elementSelector).mapNotNull { element ->
-            runCatching { parser(element) }.getOrNull()?.takeIf {
-                it.title.isNotBlank() && it.key.isNotBlank()
+        val elements = document.select(elementSelector)
+        if (elements.isEmpty() && KestrelCookieJar.isCloudflareOrWafHtml(document.outerHtml())) {
+            throw IReaderCloudflareException(
+                targetUrl = baseUrl.ifBlank { document.location() },
+                message = "Captcha error, please open in webview"
+            )
+        }
+        val books = elements.mapNotNull { element ->
+            try {
+                parser(element).takeIf { it.title.isNotBlank() && it.key.isNotBlank() }
+            } catch (err: LinkageError) {
+                throw err
+            } catch (_: Throwable) {
+                null
             }
         }
 
@@ -334,7 +349,7 @@ abstract class SourceFactory(
         return MangasPageInfo(books, hasNextPage)
     }
 
-    open fun getUserAgent(): String = DEFAULT_USER_AGENT
+    open fun getUserAgent(): String = KestrelCookieJar.getEffectiveUserAgent(baseUrl)
 
     open fun HttpRequestBuilder.headersBuilder(
         block: HeadersBuilder.() -> Unit = {
@@ -770,8 +785,10 @@ abstract class SourceFactory(
                 selector.isNullOrBlank() && !att.isNullOrBlank() ->
                     extractImageAttrWithFallback(element, att)
                 !selector.isNullOrBlank() && att.isNullOrBlank() -> element.select(selector).text()
-                !selector.isNullOrBlank() && !att.isNullOrBlank() ->
-                    extractImageAttrWithFallback(element.selectFirst(selector), att)
+                !selector.isNullOrBlank() && !att.isNullOrBlank() -> {
+                    val primary = extractImageAttrWithFallback(element.selectFirst(selector), att)
+                    if (primary.isNotBlank()) primary else element.select(selector).attr(att)
+                }
                 else -> ""
             }
         } catch (_: Exception) {

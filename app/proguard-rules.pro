@@ -34,6 +34,9 @@
 -keep class tachiyomi.** { *; }
 -keep interface tachiyomi.** { *; }
 -keep enum tachiyomi.** { *; }
+-keep class ireader.** { *; }
+-keep interface ireader.** { *; }
+-keep enum ireader.** { *; }
 -keep class uy.kohesive.injekt.** { *; }
 -keep interface uy.kohesive.injekt.** { *; }
 -keep class rx.** { *; }
@@ -45,6 +48,8 @@
 -keep class kotlin.** { *; }
 -keep class kotlinx.coroutines.** { *; }
 -keep class kotlinx.serialization.** { *; }
+-keep class kotlinx.datetime.** { *; }
+-keep class kotlin.time.** { *; }
 -keep class okhttp3.** { *; }
 -keep class okio.** { *; }
 -keep class org.jsoup.** { *; }
@@ -111,6 +116,8 @@
 -dontwarn com.hikari.**
 -dontwarn eu.kanade.**
 -dontwarn tachiyomi.**
+-dontwarn ireader.**
+-dontwarn kotlinx.datetime.**
 -dontwarn uy.kohesive.injekt.**
 -dontwarn com.dokar.quickjs.**
 -dontwarn app.cash.quickjs.**

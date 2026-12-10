@@ -15,6 +15,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.hikari.app.HikariApp
 import com.hikari.ext.HikariWebViewResult
+import com.kestrel.core.network.KestrelCookieJar
 import com.lagradost.cloudstream3.CommonActivity
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -69,10 +70,11 @@ object Http {
         "adsterra.com"
     )
 
-    private fun shouldBlockSubresource(reqUrl: String): Boolean {
+    private fun shouldBlockSubresource(reqUrl: String, allowWafAssets: Boolean = false): Boolean {
         if (reqUrl.isBlank()) return false
         val lower = reqUrl.lowercase()
         if (BLOCKED_TRACKER_HOSTS.any { it in lower }) return true
+        if (allowWafAssets) return false
         return BLOCKED_ASSET_EXTENSIONS.containsMatchIn(lower)
     }
 
@@ -98,9 +100,19 @@ object Http {
     private var appContext: Context? = null
 
     fun init(context: Context, okHttpClient: OkHttpClient) {
-        appContext = context.applicationContext
+        val appCtx = context.applicationContext
+        appContext = appCtx
         client = okHttpClient
+        runCatching {
+            val realUa = WebSettings.getDefaultUserAgent(appCtx)
+            if (!realUa.isNullOrBlank()) {
+                KestrelCookieJar.defaultWebViewUserAgent = realUa
+            }
+        }
     }
+
+    fun effectiveUserAgent(url: String? = null): String =
+        KestrelCookieJar.getEffectiveUserAgent(url)
 
     private fun resolveWebViewContext(): Context? {
         val activity = CommonActivity.activity ?: HikariApp.mainActivity
@@ -184,13 +196,13 @@ object Http {
         timeoutMs: Long = 22_000L
     ): RenderedWebPage {
         val ctx = resolveWebViewContext()
-            ?: return RenderedWebPage(html = "", cookies = "", userAgent = UA, finalUrl = url)
+            ?: return RenderedWebPage(html = "", cookies = "", userAgent = effectiveUserAgent(url), finalUrl = url)
         return withTimeoutOrNull(timeoutMs.coerceIn(5_000L, 45_000L)) {
             renderPageInWebView(ctx, url, headers)
         } ?: RenderedWebPage(
             html = "",
             cookies = runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull().orEmpty(),
-            userAgent = UA,
+            userAgent = effectiveUserAgent(url),
             finalUrl = url
         )
     }
@@ -210,16 +222,23 @@ object Http {
     }
 
     private fun applyHeaders(builder: Request.Builder, headers: Map<String, String>, url: String) {
+        val solvedUa = KestrelCookieJar.getUserAgentForHost(url)
         var hasUa = false
         headers.forEach { (k, v) ->
             if (v.isBlank()) return@forEach
-            if (k.equals("user-agent", ignoreCase = true)) hasUa = true
-            builder.header(k, v)
+            if (k.equals("user-agent", ignoreCase = true)) {
+                hasUa = true
+                builder.header(k, solvedUa ?: v)
+            } else {
+                builder.header(k, v)
+            }
         }
         if (!hasUa) {
-            builder.header("User-Agent", UA)
+            builder.header("User-Agent", solvedUa ?: effectiveUserAgent(url))
         }
-        if (headers.keys.none { it.equals("cookie", ignoreCase = true) }) {
+        if (headers.keys.none { it.equals("cookie", ignoreCase = true) } &&
+            client.cookieJar !== KestrelCookieJar
+        ) {
             val cookie = runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()
             if (!cookie.isNullOrBlank()) {
                 builder.header("Cookie", cookie)
@@ -227,11 +246,8 @@ object Http {
         }
     }
 
-    private fun isWafChallenge(html: String): Boolean {
-        val head = html.take(4096).lowercase()
-        return ("just a moment" in head && ("cloudflare" in head || "cf-browser-verification" in head || "__cf_chl" in head)) ||
-            "challenge-platform" in head
-    }
+    fun isWafChallenge(html: String): Boolean =
+        KestrelCookieJar.isCloudflareOrWafHtml(html)
 
     @SuppressLint("SetJavaScriptEnabled")
     private suspend fun renderHtmlInWebView(context: Context, url: String): String? =
@@ -249,30 +265,47 @@ object Http {
             var destroyed = false
             val mainHandler = Handler(Looper.getMainLooper())
             try {
-                runCatching { CookieManager.getInstance().setAcceptCookie(true) }
+                val cm = runCatching { CookieManager.getInstance() }.getOrNull()
+                runCatching { cm?.setAcceptCookie(true) }
                 webView = WebView(context).apply {
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
-                    settings.loadsImagesAutomatically = false
-                    settings.blockNetworkImage = true
-                    settings.userAgentString = headers.entries
-                        .firstOrNull { it.key.equals("user-agent", ignoreCase = true) }
-                        ?.value
-                        ?.takeIf { it.isNotBlank() }
-                        ?: UA
+                    settings.databaseEnabled = true
+                    // Cloudflare Turnstile & JS challenges require real images/CSS/Turnstile assets
+                    // and the device's genuine WebView User-Agent matching its Chromium Sec-CH-UA headers.
+                    settings.loadsImagesAutomatically = true
+                    settings.blockNetworkImage = false
+                    settings.useWideViewPort = true
+                    settings.loadWithOverviewMode = true
                     settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                    runCatching {
+                        val realUa = settings.userAgentString
+                        if (!realUa.isNullOrBlank()) {
+                            KestrelCookieJar.defaultWebViewUserAgent = realUa
+                        }
+                    }
                 }
+                runCatching { cm?.setAcceptThirdPartyCookies(webView, true) }
                 val finish = { html: String?, loadedUrl: String? ->
                     if (!deferred.isCompleted) {
                         val target = loadedUrl?.takeIf { it.isNotBlank() } ?: url
+                        val ua = runCatching { webView?.settings?.userAgentString }
+                            .getOrNull()
+                            ?.takeIf { it.isNotBlank() }
+                            ?: effectiveUserAgent(target)
                         val cookies = runCatching {
-                            CookieManager.getInstance().getCookie(target)
-                                ?: CookieManager.getInstance().getCookie(url)
+                            cm?.flush()
+                            val c1 = cm?.getCookie(target).orEmpty()
+                            val c2 = if (target != url) cm?.getCookie(url).orEmpty() else ""
+                            listOf(c1, c2).filter { it.isNotBlank() }.distinct().joinToString("; ")
                         }.getOrNull().orEmpty()
+                        KestrelCookieJar.syncFromWebView(target, ua, cookies)
+                        if (target != url) {
+                            KestrelCookieJar.syncFromWebView(url, ua, cookies)
+                        }
                         cookieFlushScope.launch {
                             runCatching { CookieManager.getInstance().flush() }
                         }
-                        val ua = runCatching { webView?.settings?.userAgentString }.getOrNull() ?: UA
                         deferred.complete(
                             RenderedWebPage(
                                 html = html.orEmpty(),
@@ -309,7 +342,9 @@ object Http {
                         request: WebResourceRequest?
                     ): WebResourceResponse? {
                         val reqUrl = request?.url?.toString().orEmpty()
-                        if (request?.isForMainFrame != true && shouldBlockSubresource(reqUrl)) {
+                        // Only block ad/tracker hosts during WAF solving so Cloudflare Turnstile scripts,
+                        // CSS, and challenge assets always load cleanly.
+                        if (request?.isForMainFrame != true && shouldBlockSubresource(reqUrl, allowWafAssets = true)) {
                             return emptyBlockedResponse()
                         }
                         return super.shouldInterceptRequest(view, request)
@@ -318,18 +353,20 @@ object Http {
                     override fun onPageFinished(view: WebView?, loadedUrl: String?) {
                         super.onPageFinished(view, loadedUrl)
                         if (!destroyed && view != null && !deferred.isCompleted) {
-                            mainHandler.postDelayed({ pollRendered(view, 12) }, 600L)
+                            mainHandler.postDelayed({ pollRendered(view, 18) }, 600L)
                         }
                     }
                 }
-                if (headers.isNotEmpty()) {
-                    webView.loadUrl(url, headers)
+                // Strip any caller-supplied User-Agent header so WebView uses its genuine Chromium UA.
+                val safeHeaders = headers.filterKeys { !it.equals("user-agent", ignoreCase = true) }
+                if (safeHeaders.isNotEmpty()) {
+                    webView.loadUrl(url, safeHeaders)
                 } else {
                     webView.loadUrl(url)
                 }
                 deferred.await()
             } catch (_: Throwable) {
-                RenderedWebPage(html = "", cookies = "", userAgent = UA, finalUrl = url)
+                RenderedWebPage(html = "", cookies = "", userAgent = effectiveUserAgent(url), finalUrl = url)
             } finally {
                 destroyed = true
                 mainHandler.removeCallbacksAndMessages(null)

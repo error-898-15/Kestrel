@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.pluginhost.anymex
 
+import com.kestrel.core.network.KestrelCookieJar
 import com.kestrel.pluginhost.nuvio.JsExecutionLane
 import com.kestrel.pluginhost.nuvio.NuvioJsEngine
 import kotlinx.coroutines.Dispatchers
@@ -1090,7 +1091,7 @@ class AnymeXJsEngine @Inject constructor(
                   if (low === 'referer' && reqHeaders[k]) hasRef = true;
                 }
                 if (!hasUa) {
-                  reqHeaders['User-Agent'] = ${JSONObject.quote(DEFAULT_UA)};
+                  reqHeaders['User-Agent'] = ${JSONObject.quote(KestrelCookieJar.getEffectiveUserAgent(source.baseUrl))};
                 }
                 if (!hasRef && __source.baseUrl) {
                   reqHeaders['Referer'] = String(__source.baseUrl).replace(/\/+$/, '') + '/';
@@ -1156,7 +1157,7 @@ class AnymeXJsEngine @Inject constructor(
                     for (var bk2 in browserHeaders) {
                       if (bk2.toLowerCase() === 'user-agent') delete browserHeaders[bk2];
                     }
-                    browserHeaders['User-Agent'] = ${JSONObject.quote(DEFAULT_UA)};
+                    browserHeaders['User-Agent'] = ${JSONObject.quote(KestrelCookieJar.getEffectiveUserAgent(source.baseUrl))};
                     var bResp = await global.fetch(targetUrl, Object.assign({}, opts, { headers: browserHeaders }));
                     var bBody = bResp ? await bResp.text() : '';
                     if (bResp && Number(bResp.status || 0) >= 200 && Number(bResp.status || 0) < 300 && bBody) {
@@ -1167,8 +1168,17 @@ class AnymeXJsEngine @Inject constructor(
                   } catch (_bErr) {}
                 }
 
+                var lowBody = bodyStr ? bodyStr.slice(0, 8192).toLowerCase() : '';
                 var looksCf = (status === 403 || status === 503 || status === 429) ||
-                  (bodyStr && (bodyStr.indexOf('Just a moment...') !== -1 || bodyStr.indexOf('cf-browser-verification') !== -1));
+                  (lowBody && (
+                    lowBody.indexOf('just a moment') !== -1 ||
+                    lowBody.indexOf('cf-browser-verification') !== -1 ||
+                    lowBody.indexOf('challenge-platform') !== -1 ||
+                    lowBody.indexOf('attention required! | cloudflare') !== -1 ||
+                    lowBody.indexOf('checking your browser') !== -1 ||
+                    lowBody.indexOf('cf-turnstile') !== -1 ||
+                    lowBody.indexOf('ddos-guard') !== -1
+                  ));
                 if (looksCf && opts.method === 'GET') {
                   try {
                     var cfResp = await global.fetch(targetUrl, Object.assign({}, opts, { browser: true }));
