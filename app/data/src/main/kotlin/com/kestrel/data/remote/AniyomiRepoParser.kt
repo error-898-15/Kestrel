@@ -916,6 +916,30 @@ class AniyomiRepoParser @Inject constructor(
         else -> url.substringAfter("://").substringBefore('/').ifBlank { "Repository" }
     }
 
+    /**
+     * Best-effort display name derived purely from a repository URL (`owner/repo` for git hosts,
+     * otherwise the bare host name). Returns an empty string when nothing useful can be inferred
+     * so callers can chain `.ifBlank { "Fallback" }`.
+     */
+    private fun inferRepoName(url: String): String {
+        val clean = url.trim().substringBefore('#').substringBefore('?')
+        if (clean.isBlank()) return ""
+        val noScheme = clean.substringAfter("://", clean)
+        val host = noScheme.substringBefore('/').lowercase(Locale.US).removePrefix("www.")
+        val segments = noScheme.substringAfter('/', "").split('/').filter { it.isNotBlank() }
+        val isGitHost = host == "raw.githubusercontent.com" ||
+            host == "github.com" ||
+            host == "gitlab.com" ||
+            host == "codeberg.org" ||
+            host == "raw.githack.com" ||
+            host == "cdn.jsdelivr.net"
+        return when {
+            isGitHost && segments.size >= 2 -> "${segments[0]}/${segments[1]}"
+            isGitHost -> segments.firstOrNull().orEmpty()
+            else -> host
+        }
+    }
+
     private fun JsonObject.str(key: String): String? =
         (this[key] as? JsonPrimitive)?.contentOrNull
 
