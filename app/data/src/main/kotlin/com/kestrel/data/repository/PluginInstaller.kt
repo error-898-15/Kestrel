@@ -13,6 +13,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.zip.ZipFile
@@ -138,36 +139,8 @@ class PluginInstaller @Inject constructor(
 
 
     private fun downloadEchoExtensionPackage(plugin: PluginMetadata, outFile: File) {
-        val rawUrl = plugin.downloadUrl.trim()
-        val assetUrl = if (rawUrl.contains("api.github.com/repos/", ignoreCase = true) &&
-            rawUrl.contains("/releases", ignoreCase = true)
-        ) {
-            val req = Request.Builder()
-                .url(rawUrl)
-                .header("User-Agent", RepoUrlResolver.BROWSER_USER_AGENT)
-                .header("Accept", "application/vnd.github+json")
-                .build()
-            okHttpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) error("HTTP ${resp.code} querying Echo release for ${plugin.displayName}")
-                val releaseObj = JSONObject(resp.body?.string().orEmpty())
-                val assets = releaseObj.optJSONArray("assets")
-                var picked: String? = null
-                if (assets != null) {
-                    for (i in 0 until assets.length()) {
-                        val asset = assets.optJSONObject(i) ?: continue
-                        val name = asset.optString("name").lowercase()
-                        val dl = asset.optString("browser_download_url")
-                        if (dl.isNotBlank() && (name.endsWith(".eapk") || name.endsWith(".apk"))) {
-                            picked = dl
-                            if (name.endsWith(".eapk")) break
-                        }
-                    }
-                }
-                picked ?: error("No .eapk or .apk asset found in GitHub release for ${plugin.displayName}")
-            }
-        } else {
-            rawUrl
-        }
+        val rawUrl = plugin.downloadUrl.trim().replace(" ", "%20")
+        val assetUrl = resolveEchoDownloadAssetUrl(rawUrl, plugin.displayName)
         downloadToFile(assetUrl, outFile)
         val header = ByteArray(2)
         outFile.inputStream().use { it.read(header) }
@@ -176,19 +149,145 @@ class PluginInstaller @Inject constructor(
         }
     }
 
-    private fun downloadSeanimeExtensionScript(plugin: PluginMetadata, outFile: File) {
-        val manifestBody = fetchModuleWithMirrors(plugin.downloadUrl.trim(), required = true)
-            ?: error("Failed to fetch Seanime manifest for ${plugin.displayName}")
-        val obj = JSONObject(manifestBody)
-        val inlinePayload = obj.optString("payload")
-        val scriptBody = if (inlinePayload.isNotBlank()) {
-            inlinePayload
-        } else {
-            val payloadUri = obj.optString("payloadURI").ifBlank {
-                error("Seanime manifest missing payload / payloadURI for ${plugin.displayName}")
+    private fun resolveEchoDownloadAssetUrl(rawUrl: String, displayName: String): String {
+        val cleanNoQuery = rawUrl.substringBefore('?').substringBefore('#')
+        if (cleanNoQuery.endsWith(".eapk", ignoreCase = true) ||
+            cleanNoQuery.endsWith(".apk", ignoreCase = true)
+        ) {
+            return urlResolver.rewriteGitHostUrl(rawUrl)
+        }
+
+        // Convert plain GitHub repo / releases web URL to GitHub API releases URL
+        val ghRepoMatch = Regex("^https?://github\\.com/([^/]+)/([^/#?]+)(?:/releases(?:/latest)?)?/?$", RegexOption.IGNORE_CASE)
+            .matchEntire(cleanNoQuery)
+        val apiUrl = when {
+            rawUrl.contains("api.github.com/repos/", ignoreCase = true) -> rawUrl
+            ghRepoMatch != null -> {
+                val (owner, repo) = ghRepoMatch.destructured
+                "https://api.github.com/repos/$owner/${repo.removeSuffix(".git")}/releases"
             }
-            fetchModuleWithMirrors(payloadUri, required = true)
-                ?: error("Failed to download Seanime script for ${plugin.displayName}")
+            else -> return urlResolver.rewriteGitHostUrl(rawUrl)
+        }
+
+        // 1. Try GitHub API (supports both JSONObject `/releases/latest` and JSONArray `/releases`)
+        val apiPicked = runCatching {
+            val req = Request.Builder()
+                .url(apiUrl)
+                .header("User-Agent", RepoUrlResolver.BROWSER_USER_AGENT)
+                .header("Accept", "application/vnd.github+json")
+                .build()
+            okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                val body = resp.body?.string().orEmpty().trim()
+                pickEchoAssetFromGitHubJson(body)
+            }
+        }.getOrNull()
+        if (!apiPicked.isNullOrBlank()) return apiPicked
+
+        // 2. Fallback: GitHub HTML releases page + expanded_assets (immune to unauthenticated GitHub API 403 rate limits)
+        val ownerRepo = Regex("github\\.com/(?:repos/)?([^/]+)/([^/#?]+)", RegexOption.IGNORE_CASE)
+            .find(apiUrl)
+        if (ownerRepo != null) {
+            val owner = ownerRepo.groupValues[1]
+            val repo = ownerRepo.groupValues[2].removeSuffix(".git")
+            val htmlPicked = runCatching {
+                val latestPage = "https://github.com/$owner/$repo/releases/latest"
+                val latestReq = Request.Builder()
+                    .url(latestPage)
+                    .header("User-Agent", RepoUrlResolver.BROWSER_USER_AGENT)
+                    .build()
+                val finalTagUrl = okHttpClient.newCall(latestReq).execute().use { r ->
+                    val html = r.body?.string().orEmpty()
+                    extractEchoAssetFromGitHubHtml(html) ?: run {
+                        val resolved = r.request.url.toString()
+                        val tag = resolved.substringAfter("/releases/tag/", "").substringBefore('?').substringBefore('#')
+                        if (tag.isNotBlank()) "TAG::$tag" else null
+                    }
+                }
+                if (finalTagUrl != null && finalTagUrl.startsWith("http")) {
+                    finalTagUrl
+                } else if (finalTagUrl != null && finalTagUrl.startsWith("TAG::")) {
+                    val tag = finalTagUrl.removePrefix("TAG::")
+                    val expandedUrl = "https://github.com/$owner/$repo/releases/expanded_assets/$tag"
+                    val expReq = Request.Builder()
+                        .url(expandedUrl)
+                        .header("User-Agent", RepoUrlResolver.BROWSER_USER_AGENT)
+                        .build()
+                    okHttpClient.newCall(expReq).execute().use { er ->
+                        extractEchoAssetFromGitHubHtml(er.body?.string().orEmpty())
+                    }
+                } else {
+                    null
+                }
+            }.getOrNull()
+            if (!htmlPicked.isNullOrBlank()) return htmlPicked
+        }
+
+        error("No .eapk or .apk asset found in GitHub release for $displayName")
+    }
+
+    private fun pickEchoAssetFromGitHubJson(body: String): String? {
+        if (body.isBlank()) return null
+        fun pickFromRelease(releaseObj: JSONObject): String? {
+            val assets = releaseObj.optJSONArray("assets") ?: return null
+            var apkFallback: String? = null
+            for (i in 0 until assets.length()) {
+                val asset = assets.optJSONObject(i) ?: continue
+                val name = asset.optString("name").lowercase()
+                val dl = asset.optString("browser_download_url")
+                if (dl.isBlank()) continue
+                if (name.endsWith(".eapk")) return dl
+                if (name.endsWith(".apk") && apkFallback == null) apkFallback = dl
+            }
+            return apkFallback
+        }
+        return if (body.startsWith("[")) {
+            val arr = JSONArray(body)
+            for (i in 0 until arr.length()) {
+                val rel = arr.optJSONObject(i) ?: continue
+                val found = pickFromRelease(rel)
+                if (!found.isNullOrBlank()) return found
+            }
+            null
+        } else {
+            pickFromRelease(JSONObject(body))
+        }
+    }
+
+    private fun extractEchoAssetFromGitHubHtml(html: String): String? {
+        if (html.isBlank()) return null
+        val regex = Regex("href=\"(/[^\"]+/releases/download/[^\"]+\\.(?:eapk|apk))\"", RegexOption.IGNORE_CASE)
+        val matches = regex.findAll(html).map { "https://github.com${it.groupValues[1]}" }.toList()
+        return matches.firstOrNull { it.endsWith(".eapk", ignoreCase = true) }
+            ?: matches.firstOrNull()
+    }
+
+    private fun downloadSeanimeExtensionScript(plugin: PluginMetadata, outFile: File) {
+        val rawUrl = plugin.downloadUrl.trim()
+        val body = fetchModuleWithMirrors(rawUrl, required = true)
+            ?: error("Failed to fetch Seanime manifest/script for ${plugin.displayName}")
+        val trimmed = body.trimStart()
+        val scriptBody = if (trimmed.startsWith("{")) {
+            val obj = JSONObject(body)
+            val inlinePayload = obj.optString("payload")
+            if (inlinePayload.isNotBlank()) {
+                inlinePayload
+            } else {
+                val rawPayloadUri = obj.optString("payloadURI").ifBlank {
+                    error("Seanime manifest missing payload / payloadURI for ${plugin.displayName}")
+                }
+                val resolvedUri = if (rawPayloadUri.startsWith("http://", true) || rawPayloadUri.startsWith("https://", true)) {
+                    rawPayloadUri
+                } else {
+                    val baseDir = rawUrl.substringBefore('?').substringBeforeLast('/')
+                    "$baseDir/${rawPayloadUri.trimStart('/')}"
+                }
+                fetchModuleWithMirrors(resolvedUri, required = true)
+                    ?: error("Failed to download Seanime script for ${plugin.displayName}")
+            }
+        } else {
+            // Direct .ts / .js script URL
+            body
         }
         outFile.writeText(scriptBody)
         require(outFile.length() > 16L) { "Empty Seanime script for ${plugin.displayName}" }

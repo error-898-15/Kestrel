@@ -60,8 +60,20 @@ class MangaViewModel @Inject constructor(
             var previousIds: Set<String>? = null
             mangaRepository.extensions.collect { exts ->
                 val installedManga = exts.filter { ext ->
+                    val isAnimeVideoPkg = ext.packageName.contains(".animeextension.", ignoreCase = true)
+                    val pkgLow = ext.packageName.lowercase()
+                    val nameLow = ext.name.lowercase().trim()
+                    val isTrackerOnly = nameLow in setOf(
+                        "anilist", "myanimelist", "kitsu", "mangaupdates", "mangabaka", "shikimori", "simkl"
+                    ) || pkgLow.endsWith(".anilist") ||
+                        pkgLow.endsWith(".mangabaka") ||
+                        pkgLow.endsWith(".myanimelist") ||
+                        pkgLow.endsWith(".kitsu") ||
+                        pkgLow.endsWith(".mangaupdates")
                     ext.installState == MangaExtensionInstallState.INSTALLED &&
                         !ext.isNovelExtension &&
+                        !isAnimeVideoPkg &&
+                        !isTrackerOnly &&
                         (ext.sources.isEmpty() || ext.sources.any { !it.isVideo })
                 }
                 val newIds = installedManga.map { it.id }.toSet()

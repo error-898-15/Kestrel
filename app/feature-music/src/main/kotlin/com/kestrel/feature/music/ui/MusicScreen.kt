@@ -35,6 +35,9 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.DownloadForOffline
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.OndemandVideo
@@ -151,6 +154,7 @@ fun MusicScreen(
     val bottomPadding = navClearance + if (playerState.currentTrack != null) 82.dp else 16.dp
     val listState = rememberLazyListState()
     var optionsTargetTrack by remember { mutableStateOf<MusicTrack?>(null) }
+    var showProviderSheet by remember { mutableStateOf(false) }
 
     val downloadedIds = remember(browseState.downloadedTracks) {
         browseState.downloadedTracks.map { it.videoId }.toSet()
@@ -235,6 +239,10 @@ fun MusicScreen(
                     item(key = "music_header") {
                         PhoneMusicHeader(
                             browseState = browseState,
+                            onProviderPickerClick = {
+                                viewModel.refreshEchoProviders()
+                                showProviderSheet = true
+                            },
                             onSearchClick = { viewModel.setSearchActive(!browseState.searchActive) },
                             onDownloadsClick = {
                                 viewModel.selectChip(
@@ -244,77 +252,104 @@ fun MusicScreen(
                             onOfflineToggle = viewModel::toggleOfflineMode
                         )
                     }
-                    if (browseState.echoProviders.isNotEmpty()) {
-                        item(key = "music_echo_provider_strip") {
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                item(key = "echo_src_ytm") {
-                                    val isYtmSelected = browseState.selectedEchoProviderId == null
-                                    Row(
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(if (isYtmSelected) colors.accent else colors.surfaceHigh.copy(alpha = 0.8f))
-                                            .border(
-                                                1.dp,
-                                                if (isYtmSelected) colors.accent else colors.borderSubtle,
-                                                CircleShape
-                                            )
-                                            .clickable { viewModel.selectEchoProvider(null) }
-                                            .padding(horizontal = 14.dp, vertical = 7.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.MusicNote,
-                                            contentDescription = null,
-                                            tint = if (isYtmSelected) colors.onAccent else colors.accent,
-                                            modifier = Modifier.size(14.dp)
+                    item(key = "music_echo_provider_strip") {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            item(key = "echo_src_ytm") {
+                                val isYtmSelected = browseState.selectedEchoProviderId == null
+                                Row(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(if (isYtmSelected) colors.accent else colors.surfaceHigh.copy(alpha = 0.8f))
+                                        .border(
+                                            1.dp,
+                                            if (isYtmSelected) colors.accent else colors.borderSubtle,
+                                            CircleShape
                                         )
-                                        Text(
-                                            text = "YouTube Music",
-                                            color = if (isYtmSelected) colors.onAccent else colors.textPrimary,
-                                            fontSize = 12.5.sp,
-                                            fontWeight = if (isYtmSelected) FontWeight.Bold else FontWeight.Medium,
-                                            maxLines = 1
-                                        )
-                                    }
+                                        .clickable { viewModel.selectEchoProvider(null) }
+                                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.MusicNote,
+                                        contentDescription = null,
+                                        tint = if (isYtmSelected) colors.onAccent else colors.accent,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = "YouTube Music",
+                                        color = if (isYtmSelected) colors.onAccent else colors.textPrimary,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = if (isYtmSelected) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1
+                                    )
                                 }
-                                items(browseState.echoProviders, key = { "echo_src_${it.id}" }) { provider ->
-                                    val selected = browseState.selectedEchoProviderId == provider.id
-                                    Row(
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(if (selected) colors.accent else colors.surfaceHigh.copy(alpha = 0.8f))
-                                            .border(
-                                                1.dp,
-                                                if (selected) colors.accent else colors.borderSubtle,
-                                                CircleShape
-                                            )
-                                            .clickable { viewModel.selectEchoProvider(provider.id) }
-                                            .padding(horizontal = 14.dp, vertical = 7.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        if (!provider.iconUrl.isNullOrBlank()) {
-                                            AsyncImage(
-                                                model = rememberKestrelImageRequest(provider.iconUrl, emptyMap(), 48, 48),
-                                                contentDescription = provider.name,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier
-                                                    .size(16.dp)
-                                                    .clip(CircleShape)
-                                            )
-                                        }
-                                        Text(
-                                            text = provider.name,
-                                            color = if (selected) colors.onAccent else colors.textPrimary,
-                                            fontSize = 12.5.sp,
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                            maxLines = 1
+                            }
+                            items(browseState.echoProviders, key = { "echo_src_${it.id}" }) { provider ->
+                                val selected = browseState.selectedEchoProviderId == provider.id
+                                Row(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(if (selected) colors.accent else colors.surfaceHigh.copy(alpha = 0.8f))
+                                        .border(
+                                            1.dp,
+                                            if (selected) colors.accent else colors.borderSubtle,
+                                            CircleShape
+                                        )
+                                        .clickable { viewModel.selectEchoProvider(provider.id) }
+                                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (!provider.iconUrl.isNullOrBlank()) {
+                                        AsyncImage(
+                                            model = rememberKestrelImageRequest(provider.iconUrl, emptyMap(), 48, 48),
+                                            contentDescription = provider.name,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .size(16.dp)
+                                                .clip(CircleShape)
                                         )
                                     }
+                                    Text(
+                                        text = provider.name,
+                                        color = if (selected) colors.onAccent else colors.textPrimary,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            item(key = "echo_src_picker_chip") {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(colors.surfaceHigh.copy(alpha = 0.65f))
+                                        .border(1.dp, colors.borderSubtle, CircleShape)
+                                        .clickable {
+                                            viewModel.refreshEchoProviders()
+                                            showProviderSheet = true
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Extension,
+                                        contentDescription = "Echo Music Providers",
+                                        tint = colors.textSecondary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = if (browseState.echoProviders.isEmpty()) "Echo Providers" else "Providers (${browseState.echoProviders.size + 1})",
+                                        color = colors.textPrimary,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1
+                                    )
                                 }
                             }
                         }
@@ -574,6 +609,235 @@ fun MusicScreen(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+            }
+        }
+    }
+
+    // Echo Music Provider Switcher Sheet
+    if (showProviderSheet) {
+        val providerSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showProviderSheet = false },
+            sheetState = providerSheetState,
+            containerColor = colors.surfaceLow,
+            contentColor = colors.textPrimary
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Music Providers",
+                            color = colors.textPrimary,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (browseState.echoProviders.isEmpty()) {
+                                "Built-in YouTube Music active • Install Echo music plugins in Settings → Plugins"
+                            } else {
+                                "${browseState.echoProviders.size} Echo music provider(s) ready"
+                            },
+                            color = colors.textSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(colors.surfaceHigh)
+                            .border(1.dp, colors.borderSubtle, CircleShape)
+                            .clickable { viewModel.refreshEchoProviders() }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Refresh Echo providers",
+                            tint = colors.textPrimary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = "Refresh",
+                            color = colors.textPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+
+                // Built-in YouTube Music option
+                val isYtmActive = browseState.selectedEchoProviderId == null
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (isYtmActive) colors.accentDim else colors.surfaceHigh.copy(alpha = 0.65f))
+                        .border(
+                            width = 1.dp,
+                            color = if (isYtmActive) colors.accent else colors.borderSubtle,
+                            shape = RoundedCornerShape(14.dp)
+                        )
+                        .clickable {
+                            viewModel.selectEchoProvider(null)
+                            showProviderSheet = false
+                        }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(colors.accent.copy(alpha = 0.18f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MusicNote,
+                            contentDescription = null,
+                            tint = colors.accent,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "YouTube Music",
+                            color = colors.textPrimary,
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "Built-in music engine",
+                            color = colors.textSecondary,
+                            fontSize = 12.sp,
+                            maxLines = 1
+                        )
+                    }
+                    if (isYtmActive) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = "Selected",
+                            tint = colors.accent,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
+                if (browseState.echoProviders.isEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(colors.surfaceHigh.copy(alpha = 0.45f))
+                            .border(1.dp, colors.borderSubtle, RoundedCornerShape(14.dp))
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "No Echo Music providers enabled",
+                            color = colors.textPrimary,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Add an Echo repository in Settings → Plugins, install a music extension (Spotify, Deezer, SoundCloud, JioSaavn, etc.), enable it, then tap Refresh above.",
+                            color = colors.textSecondary,
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp
+                        )
+                    }
+                } else {
+                    browseState.echoProviders.forEach { provider ->
+                        val selected = browseState.selectedEchoProviderId == provider.id
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (selected) colors.accentDim else colors.surfaceHigh.copy(alpha = 0.65f))
+                                .border(
+                                    width = 1.dp,
+                                    color = if (selected) colors.accent else colors.borderSubtle,
+                                    shape = RoundedCornerShape(14.dp)
+                                )
+                                .clickable {
+                                    viewModel.selectEchoProvider(provider.id)
+                                    showProviderSheet = false
+                                }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            if (!provider.iconUrl.isNullOrBlank()) {
+                                AsyncImage(
+                                    model = provider.iconUrl,
+                                    contentDescription = provider.name,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.surfaceHigh),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Extension,
+                                        contentDescription = null,
+                                        tint = colors.accent,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = provider.name,
+                                    color = colors.textPrimary,
+                                    fontSize = 14.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val caps = provider.subtitle.takeIf { it.isNotBlank() } ?: buildList {
+                                    if (provider.supportsHome) add("Home")
+                                    if (provider.supportsSearch) add("Search")
+                                    if (provider.supportsLyrics) add("Lyrics")
+                                }.joinToString(" • ").ifBlank { "Echo Extension" }
+                                Text(
+                                    text = caps,
+                                    color = colors.textSecondary,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (selected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CheckCircle,
+                                    contentDescription = "Selected",
+                                    tint = colors.accent,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1122,11 +1386,15 @@ private fun PhoneSearchResultRow(
 @Composable
 private fun PhoneMusicHeader(
     browseState: MusicBrowseUiState,
+    onProviderPickerClick: () -> Unit,
     onSearchClick: () -> Unit,
     onDownloadsClick: () -> Unit,
     onOfflineToggle: () -> Unit
 ) {
     val colors = KestrelTheme.colors
+    val activeProviderName = browseState.echoProviders
+        .firstOrNull { it.id == browseState.selectedEchoProviderId }
+        ?.name ?: "YouTube Music"
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1160,14 +1428,14 @@ private fun PhoneMusicHeader(
                     fontSize = 24.sp,
                     fontWeight = FontWeight.ExtraBold
                 )
-                if (browseState.offlineOnlyMode) {
-                    Text(
-                        text = "Offline Library",
-                        color = colors.accent,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
+                Text(
+                    text = if (browseState.offlineOnlyMode) "Offline Library" else activeProviderName,
+                    color = if (browseState.offlineOnlyMode || browseState.selectedEchoProviderId != null) colors.accent else colors.textSecondary,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
 
@@ -1175,6 +1443,12 @@ private fun PhoneMusicHeader(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            HeaderGlassActionButton(
+                icon = Icons.Outlined.LibraryMusic,
+                contentDescription = "Select Music Provider",
+                active = browseState.selectedEchoProviderId != null,
+                onClick = onProviderPickerClick
+            )
             HeaderGlassActionButton(
                 icon = if (browseState.searchActive) Icons.Outlined.Close else Icons.Outlined.Search,
                 contentDescription = "Search Music",

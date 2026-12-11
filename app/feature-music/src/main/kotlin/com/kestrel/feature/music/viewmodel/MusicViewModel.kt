@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kestrel.domain.model.DownloadStatus
 import com.kestrel.domain.model.DownloadTask
+import com.kestrel.domain.repository.CatalogRepository
 import com.kestrel.domain.repository.EchoMusicProviderInfo
 import com.kestrel.feature.music.data.MusicRepository
 import com.kestrel.feature.music.model.AudioQualityOption
@@ -76,6 +77,7 @@ data class MusicBrowseUiState(
 @HiltViewModel
 class MusicViewModel @Inject constructor(
     private val musicRepository: MusicRepository,
+    private val catalogRepository: CatalogRepository,
     val playbackController: MusicPlaybackController
 ) : ViewModel() {
 
@@ -142,7 +144,16 @@ class MusicViewModel @Inject constructor(
                 }
             }
         }
+        viewModelScope.launch {
+            runCatching { catalogRepository.syncEnabledPlugins(force = false) }
+        }
         ensureHomeLoaded()
+    }
+
+    fun refreshEchoProviders() {
+        viewModelScope.launch {
+            runCatching { catalogRepository.syncEnabledPlugins(force = true) }
+        }
     }
 
     fun ensureHomeLoaded(force: Boolean = false) {
@@ -279,6 +290,7 @@ class MusicViewModel @Inject constructor(
      */
     fun loadMoreHome() {
         val current = _browseState.value
+        if (current.selectedEchoProviderId != null) return
         if (current.isLoading || current.isLoadingMoreHome || !current.hasMoreHome || current.offlineOnlyMode || current.searchActive) {
             return
         }

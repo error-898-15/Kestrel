@@ -2,10 +2,12 @@
 package com.kestrel.pluginhost.echo
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Log
 import com.kestrel.core.di.IoDispatcher
+import com.kestrel.core.network.KestrelCookieJar
 import com.kestrel.domain.model.CatalogRow
 import com.kestrel.domain.model.Episode
 import com.kestrel.domain.model.MediaDetails
@@ -37,6 +39,8 @@ import dev.brahmkshatriya.echo.common.clients.PlaylistClient
 import dev.brahmkshatriya.echo.common.clients.SearchFeedClient
 import dev.brahmkshatriya.echo.common.clients.TrackClient
 import dev.brahmkshatriya.echo.common.helpers.PagedData
+import dev.brahmkshatriya.echo.common.helpers.WebViewClient
+import dev.brahmkshatriya.echo.common.helpers.WebViewRequest
 import dev.brahmkshatriya.echo.common.models.Album
 import dev.brahmkshatriya.echo.common.models.Artist
 import dev.brahmkshatriya.echo.common.models.EchoMediaItem
@@ -44,34 +48,93 @@ import dev.brahmkshatriya.echo.common.models.Feed
 import dev.brahmkshatriya.echo.common.models.ImageHolder
 import dev.brahmkshatriya.echo.common.models.Lyrics
 import dev.brahmkshatriya.echo.common.models.Playlist
+import dev.brahmkshatriya.echo.common.models.Radio
 import dev.brahmkshatriya.echo.common.models.Shelf
 import dev.brahmkshatriya.echo.common.models.Streamable
 import dev.brahmkshatriya.echo.common.models.Track
-import dev.brahmkshatriya.echo.common.settings.AndroidEchoSettings
+import dev.brahmkshatriya.echo.common.providers.WebViewClientProvider
+import dev.brahmkshatriya.echo.common.settings.Settings
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipFile
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
+ * SharedPreferences-backed implementation of the official Echo [Settings] interface.
+ */
+class AndroidEchoSettings(
+    context: Context,
+    prefsName: String
+) : Settings {
+    private val prefs: SharedPreferences =
+        context.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+
+    override fun getString(key: String): String? =
+        if (prefs.contains(key)) prefs.getString(key, null) else null
+
+    override fun putString(key: String, value: String?) {
+        prefs.edit().apply {
+            if (value == null) remove(key) else putString(key, value)
+        }.apply()
+    }
+
+    override fun getStringSet(key: String): Set<String>? =
+        if (prefs.contains(key)) prefs.getStringSet(key, null)?.toSet() else null
+
+    override fun putStringSet(key: String, value: Set<String>?) {
+        prefs.edit().apply {
+            if (value == null) remove(key) else putStringSet(key, value)
+        }.apply()
+    }
+
+    override fun getInt(key: String): Int? =
+        if (prefs.contains(key)) prefs.getInt(key, 0) else null
+
+    override fun putInt(key: String, value: Int?) {
+        prefs.edit().apply {
+            if (value == null) remove(key) else putInt(key, value)
+        }.apply()
+    }
+
+    override fun getBoolean(key: String): Boolean? =
+        if (prefs.contains(key)) prefs.getBoolean(key, false) else null
+
+    override fun putBoolean(key: String, value: Boolean?) {
+        prefs.edit().apply {
+            if (value == null) remove(key) else putBoolean(key, value)
+        }.apply()
+    }
+}
+
+/**
  * Native Echo (.eapk / .apk) Main-App Architecture Engine.
  *
- * Loads Echo extension packages via Android `PathClassLoader` using Kestrel's binary-compatible
- * `dev.brahmkshatriya.echo.common.*` host shims and routes every installed extension strictly to
- * its rightful tab:
+ * Loads Echo extension packages via Android `PathClassLoader` against the official
+ * `dev.brahmkshatriya.echo:common:1.0.0` ABI. Discovers extension classes reliably from:
+ * 1. Binary `AndroidManifest.xml` (AXML) `<meta-data android:name="class" .../>`
+ * 2. Direct DEX (`classes*.dex`) `class_defs` scanning (finds `AniDBExtension`, `ADSpotifyExtension`,
+ *    `SaavnExtension`, `AndroidED`, etc. even when class names don't match repo IDs)
+ * 3. Android `PackageManager` fallback via temporary `.apk` copy
+ *
+ * Routes every installed extension strictly to its rightful tab:
  * - Music / Radio / Audio / Lyrics providers -> [EchoMusicRuntimeBridge] (Music tab)
  * - Anime / Movie / Series / Drama / IPTV providers -> [EchoVideoSourceAdapter] (Home tab)
  */
 @Singleton
 class EchoExtensionEngine @Inject constructor(
     @ApplicationContext private val context: Context,
+    private val okHttpClient: OkHttpClient,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher
 ) : EchoMusicRuntimeBridge {
 
@@ -115,22 +178,34 @@ class EchoExtensionEngine @Inject constructor(
             val classLoader = PathClassLoader(apkFile.absolutePath, context.classLoader)
             var instance: ExtensionClient? = null
             var lastErr: Throwable? = null
+
             for (className in classNames) {
                 val clazz = runCatching { classLoader.loadClass(className) }
                     .onFailure { lastErr = it }
                     .getOrNull() ?: continue
+                if (clazz.isInterface || java.lang.reflect.Modifier.isAbstract(clazz.modifiers)) continue
                 if (!ExtensionClient::class.java.isAssignableFrom(clazz)) continue
                 instance = runCatching { instantiateEchoClient(clazz) }
-                    .onFailure { lastErr = it }
+                    .onFailure {
+                        Log.w(TAG, "Failed instantiating Echo class $className", it)
+                        lastErr = it
+                    }
                     .getOrNull()
-                if (instance != null) break
+                if (instance != null) {
+                    Log.i(TAG, "Loaded Echo extension ${plugin.displayName} via $className")
+                    break
+                }
             }
+
             val client = instance ?: error(
-                lastErr?.message ?: "Could not load Echo ExtensionClient from ${apkFile.name}"
+                lastErr?.message ?: "Could not find an ExtensionClient inside ${apkFile.name} (checked ${classNames.size} candidates)"
             )
 
             val settings = AndroidEchoSettings(context, "echo_ext_${plugin.internalName}")
             runCatching { client.setSettings(settings) }
+            if (client is WebViewClientProvider) {
+                runCatching { client.setWebViewClient(createHeadlessWebViewClient()) }
+            }
             runCatching { client.onInitialize() }
             runCatching { client.onExtensionSelected() }
 
@@ -156,13 +231,10 @@ class EchoExtensionEngine @Inject constructor(
             )
             loadedEntries[providerId] = entry
             entryByPluginId[plugin.id] = entry
-            refreshMusicProviderList()
+            publishMusicProviders()
 
             if (isVideo) {
-                EchoVideoSourceAdapter(
-                    entry = entry,
-                    ioDispatcher = ioDispatcher
-                )
+                EchoVideoSourceAdapter(entry, ioDispatcher)
             } else {
                 null
             }
@@ -170,14 +242,16 @@ class EchoExtensionEngine @Inject constructor(
     }
 
     fun unloadPlugin(pluginId: String) {
-        val removed = entryByPluginId.remove(pluginId) ?: return
-        loadedEntries.remove(removed.providerId)
-        refreshMusicProviderList()
+        val removed = entryByPluginId.remove(pluginId)
+        if (removed != null) {
+            loadedEntries.remove(removed.providerId)
+            publishMusicProviders()
+        }
     }
 
-    private fun refreshMusicProviderList() {
+    private fun publishMusicProviders() {
         val musicList = loadedEntries.values
-            .filterNot { it.isVideo }
+            .filter { !it.isVideo }
             .map { it.info }
             .sortedBy { it.name.lowercase() }
         _installedMusicProviders.update { musicList }
@@ -185,29 +259,28 @@ class EchoExtensionEngine @Inject constructor(
 
     // ==================== EchoMusicRuntimeBridge (Music Tab) ====================
 
-    override suspend fun fetchHome(providerId: String): Result<List<EchoMusicShelf>> =
-        withContext(ioDispatcher) {
-            runCatching {
-                val entry = loadedEntries[providerId]
-                    ?: error("Echo music provider is not loaded")
-                val homeClient = entry.client as? HomeFeedClient
-                    ?: error("${entry.info.name} does not expose a Home feed — try searching instead")
-                val feed = homeClient.loadHomeFeed()
-                val rawShelves = loadFirstPageShelves(feed)
-                rawShelves.mapNotNull { shelfToMusicShelf(entry, it) }
-            }
+    override suspend fun fetchHome(providerId: String): Result<List<EchoMusicShelf>> = withContext(ioDispatcher) {
+        runCatching {
+            val entry = loadedEntries[providerId]
+                ?: error("Echo music provider $providerId is not loaded")
+            val homeClient = entry.client as? HomeFeedClient
+                ?: error("${entry.plugin.displayName} does not provide a home feed")
+            val feed = homeClient.loadHomeFeed()
+            val shelves = loadFirstPageShelves(feed)
+            convertShelvesToMusicShelves(entry, shelves)
         }
+    }
 
     override suspend fun search(providerId: String, query: String): Result<List<EchoMusicShelf>> =
         withContext(ioDispatcher) {
             runCatching {
                 val entry = loadedEntries[providerId]
-                    ?: error("Echo music provider is not loaded")
+                    ?: error("Echo music provider $providerId is not loaded")
                 val searchClient = entry.client as? SearchFeedClient
-                    ?: error("${entry.info.name} does not support search")
+                    ?: error("${entry.plugin.displayName} does not support search")
                 val feed = searchClient.loadSearchFeed(query)
-                val rawShelves = loadFirstPageShelves(feed)
-                rawShelves.mapNotNull { shelfToMusicShelf(entry, it) }
+                val shelves = loadFirstPageShelves(feed)
+                convertShelvesToMusicShelves(entry, shelves)
             }
         }
 
@@ -218,63 +291,75 @@ class EchoExtensionEngine @Inject constructor(
     ): Result<EchoMusicCollection> = withContext(ioDispatcher) {
         runCatching {
             val entry = loadedEntries[providerId]
-                ?: error("Echo music provider is not loaded")
+                ?: error("Echo music provider $providerId is not loaded")
             when (kind) {
                 EchoMusicItemKind.ALBUM -> {
                     val albumClient = entry.client as? AlbumClient
-                        ?: error("${entry.info.name} cannot open albums")
-                    val seed = entry.albumCache[itemId] ?: Album(id = itemId, title = "")
-                    val loaded = albumClient.loadAlbum(seed)
+                        ?: error("${entry.plugin.displayName} does not support albums")
+                    val seed = entry.albumCache[itemId] ?: Album(id = itemId, title = itemId)
+                    val loaded = runCatching { albumClient.loadAlbum(seed) }.getOrDefault(seed)
                     entry.albumCache[loaded.id] = loaded
-                    val tracks = albumClient.loadTracks(loaded)?.let { loadFeedTracks(it) }.orEmpty()
+                    val tracks = runCatching {
+                        albumClient.loadTracks(loaded)?.let { loadFeedTracks(it) }.orEmpty()
+                    }.getOrDefault(emptyList())
                     tracks.forEach { entry.trackCache[it.id] = it }
-                    val shelves = albumClient.loadFeed(loaded)?.let { loadFirstPageShelves(it) }
-                        .orEmpty().mapNotNull { shelfToMusicShelf(entry, it) }
+                    val subShelves = runCatching {
+                        albumClient.loadFeed(loaded)?.let { loadFirstPageShelves(it) }.orEmpty()
+                    }.getOrDefault(emptyList())
                     EchoMusicCollection(
                         id = loaded.id,
                         providerId = providerId,
                         title = loaded.title,
-                        subtitle = loaded.artists.joinToString(", ") { it.name }.ifBlank { loaded.subtitle.orEmpty() },
+                        subtitle = loaded.subtitle ?: loaded.artists.joinToString(", ") { it.name },
                         description = loaded.description.orEmpty(),
                         artworkUrl = imageUrlOf(loaded.cover),
                         kind = EchoMusicItemKind.ALBUM,
-                        tracks = tracks.map { trackToItem(entry, it) },
-                        shelves = shelves
+                        tracks = tracks.map { trackToEchoItem(entry, it) },
+                        shelves = convertShelvesToMusicShelves(entry, subShelves)
                     )
                 }
 
                 EchoMusicItemKind.PLAYLIST -> {
                     val playlistClient = entry.client as? PlaylistClient
-                        ?: error("${entry.info.name} cannot open playlists")
-                    val seed = entry.playlistCache[itemId] ?: Playlist(id = itemId, title = "", isEditable = false)
-                    val loaded = playlistClient.loadPlaylist(seed)
+                        ?: error("${entry.plugin.displayName} does not support playlists")
+                    val seed = entry.playlistCache[itemId]
+                        ?: Playlist(id = itemId, title = itemId, isEditable = false)
+                    val loaded = runCatching { playlistClient.loadPlaylist(seed) }.getOrDefault(seed)
                     entry.playlistCache[loaded.id] = loaded
-                    val tracks = loadFeedTracks(playlistClient.loadTracks(loaded))
+                    val tracks = runCatching {
+                        loadFeedTracks(playlistClient.loadTracks(loaded))
+                    }.getOrDefault(emptyList())
                     tracks.forEach { entry.trackCache[it.id] = it }
-                    val shelves = playlistClient.loadFeed(loaded)?.let { loadFirstPageShelves(it) }
-                        .orEmpty().mapNotNull { shelfToMusicShelf(entry, it) }
+                    val subShelves = runCatching {
+                        playlistClient.loadFeed(loaded)?.let { loadFirstPageShelves(it) }.orEmpty()
+                    }.getOrDefault(emptyList())
                     EchoMusicCollection(
                         id = loaded.id,
                         providerId = providerId,
                         title = loaded.title,
-                        subtitle = loaded.authors.joinToString(", ") { it.name }.ifBlank { loaded.subtitle.orEmpty() },
+                        subtitle = loaded.subtitle ?: loaded.authors.joinToString(", ") { it.name },
                         description = loaded.description.orEmpty(),
                         artworkUrl = imageUrlOf(loaded.cover),
                         kind = EchoMusicItemKind.PLAYLIST,
-                        tracks = tracks.map { trackToItem(entry, it) },
-                        shelves = shelves
+                        tracks = tracks.map { trackToEchoItem(entry, it) },
+                        shelves = convertShelvesToMusicShelves(entry, subShelves)
                     )
                 }
 
                 EchoMusicItemKind.ARTIST -> {
                     val artistClient = entry.client as? ArtistClient
-                        ?: error("${entry.info.name} cannot open artists")
-                    val seed = entry.artistCache[itemId] ?: Artist(id = itemId, name = "")
-                    val loaded = artistClient.loadArtist(seed)
+                        ?: error("${entry.plugin.displayName} does not support artists")
+                    val seed = entry.artistCache[itemId] ?: Artist(id = itemId, name = itemId)
+                    val loaded = runCatching { artistClient.loadArtist(seed) }.getOrDefault(seed)
                     entry.artistCache[loaded.id] = loaded
-                    val shelves = loadFirstPageShelves(artistClient.loadFeed(loaded))
-                        .mapNotNull { shelfToMusicShelf(entry, it) }
-                    val flatTracks = shelves.flatMap { it.items }.filter { it.kind == EchoMusicItemKind.TRACK }
+                    val shelves = runCatching {
+                        loadFirstPageShelves(artistClient.loadFeed(loaded))
+                    }.getOrDefault(emptyList())
+                    val converted = convertShelvesToMusicShelves(entry, shelves)
+                    val tracks = converted
+                        .flatMap { it.items }
+                        .filter { it.kind == EchoMusicItemKind.TRACK }
+                        .distinctBy { it.id }
                     EchoMusicCollection(
                         id = loaded.id,
                         providerId = providerId,
@@ -283,8 +368,8 @@ class EchoExtensionEngine @Inject constructor(
                         description = loaded.bio.orEmpty(),
                         artworkUrl = imageUrlOf(loaded.cover),
                         kind = EchoMusicItemKind.ARTIST,
-                        tracks = flatTracks,
-                        shelves = shelves
+                        tracks = tracks,
+                        shelves = converted
                     )
                 }
 
@@ -299,53 +384,58 @@ class EchoExtensionEngine @Inject constructor(
     ): Result<EchoResolvedAudioStream> = withContext(ioDispatcher) {
         runCatching {
             val entry = loadedEntries[providerId]
-                ?: error("Echo music provider is not loaded")
+                ?: error("Echo music provider $providerId is not loaded")
             val trackClient = entry.client as? TrackClient
-                ?: error("${entry.info.name} does not provide audio playback")
-            val seed = entry.trackCache[trackId] ?: Track(id = trackId, title = "")
+                ?: error("${entry.plugin.displayName} cannot play tracks")
+            val seed = entry.trackCache[trackId] ?: Track(id = trackId, title = trackId)
             val fullTrack = runCatching { trackClient.loadTrack(seed, false) }.getOrDefault(seed)
             entry.trackCache[fullTrack.id] = fullTrack
-            val serverStreamable = fullTrack.streamables
+
+            val serverStreamables = fullTrack.streamables
                 .filter { it.type == Streamable.MediaType.Server }
-                .maxByOrNull { it.quality }
-                ?: fullTrack.streamables.firstOrNull()
-                ?: error("No playable audio streams returned by ${entry.info.name}")
+                .ifEmpty { fullTrack.streamables }
+                .sortedByDescending { it.quality }
 
-            val media = trackClient.loadStreamableMedia(serverStreamable, false)
-            val httpSource = when (media) {
-                is Streamable.Media.Server -> media.sources
-                    .filterIsInstance<Streamable.Source.Http>()
-                    .sortedByDescending { it.quality }
-                    .firstOrNull()
-                is Streamable.Media.Background -> Streamable.Source.Http(request = media.request)
-                else -> null
-            } ?: error("No HTTP audio source returned by ${entry.info.name}")
+            var bestHttp: Streamable.Source.Http? = null
+            for (streamable in serverStreamables) {
+                val media = runCatching { trackClient.loadStreamableMedia(streamable, false) }.getOrNull()
+                    ?: continue
+                if (media is Streamable.Media.Server) {
+                    val candidates = media.sources.filterIsInstance<Streamable.Source.Http>()
+                        .sortedByDescending { it.quality }
+                    val audioFirst = candidates.firstOrNull { !it.isVideo } ?: candidates.firstOrNull()
+                    if (audioFirst != null && audioFirst.request.url.isNotBlank()) {
+                        bestHttp = audioFirst
+                        break
+                    }
+                }
+            }
 
-            val url = httpSource.request.url
-            val isHls = httpSource.type == Streamable.Source.Http.Type.HLS ||
-                url.contains(".m3u8", ignoreCase = true)
+            val chosen = bestHttp ?: error("No playable stream returned by ${entry.plugin.displayName}")
+            val url = chosen.request.url
+            val isHls = chosen.type == Streamable.SourceType.HLS || url.contains(".m3u8", ignoreCase = true)
+            val codec = when {
+                url.contains(".flac", ignoreCase = true) -> "FLAC"
+                url.contains(".opus", ignoreCase = true) -> "OPUS"
+                url.contains(".mp3", ignoreCase = true) -> "MP3"
+                isHls -> "HLS"
+                else -> "AAC"
+            }
+
             EchoResolvedAudioStream(
                 url = url,
-                mimeType = when (httpSource.type) {
-                    Streamable.Source.Http.Type.HLS -> "application/x-mpegURL"
-                    Streamable.Source.Http.Type.DASH -> "application/dash+xml"
-                    Streamable.Source.Http.Type.Progressive -> when {
-                        url.contains(".flac", true) -> "audio/flac"
-                        url.contains(".opus", true) || url.contains(".webm", true) -> "audio/webm"
-                        url.contains(".mp3", true) -> "audio/mpeg"
-                        else -> "audio/mp4"
-                    }
+                mimeType = when (codec) {
+                    "FLAC" -> "audio/flac"
+                    "MP3" -> "audio/mpeg"
+                    "OPUS" -> "audio/opus"
+                    "HLS" -> "application/x-mpegURL"
+                    else -> "audio/mp4"
                 },
-                bitrateKbps = httpSource.quality.takeIf { it > 0 } ?: serverStreamable.quality.coerceAtLeast(128),
-                codec = when {
-                    url.contains(".flac", true) -> "FLAC"
-                    url.contains(".opus", true) || url.contains(".webm", true) -> "OPUS"
-                    url.contains(".mp3", true) -> "MP3"
-                    else -> "AAC"
-                },
+                bitrateKbps = chosen.quality,
+                codec = codec,
                 isHls = isHls,
-                headers = httpSource.request.headers,
-                durationSeconds = ((fullTrack.duration ?: 0L) / 1000L).toInt(),
+                headers = chosen.request.headers,
+                durationSeconds = ((fullTrack.duration ?: 0L) / 1000L).toInt().coerceAtLeast(0),
                 title = fullTrack.title.takeIf { it.isNotBlank() },
                 artist = fullTrack.artists.joinToString(", ") { it.name }.takeIf { it.isNotBlank() },
                 artworkUrl = imageUrlOf(fullTrack.cover).takeIf { it.isNotBlank() }
@@ -361,203 +451,518 @@ class EchoExtensionEngine @Inject constructor(
     ): Result<EchoResolvedLyrics?> = withContext(ioDispatcher) {
         runCatching {
             val candidates = buildList {
-                providerId?.let { loadedEntries[it] }?.takeIf { it.client is LyricsClient }?.let { add(it) }
-                loadedEntries.values.filter { it.client is LyricsClient && it.providerId != providerId }.forEach { add(it) }
+                if (!providerId.isNullOrBlank()) {
+                    loadedEntries[providerId]?.takeIf { it.client is LyricsClient }?.let(::add)
+                }
+                loadedEntries.values
+                    .filter { it.client is LyricsClient && it.providerId != providerId }
+                    .forEach(::add)
             }
             if (candidates.isEmpty()) return@runCatching null
-            val queryTrack = Track(
-                id = trackId ?: title,
+
+            val seedTrack = Track(
+                id = trackId.orEmpty().ifBlank { "$title::$artist" },
                 title = title,
-                artists = listOfNotNull(artist.takeIf { it.isNotBlank() }?.let { Artist(id = it, name = it) })
+                artists = if (artist.isNotBlank()) listOf(Artist(id = artist, name = artist)) else emptyList()
             )
             for (entry in candidates) {
-                val lyricsClient = entry.client as LyricsClient
-                val feed = runCatching { lyricsClient.searchTrackLyrics(entry.providerId, queryTrack) }.getOrNull()
-                    ?: continue
-                val first = runCatching { loadPagedItems(feed.getPagedData(feed.tabs.firstOrNull())).firstOrNull() }
-                    .getOrNull() ?: continue
+                val lyricsClient = entry.client as? LyricsClient ?: continue
+                val feed = runCatching {
+                    lyricsClient.searchTrackLyrics(entry.plugin.internalName, seedTrack)
+                }.getOrNull() ?: continue
+                val first = runCatching {
+                    val tab = feed.notSortTabs.firstOrNull() ?: feed.tabs.firstOrNull()
+                    val paged = feed.getPagedData(tab).pagedData
+                    loadPagedItems(paged).firstOrNull()
+                }.getOrNull() ?: continue
                 val loaded = runCatching { lyricsClient.loadLyrics(first) }.getOrDefault(first)
-                return@runCatching when (val timed = loaded.lyrics) {
-                    is Lyrics.TimedLyrics.Synced -> EchoResolvedLyrics(
-                        syncedLines = timed.list.map { it.startTime to it.text }
-                    )
-                    is Lyrics.TimedLyrics.Simple -> EchoResolvedLyrics(
-                        plainLyrics = timed.text.takeIf { it.isNotBlank() }
-                    )
-                }
+                val parsed = convertLyrics(loaded)
+                if (parsed != null) return@runCatching parsed
             }
             null
         }
     }
 
-    // ==================== Internal Helpers ====================
-
-    private fun shelfToMusicShelf(entry: LoadedEchoEntry, shelf: Shelf): EchoMusicShelf? {
-        val items: List<EchoMusicItem> = when (shelf) {
-            is Shelf.Item -> listOf(mediaItemToMusicItem(entry, shelf.media))
-            is Shelf.Lists.Tracks -> shelf.list.map { trackToItem(entry, it) }
-            is Shelf.Lists.Items -> shelf.list.map { mediaItemToMusicItem(entry, it) }
-            is Shelf.Lists.Categories -> shelf.categories.map { cat ->
-                EchoMusicItem(
-                    id = cat.id,
-                    providerId = entry.providerId,
-                    title = cat.title,
-                    subtitle = cat.subtitle.orEmpty(),
-                    kind = EchoMusicItemKind.PLAYLIST
-                )
+    private fun convertLyrics(lyrics: Lyrics): EchoResolvedLyrics? {
+        return when (val body = lyrics.lyrics) {
+            is Lyrics.Timed -> {
+                val lines = body.list.map { it.startTime to it.text }.filter { it.second.isNotBlank() }
+                if (lines.isNotEmpty()) EchoResolvedLyrics(syncedLines = lines) else null
             }
-            is Shelf.Category -> emptyList()
-        }.filter { it.title.isNotBlank() }
-        if (items.isEmpty()) return null
-        return EchoMusicShelf(
-            id = shelf.id.ifBlank { shelf.title },
-            title = shelf.title.ifBlank { entry.info.name },
-            subtitle = shelf.subtitle,
-            items = items
-        )
+
+            is Lyrics.WordByWord -> {
+                val lines = body.list.mapNotNull { wordList ->
+                    val start = wordList.firstOrNull()?.startTime ?: return@mapNotNull null
+                    val text = wordList.joinToString("") { it.text }.trim()
+                    if (text.isBlank()) null else start to text
+                }
+                if (lines.isNotEmpty()) EchoResolvedLyrics(syncedLines = lines) else null
+            }
+
+            is Lyrics.Simple -> {
+                val plain = body.text.trim()
+                if (plain.isNotBlank()) EchoResolvedLyrics(plainLyrics = plain) else null
+            }
+
+            null -> null
+        }
     }
 
-    private fun mediaItemToMusicItem(entry: LoadedEchoEntry, item: EchoMediaItem): EchoMusicItem = when (item) {
-        is Track -> trackToItem(entry, item)
-        is Album -> {
-            entry.albumCache[item.id] = item
-            EchoMusicItem(
-                id = item.id,
-                providerId = entry.providerId,
-                title = item.title,
-                subtitle = item.artists.joinToString(", ") { it.name }.ifBlank { item.subtitle.orEmpty() },
-                artist = item.artists.joinToString(", ") { it.name },
-                artworkUrl = imageUrlOf(item.cover),
-                kind = EchoMusicItemKind.ALBUM
+    private fun convertShelvesToMusicShelves(
+        entry: LoadedEchoEntry,
+        shelves: List<Shelf>
+    ): List<EchoMusicShelf> {
+        val out = mutableListOf<EchoMusicShelf>()
+        val looseItems = mutableListOf<EchoMusicItem>()
+        shelves.forEachIndexed { idx, shelf ->
+            when (shelf) {
+                is Shelf.Lists.Items -> {
+                    val mapped = shelf.list.mapNotNull { mediaToEchoItem(entry, it) }
+                    if (mapped.isNotEmpty()) {
+                        out.add(
+                            EchoMusicShelf(
+                                id = "${entry.providerId}_${shelf.id.ifBlank { "items_$idx" }}",
+                                title = shelf.title.ifBlank { entry.plugin.displayName },
+                                subtitle = shelf.subtitle,
+                                items = mapped
+                            )
+                        )
+                    }
+                }
+
+                is Shelf.Lists.Tracks -> {
+                    val mapped = shelf.list.map { trackToEchoItem(entry, it) }
+                    if (mapped.isNotEmpty()) {
+                        out.add(
+                            EchoMusicShelf(
+                                id = "${entry.providerId}_${shelf.id.ifBlank { "tracks_$idx" }}",
+                                title = shelf.title.ifBlank { "Tracks" },
+                                subtitle = shelf.subtitle,
+                                items = mapped
+                            )
+                        )
+                    }
+                }
+
+                is Shelf.Item -> {
+                    mediaToEchoItem(entry, shelf.media)?.let { looseItems.add(it) }
+                }
+
+                is Shelf.Lists.Categories,
+                is Shelf.Category -> Unit
+            }
+        }
+        if (looseItems.isNotEmpty()) {
+            out.add(
+                EchoMusicShelf(
+                    id = "${entry.providerId}_results",
+                    title = if (out.isEmpty()) entry.plugin.displayName else "More Results",
+                    items = looseItems
+                )
             )
         }
-        is Playlist -> {
-            entry.playlistCache[item.id] = item
-            EchoMusicItem(
-                id = item.id,
-                providerId = entry.providerId,
-                title = item.title,
-                subtitle = item.authors.joinToString(", ") { it.name }.ifBlank { item.subtitle.orEmpty() },
-                artist = item.authors.joinToString(", ") { it.name },
-                artworkUrl = imageUrlOf(item.cover),
-                kind = EchoMusicItemKind.PLAYLIST
-            )
-        }
-        is Artist -> {
-            entry.artistCache[item.id] = item
-            EchoMusicItem(
-                id = item.id,
-                providerId = entry.providerId,
-                title = item.name,
-                subtitle = item.subtitle.orEmpty(),
-                artist = item.name,
-                artworkUrl = imageUrlOf(item.cover),
-                kind = EchoMusicItemKind.ARTIST
-            )
-        }
-        else -> EchoMusicItem(
-            id = item.id,
-            providerId = entry.providerId,
-            title = item.title,
-            subtitle = item.subtitle.orEmpty(),
-            artworkUrl = imageUrlOf(item.cover),
-            kind = EchoMusicItemKind.RADIO
-        )
+        return out
     }
 
-    private fun trackToItem(entry: LoadedEchoEntry, track: Track): EchoMusicItem {
+    private fun trackToEchoItem(entry: LoadedEchoEntry, track: Track): EchoMusicItem {
         entry.trackCache[track.id] = track
         val artistStr = track.artists.joinToString(", ") { it.name }
         return EchoMusicItem(
             id = track.id,
             providerId = entry.providerId,
-            title = track.title,
-            subtitle = listOfNotNull(
-                artistStr.takeIf { it.isNotBlank() },
-                track.album?.title?.takeIf { it.isNotBlank() }
-            ).joinToString(" • ").ifBlank { track.subtitle.orEmpty() },
-            artist = artistStr.ifBlank { entry.info.name },
+            title = track.title.ifBlank { track.id },
+            subtitle = track.subtitle ?: artistStr,
+            artist = artistStr,
             albumTitle = track.album?.title,
             artworkUrl = imageUrlOf(track.cover),
-            durationSeconds = ((track.duration ?: 0L) / 1000L).toInt(),
+            durationSeconds = ((track.duration ?: 0L) / 1000L).toInt().coerceAtLeast(0),
             kind = EchoMusicItemKind.TRACK
         )
     }
 
+    private fun mediaToEchoItem(entry: LoadedEchoEntry, item: EchoMediaItem): EchoMusicItem? = when (item) {
+        is Track -> trackToEchoItem(entry, item)
+        is Album -> {
+            entry.albumCache[item.id] = item
+            val artistStr = item.artists.joinToString(", ") { it.name }
+            EchoMusicItem(
+                id = item.id,
+                providerId = entry.providerId,
+                title = item.title.ifBlank { item.id },
+                subtitle = item.subtitle ?: artistStr.ifBlank { "Album" },
+                artist = artistStr,
+                artworkUrl = imageUrlOf(item.cover),
+                kind = EchoMusicItemKind.ALBUM
+            )
+        }
+
+        is Playlist -> {
+            entry.playlistCache[item.id] = item
+            val authorStr = item.authors.joinToString(", ") { it.name }
+            EchoMusicItem(
+                id = item.id,
+                providerId = entry.providerId,
+                title = item.title.ifBlank { item.id },
+                subtitle = item.subtitle ?: authorStr.ifBlank { "Playlist" },
+                artist = authorStr,
+                artworkUrl = imageUrlOf(item.cover),
+                kind = EchoMusicItemKind.PLAYLIST
+            )
+        }
+
+        is Artist -> {
+            entry.artistCache[item.id] = item
+            EchoMusicItem(
+                id = item.id,
+                providerId = entry.providerId,
+                title = item.name.ifBlank { item.id },
+                subtitle = item.subtitle ?: "Artist",
+                artist = item.name,
+                artworkUrl = imageUrlOf(item.cover),
+                kind = EchoMusicItemKind.ARTIST
+            )
+        }
+
+        is Radio -> {
+            EchoMusicItem(
+                id = item.id,
+                providerId = entry.providerId,
+                title = item.title.ifBlank { item.id },
+                subtitle = item.subtitle ?: "Radio",
+                artworkUrl = imageUrlOf(item.cover),
+                kind = EchoMusicItemKind.RADIO
+            )
+        }
+    }
+
+    // ==================== Headless WebViewClient for Echo Extensions ====================
+
+    private fun createHeadlessWebViewClient(): WebViewClient = object : WebViewClient {
+        override suspend fun await(
+            showWebView: Boolean,
+            reason: String,
+            request: WebViewRequest<String>
+        ): Result<String?> = withContext(ioDispatcher) {
+            runCatching {
+                val url = request.initialUrl.url
+                val builder = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", KestrelCookieJar.getEffectiveUserAgent(url))
+                request.initialUrl.headers.forEach { (k, v) -> builder.header(k, v) }
+                okHttpClient.newCall(builder.build()).execute().use { resp ->
+                    resp.body?.string()
+                }
+            }
+        }
+    }
+
+    // ==================== Class Discovery (AXML + DEX + PM) ====================
+
+    private fun instantiateEchoClient(clazz: Class<*>): ExtensionClient {
+        // 1. No-arg constructor
+        runCatching {
+            val ctor = clazz.getDeclaredConstructor()
+            ctor.isAccessible = true
+            return ctor.newInstance() as ExtensionClient
+        }
+        // 2. Context constructor
+        runCatching {
+            val ctor = clazz.getDeclaredConstructor(Context::class.java)
+            ctor.isAccessible = true
+            return ctor.newInstance(context) as ExtensionClient
+        }
+        // 3. Kotlin object singleton INSTANCE
+        runCatching {
+            val instField = clazz.getDeclaredField("INSTANCE")
+            instField.isAccessible = true
+            val obj = instField.get(null)
+            if (obj is ExtensionClient) return obj
+        }
+        // 4. Default-args Kotlin synthetic constructor or first public constructor with nulls/defaults
+        clazz.declaredConstructors.firstOrNull()?.let { ctor ->
+            ctor.isAccessible = true
+            val params = ctor.parameterTypes.map { pt ->
+                when {
+                    Context::class.java.isAssignableFrom(pt) -> context
+                    pt == Boolean::class.javaPrimitiveType -> false
+                    pt == Int::class.javaPrimitiveType -> 0
+                    pt == Long::class.javaPrimitiveType -> 0L
+                    pt == Float::class.javaPrimitiveType -> 0f
+                    pt == Double::class.javaPrimitiveType -> 0.0
+                    else -> null
+                }
+            }.toTypedArray()
+            return ctor.newInstance(*params) as ExtensionClient
+        }
+        error("No usable constructor found on ${clazz.name}")
+    }
+
     private fun discoverEchoClassNames(apkFile: File, plugin: PluginMetadata): List<String> {
         val found = LinkedHashSet<String>()
+
+        // 1. Parse binary AndroidManifest.xml (AXML) directly from the .eapk/.apk archive.
+        //    Official Echo extensions declare `<meta-data android:name="class" android:value="dev.brahmkshatriya.echo.extension.FooExtension"/>`.
         runCatching {
+            ZipFile(apkFile).use { zip ->
+                val manifestEntry = zip.getEntry("AndroidManifest.xml")
+                if (manifestEntry != null) {
+                    val bytes = zip.getInputStream(manifestEntry).use { it.readBytes() }
+                    extractEchoClassesFromAxml(bytes).forEach { found.add(it) }
+                }
+            }
+        }
+
+        // 2. PackageManager fallback (copy .eapk -> temp .apk because Android PM rejects .eapk filenames).
+        runCatching {
+            val pmFile = if (apkFile.extension.equals("apk", ignoreCase = true)) {
+                apkFile
+            } else {
+                File(context.cacheDir, "echo_pm_${plugin.internalName.hashCode()}.apk").apply {
+                    apkFile.copyTo(this, overwrite = true)
+                }
+            }
             val pm = context.packageManager
-            val pkgInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 pm.getPackageArchiveInfo(
-                    apkFile.absolutePath,
+                    pmFile.absolutePath,
                     PackageManager.PackageInfoFlags.of(PackageManager.GET_META_DATA.toLong())
                 )
             } else {
                 @Suppress("DEPRECATION")
-                pm.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.GET_META_DATA)
+                pm.getPackageArchiveInfo(pmFile.absolutePath, PackageManager.GET_META_DATA)
             }
-            val meta = pkgInfo?.applicationInfo?.metaData
-            val rawClass = meta?.getString("class")
-                ?: meta?.getString("echo.extension.class")
-                ?: meta?.getString("extension.class")
-            val pkg = pkgInfo?.packageName.orEmpty()
-            if (!rawClass.isNullOrBlank()) {
-                val fqcn = if (rawClass.startsWith(".")) "$pkg$rawClass" else rawClass
-                found.add(fqcn)
-            }
-        }
-        // Fallback scan for Echo extension manifest metadata inside ZIP entries if PM returns null
-        runCatching {
-            ZipFile(apkFile).use { zip ->
-                val entries = zip.entries()
-                while (entries.hasMoreElements()) {
-                    val name = entries.nextElement().name
-                    if (name.endsWith("Extension.class")) {
-                        found.add(name.removeSuffix(".class").replace('/', '.'))
+            val meta = info?.applicationInfo?.metaData
+            val pkg = info?.packageName.orEmpty()
+            for (key in listOf("class", "echo.extension.class", "extension.class", "mainClass")) {
+                val raw = meta?.getString(key)?.trim().orEmpty()
+                if (raw.isNotBlank()) {
+                    val fqcn = when {
+                        raw.startsWith(".") && pkg.isNotBlank() -> "$pkg$raw"
+                        raw.contains('.') -> raw
+                        pkg.isNotBlank() -> "$pkg.$raw"
+                        else -> "dev.brahmkshatriya.echo.extension.$raw"
                     }
+                    found.add(fqcn)
                 }
             }
+            if (pmFile != apkFile) pmFile.delete()
         }
+
+        // 3. Direct DEX (`classes*.dex`) class_defs scan — 100% immune to mismatched class names
+        //    (e.g. `AniDBExtension`, `ADSpotifyExtension`, `SaavnExtension`, `AndroidED`, `EDExtension`).
+        runCatching {
+            val dexClasses = scanDexClassNames(apkFile)
+            val echoPkgClasses = dexClasses.filter { cls ->
+                !cls.contains('$') && (
+                    cls.startsWith("dev.brahmkshatriya.echo.extension.") ||
+                        cls.endsWith("Extension")
+                    )
+            }
+            // Prioritize classes directly in `dev.brahmkshatriya.echo.extension.*` whose name ends in Extension
+            echoPkgClasses
+                .sortedWith(
+                    compareByDescending<String> { it.startsWith("dev.brahmkshatriya.echo.extension.") }
+                        .thenByDescending { it.endsWith("Extension") }
+                        .thenBy { it.count { ch -> ch == '.' } }
+                )
+                .forEach { found.add(it) }
+            // Also keep non-inner classes in non-library packages as last resort
+            dexClasses
+                .filter { cls ->
+                    !cls.contains('$') &&
+                        !cls.startsWith("kotlin.") &&
+                        !cls.startsWith("kotlinx.") &&
+                        !cls.startsWith("java.") &&
+                        !cls.startsWith("javax.") &&
+                        !cls.startsWith("android.") &&
+                        !cls.startsWith("androidx.") &&
+                        !cls.startsWith("com.google.") &&
+                        !cls.startsWith("okhttp3.") &&
+                        !cls.startsWith("okio.") &&
+                        !cls.startsWith("org.") &&
+                        !cls.startsWith("io.ktor.") &&
+                        !cls.startsWith("dev.brahmkshatriya.echo.common.")
+                }
+                .take(80)
+                .forEach { found.add(it) }
+        }
+
+        // 4. Conventional Echo class name heuristics as final fallback
         val cleanId = plugin.internalName.replace(Regex("[^A-Za-z0-9]"), "")
-        if (cleanId.isNotBlank()) {
-            val cap = cleanId.replaceFirstChar { it.uppercase() }
+        val cleanName = plugin.displayName.replace(Regex("[^A-Za-z0-9]"), "")
+        for (stem in listOf(cleanName, cleanId).filter { it.isNotBlank() }) {
+            val cap = stem.replaceFirstChar { it.uppercaseChar() }
             found.add("dev.brahmkshatriya.echo.extension.${cap}Extension")
+            found.add("dev.brahmkshatriya.echo.extension.$cap")
         }
+
         return found.toList()
     }
 
-    private fun instantiateEchoClient(clazz: Class<*>): ExtensionClient? {
-        runCatching {
-            val ctor = clazz.getDeclaredConstructor().apply { isAccessible = true }
-            return ctor.newInstance() as? ExtensionClient
+    /**
+     * Extracts Echo extension class names from the string pool of a binary AndroidManifest.xml (AXML).
+     */
+    private fun extractEchoClassesFromAxml(bytes: ByteArray): List<String> {
+        if (bytes.size < 32) return emptyList()
+        val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        val strings = mutableListOf<String>()
+        try {
+            // Walk chunks starting after 8-byte XML header
+            var offset = 8
+            while (offset + 8 <= bytes.size) {
+                val chunkType = buf.getShort(offset).toInt() and 0xFFFF
+                val headerSize = buf.getShort(offset + 2).toInt() and 0xFFFF
+                val chunkSize = buf.getInt(offset + 4)
+                if (chunkSize <= 0 || offset + chunkSize > bytes.size) break
+                if (chunkType == 0x0001) { // RES_STRING_POOL_TYPE
+                    val stringCount = buf.getInt(offset + 8)
+                    val flags = buf.getInt(offset + 16)
+                    val stringsStart = buf.getInt(offset + 20)
+                    val isUtf8 = (flags and (1 shl 8)) != 0
+                    val offsetsBase = offset + headerSize
+                    val dataBase = offset + stringsStart
+                    for (i in 0 until stringCount) {
+                        val strOffset = buf.getInt(offsetsBase + i * 4)
+                        val p = dataBase + strOffset
+                        if (p < 0 || p >= bytes.size) continue
+                        val str = if (isUtf8) readAxmlUtf8(bytes, p) else readAxmlUtf16(bytes, p)
+                        if (str.isNotBlank()) strings.add(str)
+                    }
+                    break
+                }
+                offset += chunkSize
+            }
+        } catch (_: Throwable) {
         }
-        runCatching {
-            val ctor = clazz.getDeclaredConstructor(Context::class.java).apply { isAccessible = true }
-            return ctor.newInstance(context.applicationContext) as? ExtensionClient
+
+        val pkg = strings.firstOrNull {
+            it.startsWith("dev.brahmkshatriya.echo.extension.") && it.count { c -> c == '.' } >= 4 && !it.endsWith("Extension")
         }
-        return null
+        val candidates = LinkedHashSet<String>()
+        for (s in strings) {
+            val trimmed = s.trim()
+            if (trimmed.startsWith("dev.brahmkshatriya.echo.extension.") &&
+                trimmed.substringAfterLast('.').firstOrNull()?.isUpperCase() == true
+            ) {
+                candidates.add(trimmed)
+            } else if (trimmed.startsWith(".") && trimmed.length > 2 && trimmed[1].isUpperCase() && pkg != null) {
+                candidates.add("$pkg$trimmed")
+            }
+        }
+        return candidates.toList()
+    }
+
+    private fun readAxmlUtf8(bytes: ByteArray, start: Int): String {
+        var pos = start
+        // char length (1 or 2 bytes)
+        if (pos >= bytes.size) return ""
+        if ((bytes[pos++].toInt() and 0x80) != 0) pos++
+        if (pos >= bytes.size) return ""
+        var byteLen = bytes[pos++].toInt() and 0xFF
+        if ((byteLen and 0x80) != 0 && pos < bytes.size) {
+            byteLen = ((byteLen and 0x7F) shl 8) or (bytes[pos++].toInt() and 0xFF)
+        }
+        if (byteLen <= 0 || pos + byteLen > bytes.size) return ""
+        return String(bytes, pos, byteLen, Charsets.UTF_8)
+    }
+
+    private fun readAxmlUtf16(bytes: ByteArray, start: Int): String {
+        if (start + 2 > bytes.size) return ""
+        var pos = start
+        var charLen = (bytes[pos].toInt() and 0xFF) or ((bytes[pos + 1].toInt() and 0xFF) shl 8)
+        pos += 2
+        if ((charLen and 0x8000) != 0 && pos + 2 <= bytes.size) {
+            val low = (bytes[pos].toInt() and 0xFF) or ((bytes[pos + 1].toInt() and 0xFF) shl 8)
+            charLen = ((charLen and 0x7FFF) shl 16) or low
+            pos += 2
+        }
+        val byteLen = charLen * 2
+        if (byteLen <= 0 || pos + byteLen > bytes.size) return ""
+        return String(bytes, pos, byteLen, Charsets.UTF_16LE)
     }
 
     /**
-     * Echo Video Source Adapter — bridges Anime / Movie / Series / Drama / IPTV Echo extensions
-     * (e.g. KissKH, AniKoto, AniDB, Torrentio, IPTV-Org) directly into Kestrel's Home tab!
+     * Parses `classes*.dex` headers in pure Kotlin to list every defined class name in the archive.
      */
-    private inner class EchoVideoSourceAdapter(
+    private fun scanDexClassNames(apkFile: File): List<String> {
+        val result = LinkedHashSet<String>()
+        ZipFile(apkFile).use { zip ->
+            val entries = zip.entries()
+            while (entries.hasMoreElements()) {
+                val entry = entries.nextElement()
+                if (!entry.name.endsWith(".dex", ignoreCase = true)) continue
+                val dex = zip.getInputStream(entry).use { it.readBytes() }
+                parseDexDefinedClasses(dex, result)
+            }
+        }
+        return result.toList()
+    }
+
+    private fun parseDexDefinedClasses(dex: ByteArray, out: MutableSet<String>) {
+        if (dex.size < 112) return
+        if (dex[0] != 'd'.code.toByte() || dex[1] != 'e'.code.toByte() || dex[2] != 'x'.code.toByte()) return
+        val buf = ByteBuffer.wrap(dex).order(ByteOrder.LITTLE_ENDIAN)
+        val stringIdsSize = buf.getInt(56)
+        val stringIdsOff = buf.getInt(60)
+        val typeIdsSize = buf.getInt(64)
+        val typeIdsOff = buf.getInt(68)
+        val classDefsSize = buf.getInt(96)
+        val classDefsOff = buf.getInt(100)
+        if (stringIdsSize <= 0 || typeIdsSize <= 0 || classDefsSize <= 0) return
+
+        for (i in 0 until classDefsSize) {
+            val defOff = classDefsOff + i * 32
+            if (defOff + 4 > dex.size) break
+            val typeIdx = buf.getInt(defOff)
+            if (typeIdx < 0 || typeIdx >= typeIdsSize) continue
+            val typeOff = typeIdsOff + typeIdx * 4
+            if (typeOff + 4 > dex.size) continue
+            val strIdx = buf.getInt(typeOff)
+            if (strIdx < 0 || strIdx >= stringIdsSize) continue
+            val strIdOff = stringIdsOff + strIdx * 4
+            if (strIdOff + 4 > dex.size) continue
+            val strDataOff = buf.getInt(strIdOff)
+            val descriptor = readDexMutf8(dex, strDataOff) ?: continue
+            if (descriptor.startsWith("L") && descriptor.endsWith(";")) {
+                out.add(descriptor.substring(1, descriptor.length - 1).replace('/', '.'))
+            }
+        }
+    }
+
+    private fun readDexMutf8(dex: ByteArray, startOffset: Int): String? {
+        if (startOffset < 0 || startOffset >= dex.size) return null
+        var pos = startOffset
+        // Skip ULEB128 utf16_size
+        var shift = 0
+        while (pos < dex.size && shift < 35) {
+            val b = dex[pos++].toInt() and 0xFF
+            if ((b and 0x80) == 0) break
+            shift += 7
+        }
+        val strStart = pos
+        while (pos < dex.size && dex[pos].toInt() != 0) pos++
+        if (pos <= strStart) return null
+        return String(dex, strStart, pos - strStart, Charsets.UTF_8)
+    }
+
+    // ==================== Echo Video SourceProvider Adapter (Home Tab) ====================
+
+    private class EchoVideoSourceAdapter(
         private val entry: LoadedEchoEntry,
         private val ioDispatcher: CoroutineDispatcher
     ) : SourceProvider {
+
         override val providerId: String = entry.providerId
         override val pluginId: String = entry.plugin.id
         override val name: String = entry.plugin.displayName
         override val language: String = entry.plugin.language
         override val repoType: RepoType = RepoType.ECHO
         override val supportedTypes: Set<MediaType> = buildSet {
-            val blob = (entry.plugin.displayName + " " + entry.plugin.description + " " + entry.plugin.tvTypes.joinToString(" ")).lowercase()
-            if ("anime" in blob || "ani" in blob) add(MediaType.ANIME)
-            if ("movie" in blob || "film" in blob || "torrent" in blob) add(MediaType.MOVIE)
-            if ("series" in blob || "drama" in blob || "show" in blob || "tv" in blob) add(MediaType.TV_SERIES)
-            if ("iptv" in blob || "live" in blob) add(MediaType.LIVE)
+            val blob = "${entry.plugin.internalName} ${entry.plugin.displayName} ${entry.plugin.tvTypes.joinToString(" ")}".lowercase()
+            if (blob.contains("anime") || blob.contains("anikoto") || blob.contains("anidb")) add(MediaType.ANIME)
+            if (blob.contains("iptv") || blob.contains("live")) add(MediaType.LIVE)
+            if (blob.contains("movie")) add(MediaType.MOVIE)
+            if (blob.contains("drama") || blob.contains("kisskh") || blob.contains("tv") || blob.contains("series")) add(MediaType.TV_SERIES)
             if (isEmpty()) {
                 add(MediaType.ANIME)
                 add(MediaType.MOVIE)
@@ -570,11 +975,12 @@ class EchoExtensionEngine @Inject constructor(
         override suspend fun getCatalog(page: Int): Result<List<CatalogRow>> = withContext(ioDispatcher) {
             runCatching {
                 val homeClient = entry.client as? HomeFeedClient ?: return@runCatching emptyList()
-                val rawShelves = loadFirstPageShelves(homeClient.loadHomeFeed())
-                rawShelves.mapNotNull { shelf ->
+                val shelves = loadFirstPageShelves(homeClient.loadHomeFeed())
+                shelves.mapIndexedNotNull { idx, shelf ->
                     val items = extractMediaItems(shelf).map { mediaToSummary(it) }
-                    if (items.isEmpty()) null else CatalogRow(
-                        id = "${providerId}_${shelf.id.ifBlank { shelf.title }}",
+                    if (items.isEmpty()) return@mapIndexedNotNull null
+                    CatalogRow(
+                        id = "${providerId}_row_$idx",
                         providerId = providerId,
                         providerName = name,
                         title = shelf.title.ifBlank { name },
@@ -585,26 +991,20 @@ class EchoExtensionEngine @Inject constructor(
             }
         }
 
-        override suspend fun search(query: String, page: Int): Result<List<MediaSummary>> =
-            withContext(ioDispatcher) {
-                runCatching {
-                    val searchClient = entry.client as? SearchFeedClient ?: return@runCatching emptyList()
-                    val rawShelves = loadFirstPageShelves(searchClient.loadSearchFeed(query))
-                    rawShelves.flatMap { extractMediaItems(it) }
-                        .distinctBy { it.id }
-                        .map { mediaToSummary(it) }
-                }
-            }
-
-        override suspend fun load(url: String): Result<MediaDetails> = withContext(ioDispatcher) {
+        override suspend fun search(query: String, page: Int): Result<List<MediaSummary>> = withContext(ioDispatcher) {
             runCatching {
-                val parts = url.split("::", limit = 2)
-                val kind = parts.getOrNull(0).orEmpty()
-                val rawId = parts.getOrNull(1) ?: url
-                val defaultType = supportedTypes.firstOrNull() ?: MediaType.TV_SERIES
+                val searchClient = entry.client as? SearchFeedClient ?: return@runCatching emptyList()
+                val shelves = loadFirstPageShelves(searchClient.loadSearchFeed(query))
+                shelves.flatMap { extractMediaItems(it) }.map { mediaToSummary(it) }.distinctBy { it.url }
+            }
+        }
 
-                when (kind) {
-                    "album" -> {
+        override suspend fun loadDetails(url: String): Result<MediaDetails> = withContext(ioDispatcher) {
+            runCatching {
+                val defaultType = supportedTypes.firstOrNull() ?: MediaType.TV_SERIES
+                when {
+                    url.startsWith("album::") -> {
+                        val rawId = url.removePrefix("album::")
                         val albumClient = entry.client as? AlbumClient
                         val seed = entry.albumCache[rawId] ?: Album(id = rawId, title = rawId)
                         val loaded = albumClient?.let { runCatching { it.loadAlbum(seed) }.getOrDefault(seed) } ?: seed
@@ -613,7 +1013,7 @@ class EchoExtensionEngine @Inject constructor(
                         }.orEmpty()
                         tracks.forEach { entry.trackCache[it.id] = it }
                         MediaDetails(
-                            id = loaded.id,
+                            id = "${providerId}:$rawId",
                             providerId = providerId,
                             providerName = name,
                             title = loaded.title,
@@ -623,27 +1023,30 @@ class EchoExtensionEngine @Inject constructor(
                             posterUrl = imageUrlOf(loaded.cover).takeIf { it.isNotBlank() },
                             episodes = tracks.mapIndexed { idx, t ->
                                 Episode(
-                                    id = t.id,
+                                    id = "${providerId}:ep:${t.id}",
                                     name = t.title.ifBlank { "Episode ${idx + 1}" },
-                                    season = 1,
                                     episodeNumber = idx + 1,
+                                    seasonNumber = 1,
                                     dataUrl = "track::${t.id}",
-                                    posterUrl = imageUrlOf(t.cover).takeIf { it.isNotBlank() }
+                                    posterUrl = imageUrlOf(t.cover).takeIf { it.isNotBlank() },
+                                    description = t.description ?: t.subtitle
                                 )
                             }
                         )
                     }
 
-                    "playlist" -> {
+                    url.startsWith("playlist::") -> {
+                        val rawId = url.removePrefix("playlist::")
                         val playlistClient = entry.client as? PlaylistClient
-                        val seed = entry.playlistCache[rawId] ?: Playlist(id = rawId, title = rawId, isEditable = false)
+                        val seed = entry.playlistCache[rawId]
+                            ?: Playlist(id = rawId, title = rawId, isEditable = false)
                         val loaded = playlistClient?.let { runCatching { it.loadPlaylist(seed) }.getOrDefault(seed) } ?: seed
                         val tracks = playlistClient?.let {
                             runCatching { loadFeedTracks(it.loadTracks(loaded)) }.getOrDefault(emptyList())
                         }.orEmpty()
                         tracks.forEach { entry.trackCache[it.id] = it }
                         MediaDetails(
-                            id = loaded.id,
+                            id = "${providerId}:$rawId",
                             providerId = providerId,
                             providerName = name,
                             title = loaded.title,
@@ -653,24 +1056,26 @@ class EchoExtensionEngine @Inject constructor(
                             posterUrl = imageUrlOf(loaded.cover).takeIf { it.isNotBlank() },
                             episodes = tracks.mapIndexed { idx, t ->
                                 Episode(
-                                    id = t.id,
+                                    id = "${providerId}:ep:${t.id}",
                                     name = t.title.ifBlank { "Episode ${idx + 1}" },
-                                    season = 1,
                                     episodeNumber = idx + 1,
+                                    seasonNumber = 1,
                                     dataUrl = "track::${t.id}",
-                                    posterUrl = imageUrlOf(t.cover).takeIf { it.isNotBlank() }
+                                    posterUrl = imageUrlOf(t.cover).takeIf { it.isNotBlank() },
+                                    description = t.description ?: t.subtitle
                                 )
                             }
                         )
                     }
 
                     else -> {
+                        val rawId = url.removePrefix("track::")
                         val trackClient = entry.client as? TrackClient
                         val seed = entry.trackCache[rawId] ?: Track(id = rawId, title = rawId)
                         val loaded = trackClient?.let { runCatching { it.loadTrack(seed, false) }.getOrDefault(seed) } ?: seed
                         entry.trackCache[loaded.id] = loaded
                         MediaDetails(
-                            id = loaded.id,
+                            id = "${providerId}:${loaded.id}",
                             providerId = providerId,
                             providerName = name,
                             title = loaded.title,
@@ -701,8 +1106,8 @@ class EchoExtensionEngine @Inject constructor(
                         is Streamable.Media.Server -> {
                             media.sources.filterIsInstance<Streamable.Source.Http>().forEachIndexed { idx, src ->
                                 val fmt = when {
-                                    src.type == Streamable.Source.Http.Type.HLS || src.request.url.contains(".m3u8", true) -> StreamFormat.HLS
-                                    src.type == Streamable.Source.Http.Type.DASH || src.request.url.contains(".mpd", true) -> StreamFormat.DASH
+                                    src.type == Streamable.SourceType.HLS || src.request.url.contains(".m3u8", true) -> StreamFormat.HLS
+                                    src.type == Streamable.SourceType.DASH || src.request.url.contains(".mpd", true) -> StreamFormat.DASH
                                     src.request.url.contains(".mp4", true) -> StreamFormat.MP4
                                     else -> StreamFormat.OTHER
                                 }
@@ -722,17 +1127,19 @@ class EchoExtensionEngine @Inject constructor(
                                 )
                             }
                         }
+
                         is Streamable.Media.Subtitle -> {
-                            if (media.subtitle.startsWith("http", ignoreCase = true)) {
+                            if (media.url.startsWith("http", ignoreCase = true)) {
                                 subtitles.add(
                                     SubtitleTrack(
-                                        url = media.subtitle,
+                                        url = media.url,
                                         language = streamable.title ?: "en",
                                         label = streamable.title ?: "Subtitle"
                                     )
                                 )
                             }
                         }
+
                         else -> Unit
                     }
                 }
@@ -753,14 +1160,17 @@ class EchoExtensionEngine @Inject constructor(
                     entry.trackCache[item.id] = item
                     "track::${item.id}"
                 }
+
                 is Album -> {
                     entry.albumCache[item.id] = item
                     "album::${item.id}"
                 }
+
                 is Playlist -> {
                     entry.playlistCache[item.id] = item
                     "playlist::${item.id}"
                 }
+
                 else -> "track::${item.id}"
             }
             return MediaSummary(
@@ -806,23 +1216,29 @@ class EchoExtensionEngine @Inject constructor(
                 blob.contains("drama")
         }
 
-        private suspend fun <T> loadPagedItems(paged: PagedData<T>): List<T> = when (paged) {
-            is PagedData.Single -> paged.load()
-            is PagedData.Continuous -> paged.loadPage(null).data
-        }
+        private suspend fun <T : Any> loadPagedItems(paged: PagedData<T>): List<T> =
+            runCatching { paged.loadPage(null).data }
+                .getOrElse { runCatching { paged.loadAll() }.getOrDefault(emptyList()) }
 
         private suspend fun loadFirstPageShelves(feed: Feed<Shelf>): List<Shelf> {
-            val firstTab = feed.tabs.firstOrNull()
-            return runCatching { loadPagedItems(feed.getPagedData(firstTab)) }.getOrDefault(emptyList())
+            val firstTab = feed.notSortTabs.firstOrNull() ?: feed.tabs.firstOrNull()
+            return runCatching {
+                val feedData = feed.getPagedData(firstTab)
+                loadPagedItems(feedData.pagedData)
+            }.getOrDefault(emptyList())
         }
 
         private suspend fun loadFeedTracks(feed: Feed<Track>): List<Track> {
-            val firstTab = feed.tabs.firstOrNull()
-            return runCatching { loadPagedItems(feed.getPagedData(firstTab)) }.getOrDefault(emptyList())
+            val firstTab = feed.notSortTabs.firstOrNull() ?: feed.tabs.firstOrNull()
+            return runCatching {
+                val feedData = feed.getPagedData(firstTab)
+                loadPagedItems(feedData.pagedData)
+            }.getOrDefault(emptyList())
         }
 
         private fun imageUrlOf(holder: ImageHolder?): String = when (holder) {
-            is ImageHolder.UrlRequestImageHolder -> holder.request.url
+            is ImageHolder.NetworkRequestImageHolder -> holder.request.url
+            is ImageHolder.ResourceUriImageHolder -> holder.uri
             else -> ""
         }
     }

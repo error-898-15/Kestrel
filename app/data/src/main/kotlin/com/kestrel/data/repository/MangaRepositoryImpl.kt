@@ -351,6 +351,47 @@ class MangaRepositoryImpl @Inject constructor(
             }
         }
 
+    private fun buildDownloadUrlCandidates(rawUrl: String): List<String> {
+        val clean = urlResolver.rewriteGitHostUrl(rawUrl.trim()).replace(" ", "%20")
+        val list = mutableListOf(clean)
+        val rawRegex = Regex("^https?://raw\\.githubusercontent\\.com/([^/]+)/([^/]+)/(?:refs/heads/)?([^/]+)/(.*)$")
+        rawRegex.matchEntire(clean)?.let { m ->
+            val (owner, repo, branch, path) = m.destructured
+            list.add("https://cdn.jsdelivr.net/gh/$owner/$repo@$branch/$path")
+        }
+        // Fallback for GitHub Pages (`<owner>.github.io/<repo>/<path>`) -> raw + jsDelivr gh-pages
+        val ghPagesRegex = Regex("^https?://([^./]+)\\.github\\.io/([^/]+)/(.*)$", RegexOption.IGNORE_CASE)
+        ghPagesRegex.matchEntire(clean)?.let { m ->
+            val (owner, repo, path) = m.destructured
+            list.add("https://raw.githubusercontent.com/$owner/$repo/gh-pages/$path")
+            list.add("https://cdn.jsdelivr.net/gh/$owner/$repo@gh-pages/$path")
+        }
+        return list.distinct()
+    }
+
+    private fun downloadBytesWithMirrors(rawUrl: String, label: String): ByteArray {
+        val candidates = buildDownloadUrlCandidates(rawUrl)
+        var lastErr: Throwable? = null
+        for (url in candidates) {
+            try {
+                val req = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", RepoUrlResolver.BROWSER_USER_AGENT)
+                    .header("Accept", "*/*")
+                    .build()
+                okHttpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) error("HTTP ${resp.code} downloading $label")
+                    val bytes = resp.body?.bytes() ?: error("Empty download response for $label")
+                    if (bytes.size > 16) return bytes
+                    error("Downloaded package is empty for $label")
+                }
+            } catch (t: Throwable) {
+                lastErr = t
+            }
+        }
+        throw lastErr ?: IllegalStateException("Download failed for $label")
+    }
+
     private suspend fun installSuwattePaperbackOrAidoku(current: MangaExtensionMetadata): MangaExtensionMetadata {
         require(current.apkUrl.isNotBlank()) { "No bundle URL provided for ${current.name}" }
         val kindDir = when (current.pluginKind) {
@@ -367,19 +408,18 @@ class MangaRepositoryImpl @Inject constructor(
         }
         val dir = File(context.filesDir, "$kindDir/${current.repoId}").apply { mkdirs() }
         val outFile = File(dir, "${safeHash(current.packageName)}.$fileExt")
-        val req = Request.Builder()
-            .url(current.apkUrl)
-            .header("User-Agent", RepoUrlResolver.BROWSER_USER_AGENT)
-            .build()
-        okHttpClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) error("HTTP ${resp.code} downloading ${current.name}")
-            resp.body?.byteStream()?.use { input ->
-                outFile.outputStream().use { output -> input.copyTo(output) }
-            } ?: error("Empty download response for ${current.name}")
+        val bytes = downloadBytesWithMirrors(current.apkUrl, current.name)
+        if (current.pluginKind == MangaPluginKind.AIDOKU) {
+            require(bytes.size > 64 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte()) {
+                "Downloaded Aidoku package is not a valid .aix archive for ${current.name}"
+            }
+        } else if (current.pluginKind == MangaPluginKind.PAPERBACK || current.pluginKind == MangaPluginKind.PAPERBACK_NOVEL) {
+            val head = bytes.copyOfRange(0, bytes.size.coerceAtMost(256)).decodeToString().trimStart()
+            require(!head.startsWith("<!DOCTYPE", true) && !head.startsWith("<html", true)) {
+                "Paperback source URL returned HTML instead of JavaScript for ${current.name}"
+            }
         }
-        require(outFile.exists() && outFile.length() > 32L) {
-            "Downloaded package is empty for ${current.name}"
-        }
+        outFile.writeBytes(bytes)
         val baseInstalled = current.copy(
             localApkPath = outFile.absolutePath,
             isEnabled = true,
@@ -406,28 +446,27 @@ class MangaRepositoryImpl @Inject constructor(
         require(manifestUrl.startsWith("http://") || manifestUrl.startsWith("https://")) {
             "Invalid Seanime manga manifest URL for ${current.name}"
         }
-        val req = Request.Builder()
-            .url(manifestUrl)
-            .header("User-Agent", RepoUrlResolver.BROWSER_USER_AGENT)
-            .build()
-        val manifestBody = okHttpClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) error("HTTP ${resp.code} fetching Seanime manifest for ${current.name}")
-            resp.body?.string().orEmpty()
-        }
-        val manifestObj = org.json.JSONObject(manifestBody)
-        val inlinePayload = manifestObj.optString("payload")
-        val scriptText = if (inlinePayload.isNotBlank()) {
-            inlinePayload
+        val manifestBody = downloadBytesWithMirrors(manifestUrl, current.name).decodeToString()
+        val trimmed = manifestBody.trimStart()
+        val scriptText = if (trimmed.startsWith("{")) {
+            val manifestObj = org.json.JSONObject(manifestBody)
+            val inlinePayload = manifestObj.optString("payload")
+            if (inlinePayload.isNotBlank()) {
+                inlinePayload
+            } else {
+                val rawPayloadUri = manifestObj.optString("payloadURI").ifBlank {
+                    error("Missing payload / payloadURI in Seanime manifest for ${current.name}")
+                }
+                val payloadUri = if (rawPayloadUri.startsWith("http://", true) || rawPayloadUri.startsWith("https://", true)) {
+                    rawPayloadUri
+                } else {
+                    val baseDir = manifestUrl.substringBefore('?').substringBeforeLast('/')
+                    "$baseDir/${rawPayloadUri.trimStart('/')}"
+                }
+                downloadBytesWithMirrors(payloadUri, current.name).decodeToString()
+            }
         } else {
-            val payloadUri = manifestObj.optString("payloadURI").ifBlank {
-                error("Missing payload / payloadURI in Seanime manifest for ${current.name}")
-            }
-            okHttpClient.newCall(
-                Request.Builder().url(payloadUri).header("User-Agent", RepoUrlResolver.BROWSER_USER_AGENT).build()
-            ).execute().use { resp ->
-                if (!resp.isSuccessful) error("HTTP ${resp.code} downloading Seanime script for ${current.name}")
-                resp.body?.string().orEmpty()
-            }
+            manifestBody
         }
         require(scriptText.isNotBlank()) { "Empty Seanime manga script for ${current.name}" }
         val dir = File(context.filesDir, "seanime_manga/${current.repoId}").apply { mkdirs() }

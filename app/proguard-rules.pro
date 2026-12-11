@@ -159,3 +159,10 @@
 -dontwarn okhttp3.internal.Util
 -dontwarn okhttp3.internal.sse.**
 -dontwarn okhttp3.sse.**
+
+# Echo extensions (.eapk/.apk) are loaded at runtime and bind to the official Echo common ABI by class name
+-keep class dev.brahmkshatriya.echo.common.** { *; }
+-dontwarn dev.brahmkshatriya.echo.**
+# Chicory WebAssembly runtime (Aidoku .aix)
+-keep class com.dylibso.chicory.** { *; }
+-dontwarn com.dylibso.chicory.**

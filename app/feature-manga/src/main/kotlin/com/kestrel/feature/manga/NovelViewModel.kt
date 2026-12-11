@@ -79,7 +79,19 @@ class NovelCatalogViewModel @Inject constructor(
             var previousIds: Set<String>? = null
             mangaRepository.extensions.collect { exts ->
                 val installedNovels = exts.filter { ext ->
-                    ext.installState == MangaExtensionInstallState.INSTALLED && ext.isNovelExtension
+                    val pkgLow = ext.packageName.lowercase()
+                    val nameLow = ext.name.lowercase().trim()
+                    val isTrackerOnly = nameLow in setOf(
+                        "anilist", "myanimelist", "kitsu", "mangaupdates", "mangabaka", "shikimori", "simkl"
+                    ) || pkgLow.endsWith(".anilist") ||
+                        pkgLow.endsWith(".mangabaka") ||
+                        pkgLow.endsWith(".myanimelist") ||
+                        pkgLow.endsWith(".kitsu") ||
+                        pkgLow.endsWith(".mangaupdates")
+                    ext.installState == MangaExtensionInstallState.INSTALLED &&
+                        ext.isNovelExtension &&
+                        !ext.packageName.contains(".animeextension.", ignoreCase = true) &&
+                        !isTrackerOnly
                 }
                 val newIds = installedNovels.map { it.id }.toSet()
                 val shouldReload = previousIds == null || previousIds != newIds

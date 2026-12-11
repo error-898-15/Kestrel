@@ -891,16 +891,57 @@ class AniyomiRepoParser @Inject constructor(
         fallbackLang: String,
         pkg: String
     ): List<MangaSourceDescriptor> {
-        if (array == null) return emptyList()
+        val isAnimePkg = pkg.contains(".animeextension.", ignoreCase = true)
+        if (array == null) {
+            return if (isAnimePkg) {
+                listOf(
+                    MangaSourceDescriptor(
+                        id = pkg,
+                        name = fallbackName,
+                        lang = fallbackLang,
+                        baseUrl = "",
+                        isVideo = true
+                    )
+                )
+            } else {
+                emptyList()
+            }
+        }
         return array.mapIndexedNotNull { idx, el ->
             val s = el as? JsonObject ?: return@mapIndexedNotNull null
             MangaSourceDescriptor(
                 id = s.str("id") ?: "${pkg}_$idx",
                 name = s.str("name") ?: fallbackName,
                 lang = s.str("language") ?: s.str("lang") ?: fallbackLang,
-                baseUrl = s.str("homeUrl") ?: s.str("baseUrl").orEmpty()
+                baseUrl = s.str("homeUrl") ?: s.str("baseUrl").orEmpty(),
+                isVideo = isAnimePkg || s.bool("isVideo") == true
             )
         }
+    }
+
+    private fun isTrackerOnlySource(id: String, name: String): Boolean {
+        val idLow = id.lowercase(Locale.US).trim()
+        val nameLow = name.lowercase(Locale.US).trim()
+        val trackerTokens = setOf(
+            "anilist",
+            "myanimelist",
+            "mal",
+            "kitsu",
+            "mangaupdates",
+            "mangabaka",
+            "shikimori",
+            "simkl",
+            "bangumi",
+            "suwayomi-tracker"
+        )
+        return idLow in trackerTokens ||
+            nameLow in trackerTokens ||
+            idLow.endsWith(".anilist") ||
+            idLow.endsWith(".mangabaka") ||
+            idLow.endsWith(".myanimelist") ||
+            idLow.endsWith(".kitsu") ||
+            idLow.endsWith(".mangaupdates") ||
+            idLow.contains("tracker")
     }
 
     private fun deriveRepoName(url: String): String = when {
@@ -1046,13 +1087,18 @@ class AniyomiRepoParser @Inject constructor(
             val src = el as? JsonObject ?: return@mapNotNull null
             val id = src.str("id")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             val name = src.str("name")?.takeIf { it.isNotBlank() } ?: id
+            val runnerType = src.str("type")?.lowercase(Locale.US).orEmpty()
+            val caps = (src["capabilities"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.lowercase() }.orEmpty()
+            val isTracker = runnerType == "tracker" ||
+                isTrackerOnlySource(id, name) ||
+                (caps.isNotEmpty() && caps.all { it.contains("track") || it.contains("sync") })
+            if (isTracker) return@mapNotNull null
             val path = src.str("path")?.takeIf { it.isNotBlank() } ?: id
             val website = src.str("website").orEmpty()
             val thumb = src.str("thumbnail")
             val version = src.str("version").orEmpty().ifBlank { "1.0" }
             val langs = (src["languages"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
             val lang = langs.firstOrNull()?.uppercase(Locale.US)?.ifBlank { "EN" } ?: "EN"
-            val caps = (src["capabilities"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.lowercase() }.orEmpty()
             val isNovel = "novels" in caps || "novel" in caps || name.contains("novel", ignoreCase = true)
             val bundleUrl = if (path.startsWith("http://") || path.startsWith("https://")) {
                 path
@@ -1124,12 +1170,24 @@ class AniyomiRepoParser @Inject constructor(
             val src = el as? JsonObject ?: return@mapNotNull null
             val id = src.str("id")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             val name = src.str("name")?.takeIf { it.isNotBlank() } ?: id
+            // Paperback 0.9 capability flags: 1 = MANGA_CHAPTERS, 2 = MANGA_TRACKING.
+            // Skip tracker-only extensions (AniList, MangaBaka, MAL, Kitsu, etc.) that cannot serve chapters.
+            val capInts = (src["capabilities"] as? JsonArray)
+                ?.mapNotNull { (it as? JsonPrimitive)?.intOrNull }
+                .orEmpty()
+            val isTrackerCap = capInts.isNotEmpty() && (2 in capInts) && (1 !in capInts)
+            if (isTrackerCap || isTrackerOnlySource(id, name)) return@mapNotNull null
             val version = src.str("version").orEmpty().ifBlank { "1.0.0" }
             val website = src.str("websiteBaseURL").orEmpty()
             val icon = src.str("icon")
             val lang = src.str("language")?.uppercase(Locale.US)?.ifBlank { "EN" } ?: "EN"
             val rating = src.str("contentRating").orEmpty()
-            val isNovel = name.contains("novel", ignoreCase = true) || src.str("description").orEmpty().contains("light novel", true)
+            val badges = (src["badges"] as? JsonArray)
+                ?.mapNotNull { (it as? JsonObject)?.str("label")?.lowercase(Locale.US) }
+                .orEmpty()
+            val isNovel = name.contains("novel", ignoreCase = true) ||
+                id.contains("novel", ignoreCase = true) ||
+                badges.any { it == "novel" || it == "novels" || it == "light novel" }
             val scriptName = if (isV09) "index.js" else "source.js"
             val bundleUrl = "$repoBase/$id/$scriptName"
             val iconUrl = when {
@@ -1199,19 +1257,19 @@ class AniyomiRepoParser @Inject constructor(
             val id = src.str("id")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             val name = src.str("name")?.takeIf { it.isNotBlank() } ?: id
             val rawDl = src.str("downloadURL") ?: src.str("file") ?: return@mapNotNull null
-            val aixUrl = if (rawDl.startsWith("http://") || rawDl.startsWith("https://")) {
-                rawDl
-            } else if (rawDl.startsWith("sources/")) {
-                "$repoBase/$rawDl"
-            } else {
-                "$repoBase/sources/$rawDl"
+            val trimmedDl = rawDl.trimStart('/')
+            val aixUrl = when {
+                rawDl.startsWith("http://", ignoreCase = true) || rawDl.startsWith("https://", ignoreCase = true) -> rawDl
+                trimmedDl.startsWith("sources/", ignoreCase = true) || trimmedDl.contains("/") -> "$repoBase/$trimmedDl"
+                else -> "$repoBase/sources/$trimmedDl"
             }
             val rawIcon = src.str("iconURL") ?: src.str("icon")
+            val trimmedIcon = rawIcon?.trimStart('/')
             val iconUrl = when {
-                rawIcon.isNullOrBlank() -> null
-                rawIcon.startsWith("http://") || rawIcon.startsWith("https://") -> rawIcon
-                rawIcon.startsWith("icons/") -> "$repoBase/$rawIcon"
-                else -> "$repoBase/icons/$rawIcon"
+                trimmedIcon.isNullOrBlank() -> null
+                trimmedIcon.startsWith("http://", ignoreCase = true) || trimmedIcon.startsWith("https://", ignoreCase = true) -> trimmedIcon
+                trimmedIcon.startsWith("icons/", ignoreCase = true) || trimmedIcon.contains("/") -> "$repoBase/$trimmedIcon"
+                else -> "$repoBase/icons/$trimmedIcon"
             }
             val langs = (src["languages"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
             val lang = (langs.firstOrNull() ?: src.str("lang") ?: "EN").uppercase(Locale.US)
