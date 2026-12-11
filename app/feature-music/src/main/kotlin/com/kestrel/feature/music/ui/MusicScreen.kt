@@ -663,7 +663,7 @@ fun MusicScreen(
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Refresh,
+                            imageVector = Icons.Outlined.Refresh,
                             contentDescription = "Refresh Echo providers",
                             tint = colors.textPrimary,
                             modifier = Modifier.size(15.dp)
@@ -705,7 +705,7 @@ fun MusicScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.MusicNote,
+                            imageVector = Icons.Outlined.MusicNote,
                             contentDescription = null,
                             tint = colors.accent,
                             modifier = Modifier.size(20.dp)
@@ -729,7 +729,7 @@ fun MusicScreen(
                     }
                     if (isYtmActive) {
                         Icon(
-                            imageVector = Icons.Rounded.CheckCircle,
+                            imageVector = Icons.Outlined.CheckCircle,
                             contentDescription = "Selected",
                             tint = colors.accent,
                             modifier = Modifier.size(20.dp)
@@ -830,7 +830,7 @@ fun MusicScreen(
                             }
                             if (selected) {
                                 Icon(
-                                    imageVector = Icons.Rounded.CheckCircle,
+                                    imageVector = Icons.Outlined.CheckCircle,
                                     contentDescription = "Selected",
                                     tint = colors.accent,
                                     modifier = Modifier.size(20.dp)

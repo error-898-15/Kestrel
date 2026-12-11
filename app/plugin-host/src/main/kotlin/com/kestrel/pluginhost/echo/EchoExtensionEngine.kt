@@ -999,7 +999,7 @@ class EchoExtensionEngine @Inject constructor(
             }
         }
 
-        override suspend fun loadDetails(url: String): Result<MediaDetails> = withContext(ioDispatcher) {
+        override suspend fun load(url: String): Result<MediaDetails> = withContext(ioDispatcher) {
             runCatching {
                 val defaultType = supportedTypes.firstOrNull() ?: MediaType.TV_SERIES
                 when {
@@ -1026,7 +1026,7 @@ class EchoExtensionEngine @Inject constructor(
                                     id = "${providerId}:ep:${t.id}",
                                     name = t.title.ifBlank { "Episode ${idx + 1}" },
                                     episodeNumber = idx + 1,
-                                    seasonNumber = 1,
+                                    season = 1,
                                     dataUrl = "track::${t.id}",
                                     posterUrl = imageUrlOf(t.cover).takeIf { it.isNotBlank() },
                                     description = t.description ?: t.subtitle
@@ -1059,7 +1059,7 @@ class EchoExtensionEngine @Inject constructor(
                                     id = "${providerId}:ep:${t.id}",
                                     name = t.title.ifBlank { "Episode ${idx + 1}" },
                                     episodeNumber = idx + 1,
-                                    seasonNumber = 1,
+                                    season = 1,
                                     dataUrl = "track::${t.id}",
                                     posterUrl = imageUrlOf(t.cover).takeIf { it.isNotBlank() },
                                     description = t.description ?: t.subtitle

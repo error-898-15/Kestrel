@@ -266,7 +266,7 @@ class SuwattePaperbackAidokuEngine @Inject constructor(
                 }
             }
 
-        override suspend fun getMangaDetails(manga: MangaSummary): Result<MangaDetails> = withContext(ioDispatcher) {
+        override suspend fun getDetails(manga: MangaSummary): Result<MangaDetails> = withContext(ioDispatcher) {
             runCatching {
                 val idJson = JSONObject.quote(manga.url)
                 val call = """
@@ -330,10 +330,11 @@ class SuwattePaperbackAidokuEngine @Inject constructor(
                 MangaDetails(
                     summary = manga.copy(
                         title = detail.optString("title").ifBlank { manga.title },
-                        coverUrl = cover
+                        coverUrl = cover,
+                        author = detail.optJSONArray("creators")?.optString(0)?.takeIf { it.isNotBlank() }
+                            ?: detail.optJSONArray("authors")?.optString(0)?.takeIf { it.isNotBlank() }
+                            ?: manga.author
                     ),
-                    author = detail.optJSONArray("creators")?.optString(0)?.takeIf { it.isNotBlank() }
-                        ?: detail.optJSONArray("authors")?.optString(0)?.takeIf { it.isNotBlank() },
                     description = detail.optString("summary").ifBlank { detail.optString("description") }.takeIf { it.isNotBlank() },
                     genres = genres.distinct(),
                     chapters = chapters
@@ -342,7 +343,7 @@ class SuwattePaperbackAidokuEngine @Inject constructor(
         }
 
         override suspend fun getChapters(manga: MangaSummary): Result<List<MangaChapter>> =
-            getMangaDetails(manga).map { it.chapters }
+            getDetails(manga).map { it.chapters }
 
         override suspend fun getPages(chapter: MangaChapter): Result<List<MangaPage>> = withContext(ioDispatcher) {
             runCatching {
@@ -437,8 +438,9 @@ class SuwattePaperbackAidokuEngine @Inject constructor(
                         obj.optString("error").ifBlank { "No novel text returned by $name" }
                     }
                     NovelChapterContent(
+                        chapterId = chapter.id,
                         chapterTitle = chapter.name,
-                        htmlContent = rawText,
+                        chapterNumberLabel = "Chapter ${chapter.chapterNumber.toInt().coerceAtLeast(1)}",
                         paragraphs = paragraphs
                     )
                 }
@@ -583,7 +585,7 @@ class SuwattePaperbackAidokuEngine @Inject constructor(
                 }
             }
 
-        override suspend fun getMangaDetails(manga: MangaSummary): Result<MangaDetails> = withContext(ioDispatcher) {
+        override suspend fun getDetails(manga: MangaSummary): Result<MangaDetails> = withContext(ioDispatcher) {
             runCatching {
                 val idJson = JSONObject.quote(manga.url)
                 val titleJson = JSONObject.quote(manga.title)
@@ -650,8 +652,11 @@ class SuwattePaperbackAidokuEngine @Inject constructor(
                     .ifBlank { info.optString("desc") }
                     .takeIf { it.isNotBlank() }
                 MangaDetails(
-                    summary = manga.copy(title = title, coverUrl = cover),
-                    author = info.optString("author").takeIf { it.isNotBlank() },
+                    summary = manga.copy(
+                        title = title,
+                        coverUrl = cover,
+                        author = info.optString("author").takeIf { it.isNotBlank() } ?: manga.author
+                    ),
                     artist = info.optString("artist").takeIf { it.isNotBlank() },
                     description = desc,
                     chapters = chapters
@@ -660,7 +665,7 @@ class SuwattePaperbackAidokuEngine @Inject constructor(
         }
 
         override suspend fun getChapters(manga: MangaSummary): Result<List<MangaChapter>> =
-            getMangaDetails(manga).map { it.chapters }
+            getDetails(manga).map { it.chapters }
 
         override suspend fun getPages(chapter: MangaChapter): Result<List<MangaPage>> = withContext(ioDispatcher) {
             runCatching {
@@ -728,8 +733,9 @@ class SuwattePaperbackAidokuEngine @Inject constructor(
                     val paragraphs = htmlToParagraphs(joined)
                     require(paragraphs.isNotEmpty()) { "No novel text returned by $name" }
                     NovelChapterContent(
+                        chapterId = chapter.id,
                         chapterTitle = chapter.name,
-                        htmlContent = joined,
+                        chapterNumberLabel = "Chapter ${chapter.chapterNumber.toInt().coerceAtLeast(1)}",
                         paragraphs = paragraphs
                     )
                 }
@@ -813,7 +819,7 @@ class SuwattePaperbackAidokuEngine @Inject constructor(
             }
         }
 
-        override suspend fun getMangaDetails(manga: MangaSummary): Result<MangaDetails> = withContext(ioDispatcher) {
+        override suspend fun getDetails(manga: MangaSummary): Result<MangaDetails> = withContext(ioDispatcher) {
             runCatching {
                 val updated = runCatching {
                     wasmRuntime.getMangaUpdate(manga.url, manga.title, needsDetails = true, needsChapters = true)
@@ -836,16 +842,16 @@ class SuwattePaperbackAidokuEngine @Inject constructor(
                             name = chName,
                             url = "${manga.url}||${ch.key}",
                             chapterNumber = chNum,
-                            dateUpload = (ch.dateUploaded ?: 0L) * 1000L,
+                            dateUploadEpochMs = (ch.dateUploaded ?: 0L) * 1000L,
                             scanlator = ch.scanlators.joinToString(", ").takeIf { it.isNotBlank() }
                         )
                     }
                     return@runCatching MangaDetails(
                         summary = manga.copy(
                             title = updated.title.ifBlank { manga.title },
-                            coverUrl = updated.cover?.takeIf { it.isNotBlank() } ?: manga.coverUrl
+                            coverUrl = updated.cover?.takeIf { it.isNotBlank() } ?: manga.coverUrl,
+                            author = updated.authors.joinToString(", ").takeIf { it.isNotBlank() } ?: manga.author
                         ),
-                        author = updated.authors.joinToString(", ").takeIf { it.isNotBlank() },
                         artist = updated.artists.joinToString(", ").takeIf { it.isNotBlank() },
                         description = updated.description?.takeIf { it.isNotBlank() },
                         genres = updated.tags,
@@ -879,7 +885,7 @@ class SuwattePaperbackAidokuEngine @Inject constructor(
         }
 
         override suspend fun getChapters(manga: MangaSummary): Result<List<MangaChapter>> =
-            getMangaDetails(manga).map { it.chapters }
+            getDetails(manga).map { it.chapters }
 
         override suspend fun getPages(chapter: MangaChapter): Result<List<MangaPage>> = withContext(ioDispatcher) {
             runCatching {
@@ -893,7 +899,7 @@ class SuwattePaperbackAidokuEngine @Inject constructor(
                     .getOrNull()
                 if (!wasmPages.isNullOrEmpty()) {
                     val mapped = wasmPages.mapIndexedNotNull { idx, pg ->
-                        val url = pg.url?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                        val url = pg.url?.takeIf { it.isNotBlank() } ?: return@mapIndexedNotNull null
                         val hdrs = LinkedHashMap(pg.headers)
                         if (hdrs.keys.none { it.equals("User-Agent", true) }) {
                             hdrs["User-Agent"] = KestrelCookieJar.getEffectiveUserAgent(url)

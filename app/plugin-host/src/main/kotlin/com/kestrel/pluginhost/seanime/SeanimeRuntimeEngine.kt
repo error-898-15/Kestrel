@@ -247,7 +247,7 @@ class SeanimeRuntimeEngine @Inject constructor(
             }
         }
 
-        override suspend fun loadDetails(url: String): Result<MediaDetails> = withContext(ioDispatcher) {
+        override suspend fun load(url: String): Result<MediaDetails> = withContext(ioDispatcher) {
             runCatching {
                 // Direct torrent result item from a Seanime anime-torrent-provider
                 if (url.startsWith("torrent::")) {
@@ -323,7 +323,7 @@ class SeanimeRuntimeEngine @Inject constructor(
                         id = "${providerId}:ep:$epId",
                         name = ep.optString("title").ifBlank { "Episode $epNum" },
                         episodeNumber = epNum,
-                        seasonNumber = 1,
+                        season = 1,
                         dataUrl = epPayload
                     )
                 }
@@ -601,7 +601,7 @@ class SeanimeRuntimeEngine @Inject constructor(
             }
         }
 
-        override suspend fun getMangaDetails(manga: MangaSummary): Result<MangaDetails> = withContext(ioDispatcher) {
+        override suspend fun getDetails(manga: MangaSummary): Result<MangaDetails> = withContext(ioDispatcher) {
             runCatching {
                 val chapters = getChapters(manga).getOrDefault(emptyList())
                 MangaDetails(summary = manga, chapters = chapters)
