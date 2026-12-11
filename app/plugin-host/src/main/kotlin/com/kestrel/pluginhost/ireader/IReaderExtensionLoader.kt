@@ -256,7 +256,7 @@ class IReaderNovelProvider(
             }
 
             if (result == null || result.mangas.isEmpty()) {
-                for (alt in listings.filter { it != preferredListing }.take(2)) {
+                for (alt in listings.filter { it != preferredListing }.take(5)) {
                     val altRes = runCatching { catalog.getMangaList(sort = alt, page = page) }
                         .onFailure { lastErr = it }
                         .getOrNull()

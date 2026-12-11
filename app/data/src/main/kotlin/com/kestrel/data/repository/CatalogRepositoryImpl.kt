@@ -545,7 +545,7 @@ class CatalogRepositoryImpl @Inject constructor(
                         RepoType.HIKARI -> settings.searchEveryHikari ||
                             provider.providerId in settings.selectedHikariIds ||
                             provider.pluginId in settings.selectedHikariIds
-                        RepoType.ANYMEX, RepoType.HOME_SERVER -> true
+                        RepoType.ANYMEX, RepoType.ECHO, RepoType.SEANIME, RepoType.HOME_SERVER -> true
                         RepoType.LEGADO -> false
                     }
                 }
@@ -567,7 +567,9 @@ class CatalogRepositoryImpl @Inject constructor(
                             RepoType.ZANGETSU -> 6
                             RepoType.ANYMEX -> 7
                             RepoType.HOME_SERVER -> 8
-                            RepoType.LEGADO -> 9
+                            RepoType.ECHO -> 9
+                            RepoType.SEANIME -> 10
+                            RepoType.LEGADO -> 11
                         }
                     },
                     { it.name.lowercase(Locale.US) }
@@ -779,6 +781,8 @@ class CatalogRepositoryImpl @Inject constructor(
             RepoType.SKYSTREAM,
             RepoType.HIKARI,
             RepoType.ANYMEX,
+            RepoType.ECHO,
+            RepoType.SEANIME,
             RepoType.HOME_SERVER -> {
                 val query = target.title
                     .replace(Regex("\\(\\d{4}\\)"), " ")

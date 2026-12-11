@@ -102,6 +102,7 @@ fun TvMusicScreen(
     onDownloadCollection: (MusicCollectionDetail) -> Unit,
     onDeleteDownload: (String) -> Unit,
     onCloseDetail: () -> Unit,
+    onSelectEchoProvider: (String?) -> Unit = {},
     onOpenPlayer: () -> Unit,
     onRefresh: () -> Unit,
     onLoadMoreHome: () -> Unit = {},
@@ -383,6 +384,62 @@ fun TvMusicScreen(
                             onDownloadTrack = onDownloadTrack
                         )
                     } else {
+                        if (browseState.echoProviders.isNotEmpty()) {
+                            item(key = "tv_music_echo_providers") {
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 36.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    item(key = "tv_echo_ytm") {
+                                        val isYtmSelected = browseState.selectedEchoProviderId == null
+                                        Box(
+                                            modifier = Modifier
+                                                .tvFocusable(
+                                                    shape = CircleShape,
+                                                    focusedScale = 1.05f,
+                                                    focusedBorderColor = colors.accent,
+                                                    unfocusedBorderColor = if (isYtmSelected) colors.accent else colors.borderSubtle,
+                                                    focusedBackground = if (isYtmSelected) colors.accent else colors.surfaceHigh,
+                                                    unfocusedBackground = if (isYtmSelected) colors.accent else colors.surface.copy(alpha = 0.85f),
+                                                    onClick = { onSelectEchoProvider(null) }
+                                                )
+                                                .padding(horizontal = 16.dp, vertical = 8.dp)
+                                        ) {
+                                            Text(
+                                                text = "YouTube Music",
+                                                color = if (isYtmSelected) colors.onAccent else colors.textPrimary,
+                                                fontSize = 12.5.sp,
+                                                fontWeight = if (isYtmSelected) FontWeight.Bold else FontWeight.Medium
+                                            )
+                                        }
+                                    }
+                                    items(browseState.echoProviders, key = { "tv_echo_${it.id}" }) { provider ->
+                                        val selected = browseState.selectedEchoProviderId == provider.id
+                                        Box(
+                                            modifier = Modifier
+                                                .tvFocusable(
+                                                    shape = CircleShape,
+                                                    focusedScale = 1.05f,
+                                                    focusedBorderColor = colors.accent,
+                                                    unfocusedBorderColor = if (selected) colors.accent else colors.borderSubtle,
+                                                    focusedBackground = if (selected) colors.accent else colors.surfaceHigh,
+                                                    unfocusedBackground = if (selected) colors.accent else colors.surface.copy(alpha = 0.85f),
+                                                    onClick = { onSelectEchoProvider(provider.id) }
+                                                )
+                                                .padding(horizontal = 16.dp, vertical = 8.dp)
+                                        ) {
+                                            Text(
+                                                text = provider.name,
+                                                color = if (selected) colors.onAccent else colors.textPrimary,
+                                                fontSize = 12.5.sp,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         // Mood & Catalog Filter Chips
                         item(key = "tv_music_chips") {
                             LazyRow(

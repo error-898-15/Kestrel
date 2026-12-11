@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kestrel.domain.model.DownloadStatus
 import com.kestrel.domain.model.DownloadTask
+import com.kestrel.domain.repository.EchoMusicProviderInfo
 import com.kestrel.feature.music.data.MusicRepository
 import com.kestrel.feature.music.model.AudioQualityOption
 import com.kestrel.feature.music.model.LyricsState
@@ -51,6 +52,8 @@ data class MusicBrowseUiState(
     val activeDetail: MusicCollectionDetail? = null,
     val isLoadingDetail: Boolean = false,
     val offlineOnlyMode: Boolean = false,
+    val echoProviders: List<EchoMusicProviderInfo> = emptyList(),
+    val selectedEchoProviderId: String? = null,
     val errorMessage: String? = null,
     val toastMessage: String? = null
 ) {
@@ -126,6 +129,19 @@ class MusicViewModel @Inject constructor(
                 _browseState.update { it.copy(recentTracks = recent) }
             }
         }
+        viewModelScope.launch {
+            musicRepository.echoMusicProviders.collect { providers ->
+                _browseState.update { cur ->
+                    val validSelection = cur.selectedEchoProviderId?.takeIf { sel ->
+                        providers.any { it.id == sel }
+                    }
+                    cur.copy(
+                        echoProviders = providers,
+                        selectedEchoProviderId = validSelection
+                    )
+                }
+            }
+        }
         ensureHomeLoaded()
     }
 
@@ -136,6 +152,29 @@ class MusicViewModel @Inject constructor(
             chip = MusicMoodChip(id = "home", title = "Home", browseId = "FEmusic_home"),
             forceRefresh = force
         )
+    }
+
+    fun selectEchoProvider(providerId: String?) {
+        if (_browseState.value.selectedEchoProviderId == providerId) return
+        _browseState.update {
+            it.copy(
+                selectedEchoProviderId = providerId,
+                selectedChipId = "home",
+                offlineOnlyMode = false,
+                activeDetail = null,
+                shelves = emptyList(),
+                errorMessage = null
+            )
+        }
+        val activeQuery = _browseState.value.searchQuery.trim()
+        if (_browseState.value.searchActive && activeQuery.length >= 2) {
+            submitSearch()
+        } else {
+            loadHomeForChip(
+                chip = MusicMoodChip(id = "home", title = "Home", browseId = "FEmusic_home"),
+                forceRefresh = true
+            )
+        }
     }
 
     fun selectChip(chip: MusicMoodChip) {
@@ -185,10 +224,12 @@ class MusicViewModel @Inject constructor(
                 )
             }
             val browseId = chip.browseId ?: "FEmusic_home"
+            val selectedEcho = _browseState.value.selectedEchoProviderId
             val result = musicRepository.fetchHome(
                 browseId = browseId,
                 params = chip.params,
-                forceRefresh = forceRefresh
+                forceRefresh = forceRefresh,
+                echoProviderId = selectedEcho
             )
             result.onSuccess { home ->
                 homeContinuationToken = home.continuationToken
@@ -392,7 +433,7 @@ class MusicViewModel @Inject constructor(
 
     private suspend fun executeSearch(query: String, filter: MusicSearchFilter) {
         _browseState.update { it.copy(isSearching = true) }
-        musicRepository.search(query, filter)
+        musicRepository.search(query, filter, echoProviderId = _browseState.value.selectedEchoProviderId)
             .onSuccess { shelves ->
                 _browseState.update { it.copy(isSearching = false, searchResults = shelves) }
             }

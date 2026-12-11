@@ -39,6 +39,8 @@ class PluginInstaller @Inject constructor(
             RepoType.NUVIO -> "js"
             RepoType.STREMIO -> "json"
             RepoType.ANYMEX -> "js"
+            RepoType.ECHO -> "eapk"
+            RepoType.SEANIME -> "js"
             RepoType.LEGADO,
             RepoType.HOME_SERVER -> "json"
         }
@@ -66,6 +68,10 @@ class PluginInstaller @Inject constructor(
 
         if (plugin.repoType == RepoType.VEGA) {
             downloadVegaBundle(plugin, tmpFile)
+        } else if (plugin.repoType == RepoType.ECHO) {
+            downloadEchoExtensionPackage(plugin, tmpFile)
+        } else if (plugin.repoType == RepoType.SEANIME) {
+            downloadSeanimeExtensionScript(plugin, tmpFile)
         } else if (plugin.repoType == RepoType.ANYMEX &&
             plugin.downloadUrl.trim().substringBefore('?').endsWith(".json", ignoreCase = true)
         ) {
@@ -87,7 +93,9 @@ class PluginInstaller @Inject constructor(
                             RepoType.NUVIO -> verifyJsScript(tmpFile, plugin.repoType.name)
                             RepoType.STREMIO -> require(tmpFile.length() > 0L) { "Empty Stremio manifest" }
                             RepoType.VEGA -> Unit
-                            RepoType.ANYMEX -> verifyJsScript(tmpFile, plugin.repoType.name)
+                            RepoType.ANYMEX,
+                            RepoType.SEANIME -> verifyJsScript(tmpFile, plugin.repoType.name)
+                            RepoType.ECHO -> require(tmpFile.length() > 64L) { "Empty Echo package" }
                             RepoType.LEGADO,
                             RepoType.HOME_SERVER -> require(tmpFile.length() > 0L) {
                                 "Empty ${plugin.repoType.name} download"
@@ -118,11 +126,72 @@ class PluginInstaller @Inject constructor(
         }
 
         // Required by Android 14+ before loading DEX code via PathClassLoader/DexClassLoader.
-        if (plugin.repoType == RepoType.CLOUDSTREAM || (plugin.repoType == RepoType.HIKARI && !destFile.extension.equals("js", true))) {
+        if (plugin.repoType == RepoType.CLOUDSTREAM ||
+            plugin.repoType == RepoType.ECHO ||
+            (plugin.repoType == RepoType.HIKARI && !destFile.extension.equals("js", true))
+        ) {
             destFile.setReadOnly()
         }
 
         return destFile
+    }
+
+
+    private fun downloadEchoExtensionPackage(plugin: PluginMetadata, outFile: File) {
+        val rawUrl = plugin.downloadUrl.trim()
+        val assetUrl = if (rawUrl.contains("api.github.com/repos/", ignoreCase = true) &&
+            rawUrl.contains("/releases", ignoreCase = true)
+        ) {
+            val req = Request.Builder()
+                .url(rawUrl)
+                .header("User-Agent", RepoUrlResolver.BROWSER_USER_AGENT)
+                .header("Accept", "application/vnd.github+json")
+                .build()
+            okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) error("HTTP ${resp.code} querying Echo release for ${plugin.displayName}")
+                val releaseObj = JSONObject(resp.body?.string().orEmpty())
+                val assets = releaseObj.optJSONArray("assets")
+                var picked: String? = null
+                if (assets != null) {
+                    for (i in 0 until assets.length()) {
+                        val asset = assets.optJSONObject(i) ?: continue
+                        val name = asset.optString("name").lowercase()
+                        val dl = asset.optString("browser_download_url")
+                        if (dl.isNotBlank() && (name.endsWith(".eapk") || name.endsWith(".apk"))) {
+                            picked = dl
+                            if (name.endsWith(".eapk")) break
+                        }
+                    }
+                }
+                picked ?: error("No .eapk or .apk asset found in GitHub release for ${plugin.displayName}")
+            }
+        } else {
+            rawUrl
+        }
+        downloadToFile(assetUrl, outFile)
+        val header = ByteArray(2)
+        outFile.inputStream().use { it.read(header) }
+        require(header[0] == 'P'.code.toByte() && header[1] == 'K'.code.toByte()) {
+            "Downloaded Echo extension is not a valid .eapk/.apk archive"
+        }
+    }
+
+    private fun downloadSeanimeExtensionScript(plugin: PluginMetadata, outFile: File) {
+        val manifestBody = fetchModuleWithMirrors(plugin.downloadUrl.trim(), required = true)
+            ?: error("Failed to fetch Seanime manifest for ${plugin.displayName}")
+        val obj = JSONObject(manifestBody)
+        val inlinePayload = obj.optString("payload")
+        val scriptBody = if (inlinePayload.isNotBlank()) {
+            inlinePayload
+        } else {
+            val payloadUri = obj.optString("payloadURI").ifBlank {
+                error("Seanime manifest missing payload / payloadURI for ${plugin.displayName}")
+            }
+            fetchModuleWithMirrors(payloadUri, required = true)
+                ?: error("Failed to download Seanime script for ${plugin.displayName}")
+        }
+        outFile.writeText(scriptBody)
+        require(outFile.length() > 16L) { "Empty Seanime script for ${plugin.displayName}" }
     }
 
     private fun downloadSoraModuleScript(plugin: PluginMetadata, outFile: File) {

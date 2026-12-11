@@ -5,7 +5,15 @@ import android.content.Context
 import com.kestrel.core.download.HighSpeedDownloadManager
 import com.kestrel.domain.model.DownloadStatus
 import com.kestrel.domain.model.DownloadTask
+import com.kestrel.domain.repository.EchoMusicItem
+import com.kestrel.domain.repository.EchoMusicItemKind
+import com.kestrel.domain.repository.EchoMusicProviderInfo
+import com.kestrel.domain.repository.EchoMusicRuntimeBridge
+import com.kestrel.domain.repository.EchoMusicShelf
 import com.kestrel.feature.music.model.AudioQualityOption
+import com.kestrel.feature.music.model.MusicCardItem
+import com.kestrel.feature.music.model.MusicItemType
+import com.kestrel.feature.music.model.SyncLyricLine
 import com.kestrel.feature.music.model.LyricsState
 import com.kestrel.feature.music.model.MusicCollectionDetail
 import com.kestrel.feature.music.model.MusicSearchFilter
@@ -68,6 +76,7 @@ class MusicRepository @Inject constructor(
     @ApplicationContext private val context: Context,
     private val youTubeMusicClient: YouTubeMusicClient,
     private val lyricsClient: LyricsClient,
+    private val echoMusicBridge: EchoMusicRuntimeBridge,
     private val highSpeedDownloadManager: HighSpeedDownloadManager,
     private val json: Json
 ) {
@@ -80,6 +89,8 @@ class MusicRepository @Inject constructor(
     private val _recentTracks = MutableStateFlow<List<MusicTrack>>(emptyList())
     val recentTracks: StateFlow<List<MusicTrack>> = _recentTracks.asStateFlow()
 
+    val echoMusicProviders: StateFlow<List<EchoMusicProviderInfo>> = echoMusicBridge.installedMusicProviders
+
     val musicDownloads: Flow<List<DownloadTask>> = highSpeedDownloadManager.downloads
         .map { list -> list.filter { it.providerId == HighSpeedDownloadManager.MUSIC_PROVIDER_ID } }
 
@@ -90,9 +101,20 @@ class MusicRepository @Inject constructor(
     suspend fun fetchHome(
         browseId: String = "FEmusic_home",
         params: String? = null,
-        forceRefresh: Boolean = false
-    ): Result<MusicHomeResponse> =
-        youTubeMusicClient.fetchHome(browseId = browseId, params = params, forceRefresh = forceRefresh)
+        forceRefresh: Boolean = false,
+        echoProviderId: String? = null
+    ): Result<MusicHomeResponse> {
+        if (!echoProviderId.isNullOrBlank()) {
+            return echoMusicBridge.fetchHome(echoProviderId).map { echoShelves ->
+                MusicHomeResponse(
+                    shelves = echoShelves.map { it.toMusicShelf() },
+                    chips = emptyList(),
+                    continuationToken = null
+                )
+            }
+        }
+        return youTubeMusicClient.fetchHome(browseId = browseId, params = params, forceRefresh = forceRefresh)
+    }
 
     suspend fun getSearchSuggestions(query: String): List<String> =
         youTubeMusicClient.getSearchSuggestions(query)
@@ -100,14 +122,48 @@ class MusicRepository @Inject constructor(
     suspend fun fetchHomeContinuation(continuationToken: String, pageIndex: Int): Result<MusicHomeResponse> =
         youTubeMusicClient.fetchHomeContinuation(continuationToken = continuationToken, pageIndex = pageIndex)
 
-    suspend fun search(query: String, filter: MusicSearchFilter): Result<List<MusicShelf>> =
-        youTubeMusicClient.search(query = query, filter = filter)
+    suspend fun search(
+        query: String,
+        filter: MusicSearchFilter,
+        echoProviderId: String? = null
+    ): Result<List<MusicShelf>> {
+        if (!echoProviderId.isNullOrBlank()) {
+            return echoMusicBridge.search(echoProviderId, query).map { list ->
+                list.map { it.toMusicShelf() }
+            }
+        }
+        return youTubeMusicClient.search(query = query, filter = filter)
+    }
 
     suspend fun searchPaged(query: String, filter: MusicSearchFilter): Result<MusicSearchResponse> =
         youTubeMusicClient.searchPaged(query = query, filter = filter)
 
-    suspend fun fetchCollection(browseId: String, params: String? = null): Result<MusicCollectionDetail> =
-        youTubeMusicClient.fetchCollection(browseId = browseId, params = params)
+    suspend fun fetchCollection(browseId: String, params: String? = null): Result<MusicCollectionDetail> {
+        if (browseId.startsWith(ECHO_COLLECTION_PREFIX)) {
+            val parts = browseId.removePrefix(ECHO_COLLECTION_PREFIX).split("::", limit = 3)
+            val providerId = parts.getOrNull(0).orEmpty()
+            val kindName = parts.getOrNull(1).orEmpty()
+            val itemId = parts.getOrNull(2).orEmpty()
+            val kind = runCatching { EchoMusicItemKind.valueOf(kindName) }.getOrDefault(EchoMusicItemKind.PLAYLIST)
+            return echoMusicBridge.loadCollection(providerId, itemId, kind).map { col ->
+                MusicCollectionDetail(
+                    browseId = browseId,
+                    title = col.title,
+                    subtitle = col.subtitle,
+                    description = col.description,
+                    thumbnailUrl = col.artworkUrl,
+                    itemType = when (col.kind) {
+                        EchoMusicItemKind.ALBUM -> MusicItemType.ALBUM
+                        EchoMusicItemKind.ARTIST -> MusicItemType.ARTIST
+                        else -> MusicItemType.PLAYLIST
+                    },
+                    tracks = col.tracks.map { it.toMusicTrack() },
+                    shelves = col.shelves.map { it.toMusicShelf() }
+                )
+            }
+        }
+        return youTubeMusicClient.fetchCollection(browseId = browseId, params = params)
+    }
 
     suspend fun fetchUpNextAndRelated(videoId: String, playlistId: String? = null): Result<MusicUpNextResult> =
         youTubeMusicClient.fetchUpNextAndRelated(videoId = videoId, playlistId = playlistId)
@@ -118,11 +174,45 @@ class MusicRepository @Inject constructor(
     suspend fun resolveStreams(
         videoId: String,
         excludeClients: Set<String> = emptySet()
-    ): Result<ResolvedMusicStreams> =
-        youTubeMusicClient.resolveStreams(
+    ): Result<ResolvedMusicStreams> {
+        if (videoId.startsWith(ECHO_TRACK_PREFIX)) {
+            val parts = videoId.removePrefix(ECHO_TRACK_PREFIX).split("::", limit = 2)
+            val providerId = parts.getOrNull(0).orEmpty()
+            val trackId = parts.getOrNull(1).orEmpty()
+            return echoMusicBridge.resolveStream(providerId, trackId).map { stream ->
+                val option = AudioQualityOption(
+                    itag = 0,
+                    label = if (stream.bitrateKbps > 0) "${stream.bitrateKbps} kbps ${stream.codec}" else stream.codec,
+                    subtitle = "Echo Stream",
+                    codec = stream.codec,
+                    bitrateKbps = stream.bitrateKbps.coerceAtLeast(128),
+                    mimeType = stream.mimeType ?: "audio/mp4",
+                    url = stream.url,
+                    isHiRes = stream.bitrateKbps >= 256 || stream.codec.equals("FLAC", true),
+                    isHls = stream.isHls
+                )
+                ResolvedMusicStreams(
+                    videoId = videoId,
+                    audioUrl = if (stream.isHls) null else stream.url,
+                    audioHlsUrl = if (stream.isHls) stream.url else null,
+                    audioMimeType = stream.mimeType,
+                    audioBitrateKbps = stream.bitrateKbps,
+                    audioCodec = stream.codec,
+                    audioQualityOptions = listOf(option),
+                    requestHeaders = stream.headers,
+                    clientTag = "ECHO:$providerId",
+                    durationSeconds = stream.durationSeconds,
+                    title = stream.title,
+                    author = stream.artist,
+                    thumbnailUrl = stream.artworkUrl
+                )
+            }
+        }
+        return youTubeMusicClient.resolveStreams(
             videoId = videoId,
             excludeClients = excludeClients
         )
+    }
 
     suspend fun resolveMusicVideoForTrack(
         track: MusicTrack,
@@ -133,13 +223,40 @@ class MusicRepository @Inject constructor(
             excludeClients = excludeClients
         )
 
-    suspend fun fetchLyrics(track: MusicTrack): LyricsState =
-        lyricsClient.fetchLyrics(
+    suspend fun fetchLyrics(track: MusicTrack): LyricsState {
+        val echoProviderId = if (track.videoId.startsWith(ECHO_TRACK_PREFIX)) {
+            track.videoId.removePrefix(ECHO_TRACK_PREFIX).substringBefore("::")
+        } else {
+            null
+        }
+        val rawTrackId = if (track.videoId.startsWith(ECHO_TRACK_PREFIX)) {
+            track.videoId.removePrefix(ECHO_TRACK_PREFIX).substringAfter("::", "")
+        } else {
+            null
+        }
+        val echoLyrics = runCatching {
+            echoMusicBridge.fetchLyrics(
+                providerId = echoProviderId,
+                trackId = rawTrackId,
+                title = track.title,
+                artist = track.artist
+            ).getOrNull()
+        }.getOrNull()
+        if (echoLyrics != null && (echoLyrics.syncedLines.isNotEmpty() || !echoLyrics.plainLyrics.isNullOrBlank())) {
+            return LyricsState(
+                videoId = track.videoId,
+                isLoading = false,
+                syncedLines = echoLyrics.syncedLines.map { (ts, line) -> SyncLyricLine(ts, line) },
+                plainLyrics = echoLyrics.plainLyrics
+            )
+        }
+        return lyricsClient.fetchLyrics(
             videoId = track.videoId,
             title = track.title,
             artist = track.artist,
             durationSeconds = track.durationSeconds
         )
+    }
 
     fun findCompletedDownload(videoId: String): DownloadTask? =
         highSpeedDownloadManager.findCompletedMusicDownload(videoId)
@@ -276,5 +393,63 @@ class MusicRepository @Inject constructor(
                 stateFile.writeText(json.encodeToString(PersistedMusicUserState.serializer(), snapshot))
             }
         }
+    }
+
+    private fun EchoMusicShelf.toMusicShelf(): MusicShelf = MusicShelf(
+        id = id,
+        title = title,
+        strapline = subtitle,
+        items = items.map { it.toMusicCardItem() }
+    )
+
+    private fun EchoMusicItem.toMusicCardItem(): MusicCardItem = when (kind) {
+        EchoMusicItemKind.TRACK,
+        EchoMusicItemKind.RADIO -> MusicCardItem(
+            id = "$ECHO_TRACK_PREFIX$providerId::$id",
+            title = title,
+            subtitle = subtitle.ifBlank { artist },
+            thumbnailUrl = artworkUrl,
+            type = MusicItemType.SONG,
+            videoId = "$ECHO_TRACK_PREFIX$providerId::$id",
+            durationSeconds = durationSeconds
+        )
+        EchoMusicItemKind.ALBUM -> MusicCardItem(
+            id = "$ECHO_COLLECTION_PREFIX$providerId::ALBUM::$id",
+            title = title,
+            subtitle = subtitle.ifBlank { artist },
+            thumbnailUrl = artworkUrl,
+            type = MusicItemType.ALBUM,
+            browseId = "$ECHO_COLLECTION_PREFIX$providerId::ALBUM::$id"
+        )
+        EchoMusicItemKind.PLAYLIST -> MusicCardItem(
+            id = "$ECHO_COLLECTION_PREFIX$providerId::PLAYLIST::$id",
+            title = title,
+            subtitle = subtitle.ifBlank { artist },
+            thumbnailUrl = artworkUrl,
+            type = MusicItemType.PLAYLIST,
+            browseId = "$ECHO_COLLECTION_PREFIX$providerId::PLAYLIST::$id"
+        )
+        EchoMusicItemKind.ARTIST -> MusicCardItem(
+            id = "$ECHO_COLLECTION_PREFIX$providerId::ARTIST::$id",
+            title = title,
+            subtitle = subtitle,
+            thumbnailUrl = artworkUrl,
+            type = MusicItemType.ARTIST,
+            browseId = "$ECHO_COLLECTION_PREFIX$providerId::ARTIST::$id"
+        )
+    }
+
+    private fun EchoMusicItem.toMusicTrack(): MusicTrack = MusicTrack(
+        videoId = "$ECHO_TRACK_PREFIX$providerId::$id",
+        title = title,
+        artist = artist.ifBlank { subtitle.ifBlank { "Echo Artist" } },
+        albumTitle = albumTitle,
+        thumbnailUrl = artworkUrl,
+        durationSeconds = durationSeconds
+    )
+
+    companion object {
+        const val ECHO_TRACK_PREFIX = "echo::"
+        const val ECHO_COLLECTION_PREFIX = "echo_col::"
     }
 }

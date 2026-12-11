@@ -9,8 +9,11 @@ import com.kestrel.domain.model.ProviderSettingType
 import com.kestrel.domain.model.ProviderSettingsUiTarget
 import com.kestrel.domain.model.RepoType
 import com.kestrel.domain.provider.SourceProvider
+import com.kestrel.domain.repository.BuiltInRuntimeEngineInfo
 import com.kestrel.domain.repository.PluginRuntimeLoader
 import com.kestrel.pluginhost.anymex.AnymeXAndLegadoRuntimeBridge
+import com.kestrel.pluginhost.echo.EchoExtensionEngine
+import com.kestrel.pluginhost.seanime.SeanimeRuntimeEngine
 import com.kestrel.pluginhost.cloudstream.Cs3PluginLoader
 import com.kestrel.pluginhost.hikari.HikiPluginLoader
 import com.kestrel.pluginhost.nuvio.CinemetaCatalogClient
@@ -63,6 +66,9 @@ class CompositePluginRuntimeLoader @Inject constructor(
     private val universalScraperRuntimeManager: UniversalScraperRuntimeManager,
     private val sandbox: PluginSandbox,
     private val anymeXAndLegadoRuntimeBridge: AnymeXAndLegadoRuntimeBridge,
+    private val echoExtensionEngine: EchoExtensionEngine,
+    private val seanimeRuntimeEngine: SeanimeRuntimeEngine,
+    private val unifiedRuntimeEngineRegistry: UnifiedRuntimeEngineRegistry,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher
 ) : PluginRuntimeLoader {
 
@@ -217,6 +223,47 @@ class CompositePluginRuntimeLoader @Inject constructor(
                 IllegalStateException("${plugin.displayName} is a Legado book source; open it from Manga & Novels")
             )
 
+            RepoType.ECHO -> withContext(ioDispatcher) {
+                echoExtensionEngine.loadPlugin(plugin)
+                    .map { maybeVideoProvider ->
+                        if (maybeVideoProvider != null) {
+                            adapterRegistry.register(maybeVideoProvider)
+                            listOf(maybeVideoProvider)
+                        } else {
+                            // Echo Music / Radio / Lyrics provider is active in the Music tab via EchoMusicRuntimeBridge
+                            emptyList()
+                        }
+                    }
+                    .onSuccess {
+                        sandbox.markHealthy(plugin.id)
+                        if (pendingReloadPluginIds.remove(plugin.id)) {
+                            _localHomeReloadRequests.tryEmit(Unit)
+                        }
+                    }
+                    .onFailure { err ->
+                        pendingReloadPluginIds.remove(plugin.id)
+                        sandbox.markError(plugin.id, err.message ?: "Echo extension load failed")
+                    }
+            }
+
+            RepoType.SEANIME -> withContext(ioDispatcher) {
+                runCatching {
+                    val filePath = plugin.localFilePath ?: error("Seanime script is not installed")
+                    val scriptFile = File(filePath)
+                    require(scriptFile.exists()) { "Missing Seanime script at $filePath" }
+                    val adapter = seanimeRuntimeEngine.createVideoProvider(plugin, scriptFile)
+                    adapterRegistry.register(adapter)
+                    sandbox.markHealthy(plugin.id)
+                    if (pendingReloadPluginIds.remove(plugin.id)) {
+                        _localHomeReloadRequests.tryEmit(Unit)
+                    }
+                    listOf(adapter)
+                }.onFailure { err ->
+                    pendingReloadPluginIds.remove(plugin.id)
+                    sandbox.markError(plugin.id, err.message ?: "Seanime load failed")
+                }
+            }
+
             RepoType.HOME_SERVER -> Result.failure(
                 IllegalStateException("${plugin.displayName} is a Home Server source and is managed in Settings")
             )
@@ -225,6 +272,7 @@ class CompositePluginRuntimeLoader @Inject constructor(
     override suspend fun unloadPlugin(pluginId: String) {
         cs3PluginLoader.unloadPlugin(pluginId)
         hikiPluginLoader.unloadPlugin(pluginId)
+        echoExtensionEngine.unloadPlugin(pluginId)
         _otherConfigurableIds.update { it - pluginId }
         adapterRegistry.unregisterByPlugin(pluginId)
     }
@@ -232,12 +280,17 @@ class CompositePluginRuntimeLoader @Inject constructor(
     override fun getProvider(providerId: String): SourceProvider? =
         adapterRegistry.get(providerId)
 
+    override fun getBuiltInRuntimeEngines(): List<BuiltInRuntimeEngineInfo> =
+        unifiedRuntimeEngineRegistry.builtInEngines
+
     override suspend fun openOrLoadSettings(plugin: PluginMetadata): Result<ProviderSettingsUiTarget> =
         when (plugin.repoType) {
             RepoType.CLOUDSTREAM -> cs3PluginLoader.openOrLoadSettings(plugin)
 
             RepoType.HIKARI,
             RepoType.ANYMEX,
+            RepoType.ECHO,
+            RepoType.SEANIME,
             RepoType.LEGADO,
             RepoType.HOME_SERVER -> Result.failure(IllegalStateException("${plugin.displayName} has no settings menu"))
 
@@ -363,6 +416,8 @@ class CompositePluginRuntimeLoader @Inject constructor(
                 RepoType.CLOUDSTREAM,
                 RepoType.HIKARI,
                 RepoType.ANYMEX,
+                RepoType.ECHO,
+                RepoType.SEANIME,
                 RepoType.LEGADO,
                 RepoType.HOME_SERVER -> Unit
                 RepoType.NUVIO,

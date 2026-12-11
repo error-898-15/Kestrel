@@ -6,7 +6,15 @@ import kotlinx.serialization.Serializable
 @Serializable
 enum class RepoEcosystemCategory(val label: String, val badge: String) {
     ALL("All Ecosystems", "ALL"),
-    CLOUDSTREAM("CloudStream (CS3)", "CS3"),
+    CLOUDSTREAM("Cloudstream", "CS3"),
+    ECHO("Echo", "ECHO"),
+    SEANIME("Seanime", "SEANIME"),
+    MANGA_ANIYOMI("Aniyomi / Mihon", "ANIYOMI"),
+    SUWATTE("Suwatte", "SUWATTE"),
+    PAPERBACK("Paperback", "PAPERBACK"),
+    AIDOKU("Aidoku", "AIDOKU"),
+    LNREADER("LNReader", "LNREADER"),
+    IREADER("IReader", "IREADER"),
     NUVIO("Nuvio", "NUVIO"),
     STREMIO("Stremio", "STREMIO"),
     SORA("Sora (AnymeX)", "SORA"),
@@ -15,8 +23,7 @@ enum class RepoEcosystemCategory(val label: String, val badge: String) {
     VEGA("Vega", "VEGA"),
     ZANGETSU("Zangetsu", "ZANGETSU"),
     SKYSTREAM("SkyStream", "SKY"),
-    HIKARI("Hikari", "HIKARI"),
-    MANGA_ANIYOMI("Aniyomi / Manga", "MANGA")
+    HIKARI("Hikari", "HIKARI")
 }
 
 @Serializable

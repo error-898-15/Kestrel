@@ -518,7 +518,7 @@ private fun RepoInstallsPageContent(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "$pluginCount plugins • ${repo.type.name.lowercase(Locale.US).replaceFirstChar { it.uppercase() }}",
+                        text = "$pluginCount plugins • ${repo.type.ecosystemAppName}",
                         fontSize = 11.5.sp,
                         color = colors.accent
                     )
@@ -759,6 +759,73 @@ private fun RepoInstallsPageContent(
             }
         }
 
+        // Built Into Kestrel (Unified Main-App-Architecture Engines)
+        if (state.builtInEngines.isNotEmpty()) {
+            item(key = "built_in_engines_section") {
+                var expanded by remember { mutableStateOf(false) }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .kestrelSettingsGlass(tokens = liquid, cornerRadius = 20.dp, fast = true)
+                        .clickable { expanded = !expanded }
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Built into the app • ${state.builtInEngines.size}",
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = colors.textPrimary
+                            )
+                            Text(
+                                text = "CloudStream, Aniyomi/Mihon, Echo, Seanime, Suwatte, Paperback, Aidoku, LNReader, IReader & QuickJS",
+                                fontSize = 11.5.sp,
+                                color = colors.textSecondary,
+                                maxLines = if (expanded) 3 else 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Text(
+                            text = if (expanded) "Hide" else "View",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.accent
+                        )
+                    }
+                    if (expanded) {
+                        state.builtInEngines.forEach { engine ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(colors.surface.copy(alpha = 0.6f))
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = engine.name,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.textPrimary
+                                )
+                                Text(
+                                    text = "${engine.version} · ${engine.description}",
+                                    fontSize = 11.sp,
+                                    color = colors.textSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // + Add Repository CTA Pill
         item(key = "add_repo_cta") {
             Row(
@@ -802,7 +869,7 @@ private fun RepoInstallsPageContent(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Paste a CloudStream, Nuvio, Vega, Zangetsu, SkyStream, or Hikari repository URL or shortcode.",
+                        text = "Paste a CloudStream, Echo, Seanime, Nuvio, Vega, Zangetsu, SkyStream, or Hikari repository URL or shortcode.",
                         fontSize = 13.sp,
                         color = colors.textSecondary
                     )
@@ -1129,7 +1196,7 @@ private fun PluginDownloadPageContent(
     val navClearance = kestrelNavClearance()
     var showFilterSheet by remember { mutableStateOf(false) }
 
-    val categories = remember { listOf("All", "Anime", "Movie", "Series") }
+    val categories = remember { listOf("All", "Anime", "Movie", "Series", "Music") }
     val selectedCategory = state.actions.pluginDownloadCategory
     val selectedLanguage = state.actions.pluginDownloadLanguage
 
@@ -1146,6 +1213,16 @@ private fun PluginDownloadPageContent(
     }
     val visibleRows = remember(rows, visibleLimit) {
         if (rows.size <= visibleLimit) rows else rows.take(visibleLimit)
+    }
+    val groupedVisibleRows = remember(visibleRows) {
+        visibleRows.groupBy { row ->
+            row.plugin.repoType.ecosystemAppName to row.repoName.ifBlank { row.plugin.repoType.ecosystemAppName }
+        }.entries.sortedWith(
+            compareBy<Map.Entry<Pair<String, String>, List<PluginRowUiModel>>>(
+                { it.key.first.lowercase(Locale.US) },
+                { it.key.second.lowercase(Locale.US) }
+            )
+        )
     }
     val shouldLoadMore by remember {
         derivedStateOf {
@@ -1345,19 +1422,32 @@ private fun PluginDownloadPageContent(
                 }
             }
         } else {
-            items(
-                items = visibleRows,
-                key = { "pd_item_${it.plugin.id}" },
-                contentType = { "plugin_download_row" }
-            ) { row ->
-                PluginDownloadRowCard(
-                    row = row,
-                    busy = row.plugin.id in state.actions.busyPluginIds,
-                    canConfigure = row.plugin.id in state.configurablePluginIds,
-                    onInstallOrUpdate = onInstallOrUpdatePlugin,
-                    onUninstall = onUninstallPlugin,
-                    onOpenSettings = onOpenPluginSettings
-                )
+            groupedVisibleRows.forEach { (groupKey, groupRows) ->
+                val (appName, repoLabel) = groupKey
+                item(
+                    key = "pd_group_${appName}_${repoLabel}",
+                    contentType = "plugin_group_header"
+                ) {
+                    PluginEcosystemGroupHeader(
+                        appName = appName,
+                        repoName = repoLabel,
+                        count = groupRows.size
+                    )
+                }
+                items(
+                    items = groupRows,
+                    key = { "pd_item_${it.plugin.id}" },
+                    contentType = { "plugin_download_row" }
+                ) { row ->
+                    PluginDownloadRowCard(
+                        row = row,
+                        busy = row.plugin.id in state.actions.busyPluginIds,
+                        canConfigure = row.plugin.id in state.configurablePluginIds,
+                        onInstallOrUpdate = onInstallOrUpdatePlugin,
+                        onUninstall = onUninstallPlugin,
+                        onOpenSettings = onOpenPluginSettings
+                    )
+                }
             }
         }
     }
@@ -1486,7 +1576,7 @@ private fun buildPluginRowUiModel(
             if (repoName.isNotBlank()) add(repoName)
         }.joinToString(" • ")
     }
-    val subtitle = plugin.description.ifBlank { "${plugin.repoType.name.lowercase(Locale.US)} provider" }
+    val subtitle = plugin.description.ifBlank { "${plugin.repoType.ecosystemAppName} provider" }
     return PluginRowUiModel(
         plugin = plugin,
         repoName = repoName,
@@ -1718,6 +1808,60 @@ private fun ActionGlassPill(
 }
 
 @Composable
+private fun PluginEcosystemGroupHeader(
+    appName: String,
+    repoName: String,
+    count: Int
+) {
+    val colors = KestrelTheme.colors
+    val liquid = KestrelTheme.liquidGlass
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = appName,
+                fontSize = 15.5.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (repoName.isNotBlank() && !repoName.equals(appName, ignoreCase = true)) {
+                Text(
+                    text = repoName,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .clip(CircleShape)
+                .kestrelSettingsGlass(tokens = liquid, cornerRadius = 50.dp, fast = true)
+                .padding(horizontal = 10.dp, vertical = 4.dp)
+        ) {
+            Text(
+                text = count.toString(),
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = colors.accent
+            )
+        }
+    }
+}
+
+@Composable
 private fun RepoLogoBadge(
     repoName: String,
     repoType: RepoType,
@@ -1732,6 +1876,8 @@ private fun RepoLogoBadge(
         RepoType.CLOUDSTREAM -> Color(0xFF3B82F6)
         RepoType.STREMIO -> Color(0xFF8B5CF6)
         RepoType.ANYMEX -> Color(0xFFF43F5E)
+        RepoType.ECHO -> Color(0xFF8B5CF6)
+        RepoType.SEANIME -> Color(0xFF06B6D4)
         RepoType.LEGADO -> Color(0xFFD97706)
         RepoType.HOME_SERVER -> Color(0xFF14B8A6)
     }

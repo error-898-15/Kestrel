@@ -143,6 +143,8 @@ private enum class RepoFilter(
 ) {
     ALL("ALL", "All installed repos", "All repos you've added", null, Icons.Outlined.Folder),
     CLOUDSTREAM("CLOUDSTREAM", "CloudStream repos", "repo.json · .cs3 extensions", RepoType.CLOUDSTREAM, Icons.Outlined.Cloud),
+    ECHO("ECHO", "Echo repos", "echo_extensions.json · .eapk music & video", RepoType.ECHO, Icons.Outlined.Extension),
+    SEANIME("SEANIME", "Seanime repos", "marketplace/main.json · Seanime providers", RepoType.SEANIME, Icons.Outlined.PlayArrow),
     VEGA("VEGA", "Vega repos", "manifest.json · Vega providers", RepoType.VEGA, Icons.Outlined.Language),
     ZANGETSU("ZANGETSU", "Zangetsu repos", "index.json · Zangetsu JS sources", RepoType.ZANGETSU, Icons.Outlined.PlayArrow),
     SKYSTREAM("SKYSTREAM", "SkyStream repos", "repo.json / mega_repo.json · .sky plugins", RepoType.SKYSTREAM, Icons.Outlined.Extension),
@@ -498,6 +500,8 @@ private fun HubPage(
         listOf(
             Triple(RepoFilter.ALL, "${state.repositories.size} total", PAGE_LIST_PREFIX + RepoFilter.ALL.key),
             Triple(RepoFilter.CLOUDSTREAM, "${countsByType[RepoType.CLOUDSTREAM] ?: 0} repos", PAGE_LIST_PREFIX + RepoFilter.CLOUDSTREAM.key),
+            Triple(RepoFilter.ECHO, "${countsByType[RepoType.ECHO] ?: 0} repos", PAGE_LIST_PREFIX + RepoFilter.ECHO.key),
+            Triple(RepoFilter.SEANIME, "${countsByType[RepoType.SEANIME] ?: 0} repos", PAGE_LIST_PREFIX + RepoFilter.SEANIME.key),
             Triple(RepoFilter.VEGA, "${countsByType[RepoType.VEGA] ?: 0} repos", PAGE_LIST_PREFIX + RepoFilter.VEGA.key),
             Triple(RepoFilter.ZANGETSU, "${countsByType[RepoType.ZANGETSU] ?: 0} repos", PAGE_LIST_PREFIX + RepoFilter.ZANGETSU.key),
             Triple(RepoFilter.SKYSTREAM, "${countsByType[RepoType.SKYSTREAM] ?: 0} repos", PAGE_LIST_PREFIX + RepoFilter.SKYSTREAM.key),

@@ -11,16 +11,24 @@ enum class MangaExtensionInstallState {
     ERROR
 }
 
-enum class MangaPluginKind(val badge: String) {
-    ANIYOMI("Aniyomi"),
-    KOTATSU("Kotatsu"),
-    LNREADER("LNReader"),
-    ANYMEX_MANGA("AnymeX Manga"),
-    ANYMEX_NOVEL("AnymeX Novel"),
-    LEGADO("Legado Novel"),
-    LEGADO_MANGA("Legado Manga"),
-    IREADER("IReader Novel"),
-    TSUNDOKU("Tsundoku Novel")
+enum class MangaPluginKind(val badge: String, val appGroupName: String) {
+    ANIYOMI("Aniyomi", "Aniyomi"),
+    KOTATSU("Kotatsu", "Kotatsu"),
+    LNREADER("LNReader", "LNReader"),
+    ANYMEX_MANGA("AnymeX Manga", "AnymeX"),
+    ANYMEX_NOVEL("AnymeX Novel", "AnymeX"),
+    LEGADO("Legado Novel", "Legado"),
+    LEGADO_MANGA("Legado Manga", "Legado"),
+    IREADER("IReader Novel", "IReader"),
+    TSUNDOKU("Tsundoku Novel", "Tsundoku"),
+    SUWATTE("Suwatte", "Suwatte"),
+    SUWATTE_NOVEL("Suwatte Novel", "Suwatte"),
+    PAPERBACK("Paperback", "Paperback"),
+    PAPERBACK_NOVEL("Paperback Novel", "Paperback"),
+    AIDOKU("Aidoku", "Aidoku"),
+    SEANIME_MANGA("Seanime Manga", "Seanime"),
+    ECHO_MANGA("Echo Manga", "Echo"),
+    ECHO_NOVEL("Echo Novel", "Echo")
 }
 
 @Serializable
@@ -67,6 +75,22 @@ data class MangaExtensionMetadata(
 ) {
     val pluginKind: MangaPluginKind
         get() = when {
+            packageName.startsWith("suwatte.novel.") || apkUrl.startsWith("suwatte-novel://", ignoreCase = true) ->
+                MangaPluginKind.SUWATTE_NOVEL
+            packageName.startsWith("suwatte.") || apkUrl.endsWith(".stt", ignoreCase = true) || apkUrl.startsWith("suwatte://", ignoreCase = true) ->
+                MangaPluginKind.SUWATTE
+            packageName.startsWith("paperback.novel.") || apkUrl.startsWith("paperback-novel://", ignoreCase = true) ->
+                MangaPluginKind.PAPERBACK_NOVEL
+            packageName.startsWith("paperback.") || apkUrl.startsWith("paperback://", ignoreCase = true) ->
+                MangaPluginKind.PAPERBACK
+            packageName.startsWith("aidoku.") || apkUrl.endsWith(".aix", ignoreCase = true) || apkUrl.startsWith("aidoku://", ignoreCase = true) ->
+                MangaPluginKind.AIDOKU
+            packageName.startsWith("seanime.manga.") || apkUrl.startsWith("seanime-manga://", ignoreCase = true) ->
+                MangaPluginKind.SEANIME_MANGA
+            packageName.startsWith("echo.novel.") || apkUrl.startsWith("echo-novel://", ignoreCase = true) ->
+                MangaPluginKind.ECHO_NOVEL
+            packageName.startsWith("echo.manga.") || apkUrl.startsWith("echo-manga://", ignoreCase = true) ->
+                MangaPluginKind.ECHO_MANGA
             packageName.startsWith("legado.manga.") || apkUrl.startsWith("legado-manga://", ignoreCase = true) ->
                 MangaPluginKind.LEGADO_MANGA
             packageName.startsWith("legado.") || apkUrl.startsWith("legado://", ignoreCase = true) ->
@@ -95,7 +119,10 @@ data class MangaExtensionMetadata(
             pluginKind == MangaPluginKind.LEGADO ||
             pluginKind == MangaPluginKind.ANYMEX_NOVEL ||
             pluginKind == MangaPluginKind.IREADER ||
-            pluginKind == MangaPluginKind.TSUNDOKU
+            pluginKind == MangaPluginKind.TSUNDOKU ||
+            pluginKind == MangaPluginKind.SUWATTE_NOVEL ||
+            pluginKind == MangaPluginKind.PAPERBACK_NOVEL ||
+            pluginKind == MangaPluginKind.ECHO_NOVEL
 }
 
 @Serializable

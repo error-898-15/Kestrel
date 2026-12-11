@@ -138,6 +138,7 @@ fun MusicScreen(
             onDeleteDownload = viewModel::deleteDownload,
             onCloseDetail = viewModel::closeCollection,
             onOpenPlayer = { viewModel.playbackController.openPlayerOverlay() },
+            onSelectEchoProvider = viewModel::selectEchoProvider,
             onRefresh = { viewModel.ensureHomeLoaded(force = true) },
             onLoadMoreHome = viewModel::loadMoreHome,
             modifier = modifier
@@ -242,6 +243,81 @@ fun MusicScreen(
                             },
                             onOfflineToggle = viewModel::toggleOfflineMode
                         )
+                    }
+                    if (browseState.echoProviders.isNotEmpty()) {
+                        item(key = "music_echo_provider_strip") {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                item(key = "echo_src_ytm") {
+                                    val isYtmSelected = browseState.selectedEchoProviderId == null
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(if (isYtmSelected) colors.accent else colors.surfaceHigh.copy(alpha = 0.8f))
+                                            .border(
+                                                1.dp,
+                                                if (isYtmSelected) colors.accent else colors.borderSubtle,
+                                                CircleShape
+                                            )
+                                            .clickable { viewModel.selectEchoProvider(null) }
+                                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.MusicNote,
+                                            contentDescription = null,
+                                            tint = if (isYtmSelected) colors.onAccent else colors.accent,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = "YouTube Music",
+                                            color = if (isYtmSelected) colors.onAccent else colors.textPrimary,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = if (isYtmSelected) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                                items(browseState.echoProviders, key = { "echo_src_${it.id}" }) { provider ->
+                                    val selected = browseState.selectedEchoProviderId == provider.id
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(if (selected) colors.accent else colors.surfaceHigh.copy(alpha = 0.8f))
+                                            .border(
+                                                1.dp,
+                                                if (selected) colors.accent else colors.borderSubtle,
+                                                CircleShape
+                                            )
+                                            .clickable { viewModel.selectEchoProvider(provider.id) }
+                                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        if (!provider.iconUrl.isNullOrBlank()) {
+                                            AsyncImage(
+                                                model = rememberKestrelImageRequest(provider.iconUrl, emptyMap(), 48, 48),
+                                                contentDescription = provider.name,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .size(16.dp)
+                                                    .clip(CircleShape)
+                                            )
+                                        }
+                                        Text(
+                                            text = provider.name,
+                                            color = if (selected) colors.onAccent else colors.textPrimary,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     if (browseState.searchActive) {

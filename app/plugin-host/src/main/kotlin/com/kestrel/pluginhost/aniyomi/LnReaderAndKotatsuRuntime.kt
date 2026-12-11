@@ -1803,19 +1803,37 @@ private fun buildLnReaderSetupScript(defaultSite: String): String = """
 
   function __isLnWafHtml(txt) {
     if (!txt || typeof txt !== 'string') return false;
-    var head = txt.slice(0, 8192).toLowerCase();
-    return head.indexOf('just a moment') !== -1 ||
-      head.indexOf('one moment, please') !== -1 ||
-      head.indexOf('cf-browser-verification') !== -1 ||
-      head.indexOf('attention required! | cloudflare') !== -1 ||
-      head.indexOf('challenge-platform') !== -1 ||
-      head.indexOf('cf-turnstile') !== -1 ||
-      head.indexOf('__cf_chl') !== -1 ||
-      head.indexOf('checking your browser') !== -1 ||
-      head.indexOf('verify you are human') !== -1 ||
-      head.indexOf('enable javascript and cookies to continue') !== -1 ||
-      head.indexOf('ddos-guard') !== -1 ||
-      (head.indexOf('cloudflare') !== -1 && head.indexOf('ray id') !== -1);
+    var head = txt.slice(0, 12288).toLowerCase();
+    var titleMatch = head.match(/<title[^>]*>([^<]*)<\/title>/i);
+    var title = titleMatch ? titleMatch[1].trim() : '';
+    if (title.indexOf('just a moment') === 0 ||
+        title.indexOf('one moment') === 0 ||
+        title.indexOf('un instant') === 0 ||
+        title.indexOf('attention required! | cloudflare') !== -1 ||
+        title.indexOf('bot verification') !== -1 ||
+        title.indexOf('checking your browser') !== -1 ||
+        title.indexOf('ddos-guard') !== -1 ||
+        title.indexOf('you are being redirected') !== -1 ||
+        title === 'access denied') {
+      return true;
+    }
+    if (head.indexOf('id="challenge-form"') !== -1 ||
+        head.indexOf("id='challenge-form'") !== -1 ||
+        head.indexOf('cf-browser-verification') !== -1 ||
+        head.indexOf('__cf_chl_opt') !== -1 ||
+        head.indexOf('id="cf-wrapper"') !== -1 ||
+        head.indexOf('checking if the site connection is secure') !== -1 ||
+        head.indexOf('enable javascript and cookies to continue') !== -1 ||
+        head.indexOf('checking your browser before accessing') !== -1 ||
+        head.indexOf('ddos-guard') !== -1) {
+      return true;
+    }
+    if (txt.length < 16384 &&
+        head.indexOf('verify you are human') !== -1 &&
+        (head.indexOf('cloudflare') !== -1 || head.indexOf('ray id') !== -1)) {
+      return true;
+    }
+    return false;
   }
 
   function __extractLnHeaders(raw) {
@@ -2066,9 +2084,14 @@ private fun buildLnReaderSetupScript(defaultSite: String): String = """
     for (var i = 0; i < __lnChallengeTitles.length; i++) {
       if (title.indexOf(__lnChallengeTitles[i]) !== -1) return true;
     }
-    if (body.indexOf('cf-browser-verification') !== -1 ||
-        body.indexOf('challenge-platform') !== -1 ||
-        body.indexOf('__cf_chl_opt') !== -1) {
+    var head = body.slice(0, 12288).toLowerCase();
+    if (head.indexOf('id="challenge-form"') !== -1 ||
+        head.indexOf("id='challenge-form'") !== -1 ||
+        head.indexOf('cf-browser-verification') !== -1 ||
+        head.indexOf('__cf_chl_opt') !== -1 ||
+        head.indexOf('id="cf-wrapper"') !== -1 ||
+        head.indexOf('checking if the site connection is secure') !== -1 ||
+        head.indexOf('enable javascript and cookies to continue') !== -1) {
       return true;
     }
     return false;

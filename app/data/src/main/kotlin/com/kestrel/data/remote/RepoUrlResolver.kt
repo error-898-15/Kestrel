@@ -294,6 +294,11 @@ class RepoUrlResolver @Inject constructor(
                 "https://raw.githubusercontent.com/$owner/$repo/repo/index.json",
                 "https://raw.githubusercontent.com/$owner/$repo/repo/index.min.json",
                 "https://raw.githubusercontent.com/$owner/$repo/repo/index.pb",
+                "https://raw.githubusercontent.com/$owner/$repo/main/echo_extensions.json",
+                "https://raw.githubusercontent.com/$owner/$repo/main/marketplace/main.json",
+                "https://raw.githubusercontent.com/$owner/$repo/main/Marketplace/Main.json",
+                "https://raw.githubusercontent.com/$owner/$repo/main/sources.json",
+                "https://raw.githubusercontent.com/$owner/$repo/main/versioning.json",
                 "https://raw.githubusercontent.com/$owner/$repo/main/manifest.json",
                 "https://raw.githubusercontent.com/$owner/$repo/main/repo.json",
                 "https://raw.githubusercontent.com/$owner/$repo/main/index.json",
@@ -327,6 +332,9 @@ class RepoUrlResolver @Inject constructor(
             !hasManifestFileExtension(clean)
         ) {
             return listOf(
+                "$clean/sources.json",
+                "$clean/versioning.json",
+                "$clean/echo_extensions.json",
                 "$clean/index.min.json",
                 "$clean/index.json",
                 "$clean/index.pb",

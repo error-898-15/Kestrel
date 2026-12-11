@@ -258,7 +258,7 @@ internal fun TvPluginsScreen(
     if (showAddRepoDialog) {
         TvShellAddUrlDialog(
             title = "Add Repository",
-            subtitle = "Enter a CloudStream, Nuvio, Vega, Zangetsu, SkyStream, or Hikari repository URL or shortcode.",
+            subtitle = "Enter a CloudStream, Echo, Seanime, Nuvio, Vega, Zangetsu, SkyStream, or Hikari repository URL or shortcode.",
             placeholder = "https://raw.githubusercontent.com/.../repo.json",
             value = state.actions.pluginRepoInput,
             confirmLabel = "Add Repository",
@@ -282,6 +282,8 @@ private fun RepoType.displayLabel(): String = when (this) {
     RepoType.SKYSTREAM -> "SkyStream"
     RepoType.HIKARI -> "Hikari"
     RepoType.ANYMEX -> "AnymeX"
+    RepoType.ECHO -> "Echo"
+    RepoType.SEANIME -> "Seanime"
     RepoType.LEGADO -> "Legado"
     RepoType.HOME_SERVER -> "Home Server"
 }

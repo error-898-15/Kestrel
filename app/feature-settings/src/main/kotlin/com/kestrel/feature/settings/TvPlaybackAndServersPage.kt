@@ -882,6 +882,8 @@ internal fun TvServerExtensionPickerDialog(
         RepoType.SKYSTREAM -> "SkyStream"
         RepoType.HIKARI -> "Hikari"
         RepoType.ANYMEX -> "AnymeX"
+        RepoType.ECHO -> "Echo"
+        RepoType.SEANIME -> "Seanime"
         RepoType.LEGADO -> "Legado"
         RepoType.HOME_SERVER -> "Home Server"
     }

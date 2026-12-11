@@ -240,6 +240,8 @@ class GitHubRepoDiscoveryService @Inject constructor(
                         }
                     }
                     is ParsedRepoPayload.AnymeX -> parsed.plugins
+                    is ParsedRepoPayload.Echo -> parsed.plugins
+                    is ParsedRepoPayload.Seanime -> parsed.plugins
                     is ParsedRepoPayload.Nuvio -> parsed.plugins
                     is ParsedRepoPayload.Vega -> parsed.plugins
                     is ParsedRepoPayload.Zangetsu -> parsed.plugins
@@ -630,8 +632,15 @@ class GitHubRepoDiscoveryService @Inject constructor(
             RepoEcosystemCategory.VEGA -> listOf("manifest.json", "providers.json")
             RepoEcosystemCategory.ZANGETSU -> listOf("index.json", "manifest.json")
             RepoEcosystemCategory.SKYSTREAM -> listOf("mega_repo.json", "repo.json", "plugins.json")
+            RepoEcosystemCategory.ECHO -> listOf("echo_extensions.json", "extensions.json", "repo.json")
+            RepoEcosystemCategory.SEANIME -> listOf("marketplace/main.json", "Marketplace/Main.json", "main.json", "manifest.json")
+            RepoEcosystemCategory.SUWATTE -> listOf("sources.json", "index.json")
+            RepoEcosystemCategory.PAPERBACK -> listOf("versioning.json", "sources.json", "index.json")
+            RepoEcosystemCategory.AIDOKU -> listOf("index.min.json", "index.json")
+            RepoEcosystemCategory.LNREADER -> listOf("plugins.min.json", "plugins.json", "index.json")
+            RepoEcosystemCategory.IREADER -> listOf("index.min.json", "index.json")
             RepoEcosystemCategory.MANGA_ANIYOMI -> listOf("index.min.json", "index.json", "plugins.min.json", "novel_index.json")
-            RepoEcosystemCategory.ALL -> listOf("manifest.json", "repo.json", "index.min.json", "index.json", "anime_index.json", "modules.json")
+            RepoEcosystemCategory.ALL -> listOf("manifest.json", "repo.json", "echo_extensions.json", "sources.json", "versioning.json", "index.min.json", "index.json", "anime_index.json", "modules.json")
         }
 
         for (branch in branchesToCheck.take(4)) {
@@ -737,6 +746,35 @@ class GitHubRepoDiscoveryService @Inject constructor(
                 out.add("$rawBase/main/manifest.json")
                 out.add("$rawBase/master/manifest.json")
             }
+            RepoEcosystemCategory.ECHO -> {
+                out.add("$rawBase/main/echo_extensions.json")
+                out.add("$rawBase/master/echo_extensions.json")
+            }
+            RepoEcosystemCategory.SEANIME -> {
+                out.add("$rawBase/main/marketplace/main.json")
+                out.add("$rawBase/main/Marketplace/Main.json")
+                out.add("$rawBase/main/main.json")
+            }
+            RepoEcosystemCategory.SUWATTE -> {
+                out.add("$rawBase/main/sources.json")
+                out.add("$rawBase/gh-pages/sources.json")
+            }
+            RepoEcosystemCategory.PAPERBACK -> {
+                out.add("$rawBase/gh-pages/0.9/stable/versioning.json")
+                out.add("$rawBase/main/versioning.json")
+            }
+            RepoEcosystemCategory.AIDOKU -> {
+                out.add("$rawBase/main/index.min.json")
+                out.add("$rawBase/gh-pages/index.min.json")
+            }
+            RepoEcosystemCategory.LNREADER -> {
+                out.add("$rawBase/plugins/v3.0.0/.dist/plugins.min.json")
+                out.add("$rawBase/main/.dist/plugins.min.json")
+            }
+            RepoEcosystemCategory.IREADER -> {
+                out.add("$rawBase/repov2/index.min.json")
+                out.add("$rawBase/repo/index.min.json")
+            }
             RepoEcosystemCategory.MANGA_ANIYOMI -> {
                 out.add("$rawBase/repo/index.min.json")
                 out.add("$rawBase/repo/index.json")
@@ -749,6 +787,8 @@ class GitHubRepoDiscoveryService @Inject constructor(
                 out.add("$rawBase/main/manifest.json")
                 out.add("$rawBase/main/repo.json")
                 out.add("$rawBase/builds/repo.json")
+                out.add("$rawBase/main/echo_extensions.json")
+                out.add("$rawBase/main/marketplace/main.json")
                 out.add("$rawBase/repo/index.min.json")
                 out.add("$rawBase/main/index.json")
                 out.add("$rawBase/master/manifest.json")
@@ -763,7 +803,14 @@ class GitHubRepoDiscoveryService @Inject constructor(
         resolvedUrl: String,
         body: String
     ): Boolean {
-        if (ecosystem == RepoEcosystemCategory.LEGADO || ecosystem == RepoEcosystemCategory.MANGA_ANIYOMI) {
+        if (ecosystem == RepoEcosystemCategory.LEGADO ||
+            ecosystem == RepoEcosystemCategory.MANGA_ANIYOMI ||
+            ecosystem == RepoEcosystemCategory.SUWATTE ||
+            ecosystem == RepoEcosystemCategory.PAPERBACK ||
+            ecosystem == RepoEcosystemCategory.AIDOKU ||
+            ecosystem == RepoEcosystemCategory.LNREADER ||
+            ecosystem == RepoEcosystemCategory.IREADER
+        ) {
             return true
         }
         if (anymeXAndLegadoParsers.isLegadoManifest(body)) return true
@@ -772,6 +819,8 @@ class GitHubRepoDiscoveryService @Inject constructor(
             "manga_index.json" in lowerUrl ||
             "plugins.min.json" in lowerUrl ||
             "index.min.json" in lowerUrl ||
+            "sources.json" in lowerUrl ||
+            "versioning.json" in lowerUrl ||
             "shuyuan" in lowerUrl
         ) {
             return true
@@ -862,8 +911,33 @@ class GitHubRepoDiscoveryService @Inject constructor(
             RepoEcosystemCategory.MANGA_ANIYOMI -> listOf(
                 ecosystem to "aniyomi extensions repo$suffix",
                 ecosystem to "tachiyomi extensions repo$suffix",
-                ecosystem to "mihon extensions$suffix",
+                ecosystem to "mihon extensions$suffix"
+            )
+            RepoEcosystemCategory.SUWATTE -> listOf(
+                ecosystem to "suwatte sources$suffix",
+                ecosystem to "suwatte extensions$suffix"
+            )
+            RepoEcosystemCategory.PAPERBACK -> listOf(
+                ecosystem to "paperback extensions 0.9$suffix",
+                ecosystem to "paperback-extensions$suffix"
+            )
+            RepoEcosystemCategory.AIDOKU -> listOf(
+                ecosystem to "aidoku sources$suffix",
+                ecosystem to "aidoku-sources$suffix"
+            )
+            RepoEcosystemCategory.ECHO -> listOf(
+                ecosystem to "echo extensions$suffix",
+                ecosystem to "echo-extensions$suffix"
+            )
+            RepoEcosystemCategory.SEANIME -> listOf(
+                ecosystem to "seanime extensions$suffix",
+                ecosystem to "seanime providers$suffix"
+            )
+            RepoEcosystemCategory.LNREADER -> listOf(
                 ecosystem to "lnreader plugins$suffix"
+            )
+            RepoEcosystemCategory.IREADER -> listOf(
+                ecosystem to "ireader extensions$suffix"
             )
         }
     }
@@ -925,6 +999,13 @@ class GitHubRepoDiscoveryService @Inject constructor(
             RepoEcosystemCategory.SKYSTREAM -> "$raw/repo.json"
             RepoEcosystemCategory.HIKARI -> "$raw/manifest.json"
             RepoEcosystemCategory.MANGA_ANIYOMI -> "https://raw.githubusercontent.com/$fullName/repo/index.min.json"
+            RepoEcosystemCategory.SUWATTE -> "$raw/sources.json"
+            RepoEcosystemCategory.PAPERBACK -> "$raw/versioning.json"
+            RepoEcosystemCategory.AIDOKU -> "$raw/index.min.json"
+            RepoEcosystemCategory.ECHO -> "$raw/echo_extensions.json"
+            RepoEcosystemCategory.SEANIME -> "$raw/marketplace/main.json"
+            RepoEcosystemCategory.LNREADER -> "$raw/.dist/plugins.min.json"
+            RepoEcosystemCategory.IREADER -> "https://raw.githubusercontent.com/$fullName/repov2/index.min.json"
             RepoEcosystemCategory.ALL -> "$raw/manifest.json"
         }
     }
@@ -956,7 +1037,13 @@ class GitHubRepoDiscoveryService @Inject constructor(
         url.trim().lowercase(Locale.US).removeSuffix("/")
 
     private fun isMangaOrNovelEcosystem(cat: RepoEcosystemCategory): Boolean =
-        cat == RepoEcosystemCategory.LEGADO || cat == RepoEcosystemCategory.MANGA_ANIYOMI
+        cat == RepoEcosystemCategory.LEGADO ||
+            cat == RepoEcosystemCategory.MANGA_ANIYOMI ||
+            cat == RepoEcosystemCategory.SUWATTE ||
+            cat == RepoEcosystemCategory.PAPERBACK ||
+            cat == RepoEcosystemCategory.AIDOKU ||
+            cat == RepoEcosystemCategory.LNREADER ||
+            cat == RepoEcosystemCategory.IREADER
 
     private fun normalizeMatchKey(text: String): String =
         text.lowercase(Locale.US).replace(Regex("[^a-z0-9\u4e00-\u9fff]"), "")
@@ -1546,10 +1633,184 @@ class GitHubRepoDiscoveryService @Inject constructor(
                 description = "Official LNReader JavaScript light novel & web novel plugins.",
                 htmlUrl = "https://github.com/lnreader/lnreader-plugins",
                 manifestUrl = "https://raw.githubusercontent.com/lnreader/lnreader-plugins/plugins/v3.0.0/.dist/plugins.min.json",
-                ecosystem = RepoEcosystemCategory.MANGA_ANIYOMI,
+                ecosystem = RepoEcosystemCategory.LNREADER,
                 stars = 1400,
                 isCurated = true,
                 iconUrl = "https://github.com/lnreader.png?size=128",
+                origin = RepoDiscoveryOrigin.CURATED
+            ),
+            // ===== Suwatte (Wotaku Defaults) =====
+            DiscoveredGitHubRepo(
+                id = "curated_suwatte_bergelmir",
+                fullName = "Mantton/Bergelmir",
+                displayName = "Suwatte · Bergelmir",
+                owner = "Mantton",
+                description = "Official Wotaku Suwatte manga & novel runner repository.",
+                htmlUrl = "https://bergelmir.mantton.com/",
+                manifestUrl = "https://bergelmir.mantton.com/sources.json",
+                ecosystem = RepoEcosystemCategory.SUWATTE,
+                stars = 620,
+                isCurated = true,
+                origin = RepoDiscoveryOrigin.CURATED
+            ),
+            DiscoveredGitHubRepo(
+                id = "curated_suwatte_ldez",
+                fullName = "ld3z/suwatte-sources",
+                displayName = "Suwatte · ldez",
+                owner = "ld3z",
+                description = "Community Suwatte .stt manga & novel sources repository.",
+                htmlUrl = "https://github.com/ld3z/suwatte-sources",
+                manifestUrl = "https://ld3z.github.io/suwatte-sources/sources.json",
+                ecosystem = RepoEcosystemCategory.SUWATTE,
+                stars = 480,
+                isCurated = true,
+                iconUrl = "https://github.com/ld3z.png?size=128",
+                origin = RepoDiscoveryOrigin.CURATED
+            ),
+            // ===== Paperback 0.9 (Wotaku Defaults) =====
+            DiscoveredGitHubRepo(
+                id = "curated_paperback_inkdex",
+                fullName = "inkdex/extensions",
+                displayName = "Paperback · Inkdex (0.9)",
+                owner = "inkdex",
+                description = "Primary Paperback 0.9 community manga extension repository.",
+                htmlUrl = "https://github.com/inkdex/extensions",
+                manifestUrl = "https://inkdex.github.io/extensions/0.9/stable/versioning.json",
+                ecosystem = RepoEcosystemCategory.PAPERBACK,
+                stars = 950,
+                isCurated = true,
+                iconUrl = "https://github.com/inkdex.png?size=128",
+                origin = RepoDiscoveryOrigin.CURATED
+            ),
+            DiscoveredGitHubRepo(
+                id = "curated_paperback_kodama",
+                fullName = "itskodama/paperback-extensions",
+                displayName = "Paperback · Kodama (0.9)",
+                owner = "itskodama",
+                description = "Wotaku verified Paperback 0.9 manga sources repository.",
+                htmlUrl = "https://github.com/itskodama/paperback-extensions",
+                manifestUrl = "https://itskodama.github.io/paperback-extensions/0.9/stable/versioning.json",
+                ecosystem = RepoEcosystemCategory.PAPERBACK,
+                stars = 520,
+                isCurated = true,
+                iconUrl = "https://github.com/itskodama.png?size=128",
+                origin = RepoDiscoveryOrigin.CURATED
+            ),
+            // ===== Aidoku (Wotaku Defaults) =====
+            DiscoveredGitHubRepo(
+                id = "curated_aidoku_community",
+                fullName = "Aidoku-Community/sources",
+                displayName = "Aidoku · Community",
+                owner = "Aidoku-Community",
+                description = "Official Aidoku Community .aix manga sources repository.",
+                htmlUrl = "https://github.com/Aidoku-Community/sources",
+                manifestUrl = "https://aidoku-community.github.io/sources/index.min.json",
+                ecosystem = RepoEcosystemCategory.AIDOKU,
+                stars = 890,
+                isCurated = true,
+                iconUrl = "https://github.com/Aidoku-Community.png?size=128",
+                origin = RepoDiscoveryOrigin.CURATED
+            ),
+            DiscoveredGitHubRepo(
+                id = "curated_aidoku_amqx",
+                fullName = "Amqx/sources",
+                displayName = "Aidoku · Amqx",
+                owner = "Amqx",
+                description = "Wotaku verified Amqx Aidoku .aix manga repository.",
+                htmlUrl = "https://github.com/Amqx/sources",
+                manifestUrl = "https://amqx.github.io/sources/index.min.json",
+                ecosystem = RepoEcosystemCategory.AIDOKU,
+                stars = 410,
+                isCurated = true,
+                iconUrl = "https://github.com/Amqx.png?size=128",
+                origin = RepoDiscoveryOrigin.CURATED
+            ),
+            // ===== Echo (Wotaku Defaults — Music, Lyrics & Video) =====
+            DiscoveredGitHubRepo(
+                id = "curated_echo_allinone",
+                fullName = "itsmechinmoy/echo-extensions",
+                displayName = "Echo · All-in-One Extensions",
+                owner = "itsmechinmoy",
+                description = "All-in-One Echo repository: Deezer, Saavn, Spotify, SoundCloud, Radio, Lyrics, plus Anime & Movie extensions.",
+                htmlUrl = "https://github.com/itsmechinmoy/echo-extensions",
+                manifestUrl = "https://raw.githubusercontent.com/itsmechinmoy/echo-extensions/main/echo_extensions.json",
+                ecosystem = RepoEcosystemCategory.ECHO,
+                stars = 980,
+                isCurated = true,
+                iconUrl = "https://github.com/itsmechinmoy.png?size=128",
+                origin = RepoDiscoveryOrigin.CURATED
+            ),
+            DiscoveredGitHubRepo(
+                id = "curated_echo_echodown",
+                fullName = "LuftVerbot/EchoDown",
+                displayName = "Echo · EchoDown",
+                owner = "LuftVerbot",
+                description = "Community Echo music & streaming extension index.",
+                htmlUrl = "https://gist.github.com/LuftVerbot/81f8748205dc7fc419269c59e7cffdb1",
+                manifestUrl = "https://gist.githubusercontent.com/LuftVerbot/81f8748205dc7fc419269c59e7cffdb1/raw/993b221af28a01a6380fd36692935b670a18ee43/echo_extensions.json",
+                ecosystem = RepoEcosystemCategory.ECHO,
+                stars = 360,
+                isCurated = true,
+                iconUrl = "https://github.com/LuftVerbot.png?size=128",
+                origin = RepoDiscoveryOrigin.CURATED
+            ),
+            // ===== Seanime (Wotaku Defaults) =====
+            DiscoveredGitHubRepo(
+                id = "curated_seanime_pal",
+                fullName = "Seanime-contributions/Seanime-Providers",
+                displayName = "Seanime · Providers (Pal)",
+                owner = "Seanime-contributions",
+                description = "Official Seanime community online-stream & manga JS/TS providers.",
+                htmlUrl = "https://github.com/Seanime-contributions/Seanime-Providers",
+                manifestUrl = "https://raw.githubusercontent.com/Seanime-contributions/Seanime-Providers/main/marketplace/main.json",
+                ecosystem = RepoEcosystemCategory.SEANIME,
+                stars = 740,
+                isCurated = true,
+                iconUrl = "https://github.com/Seanime-contributions.png?size=128",
+                origin = RepoDiscoveryOrigin.CURATED
+            ),
+            DiscoveredGitHubRepo(
+                id = "curated_seanime_bas1874",
+                fullName = "Bas1874/Seanime-Marketplace",
+                displayName = "Seanime · Bas1874 Marketplace",
+                owner = "Bas1874",
+                description = "Multi-language Seanime anime streaming & manga provider marketplace.",
+                htmlUrl = "https://github.com/Bas1874/Seanime-Marketplace",
+                manifestUrl = "https://raw.githubusercontent.com/Bas1874/Seanime-Marketplace/main/Marketplace/Main.json",
+                ecosystem = RepoEcosystemCategory.SEANIME,
+                stars = 460,
+                isCurated = true,
+                iconUrl = "https://github.com/Bas1874.png?size=128",
+                origin = RepoDiscoveryOrigin.CURATED
+            ),
+            // ===== IReader Official =====
+            DiscoveredGitHubRepo(
+                id = "curated_ireader_official",
+                fullName = "IReaderorg/IReader-extensions",
+                displayName = "IReader · Official Novels",
+                owner = "IReaderorg",
+                description = "Official IReader v2 native Android novel extensions repository.",
+                htmlUrl = "https://github.com/IReaderorg/IReader-extensions",
+                manifestUrl = "https://raw.githubusercontent.com/IReaderorg/IReader-extensions/repov2/index.min.json",
+                ecosystem = RepoEcosystemCategory.IREADER,
+                stars = 1100,
+                isCurated = true,
+                iconUrl = "https://github.com/IReaderorg.png?size=128",
+                origin = RepoDiscoveryOrigin.CURATED
+            ),
+            // ===== Aniyomi Secozzi =====
+            DiscoveredGitHubRepo(
+                id = "curated_aniyomi_secozzi",
+                fullName = "Secozzi/aniyomi-extensions",
+                displayName = "Aniyomi · Secozzi",
+                owner = "Secozzi",
+                description = "Wotaku verified Aniyomi anime extensions repository.",
+                htmlUrl = "https://github.com/Secozzi/aniyomi-extensions",
+                manifestUrl = "https://raw.githubusercontent.com/Secozzi/aniyomi-extensions/refs/heads/repo/index.json",
+                ecosystem = RepoEcosystemCategory.MANGA_ANIYOMI,
+                stars = 680,
+                isCurated = true,
+                iconUrl = "https://github.com/Secozzi.png?size=128",
                 origin = RepoDiscoveryOrigin.CURATED
             )
         )

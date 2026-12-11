@@ -14,7 +14,26 @@ enum class RepoType {
     HIKARI,
     ANYMEX,
     LEGADO,
-    HOME_SERVER
+    HOME_SERVER,
+    ECHO,
+    SEANIME;
+
+    /** Canonical App / Ecosystem display name used for grouped provider download sections. */
+    val ecosystemAppName: String
+        get() = when (this) {
+            CLOUDSTREAM -> "Cloudstream"
+            NUVIO -> "Nuvio"
+            STREMIO -> "Stremio"
+            VEGA -> "Vega"
+            ZANGETSU -> "Zangetsu"
+            SKYSTREAM -> "SkyStream"
+            HIKARI -> "Hikari"
+            ANYMEX -> "AnymeX"
+            LEGADO -> "Legado"
+            HOME_SERVER -> "Home Server"
+            ECHO -> "Echo"
+            SEANIME -> "Seanime"
+        }
 }
 
 @Serializable
@@ -78,7 +97,15 @@ data class PluginMetadata(
     val isEnabled: Boolean = false,
     val installState: PluginInstallState = PluginInstallState.NOT_INSTALLED,
     val lastError: String? = null
-)
+) {
+    /** True when this Echo plugin provides Music, Radio, or Lyrics for the Music tab. */
+    val isEchoMusicPlugin: Boolean
+        get() = repoType == RepoType.ECHO && tvTypes.any {
+            it.equals("Music", ignoreCase = true) ||
+                it.equals("Lyrics", ignoreCase = true) ||
+                it.equals("Radio", ignoreCase = true)
+        }
+}
 
 @Serializable
 data class PluginHealth(

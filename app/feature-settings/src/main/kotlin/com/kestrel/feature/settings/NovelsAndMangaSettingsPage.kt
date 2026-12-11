@@ -89,11 +89,17 @@ enum class SourceCatalogScope {
 
 private enum class NovelsMangaFilterChip(val label: String) {
     ALL("All"),
+    MANGA("Manga"),
     NOVELS("Novels"),
+    ANIYOMI("Aniyomi"),
+    SUWATTE("Suwatte"),
+    PAPERBACK("Paperback"),
+    AIDOKU("Aidoku"),
+    SEANIME("Seanime"),
+    LNREADER("LNReader"),
     IREADER("IReader"),
     TSUNDOKU("Tsundoku"),
-    KOTATSU("Kotatsu"),
-    MANGA("Manga")
+    KOTATSU("Kotatsu")
 }
 
 private fun MangaExtensionMetadata.matchesScope(scope: SourceCatalogScope): Boolean = when (scope) {
@@ -120,7 +126,7 @@ private fun MangaRepoConfig.matchesScope(
             extensionsInRepo.any { it.isNovelExtension }
         } else {
             val u = (url + " " + resolvedUrl + " " + name).lowercase(Locale.US)
-            u.contains("lnreader") || u.contains("ireader") || u.contains("tsundoku") || u.contains("novelsourcery") || u.contains("novel") || u.contains("legado") || u.contains("shuyuan") || u.contains("booksource")
+            u.contains("lnreader") || u.contains("ireader") || u.contains("tsundoku") || u.contains("novelsourcery") || u.contains("novel") || u.contains("legado") || u.contains("shuyuan") || u.contains("booksource") || u.contains("suwatte") || u.contains("paperback")
         }
     }
 }
@@ -265,9 +271,9 @@ internal fun NovelsAndMangaInstallsPage(
                 }
                 Text(
                     text = when (scope) {
-                        SourceCatalogScope.MANGA_ONLY -> "Manage Kotatsu, Aniyomi, AnymeX & Legado manga plugins"
-                        SourceCatalogScope.NOVELS_ONLY -> "Manage LNReader, Legado & AnymeX novel plugins"
-                        SourceCatalogScope.ALL -> "Manage IReader, Tsundoku, LNReader, Kotatsu, Aniyomi, AnymeX & Legado plugins"
+                        SourceCatalogScope.MANGA_ONLY -> "Manage Aniyomi, Suwatte, Paperback, Aidoku, Seanime, Kotatsu & AnymeX manga plugins"
+                        SourceCatalogScope.NOVELS_ONLY -> "Manage LNReader, IReader, Tsundoku, Suwatte, Paperback, Legado & AnymeX novel plugins"
+                        SourceCatalogScope.ALL -> "Manage Suwatte, Paperback, Aidoku, Seanime, LNReader, IReader, Aniyomi & Kotatsu plugins"
                     },
                     fontSize = 13.sp,
                     color = headerSubtextColor,
@@ -532,7 +538,7 @@ internal fun NovelsAndMangaInstallsPage(
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = "Tap any repository above or 'See All' to install LNReader, Kotatsu, or Aniyomi plugins.",
+                        text = "Tap any repository above or 'See All' to install Suwatte, Paperback, Aidoku, Aniyomi, LNReader, or IReader plugins.",
                         color = colors.textSecondary,
                         fontSize = 12.sp
                     )
@@ -593,7 +599,7 @@ internal fun NovelsAndMangaInstallsPage(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Paste an LNReader plugins.min.json URL, Kotatsu GitHub URL, or Aniyomi / Keiyoushi index.min.json URL.",
+                        text = "Paste a Suwatte (sources.json), Paperback (versioning.json), Aidoku (index.min.json), Aniyomi/Mihon, LNReader, IReader, or Kotatsu URL.",
                         color = colors.textSecondary,
                         fontSize = 13.sp
                     )
@@ -677,11 +683,17 @@ internal fun NovelsAndMangaDownloadPage(
             val repoOk = activeRepoId == null || ext.repoId == activeRepoId
             val catOk = when (selectedFilter) {
                 NovelsMangaFilterChip.ALL -> true
+                NovelsMangaFilterChip.MANGA -> !ext.isNovelExtension
                 NovelsMangaFilterChip.NOVELS -> ext.isNovelExtension
+                NovelsMangaFilterChip.ANIYOMI -> ext.pluginKind == MangaPluginKind.ANIYOMI
+                NovelsMangaFilterChip.SUWATTE -> ext.pluginKind == MangaPluginKind.SUWATTE || ext.pluginKind == MangaPluginKind.SUWATTE_NOVEL
+                NovelsMangaFilterChip.PAPERBACK -> ext.pluginKind == MangaPluginKind.PAPERBACK || ext.pluginKind == MangaPluginKind.PAPERBACK_NOVEL
+                NovelsMangaFilterChip.AIDOKU -> ext.pluginKind == MangaPluginKind.AIDOKU
+                NovelsMangaFilterChip.SEANIME -> ext.pluginKind == MangaPluginKind.SEANIME_MANGA
+                NovelsMangaFilterChip.LNREADER -> ext.pluginKind == MangaPluginKind.LNREADER
                 NovelsMangaFilterChip.IREADER -> ext.pluginKind == MangaPluginKind.IREADER
                 NovelsMangaFilterChip.TSUNDOKU -> ext.pluginKind == MangaPluginKind.TSUNDOKU
                 NovelsMangaFilterChip.KOTATSU -> ext.pluginKind == MangaPluginKind.KOTATSU
-                NovelsMangaFilterChip.MANGA -> !ext.isNovelExtension
             }
             val qOk = q.isEmpty() ||
                 ext.name.lowercase(Locale.US).contains(q) ||
@@ -694,6 +706,18 @@ internal fun NovelsAndMangaDownloadPage(
 
     val visiblePlugins = remember(filteredPlugins, visibleLimit) {
         if (filteredPlugins.size <= visibleLimit) filteredPlugins else filteredPlugins.take(visibleLimit)
+    }
+    val groupedVisiblePlugins = remember(visiblePlugins, repoNameById) {
+        visiblePlugins.groupBy { ext ->
+            val appName = ext.pluginKind.appGroupName
+            val repoName = repoNameById[ext.repoId].orEmpty().ifBlank { ext.pluginKind.badge }
+            appName to repoName
+        }.entries.sortedWith(
+            compareBy<Map.Entry<Pair<String, String>, List<MangaExtensionMetadata>>>(
+                { it.key.first.lowercase(Locale.US) },
+                { it.key.second.lowercase(Locale.US) }
+            )
+        )
     }
 
     val shouldLoadMore by remember {
@@ -783,7 +807,7 @@ internal fun NovelsAndMangaDownloadPage(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "LNReader novels, Kotatsu parsers & Aniyomi manga sources",
+                        text = "Suwatte, Paperback, Aidoku, Aniyomi, LNReader & IReader sources",
                         color = Color(0xFFD1CCE6),
                         fontSize = 12.5.sp
                     )
@@ -860,11 +884,22 @@ internal fun NovelsAndMangaDownloadPage(
             val visibleChips = remember(scope) {
                 when (scope) {
                     SourceCatalogScope.ALL -> NovelsMangaFilterChip.entries
-                    SourceCatalogScope.MANGA_ONLY -> listOf(NovelsMangaFilterChip.MANGA, NovelsMangaFilterChip.KOTATSU)
+                    SourceCatalogScope.MANGA_ONLY -> listOf(
+                        NovelsMangaFilterChip.MANGA,
+                        NovelsMangaFilterChip.ANIYOMI,
+                        NovelsMangaFilterChip.SUWATTE,
+                        NovelsMangaFilterChip.PAPERBACK,
+                        NovelsMangaFilterChip.AIDOKU,
+                        NovelsMangaFilterChip.SEANIME,
+                        NovelsMangaFilterChip.KOTATSU
+                    )
                     SourceCatalogScope.NOVELS_ONLY -> listOf(
                         NovelsMangaFilterChip.NOVELS,
+                        NovelsMangaFilterChip.LNREADER,
                         NovelsMangaFilterChip.IREADER,
-                        NovelsMangaFilterChip.TSUNDOKU
+                        NovelsMangaFilterChip.TSUNDOKU,
+                        NovelsMangaFilterChip.SUWATTE,
+                        NovelsMangaFilterChip.PAPERBACK
                     )
                 }
             }
@@ -894,15 +929,64 @@ internal fun NovelsAndMangaDownloadPage(
             }
         }
 
-        // Plugin Download Cards
-        items(visiblePlugins, key = { "nmd_ext_${it.id}" }) { ext ->
-            NovelsPluginDownloadCard(
-                extension = ext,
-                repoName = repoNameById[ext.repoId].orEmpty(),
-                busy = ext.id in state.busyIds,
-                onInstall = { onInstall(ext) },
-                onUninstall = { onUninstall(ext.id) }
-            )
+        // Plugin Download Cards grouped by App Name + Repo Name
+        groupedVisiblePlugins.forEach { (groupKey, groupExts) ->
+            val (appName, repoName) = groupKey
+            item(key = "nmd_group_${appName}_${repoName}") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = appName,
+                            color = colors.textPrimary,
+                            fontSize = 15.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (repoName.isNotBlank() && !repoName.equals(appName, ignoreCase = true)) {
+                            Text(
+                                text = repoName,
+                                color = colors.textSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .kestrelSettingsGlass(tokens = liquid, cornerRadius = 20.dp)
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = groupExts.size.toString(),
+                            color = colors.accent,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+            items(groupExts, key = { "nmd_ext_${it.id}" }) { ext ->
+                NovelsPluginDownloadCard(
+                    extension = ext,
+                    repoName = repoNameById[ext.repoId].orEmpty(),
+                    busy = ext.id in state.busyIds,
+                    onInstall = { onInstall(ext) },
+                    onUninstall = { onUninstall(ext.id) }
+                )
+            }
         }
     }
 }
@@ -1050,6 +1134,16 @@ private fun NovelsRepoRowCard(
             Triple(Color(0xFF059669), "LG", "Legado")
         repo.url.contains("anymex", ignoreCase = true) || repo.name.contains("AnymeX", ignoreCase = true) ->
             Triple(Color(0xFFE11D48), "AX", "AnymeX")
+        repo.url.contains("suwatte", ignoreCase = true) || repo.url.contains("mantton.com", ignoreCase = true) || repo.name.contains("Suwatte", ignoreCase = true) ->
+            Triple(Color(0xFF10B981), "SW", "Suwatte Runner")
+        repo.url.contains("paperback", ignoreCase = true) || repo.url.contains("inkdex", ignoreCase = true) || repo.url.contains("kodama", ignoreCase = true) || repo.name.contains("Paperback", ignoreCase = true) ->
+            Triple(Color(0xFFEC4899), "PB", "Paperback Source")
+        repo.url.contains("aidoku", ignoreCase = true) || repo.name.contains("Aidoku", ignoreCase = true) ->
+            Triple(Color(0xFFEF4444), "AD", "Aidoku Manga")
+        repo.url.contains("seanime", ignoreCase = true) || repo.name.contains("Seanime", ignoreCase = true) ->
+            Triple(Color(0xFF06B6D4), "SN", "Seanime Manga")
+        repo.url.contains("echo", ignoreCase = true) || repo.name.contains("Echo", ignoreCase = true) ->
+            Triple(Color(0xFF8B5CF6), "EC", "Echo Reader")
         repo.url.contains("kotatsu", ignoreCase = true) || repo.name.contains("Kotatsu", ignoreCase = true) ->
             Triple(Color(0xFF0284C7), "KT", "Kotatsu Manga")
         else ->
@@ -1347,6 +1441,14 @@ private fun PluginMonogramIcon(
         MangaPluginKind.LNREADER -> Color(0xFF6D28D9)
         MangaPluginKind.KOTATSU -> Color(0xFF0284C7)
         MangaPluginKind.ANIYOMI -> Color(0xFFD97706)
+        MangaPluginKind.SUWATTE -> Color(0xFF10B981)
+        MangaPluginKind.SUWATTE_NOVEL -> Color(0xFF059669)
+        MangaPluginKind.PAPERBACK -> Color(0xFFEC4899)
+        MangaPluginKind.PAPERBACK_NOVEL -> Color(0xFFDB2777)
+        MangaPluginKind.AIDOKU -> Color(0xFFEF4444)
+        MangaPluginKind.SEANIME_MANGA -> Color(0xFF06B6D4)
+        MangaPluginKind.ECHO_MANGA -> Color(0xFF8B5CF6)
+        MangaPluginKind.ECHO_NOVEL -> Color(0xFF7C3AED)
         MangaPluginKind.ANYMEX_MANGA -> Color(0xFFE11D48)
         MangaPluginKind.ANYMEX_NOVEL -> Color(0xFFDB2777)
         MangaPluginKind.LEGADO -> Color(0xFF059669)

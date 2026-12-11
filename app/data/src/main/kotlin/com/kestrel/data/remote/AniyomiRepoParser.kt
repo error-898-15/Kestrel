@@ -226,6 +226,26 @@ class AniyomiRepoParser @Inject constructor(
         val repoBase = resolvedUrl.substringBeforeLast('/')
         val root = json.parseToJsonElement(rawJson)
 
+        // 0A. Detect Suwatte repository (`sources.json` with `sources` array containing `.stt` runner entries)
+        if (root is JsonObject && root["sources"] is JsonArray && isSuwatteRepoObject(root, resolvedUrl)) {
+            return parseSuwatteRepo(repoId, rawInputUrl, resolvedUrl, repoBase, root, nowEpochMs)
+        }
+
+        // 0B. Detect Paperback v0.8 / v0.9 repository (`versioning.json` with `builtWith` + `sources`)
+        if (root is JsonObject && root["sources"] is JsonArray && isPaperbackRepoObject(root, resolvedUrl)) {
+            return parsePaperbackRepo(repoId, rawInputUrl, resolvedUrl, repoBase, root, nowEpochMs)
+        }
+
+        // 0C. Detect Aidoku repository (`index.min.json` with `.aix` packages in `sources` object or root array)
+        if (isAidokuRepoPayload(root, resolvedUrl)) {
+            return parseAidokuRepo(repoId, rawInputUrl, resolvedUrl, repoBase, root, nowEpochMs)
+        }
+
+        // 0D. Detect Seanime Marketplace (`manga-provider` entries routed exclusively to Manga tab)
+        if (root is JsonArray && isSeanimeMangaArray(root, resolvedUrl)) {
+            return parseSeanimeMangaRepo(repoId, rawInputUrl, resolvedUrl, root, nowEpochMs)
+        }
+
         // 1. Detect LNReader v3 plugins array (`id`, `name`, `site`, `lang`, `version`, `url`, `iconUrl`)
         if (root is JsonArray) {
             val firstObj = root.firstOrNull() as? JsonObject
@@ -953,6 +973,329 @@ class AniyomiRepoParser @Inject constructor(
         val domain: String,
         val path: String
     )
+
+
+    private fun isSuwatteRepoObject(obj: JsonObject, resolvedUrl: String): Boolean {
+        if ("listName" in obj || "catalogVersion" in obj) return true
+        if (resolvedUrl.endsWith("/sources.json", ignoreCase = true) && "builtWith" !in obj) {
+            val first = (obj["sources"] as? JsonArray)?.firstOrNull() as? JsonObject ?: return false
+            return "thumbnail" in first || "environment" in first || "path" in first
+        }
+        return false
+    }
+
+    private fun isPaperbackRepoObject(obj: JsonObject, resolvedUrl: String): Boolean {
+        if ("builtWith" in obj || "repository" in obj) return true
+        return resolvedUrl.endsWith("/versioning.json", ignoreCase = true)
+    }
+
+    private fun isAidokuRepoPayload(root: kotlinx.serialization.json.JsonElement, resolvedUrl: String): Boolean {
+        val arr = when (root) {
+            is JsonObject -> root["sources"] as? JsonArray
+            is JsonArray -> root
+            else -> null
+        } ?: return false
+        val first = arr.firstOrNull() as? JsonObject ?: return false
+        val dl = first.str("downloadURL") ?: first.str("file").orEmpty()
+        return dl.endsWith(".aix", ignoreCase = true) ||
+            (resolvedUrl.contains("aidoku", ignoreCase = true) && ("downloadURL" in first || "file" in first))
+    }
+
+    private fun isSeanimeMangaArray(arr: JsonArray, resolvedUrl: String): Boolean {
+        return arr.mapNotNull { it as? JsonObject }.any { obj ->
+            "manifestURI" in obj && obj.str("type").equals("manga-provider", ignoreCase = true)
+        }
+    }
+
+    private fun parseSuwatteRepo(
+        repoId: String,
+        rawInputUrl: String,
+        resolvedUrl: String,
+        repoBase: String,
+        obj: JsonObject,
+        nowEpochMs: Long
+    ): ParsedAniyomiRepo {
+        val listName = obj.str("listName")?.takeIf { it.isNotBlank() }
+            ?: inferRepoName(resolvedUrl).ifBlank { "Suwatte" }
+        val sourcesArr = obj["sources"] as? JsonArray ?: JsonArray(emptyList())
+        val extensions = sourcesArr.mapNotNull { el ->
+            val src = el as? JsonObject ?: return@mapNotNull null
+            val id = src.str("id")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val name = src.str("name")?.takeIf { it.isNotBlank() } ?: id
+            val path = src.str("path")?.takeIf { it.isNotBlank() } ?: id
+            val website = src.str("website").orEmpty()
+            val thumb = src.str("thumbnail")
+            val version = src.str("version").orEmpty().ifBlank { "1.0" }
+            val langs = (src["languages"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+            val lang = langs.firstOrNull()?.uppercase(Locale.US)?.ifBlank { "EN" } ?: "EN"
+            val caps = (src["capabilities"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.lowercase() }.orEmpty()
+            val isNovel = "novels" in caps || "novel" in caps || name.contains("novel", ignoreCase = true)
+            val bundleUrl = if (path.startsWith("http://") || path.startsWith("https://")) {
+                path
+            } else {
+                "$repoBase/sources/${path.removeSuffix(".stt")}.stt"
+            }
+            val iconUrl = when {
+                thumb.isNullOrBlank() -> null
+                thumb.startsWith("http://") || thumb.startsWith("https://") -> thumb
+                else -> "$repoBase/assets/${thumb.trimStart('/')}"
+            }
+            val pkg = if (isNovel) "suwatte.novel.$id" else "suwatte.manga.$id"
+            MangaExtensionMetadata(
+                id = stableId("$repoId:$pkg"),
+                repoId = repoId,
+                name = name,
+                packageName = pkg,
+                apkUrl = bundleUrl,
+                iconUrl = iconUrl,
+                versionName = version,
+                versionCode = 1,
+                lang = lang,
+                isNsfw = (src["rating"] as? JsonPrimitive)?.intOrNull?.let { it >= 2 } ?: false,
+                sources = listOf(
+                    MangaSourceDescriptor(
+                        id = "suwatte:$pkg",
+                        name = name,
+                        lang = lang.lowercase(Locale.US),
+                        baseUrl = website,
+                        isVideo = false
+                    )
+                ),
+                installState = MangaExtensionInstallState.NOT_INSTALLED
+            )
+        }.distinctBy { it.id }
+
+        return ParsedAniyomiRepo(
+            repo = MangaRepoConfig(
+                id = repoId,
+                url = rawInputUrl,
+                resolvedUrl = resolvedUrl,
+                name = listName,
+                description = "Suwatte repository (${extensions.size} sources)",
+                badgeLabel = "SUW",
+                addedAtEpochMs = nowEpochMs,
+                lastCheckedEpochMs = nowEpochMs,
+                isHealthy = true
+            ),
+            extensions = extensions
+        )
+    }
+
+    private fun parsePaperbackRepo(
+        repoId: String,
+        rawInputUrl: String,
+        resolvedUrl: String,
+        repoBase: String,
+        obj: JsonObject,
+        nowEpochMs: Long
+    ): ParsedAniyomiRepo {
+        val repoMeta = obj["repository"] as? JsonObject
+        val repoName = repoMeta?.str("name")?.takeIf { it.isNotBlank() }
+            ?: inferRepoName(resolvedUrl).ifBlank { "Paperback" }
+        val toolchain = (obj["builtWith"] as? JsonObject)?.str("toolchain").orEmpty()
+        val isV09 = toolchain.startsWith("1.") || resolvedUrl.contains("/0.9/", ignoreCase = true)
+        val sourcesArr = obj["sources"] as? JsonArray ?: JsonArray(emptyList())
+
+        val extensions = sourcesArr.mapNotNull { el ->
+            val src = el as? JsonObject ?: return@mapNotNull null
+            val id = src.str("id")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val name = src.str("name")?.takeIf { it.isNotBlank() } ?: id
+            val version = src.str("version").orEmpty().ifBlank { "1.0.0" }
+            val website = src.str("websiteBaseURL").orEmpty()
+            val icon = src.str("icon")
+            val lang = src.str("language")?.uppercase(Locale.US)?.ifBlank { "EN" } ?: "EN"
+            val rating = src.str("contentRating").orEmpty()
+            val isNovel = name.contains("novel", ignoreCase = true) || src.str("description").orEmpty().contains("light novel", true)
+            val scriptName = if (isV09) "index.js" else "source.js"
+            val bundleUrl = "$repoBase/$id/$scriptName"
+            val iconUrl = when {
+                icon.isNullOrBlank() -> null
+                icon.startsWith("http://") || icon.startsWith("https://") -> icon
+                isV09 -> "$repoBase/$id/static/$icon"
+                else -> "$repoBase/$id/includes/$icon"
+            }
+            val pkg = if (isNovel) "paperback.novel.$id" else "paperback.manga.$id"
+            MangaExtensionMetadata(
+                id = stableId("$repoId:$pkg"),
+                repoId = repoId,
+                name = name,
+                packageName = pkg,
+                apkUrl = bundleUrl,
+                iconUrl = iconUrl,
+                versionName = version,
+                versionCode = 1,
+                lang = lang,
+                isNsfw = rating.equals("ADULT", true),
+                sources = listOf(
+                    MangaSourceDescriptor(
+                        id = "paperback:$pkg",
+                        name = name,
+                        lang = lang.lowercase(Locale.US),
+                        baseUrl = website,
+                        isVideo = false
+                    )
+                ),
+                installState = MangaExtensionInstallState.NOT_INSTALLED
+            )
+        }.distinctBy { it.id }
+
+        return ParsedAniyomiRepo(
+            repo = MangaRepoConfig(
+                id = repoId,
+                url = rawInputUrl,
+                resolvedUrl = resolvedUrl,
+                name = repoName,
+                description = "Paperback repository (${extensions.size} sources)",
+                badgeLabel = "PB",
+                addedAtEpochMs = nowEpochMs,
+                lastCheckedEpochMs = nowEpochMs,
+                isHealthy = true
+            ),
+            extensions = extensions
+        )
+    }
+
+    private fun parseAidokuRepo(
+        repoId: String,
+        rawInputUrl: String,
+        resolvedUrl: String,
+        repoBase: String,
+        root: kotlinx.serialization.json.JsonElement,
+        nowEpochMs: Long
+    ): ParsedAniyomiRepo {
+        val repoName = (root as? JsonObject)?.str("name")?.takeIf { it.isNotBlank() }
+            ?: inferRepoName(resolvedUrl).ifBlank { "Aidoku" }
+        val sourcesArr = when (root) {
+            is JsonObject -> root["sources"] as? JsonArray ?: JsonArray(emptyList())
+            is JsonArray -> root
+            else -> JsonArray(emptyList())
+        }
+        val extensions = sourcesArr.mapNotNull { el ->
+            val src = el as? JsonObject ?: return@mapNotNull null
+            val id = src.str("id")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val name = src.str("name")?.takeIf { it.isNotBlank() } ?: id
+            val rawDl = src.str("downloadURL") ?: src.str("file") ?: return@mapNotNull null
+            val aixUrl = if (rawDl.startsWith("http://") || rawDl.startsWith("https://")) {
+                rawDl
+            } else if (rawDl.startsWith("sources/")) {
+                "$repoBase/$rawDl"
+            } else {
+                "$repoBase/sources/$rawDl"
+            }
+            val rawIcon = src.str("iconURL") ?: src.str("icon")
+            val iconUrl = when {
+                rawIcon.isNullOrBlank() -> null
+                rawIcon.startsWith("http://") || rawIcon.startsWith("https://") -> rawIcon
+                rawIcon.startsWith("icons/") -> "$repoBase/$rawIcon"
+                else -> "$repoBase/icons/$rawIcon"
+            }
+            val langs = (src["languages"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+            val lang = (langs.firstOrNull() ?: src.str("lang") ?: "EN").uppercase(Locale.US)
+            val baseUrl = src.str("baseURL").orEmpty()
+            val version = (src["version"] as? JsonPrimitive)?.contentOrNull ?: "1"
+            val pkg = "aidoku.${id.lowercase(Locale.US)}"
+            MangaExtensionMetadata(
+                id = stableId("$repoId:$pkg"),
+                repoId = repoId,
+                name = name,
+                packageName = pkg,
+                apkUrl = aixUrl,
+                iconUrl = iconUrl,
+                versionName = version,
+                versionCode = version.toIntOrNull() ?: 1,
+                lang = lang,
+                isNsfw = ((src["contentRating"] as? JsonPrimitive)?.intOrNull ?: (src["nsfw"] as? JsonPrimitive)?.intOrNull ?: 0) >= 2,
+                sources = listOf(
+                    MangaSourceDescriptor(
+                        id = "aidoku:$pkg",
+                        name = name,
+                        lang = lang.lowercase(Locale.US),
+                        baseUrl = baseUrl,
+                        isVideo = false
+                    )
+                ),
+                installState = MangaExtensionInstallState.NOT_INSTALLED
+            )
+        }.distinctBy { it.id }
+
+        return ParsedAniyomiRepo(
+            repo = MangaRepoConfig(
+                id = repoId,
+                url = rawInputUrl,
+                resolvedUrl = resolvedUrl,
+                name = repoName,
+                description = "Aidoku .aix repository (${extensions.size} sources)",
+                badgeLabel = "AID",
+                addedAtEpochMs = nowEpochMs,
+                lastCheckedEpochMs = nowEpochMs,
+                isHealthy = true
+            ),
+            extensions = extensions
+        )
+    }
+
+    private fun parseSeanimeMangaRepo(
+        repoId: String,
+        rawInputUrl: String,
+        resolvedUrl: String,
+        arr: JsonArray,
+        nowEpochMs: Long
+    ): ParsedAniyomiRepo {
+        val repoName = when {
+            resolvedUrl.contains("Seanime-contributions", true) -> "Seanime Manga (Pal)"
+            resolvedUrl.contains("Bas1874", true) -> "Bas1874 Seanime Manga"
+            else -> inferRepoName(resolvedUrl).ifBlank { "Seanime Manga" }
+        }
+        val extensions = arr.mapNotNull { el ->
+            val obj = el as? JsonObject ?: return@mapNotNull null
+            if (!obj.str("type").equals("manga-provider", ignoreCase = true)) return@mapNotNull null
+            val id = obj.str("id")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val name = obj.str("name")?.takeIf { it.isNotBlank() } ?: id
+            val manifestUri = obj.str("manifestURI")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val lang = obj.str("lang")?.uppercase(Locale.US)?.ifBlank { "EN" } ?: "EN"
+            val iconUrl = obj.str("icon")?.takeIf { it.startsWith("http") }
+            val version = obj.str("version").orEmpty().ifBlank { "1.0.0" }
+            val website = obj.str("website").orEmpty()
+            val pkg = "seanime.manga.$id"
+            MangaExtensionMetadata(
+                id = stableId("$repoId:$pkg"),
+                repoId = repoId,
+                name = name,
+                packageName = pkg,
+                apkUrl = "seanime-manga://$manifestUri",
+                iconUrl = iconUrl,
+                versionName = version,
+                versionCode = 1,
+                lang = lang,
+                isNsfw = false,
+                sources = listOf(
+                    MangaSourceDescriptor(
+                        id = "seanime_manga:$pkg",
+                        name = name,
+                        lang = lang.lowercase(Locale.US),
+                        baseUrl = website,
+                        isVideo = false
+                    )
+                ),
+                installState = MangaExtensionInstallState.NOT_INSTALLED
+            )
+        }.distinctBy { it.id }
+
+        return ParsedAniyomiRepo(
+            repo = MangaRepoConfig(
+                id = repoId,
+                url = rawInputUrl,
+                resolvedUrl = resolvedUrl,
+                name = repoName,
+                description = "Seanime Manga providers (${extensions.size} sources)",
+                badgeLabel = "SEA",
+                addedAtEpochMs = nowEpochMs,
+                lastCheckedEpochMs = nowEpochMs,
+                isHealthy = true
+            ),
+            extensions = extensions
+        )
+    }
 
     private companion object {
         val CURATED_KOTATSU_SITES = listOf(

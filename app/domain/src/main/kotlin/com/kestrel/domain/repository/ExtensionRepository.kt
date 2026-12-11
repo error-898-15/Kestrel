@@ -10,6 +10,7 @@ interface ExtensionRepository {
     val repositories: Flow<List<RepoConfig>>
     val plugins: Flow<List<PluginMetadata>>
     val configurablePluginIds: Flow<Set<String>>
+    fun getBuiltInRuntimeEngines(): List<BuiltInRuntimeEngineInfo> = emptyList()
 
     suspend fun ensureDefaultRepositoriesSeeded()
     suspend fun restoreDefaultRepositories(): Result<Int>

@@ -707,6 +707,13 @@ internal fun EcosystemRepoLogoBadge(
         RepoEcosystemCategory.ZANGETSU -> Color(0xFFEAB308)
         RepoEcosystemCategory.SKYSTREAM -> Color(0xFF0EA5E9)
         RepoEcosystemCategory.HIKARI -> Color(0xFF6366F1)
+        RepoEcosystemCategory.ECHO -> Color(0xFF8B5CF6)
+        RepoEcosystemCategory.SEANIME -> Color(0xFF06B6D4)
+        RepoEcosystemCategory.SUWATTE -> Color(0xFF10B981)
+        RepoEcosystemCategory.PAPERBACK -> Color(0xFFEC4899)
+        RepoEcosystemCategory.AIDOKU -> Color(0xFFEF4444)
+        RepoEcosystemCategory.LNREADER -> Color(0xFF6D28D9)
+        RepoEcosystemCategory.IREADER -> Color(0xFF2563EB)
         RepoEcosystemCategory.MANGA_ANIYOMI -> Color(0xFF10B981)
         RepoEcosystemCategory.ALL -> KestrelTheme.colors.accent
     }

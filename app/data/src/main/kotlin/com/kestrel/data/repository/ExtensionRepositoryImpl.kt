@@ -15,6 +15,7 @@ import com.kestrel.domain.model.PluginMetadata
 import com.kestrel.domain.model.ProviderSettingsUiTarget
 import com.kestrel.domain.model.RepoConfig
 import com.kestrel.domain.model.RepoType
+import com.kestrel.domain.repository.BuiltInRuntimeEngineInfo
 import com.kestrel.domain.repository.ExtensionRepository
 import com.kestrel.domain.repository.PluginRuntimeLoader
 import com.kestrel.pluginhost.PluginSandbox
@@ -71,6 +72,9 @@ class ExtensionRepositoryImpl @Inject constructor(
 
     override val configurablePluginIds: Flow<Set<String>> =
         runtimeLoader.configurablePluginIds
+
+    override fun getBuiltInRuntimeEngines(): List<BuiltInRuntimeEngineInfo> =
+        runtimeLoader.getBuiltInRuntimeEngines()
 
     override suspend fun ensureDefaultRepositoriesSeeded(): Unit = withContext(ioDispatcher) {
         seedMutex.withLock {
@@ -546,6 +550,8 @@ class ExtensionRepositoryImpl @Inject constructor(
             is ParsedRepoPayload.Zangetsu -> parsed.plugins.map { it.copy(repoId = targetRepoId) }
             is ParsedRepoPayload.Hikari -> parsed.plugins.map { it.copy(repoId = targetRepoId) }
             is ParsedRepoPayload.AnymeX -> parsed.plugins.map { it.copy(repoId = targetRepoId) }
+            is ParsedRepoPayload.Echo -> parsed.plugins.map { it.copy(repoId = targetRepoId) }
+            is ParsedRepoPayload.Seanime -> parsed.plugins.map { it.copy(repoId = targetRepoId) }
             is ParsedRepoPayload.Nuvio -> parsed.plugins.map { it.copy(repoId = targetRepoId) }
 
             is ParsedRepoPayload.CloudStreamMega -> emptyList()

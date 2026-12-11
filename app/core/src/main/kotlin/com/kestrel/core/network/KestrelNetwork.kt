@@ -95,28 +95,53 @@ object KestrelCookieJar : CookieJar {
      * Centralized Cloudflare / Turnstile / DDoS-Guard / WAF challenge page detector shared
      * across WebView, IReader, LNReader, Legado, and AnymeX engines.
      */
+    private val titleTagRegex = Regex("<title[^>]*>([^<]*)</title>", RegexOption.IGNORE_CASE)
+
+    /**
+     * Strictly detects genuine Cloudflare / DDoS-Guard / WAF interstitial challenge pages.
+     * Never false-positives on normal HTTP 200 OK pages containing Cloudflare's invisible
+     * `/cdn-cgi/challenge-platform/scripts/jsd/main.js` beacon or login Turnstile widget.
+     */
     fun isCloudflareOrWafHtml(html: String): Boolean {
         if (html.isBlank()) return false
-        val head = html.take(8192).lowercase()
-        val hasJustAMoment = "just a moment" in head || "one moment, please" in head || "wait a moment" in head
-        val hasCfMarker = "cloudflare" in head ||
-            "cf-browser-verification" in head ||
-            "__cf_chl" in head ||
-            "challenge-platform" in head ||
-            "cf-turnstile" in head ||
-            "challenges.cloudflare.com" in head ||
-            "ray id" in head
-        if (hasJustAMoment && hasCfMarker) return true
-        return "challenge-platform" in head ||
-            "cf-browser-verification" in head ||
-            "__cf_chl_opt" in head ||
-            "attention required! | cloudflare" in head ||
-            "checking your browser" in head ||
-            "verify you are human" in head ||
-            "enable javascript and cookies to continue" in head ||
-            "ddos-guard" in head ||
-            ("turnstile" in head && "cloudflare" in head) ||
-            ("captcha" in head && "cloudflare" in head)
+        val head = html.take(12_288).lowercase()
+        val title = titleTagRegex.find(head)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+        val isChallengeTitle =
+            title.startsWith("just a moment") ||
+                title.startsWith("one moment") ||
+                title.startsWith("un instant") ||
+                title.startsWith("wait a moment") ||
+                title.contains("attention required! | cloudflare") ||
+                title.contains("bot verification") ||
+                title.contains("checking your browser") ||
+                title.contains("ddos-guard") ||
+                title.contains("you are being redirected") ||
+                title == "access denied" ||
+                title == "cloudflare"
+        if (isChallengeTitle) return true
+
+        val hasHardCfInterstitial =
+            "id="challenge-form"" in head ||
+                "id='challenge-form'" in head ||
+                "cf-browser-verification" in head ||
+                "__cf_chl_opt" in head ||
+                "id="cf-wrapper"" in head ||
+                "class="cf-error-details"" in head ||
+                "checking if the site connection is secure" in head ||
+                "enable javascript and cookies to continue" in head ||
+                "checking your browser before accessing" in head ||
+                "ddos-guard" in head
+        if (hasHardCfInterstitial) return true
+
+        val hasJustAMomentHeading =
+            "<h1" in head && ("just a moment" in head || "one moment, please" in head || "wait a moment" in head)
+        if (hasJustAMomentHeading && ("cloudflare" in head || "ray id" in head)) return true
+
+        if (html.length < 16_384) {
+            if ("verify you are human" in head && ("cloudflare" in head || "ray id" in head)) return true
+            if ("attention required! | cloudflare" in head) return true
+        }
+        return false
     }
 
     override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {

@@ -1115,6 +1115,8 @@ fun ProviderSelectorSheet(
                             RepoType.VEGA -> Color(0xFFF59E0B)
                             RepoType.ZANGETSU -> Color(0xFF10B981)
                             RepoType.ANYMEX -> Color(0xFFEF4444)
+                            RepoType.ECHO -> Color(0xFF8B5CF6)
+                            RepoType.SEANIME -> Color(0xFF06B6D4)
                             RepoType.LEGADO -> Color(0xFFD97706)
                             RepoType.HOME_SERVER -> Color(0xFF14B8A6)
                         }

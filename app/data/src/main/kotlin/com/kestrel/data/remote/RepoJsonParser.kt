@@ -115,6 +115,16 @@ sealed interface ParsedRepoPayload {
         override val repo: RepoConfig,
         val plugins: List<PluginMetadata>
     ) : ParsedRepoPayload
+
+    data class Echo(
+        override val repo: RepoConfig,
+        val plugins: List<PluginMetadata>
+    ) : ParsedRepoPayload
+
+    data class Seanime(
+        override val repo: RepoConfig,
+        val plugins: List<PluginMetadata>
+    ) : ParsedRepoPayload
 }
 
 @Singleton
@@ -134,6 +144,12 @@ class RepoJsonParser @Inject constructor(
             val objects = root.mapNotNull { it as? JsonObject }
             val firstObj = objects.firstOrNull()
             if (firstObj != null) {
+                if (isEchoExtensionsArray(objects, resolvedUrl)) {
+                    return RepoType.ECHO
+                }
+                if (isSeanimeMarketplaceArray(objects, resolvedUrl)) {
+                    return RepoType.SEANIME
+                }
                 if ("display_name" in firstObj && "value" in firstObj) {
                     return RepoType.VEGA
                 }
@@ -351,7 +367,178 @@ class RepoJsonParser @Inject constructor(
                 obj = root.jsonObject,
                 nowEpochMs = nowEpochMs
             )
+            RepoType.ECHO -> parseEchoPayload(
+                repoId = repoId,
+                rawInputUrl = rawInputUrl,
+                resolvedUrl = resolvedUrl,
+                array = root.jsonArray,
+                nowEpochMs = nowEpochMs
+            )
+            RepoType.SEANIME -> parseSeanimePayload(
+                repoId = repoId,
+                rawInputUrl = rawInputUrl,
+                resolvedUrl = resolvedUrl,
+                array = root.jsonArray,
+                nowEpochMs = nowEpochMs
+            )
         }
+    }
+
+    private fun isEchoExtensionsArray(objects: List<JsonObject>, resolvedUrl: String): Boolean {
+        if (resolvedUrl.contains("echo_extensions", ignoreCase = true)) return true
+        return objects.any { obj ->
+            val t = (obj["type"] as? JsonPrimitive)?.contentOrNull?.lowercase().orEmpty()
+            "updateUrl" in obj && (t == "music" || t == "lyrics" || t == "tracker" || t == "misc")
+        }
+    }
+
+    private fun isSeanimeMarketplaceArray(objects: List<JsonObject>, resolvedUrl: String): Boolean {
+        if (resolvedUrl.contains("seanime", ignoreCase = true) && objects.any { "manifestURI" in it }) return true
+        return objects.any { obj ->
+            val t = (obj["type"] as? JsonPrimitive)?.contentOrNull?.lowercase().orEmpty()
+            "manifestURI" in obj && (
+                t == "onlinestream-provider" ||
+                    t == "manga-provider" ||
+                    t == "anime-torrent-provider" ||
+                    t == "custom-source" ||
+                    t == "plugin"
+                )
+        }
+    }
+
+    private fun parseEchoPayload(
+        repoId: String,
+        rawInputUrl: String,
+        resolvedUrl: String,
+        array: JsonArray,
+        nowEpochMs: Long
+    ): ParsedRepoPayload.Echo {
+        val repoName = when {
+            resolvedUrl.contains("itsmechinmoy", true) -> "All-in-One Echo"
+            resolvedUrl.contains("LuftVerbot", true) -> "EchoDown"
+            else -> deriveRepoLabel(resolvedUrl, "Echo Extensions")
+        }
+        val repo = RepoConfig(
+            id = repoId,
+            url = rawInputUrl,
+            resolvedUrl = resolvedUrl,
+            name = repoName,
+            description = "Echo Music, Radio, Lyrics & Video Extensions",
+            type = RepoType.ECHO,
+            iconUrl = resolveRepoIconUrl(null, resolvedUrl, rawInputUrl),
+            manifestVersion = 1,
+            addedAtEpochMs = nowEpochMs,
+            lastCheckedEpochMs = nowEpochMs,
+            isHealthy = true
+        )
+        val plugins = array.mapNotNull { el ->
+            val obj = el as? JsonObject ?: return@mapNotNull null
+            val id = (obj["id"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            val name = (obj["name"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            val subtitle = (obj["subtitle"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            val echoType = (obj["type"] as? JsonPrimitive)?.contentOrNull?.trim()?.lowercase().orEmpty()
+            val updateUrl = (obj["updateUrl"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            val pageUrl = (obj["url"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            val icon = (obj["iconUrl"] as? JsonPrimitive)?.contentOrNull?.trim()
+            if (id.isBlank() || name.isBlank()) return@mapNotNull null
+            if (echoType == "tracker") return@mapNotNull null
+            val downloadUrl = updateUrl.ifBlank { pageUrl }
+            if (downloadUrl.isBlank()) return@mapNotNull null
+
+            val blob = "$id $name $subtitle".lowercase()
+            val isVideo = blob.contains("anime") || blob.contains("anikoto") ||
+                blob.contains("anidb") || blob.contains("kisskh") ||
+                blob.contains("torrentio") || blob.contains("iptv") ||
+                blob.contains("movie") || blob.contains("tv show") || blob.contains("drama")
+            val tvTypes = when {
+                echoType == "lyrics" -> listOf("Lyrics", "Music")
+                isVideo && blob.contains("iptv") -> listOf("Live")
+                isVideo && (blob.contains("anime") || blob.contains("anikoto") || blob.contains("anidb")) -> listOf("Anime")
+                isVideo -> listOf("Movie", "TvSeries")
+                else -> listOf("Music")
+            }
+            PluginMetadata(
+                id = stableId("$repoId:echo:$id"),
+                repoId = repoId,
+                repoType = RepoType.ECHO,
+                internalName = id,
+                displayName = name,
+                downloadUrl = downloadUrl,
+                version = 1,
+                apiVersion = 1,
+                status = 1,
+                language = "multi",
+                description = subtitle.ifBlank { if (isVideo) "Echo Video Provider" else "Echo Music Provider" },
+                iconUrl = icon?.takeIf { it.startsWith("http") },
+                tvTypes = tvTypes,
+                repositoryUrl = pageUrl.takeIf { it.isNotBlank() } ?: rawInputUrl
+            )
+        }.distinctBy { it.id }
+        return ParsedRepoPayload.Echo(repo = repo, plugins = plugins)
+    }
+
+    private fun parseSeanimePayload(
+        repoId: String,
+        rawInputUrl: String,
+        resolvedUrl: String,
+        array: JsonArray,
+        nowEpochMs: Long
+    ): ParsedRepoPayload.Seanime {
+        val repoName = when {
+            resolvedUrl.contains("Seanime-contributions", true) -> "Seanime Providers (Pal)"
+            resolvedUrl.contains("Bas1874", true) -> "Bas1874 Seanime Marketplace"
+            else -> deriveRepoLabel(resolvedUrl, "Seanime Extensions")
+        }
+        val repo = RepoConfig(
+            id = repoId,
+            url = rawInputUrl,
+            resolvedUrl = resolvedUrl,
+            name = repoName,
+            description = "Seanime Anime & OnlineStream Providers",
+            type = RepoType.SEANIME,
+            iconUrl = resolveRepoIconUrl(null, resolvedUrl, rawInputUrl),
+            manifestVersion = 1,
+            addedAtEpochMs = nowEpochMs,
+            lastCheckedEpochMs = nowEpochMs,
+            isHealthy = true
+        )
+        val plugins = array.mapNotNull { el ->
+            val obj = el as? JsonObject ?: return@mapNotNull null
+            val kind = (obj["type"] as? JsonPrimitive)?.contentOrNull?.trim()?.lowercase().orEmpty()
+            // Route manga-provider exclusively to Manga tab (parsed by AniyomiRepoParser)
+            if (kind == "manga-provider" || kind == "plugin") return@mapNotNull null
+            val id = (obj["id"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            val name = (obj["name"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            val manifestUri = (obj["manifestURI"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            if (id.isBlank() || name.isBlank() || manifestUri.isBlank()) return@mapNotNull null
+            val desc = (obj["description"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            val icon = (obj["icon"] as? JsonPrimitive)?.contentOrNull?.trim()
+            val author = (obj["author"] as? JsonPrimitive)?.contentOrNull?.trim()
+            val lang = (obj["lang"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty().ifBlank { "en" }
+            val versionStr = (obj["version"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            val tvTypes = when (kind) {
+                "anime-torrent-provider" -> listOf("Anime", "Movie")
+                else -> listOf("Anime", "TvSeries")
+            }
+            PluginMetadata(
+                id = stableId("$repoId:seanime:$id"),
+                repoId = repoId,
+                repoType = RepoType.SEANIME,
+                internalName = id,
+                displayName = name,
+                downloadUrl = rewriteGitUrl(manifestUri),
+                version = parseSemverMajorMinor(versionStr.ifBlank { "1.0.0" }),
+                apiVersion = 1,
+                status = 1,
+                language = lang,
+                authors = listOfNotNull(author?.takeIf { it.isNotBlank() }),
+                description = desc.ifBlank { "Seanime $kind" },
+                iconUrl = icon?.takeIf { it.startsWith("http") },
+                tvTypes = tvTypes,
+                repositoryUrl = rawInputUrl
+            )
+        }.distinctBy { it.id }
+        return ParsedRepoPayload.Seanime(repo = repo, plugins = plugins)
     }
 
     private fun parseVegaPayload(

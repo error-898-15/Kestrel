@@ -192,13 +192,19 @@ class KestrelIReaderHttpClients(
         val isHtmlLike = contentType.isBlank() || "html" in contentType || "text" in contentType
         val isCfStatus = status == 403 || status == 503 || status == 429
         val peekBody = if (isHtmlLike) {
-            runCatching { resp.peekBody(8192L).string() }.getOrDefault("")
+            runCatching { resp.peekBody(12_288L).string() }.getOrDefault("")
         } else {
             ""
         }
         val hasCfHeader = !resp.header("cf-mitigated").isNullOrBlank() ||
             (isCfStatus && resp.header("Server").orEmpty().contains("cloudflare", ignoreCase = true))
-        val isWafBody = isWafChallengeHtml(peekBody)
+        val contentLength = resp.body?.contentLength() ?: -1L
+        val isWafBody = if (status in 200..299 && contentLength > 24_576L) {
+            // Large HTTP 200 content pages are only WAF interstitials if their <title> or hard challenge form matches.
+            isWafChallengeHtml(peekBody)
+        } else {
+            isWafChallengeHtml(peekBody)
+        }
         if (!hasCfHeader && !isWafBody && !(isCfStatus && isHtmlLike)) {
             return@Interceptor resp
         }

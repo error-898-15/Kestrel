@@ -48,6 +48,7 @@ import com.kestrel.domain.model.TvUiLayout
 import com.kestrel.domain.model.DetailPageStyle
 import com.kestrel.domain.model.UiLayoutMode
 import com.kestrel.domain.repository.AppUpdateRepository
+import com.kestrel.domain.repository.BuiltInRuntimeEngineInfo
 import com.kestrel.domain.repository.CatalogRepository
 import com.kestrel.domain.repository.ExtensionRepository
 import com.kestrel.domain.repository.LibraryRepository
@@ -171,6 +172,7 @@ data class SettingsUiState(
     val pluginCountByRepo: Map<String, Int> = emptyMap(),
     val enabledNonStremioCount: Int = 0,
     val configurablePluginIds: Set<String> = emptySet(),
+    val builtInEngines: List<BuiltInRuntimeEngineInfo> = emptyList(),
     val kestrelPlug: KestrelPlugState = KestrelPlugState(),
     val currentVersionName: String = "0.2.1",
     val appUpdateState: AppUpdateDownloadState = AppUpdateDownloadState.Idle,
@@ -339,7 +341,7 @@ class SettingsViewModel @Inject constructor(
                     val repoName = repoNameById[plugin.repoId].orEmpty()
                     val hasError = !plugin.lastError.isNullOrBlank()
                     val subtitle = plugin.description.ifBlank {
-                        "${plugin.repoType.name.lowercase(Locale.US)} provider"
+                        "${plugin.repoType.ecosystemAppName} provider"
                     }
                     val metaText = if (hasError) {
                         plugin.lastError.orEmpty()
@@ -388,6 +390,8 @@ class SettingsViewModel @Inject constructor(
                                 append('\n')
                                 append(plugin.authors.joinToString("\n"))
                             }
+                            append('\n')
+                            append(plugin.repoType.ecosystemAppName)
                             if (plugin.tvTypes.isNotEmpty()) {
                                 append('\n')
                                 append(plugin.tvTypes.joinToString("\n"))
@@ -477,6 +481,9 @@ class SettingsViewModel @Inject constructor(
                             "Anime" -> typesLower.any { "anime" in it }
                             "Movie" -> typesLower.any { "movie" in it || "film" in it }
                             "Series" -> typesLower.any { "tv" in it || "series" in it || "drama" in it }
+                            "Music" -> plugin.isEchoMusicPlugin || typesLower.any {
+                                "music" in it || "audio" in it || "lyrics" in it || "radio" in it
+                            }
                             else -> true
                         }
                         val matchesLanguage = downloadLanguage == null ||
@@ -525,6 +532,8 @@ class SettingsViewModel @Inject constructor(
                         RepoType.HIKARI -> hikari.add(ext)
                         // No per-family server picker exists for these types yet.
                         RepoType.ANYMEX,
+                        RepoType.ECHO,
+                        RepoType.SEANIME,
                         RepoType.LEGADO,
                         RepoType.HOME_SERVER -> Unit
                     }
@@ -587,6 +596,7 @@ class SettingsViewModel @Inject constructor(
                     pluginCountByRepo = repoData.pluginCountByRepo,
                     enabledNonStremioCount = repoData.enabledNonStremioCount,
                     configurablePluginIds = repoData.configurableIds,
+                    builtInEngines = extensionRepository.getBuiltInRuntimeEngines(),
                     currentVersionName = appUpdateRepository.currentVersionName,
                     appUpdateState = updateState,
                     notificationPrefs = notifPrefs,
@@ -1141,6 +1151,8 @@ class SettingsViewModel @Inject constructor(
                 RepoType.SKYSTREAM -> s.copy(searchEverySkyStream = enabled)
                 RepoType.HIKARI -> s.copy(searchEveryHikari = enabled)
                 RepoType.ANYMEX,
+                RepoType.ECHO,
+                RepoType.SEANIME,
                 RepoType.LEGADO,
                 RepoType.HOME_SERVER -> s
             }
@@ -1159,6 +1171,8 @@ class SettingsViewModel @Inject constructor(
                 RepoType.SKYSTREAM -> s.copy(selectedSkyStreamIds = s.selectedSkyStreamIds.toggle())
                 RepoType.HIKARI -> s.copy(selectedHikariIds = s.selectedHikariIds.toggle())
                 RepoType.ANYMEX,
+                RepoType.ECHO,
+                RepoType.SEANIME,
                 RepoType.LEGADO,
                 RepoType.HOME_SERVER -> s
             }
@@ -1176,6 +1190,8 @@ class SettingsViewModel @Inject constructor(
             RepoType.SKYSTREAM -> state.skyStreamExtensions.map { it.id }.toSet()
             RepoType.HIKARI -> state.hikariExtensions.map { it.id }.toSet()
             RepoType.ANYMEX,
+            RepoType.ECHO,
+            RepoType.SEANIME,
             RepoType.LEGADO,
             RepoType.HOME_SERVER -> emptySet()
         }
@@ -1189,6 +1205,8 @@ class SettingsViewModel @Inject constructor(
                 RepoType.SKYSTREAM -> s.copy(selectedSkyStreamIds = allIds)
                 RepoType.HIKARI -> s.copy(selectedHikariIds = allIds)
                 RepoType.ANYMEX,
+                RepoType.ECHO,
+                RepoType.SEANIME,
                 RepoType.LEGADO,
                 RepoType.HOME_SERVER -> s
             }
@@ -1206,6 +1224,8 @@ class SettingsViewModel @Inject constructor(
                 RepoType.SKYSTREAM -> s.copy(selectedSkyStreamIds = emptySet())
                 RepoType.HIKARI -> s.copy(selectedHikariIds = emptySet())
                 RepoType.ANYMEX,
+                RepoType.ECHO,
+                RepoType.SEANIME,
                 RepoType.LEGADO,
                 RepoType.HOME_SERVER -> s
             }

@@ -25,4 +25,6 @@ interface PluginRuntimeLoader {
         values: Map<String, String>,
         customHeaders: Map<String, String>
     ): Result<Unit>
+
+    fun getBuiltInRuntimeEngines(): List<BuiltInRuntimeEngineInfo> = emptyList()
 }

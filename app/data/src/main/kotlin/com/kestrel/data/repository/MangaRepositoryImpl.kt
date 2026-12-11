@@ -38,6 +38,8 @@ import com.kestrel.pluginhost.aniyomi.LnReaderAndKotatsuRuntime
 import com.kestrel.pluginhost.aniyomi.TsundokuNovelSourceProvider
 import com.kestrel.pluginhost.ireader.IReaderExtensionLoader
 import com.kestrel.pluginhost.ireader.IReaderNovelProvider
+import com.kestrel.pluginhost.seanime.SeanimeRuntimeEngine
+import com.kestrel.pluginhost.suwatte.SuwattePaperbackAidokuEngine
 import com.kestrel.pluginhost.anymex.AnymeXAndLegadoRuntimeBridge
 import com.kestrel.pluginhost.anymex.AnymeXMangaNovelAdapter
 import com.kestrel.pluginhost.legado.LegadoNovelProvider
@@ -77,6 +79,8 @@ class MangaRepositoryImpl @Inject constructor(
     private val ireaderExtensionLoader: IReaderExtensionLoader,
     private val lnKotatsuRuntime: LnReaderAndKotatsuRuntime,
     private val anymeXAndLegadoRuntimeBridge: AnymeXAndLegadoRuntimeBridge,
+    private val suwattePaperbackAidokuEngine: SuwattePaperbackAidokuEngine,
+    private val seanimeRuntimeEngine: SeanimeRuntimeEngine,
     private val appPreferences: AppPreferences,
     private val okHttpClient: OkHttpClient,
     private val json: Json,
@@ -295,6 +299,8 @@ class MangaRepositoryImpl @Inject constructor(
             extensionLoader.unloadExtension(it.id)
             ireaderExtensionLoader.unloadExtension(it.id)
             lnKotatsuRuntime.unload(it.id)
+            suwattePaperbackAidokuEngine.unload(it.id)
+            seanimeRuntimeEngine.unloadManga(it.id)
             anymeXMangaProviders.remove(it.id)
             scriptNovelProviders.remove(it.id)
         }
@@ -326,6 +332,14 @@ class MangaRepositoryImpl @Inject constructor(
                     MangaPluginKind.ANYMEX_NOVEL,
                     MangaPluginKind.LEGADO,
                     MangaPluginKind.LEGADO_MANGA -> installScriptBasedExtension(current)
+                    MangaPluginKind.SUWATTE,
+                    MangaPluginKind.SUWATTE_NOVEL,
+                    MangaPluginKind.PAPERBACK,
+                    MangaPluginKind.PAPERBACK_NOVEL,
+                    MangaPluginKind.AIDOKU -> installSuwattePaperbackOrAidoku(current)
+                    MangaPluginKind.SEANIME_MANGA -> installSeanimeMangaExtension(current)
+                    MangaPluginKind.ECHO_MANGA,
+                    MangaPluginKind.ECHO_NOVEL -> installAniyomiApk(current)
                 }
             }.onFailure { err ->
                 mangaExtensionDao.upsert(
@@ -336,6 +350,108 @@ class MangaRepositoryImpl @Inject constructor(
                 )
             }
         }
+
+    private suspend fun installSuwattePaperbackOrAidoku(current: MangaExtensionMetadata): MangaExtensionMetadata {
+        require(current.apkUrl.isNotBlank()) { "No bundle URL provided for ${current.name}" }
+        val kindDir = when (current.pluginKind) {
+            MangaPluginKind.SUWATTE, MangaPluginKind.SUWATTE_NOVEL -> "suwatte_sources"
+            MangaPluginKind.PAPERBACK, MangaPluginKind.PAPERBACK_NOVEL -> "paperback_sources"
+            MangaPluginKind.AIDOKU -> "aidoku_sources"
+            else -> "manga_sources"
+        }
+        val fileExt = when (current.pluginKind) {
+            MangaPluginKind.SUWATTE, MangaPluginKind.SUWATTE_NOVEL -> "stt"
+            MangaPluginKind.PAPERBACK, MangaPluginKind.PAPERBACK_NOVEL -> "js"
+            MangaPluginKind.AIDOKU -> "aix"
+            else -> "bin"
+        }
+        val dir = File(context.filesDir, "$kindDir/${current.repoId}").apply { mkdirs() }
+        val outFile = File(dir, "${safeHash(current.packageName)}.$fileExt")
+        val req = Request.Builder()
+            .url(current.apkUrl)
+            .header("User-Agent", RepoUrlResolver.BROWSER_USER_AGENT)
+            .build()
+        okHttpClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) error("HTTP ${resp.code} downloading ${current.name}")
+            resp.body?.byteStream()?.use { input ->
+                outFile.outputStream().use { output -> input.copyTo(output) }
+            } ?: error("Empty download response for ${current.name}")
+        }
+        require(outFile.exists() && outFile.length() > 32L) {
+            "Downloaded package is empty for ${current.name}"
+        }
+        val baseInstalled = current.copy(
+            localApkPath = outFile.absolutePath,
+            isEnabled = true,
+            installState = MangaExtensionInstallState.INSTALLED,
+            lastError = null
+        )
+        val provider = suwattePaperbackAidokuEngine.registerExtension(baseInstalled, outFile)
+        val syncedSources = listOf(
+            MangaSourceDescriptor(
+                id = provider.sourceId,
+                name = provider.name,
+                lang = provider.lang,
+                baseUrl = provider.baseUrl,
+                isVideo = false
+            )
+        )
+        val finalExt = baseInstalled.copy(sources = syncedSources)
+        mangaExtensionDao.upsert(finalExt.toEntity(json))
+        return finalExt
+    }
+
+    private suspend fun installSeanimeMangaExtension(current: MangaExtensionMetadata): MangaExtensionMetadata {
+        val manifestUrl = current.apkUrl.removePrefix("seanime-manga://").trim()
+        require(manifestUrl.startsWith("http://") || manifestUrl.startsWith("https://")) {
+            "Invalid Seanime manga manifest URL for ${current.name}"
+        }
+        val req = Request.Builder()
+            .url(manifestUrl)
+            .header("User-Agent", RepoUrlResolver.BROWSER_USER_AGENT)
+            .build()
+        val manifestBody = okHttpClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) error("HTTP ${resp.code} fetching Seanime manifest for ${current.name}")
+            resp.body?.string().orEmpty()
+        }
+        val manifestObj = org.json.JSONObject(manifestBody)
+        val inlinePayload = manifestObj.optString("payload")
+        val scriptText = if (inlinePayload.isNotBlank()) {
+            inlinePayload
+        } else {
+            val payloadUri = manifestObj.optString("payloadURI").ifBlank {
+                error("Missing payload / payloadURI in Seanime manifest for ${current.name}")
+            }
+            okHttpClient.newCall(
+                Request.Builder().url(payloadUri).header("User-Agent", RepoUrlResolver.BROWSER_USER_AGENT).build()
+            ).execute().use { resp ->
+                if (!resp.isSuccessful) error("HTTP ${resp.code} downloading Seanime script for ${current.name}")
+                resp.body?.string().orEmpty()
+            }
+        }
+        require(scriptText.isNotBlank()) { "Empty Seanime manga script for ${current.name}" }
+        val dir = File(context.filesDir, "seanime_manga/${current.repoId}").apply { mkdirs() }
+        val outFile = File(dir, "${safeHash(current.packageName)}.js").apply { writeText(scriptText) }
+        val baseInstalled = current.copy(
+            localApkPath = outFile.absolutePath,
+            isEnabled = true,
+            installState = MangaExtensionInstallState.INSTALLED,
+            lastError = null
+        )
+        val provider = seanimeRuntimeEngine.registerMangaProvider(baseInstalled, outFile)
+        val syncedSources = listOf(
+            MangaSourceDescriptor(
+                id = provider.sourceId,
+                name = provider.name,
+                lang = provider.lang,
+                baseUrl = provider.baseUrl,
+                isVideo = false
+            )
+        )
+        val finalExt = baseInstalled.copy(sources = syncedSources)
+        mangaExtensionDao.upsert(finalExt.toEntity(json))
+        return finalExt
+    }
 
     private suspend fun installLnReaderPlugin(current: MangaExtensionMetadata): MangaExtensionMetadata {
         require(current.apkUrl.isNotBlank()) { "No JS plugin URL for ${current.name}" }
@@ -598,6 +714,8 @@ class MangaRepositoryImpl @Inject constructor(
         extensionLoader.unloadExtension(extensionId)
         ireaderExtensionLoader.unloadExtension(extensionId)
         lnKotatsuRuntime.unload(extensionId)
+        suwattePaperbackAidokuEngine.unload(extensionId)
+        seanimeRuntimeEngine.unloadManga(extensionId)
         anymeXMangaProviders.remove(extensionId)
         scriptNovelProviders.remove(extensionId)
         current.localApkPath?.let { path ->
@@ -666,12 +784,18 @@ class MangaRepositoryImpl @Inject constructor(
         }
 
     private fun allLoadedMangaProviders(): List<MangaSourceProvider> =
-        (extensionLoader.getAllProviders() + lnKotatsuRuntime.getAllKotatsuProviders() + anymeXMangaProviders.values)
+        (extensionLoader.getAllProviders() +
+            lnKotatsuRuntime.getAllKotatsuProviders() +
+            anymeXMangaProviders.values +
+            suwattePaperbackAidokuEngine.getAllMangaProviders() +
+            seanimeRuntimeEngine.getAllMangaProviders())
             .distinctBy { it.sourceId }
 
     private fun findMangaProvider(extensionId: String, sourceId: String): MangaSourceProvider? =
         extensionLoader.findProvider(extensionId, sourceId)
             ?: lnKotatsuRuntime.findKotatsuProvider(extensionId, sourceId)
+            ?: suwattePaperbackAidokuEngine.findMangaProvider(extensionId, sourceId)
+            ?: seanimeRuntimeEngine.findMangaProvider(extensionId, sourceId)
             ?: anymeXMangaProviders[extensionId]
             ?: anymeXMangaProviders.values.firstOrNull { it.sourceId == sourceId || it.extensionId == extensionId }
 
@@ -680,6 +804,7 @@ class MangaRepositoryImpl @Inject constructor(
             ?: scriptNovelProviders.values.firstOrNull { it.sourceId == sourceId || it.extensionId == extensionId }
             ?: ireaderExtensionLoader.findProvider(extensionId, sourceId)
             ?: extensionLoader.findNovelProvider(extensionId, sourceId)
+            ?: suwattePaperbackAidokuEngine.findNovelProvider(extensionId, sourceId)
 
     override suspend fun browsePopular(sourceId: String?, page: Int): Result<MangaCatalogPage> =
         browseMode(sourceId, page, MangaBrowseMode.POPULAR)
@@ -892,7 +1017,8 @@ class MangaRepositoryImpl @Inject constructor(
         val nativeNovelProviders: List<MangaSourceProvider> =
             scriptNovelProviders.values.toList() +
                 ireaderExtensionLoader.getAllProviders() +
-                extensionLoader.getAllNovelProviders()
+                extensionLoader.getAllNovelProviders() +
+                suwattePaperbackAidokuEngine.getAllNovelProviders()
         if (lnSources.isEmpty() && nativeNovelProviders.isEmpty()) {
             return loadErr ?: Result.success(MangaCatalogPage(emptyList(), false))
         }
@@ -952,7 +1078,8 @@ class MangaRepositoryImpl @Inject constructor(
         val nativeNovelProviders: List<MangaSourceProvider> =
             scriptNovelProviders.values.toList() +
                 ireaderExtensionLoader.getAllProviders() +
-                extensionLoader.getAllNovelProviders()
+                extensionLoader.getAllNovelProviders() +
+                suwattePaperbackAidokuEngine.getAllNovelProviders()
         if (lnSources.isEmpty() && nativeNovelProviders.isEmpty()) {
             return loadErr ?: Result.success(MangaCatalogPage(emptyList(), false))
         }
@@ -1001,6 +1128,8 @@ class MangaRepositoryImpl @Inject constructor(
                 ?.let { return NovelTarget.Script(it) }
             extensionLoader.getAllNovelProviders().firstOrNull { it.extensionId == sourceId }
                 ?.let { return NovelTarget.Script(it) }
+            suwattePaperbackAidokuEngine.getAllNovelProviders().firstOrNull { it.extensionId == sourceId }
+                ?.let { return NovelTarget.Script(it) }
 
             // Pass 2: Match runtime sourceId.
             lnKotatsuRuntime.getAllNovelSources().firstOrNull {
@@ -1011,6 +1140,8 @@ class MangaRepositoryImpl @Inject constructor(
             ireaderExtensionLoader.getAllProviders().firstOrNull { it.sourceId == sourceId }
                 ?.let { return NovelTarget.Script(it) }
             extensionLoader.getAllNovelProviders().firstOrNull { it.sourceId == sourceId }
+                ?.let { return NovelTarget.Script(it) }
+            suwattePaperbackAidokuEngine.getAllNovelProviders().firstOrNull { it.sourceId == sourceId }
                 ?.let { return NovelTarget.Script(it) }
             return null
         }
@@ -1064,6 +1195,15 @@ class MangaRepositoryImpl @Inject constructor(
                             scriptNovelProviders[matchingExt.id] = loaded
                         } else {
                             installScriptBasedExtension(matchingExt)
+                        }
+                    }
+                    MangaPluginKind.SUWATTE_NOVEL,
+                    MangaPluginKind.PAPERBACK_NOVEL -> {
+                        val file = matchingExt.localApkPath?.let(::File)?.takeIf { it.exists() && it.length() > 32L }
+                        if (file != null) {
+                            suwattePaperbackAidokuEngine.registerExtension(matchingExt, file)
+                        } else {
+                            installSuwattePaperbackOrAidoku(matchingExt)
                         }
                     }
                     else -> Unit
@@ -1120,6 +1260,7 @@ class MangaRepositoryImpl @Inject constructor(
             is AnymeXMangaNovelAdapter -> scriptSource.getNovelChapterContent(chapter)
             is IReaderNovelProvider -> scriptSource.loadNovelChapterContent(chapter)
             is TsundokuNovelSourceProvider -> scriptSource.loadNovelChapterContent(chapter)
+            is SuwattePaperbackAidokuEngine.NovelCapableProvider -> scriptSource.loadNovelChapterContent(chapter)
             else -> Result.failure(IllegalStateException("Unsupported novel provider ${scriptSource.name}"))
         }
     }
@@ -1377,6 +1518,38 @@ class MangaRepositoryImpl @Inject constructor(
                                 .onFailure { lastError = it }
                         }
                     }
+                    MangaPluginKind.SUWATTE,
+                    MangaPluginKind.SUWATTE_NOVEL,
+                    MangaPluginKind.PAPERBACK,
+                    MangaPluginKind.PAPERBACK_NOVEL,
+                    MangaPluginKind.AIDOKU -> {
+                        val alreadyLoaded = suwattePaperbackAidokuEngine.findMangaProvider(ext.id, ext.packageName) != null ||
+                            suwattePaperbackAidokuEngine.findNovelProvider(ext.id, ext.packageName) != null
+                        if (!alreadyLoaded) {
+                            val f = ext.localApkPath?.let(::File)
+                            if (f != null && f.exists() && f.length() > 32L) {
+                                runCatching { suwattePaperbackAidokuEngine.registerExtension(ext, f) }
+                                    .onFailure { lastError = it }
+                            } else {
+                                runCatching { installSuwattePaperbackOrAidoku(ext) }
+                                    .onFailure { lastError = it }
+                            }
+                        }
+                    }
+                    MangaPluginKind.SEANIME_MANGA -> {
+                        if (seanimeRuntimeEngine.findMangaProvider(ext.id, ext.packageName) == null) {
+                            val f = ext.localApkPath?.let(::File)
+                            if (f != null && f.exists() && f.length() > 16L) {
+                                runCatching { seanimeRuntimeEngine.registerMangaProvider(ext, f) }
+                                    .onFailure { lastError = it }
+                            } else {
+                                runCatching { installSeanimeMangaExtension(ext) }
+                                    .onFailure { lastError = it }
+                            }
+                        }
+                    }
+                    MangaPluginKind.ECHO_MANGA,
+                    MangaPluginKind.ECHO_NOVEL -> Unit
                 }
                 if (lastError !== beforeErr) {
                     failedLoadCooldownUntil[ext.id] = System.currentTimeMillis() + 60_000L

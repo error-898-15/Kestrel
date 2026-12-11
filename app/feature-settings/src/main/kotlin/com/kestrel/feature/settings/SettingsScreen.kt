@@ -1002,6 +1002,8 @@ fun SettingsScreen(
             RepoType.SKYSTREAM -> state.skyStreamExtensions to state.settings.selectedSkyStreamIds
             RepoType.HIKARI -> state.hikariExtensions to state.settings.selectedHikariIds
             RepoType.ANYMEX,
+            RepoType.ECHO,
+            RepoType.SEANIME,
             RepoType.LEGADO,
             RepoType.HOME_SERVER -> emptyList<InstalledServerExtension>() to emptySet<String>()
         }
@@ -3842,6 +3844,8 @@ private fun repoTypeLabel(type: RepoType): String = when (type) {
     RepoType.SKYSTREAM -> "SkyStream"
     RepoType.HIKARI -> "Hikari"
     RepoType.ANYMEX -> "AnymeX"
+    RepoType.ECHO -> "Echo"
+    RepoType.SEANIME -> "Seanime"
     RepoType.LEGADO -> "Legado"
     RepoType.HOME_SERVER -> "Home Server"
 }
