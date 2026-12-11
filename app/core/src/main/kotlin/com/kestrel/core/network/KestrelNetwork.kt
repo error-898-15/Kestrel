@@ -121,12 +121,12 @@ object KestrelCookieJar : CookieJar {
         if (isChallengeTitle) return true
 
         val hasHardCfInterstitial =
-            "id="challenge-form"" in head ||
+            "id=\"challenge-form\"" in head ||
                 "id='challenge-form'" in head ||
                 "cf-browser-verification" in head ||
                 "__cf_chl_opt" in head ||
-                "id="cf-wrapper"" in head ||
-                "class="cf-error-details"" in head ||
+                "id=\"cf-wrapper\"" in head ||
+                "class=\"cf-error-details\"" in head ||
                 "checking if the site connection is secure" in head ||
                 "enable javascript and cookies to continue" in head ||
                 "checking your browser before accessing" in head ||
