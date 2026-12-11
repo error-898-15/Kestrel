@@ -107,6 +107,12 @@ android {
     }
 }
 
+// protobuf-java (full) and protobuf-javalite define the same com.google.protobuf classes.
+// Android uses the lite runtime, so drop the full one to fix :app:check*DuplicateClasses.
+configurations.configureEach {
+    exclude(group = "com.google.protobuf", module = "protobuf-java")
+}
+
 dependencies {
     implementation(project(":core"))
     implementation(project(":domain"))

@@ -59,8 +59,12 @@ dependencies {
     implementation(libs.ksoup)
     implementation(libs.kotlinx.datetime)
     // Official Echo common ABI (for .eapk/.apk extensions) and Chicory pure-JVM WebAssembly runtime (for Aidoku .aix extensions)
-    implementation(libs.echo.common)
-    implementation(libs.chicory.runtime)
+    implementation(libs.echo.common) {
+        exclude(group = "com.google.protobuf", module = "protobuf-java")
+    }
+    implementation(libs.chicory.runtime) {
+        exclude(group = "com.google.protobuf", module = "protobuf-java")
+    }
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.serialization.json.okio)
