@@ -1314,8 +1314,8 @@ class SeanimeRuntimeEngine @Inject constructor(
         override val extensionId: String = ext.id
         override val sourceId: String = "seanime_manga:${ext.packageName}"
         override val name: String = ext.name
-        override val language: String = ext.lang
-        override val baseUrl: String = ext.baseUrl.ifBlank { ext.apkUrl }
+        override val lang: String = ext.lang
+        override val baseUrl: String = ext.sources.firstOrNull()?.baseUrl.orEmpty().ifBlank { ext.apkUrl }
         override val supportsLatest: Boolean = true
 
         private val mangaAniListCache = ConcurrentHashMap<String, AniListEntry>()

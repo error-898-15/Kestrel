@@ -248,7 +248,7 @@ class EchoExtensionEngine @Inject constructor(
                 description = plugin.description,
                 author = plugin.authors.joinToString(", ").ifBlank { "Echo" },
                 icon = plugin.iconUrl?.takeIf { it.isNotBlank() }?.let {
-                    ImageHolder.NetworkRequestImageHolder(NetworkRequest(url = it))
+                    ImageHolder.NetworkRequestImageHolder(NetworkRequest(url = it), crop = false)
                 },
                 isEnabled = true
             )
@@ -854,7 +854,7 @@ class EchoExtensionEngine @Inject constructor(
                         val m = runCatching {
                             NetworkRequest.Method.valueOf((method ?: "GET").uppercase())
                         }.getOrDefault(NetworkRequest.Method.GET)
-                        recordAndCheckStop(wv, NetworkRequest(url = u, headers = hdrs, method = m))
+                        recordAndCheckStop(wv, NetworkRequest(url = u, headers = hdrs, method = m, bodyBase64 = null))
                     }
                 }
                 wv.addJavascriptInterface(jsInterceptorBridge, "__kestrelEchoNet")
@@ -884,7 +884,7 @@ class EchoExtensionEngine @Inject constructor(
                             request.requestHeaders?.forEach { (k, v) ->
                                 if (!k.isNullOrBlank() && !v.isNullOrBlank()) hdrs[k] = v
                             }
-                            recordAndCheckStop(view, NetworkRequest(url = reqUrl, headers = hdrs, method = method))
+                            recordAndCheckStop(view, NetworkRequest(url = reqUrl, headers = hdrs, method = method, bodyBase64 = null))
                         }
                         return super.shouldInterceptRequest(view, request)
                     }
@@ -936,8 +936,8 @@ class EchoExtensionEngine @Inject constructor(
     private fun decodeEvaluateJsResult(raw: String?): String? {
         if (raw == null || raw == "null" || raw == "undefined") return null
         return runCatching {
-            if (raw.startsWith(""") && raw.endsWith(""")) {
-                JSONObject("{"v":$raw}").optString("v")
+            if (raw.startsWith("\"") && raw.endsWith("\"")) {
+                JSONObject("{\"v\":$raw}").optString("v")
             } else {
                 raw
             }
