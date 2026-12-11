@@ -282,7 +282,7 @@ class KestrelNextViewModel @Inject constructor(
                 downloadUrl = provider.downloadUrl,
                 iconUrl = provider.iconUrl,
                 tvTypes = provider.types,
-                installState = if (provider.isInstalled) PluginInstallState.INSTALLED else PluginInstallState.AVAILABLE
+                installState = if (provider.isInstalled) PluginInstallState.INSTALLED else PluginInstallState.NOT_INSTALLED
             )
             val result = catalogRepository.testPlugin(synthetic)
             _browseUi.update { st ->
