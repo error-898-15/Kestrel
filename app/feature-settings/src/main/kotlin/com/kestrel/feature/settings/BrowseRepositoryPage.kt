@@ -27,6 +27,7 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material3.CircularProgressIndicator
@@ -58,6 +59,7 @@ import com.kestrel.domain.model.DiscoveredGitHubRepo
 import com.kestrel.domain.model.DiscoveredProviderPreview
 import com.kestrel.domain.model.RepoDiscoveryOrigin
 import com.kestrel.domain.model.RepoEcosystemCategory
+import com.kestrel.domain.repository.PluginTestResult
 import java.util.Locale
 
 @Composable
@@ -84,6 +86,8 @@ fun BrowseRepositoryPage(
             providers = ui.inspectedProviders,
             isLoading = ui.isInspecting,
             installingIds = ui.installingProviderIds,
+            testingIds = ui.testingProviderIds,
+            testResults = ui.providerTestResults,
             notice = ui.notice,
             error = ui.error,
             headerTextColor = headerTextColor,
@@ -91,7 +95,8 @@ fun BrowseRepositoryPage(
             onDismissBanner = viewModel::clearBrowseBanner,
             onBack = viewModel::closeRepoPreview,
             onAddFullRepo = { viewModel.addRepoDirectly(inspectingRepo) },
-            onDownload = { prov -> viewModel.downloadProviderFromBrowser(inspectingRepo, prov) }
+            onDownload = { prov -> viewModel.downloadProviderFromBrowser(inspectingRepo, prov) },
+            onTest = { prov -> viewModel.testProviderFromBrowser(inspectingRepo, prov) }
         )
         return@RepoThemeScopeHost
     }
@@ -398,6 +403,8 @@ private fun RepoProvidersInspectView(
     providers: List<DiscoveredProviderPreview>,
     isLoading: Boolean,
     installingIds: Set<String>,
+    testingIds: Set<String> = emptySet(),
+    testResults: Map<String, PluginTestResult> = emptyMap(),
     notice: String?,
     error: String?,
     headerTextColor: Color,
@@ -405,7 +412,8 @@ private fun RepoProvidersInspectView(
     onDismissBanner: () -> Unit,
     onBack: () -> Unit,
     onAddFullRepo: () -> Unit,
-    onDownload: (DiscoveredProviderPreview) -> Unit
+    onDownload: (DiscoveredProviderPreview) -> Unit,
+    onTest: (DiscoveredProviderPreview) -> Unit = {}
 ) {
     val colors = KestrelTheme.colors
     val liquid = KestrelTheme.liquidGlass
@@ -481,71 +489,101 @@ private fun RepoProvidersInspectView(
             } else {
                 items(providers, key = { "prov_${it.id}" }) { prov ->
                     val busy = prov.id in installingIds
-                    Row(
+                    val testing = prov.id in testingIds
+                    val testRes = testResults[prov.id]
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(18.dp))
                             .kestrelSettingsGlass(tokens = liquid, cornerRadius = 18.dp, elevated = true)
                             .padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(colors.surfaceHigh)
-                                .border(1.dp, colors.borderSubtle, RoundedCornerShape(12.dp)),
-                            contentAlignment = Alignment.Center
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            val req = rememberKestrelImageRequest(prov.iconUrl, emptyMap(), 88, 88)
-                            if (req != null) {
-                                AsyncImage(
-                                    model = req,
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(colors.surfaceHigh)
+                                    .border(1.dp, colors.borderSubtle, RoundedCornerShape(12.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                val req = rememberKestrelImageRequest(prov.iconUrl, emptyMap(), 88, 88)
+                                if (req != null) {
+                                    AsyncImage(
+                                        model = req,
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    Text(
+                                        text = prov.name.take(1).uppercase(Locale.US),
+                                        fontSize = 17.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = colors.accent
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = prov.name,
+                                    fontSize = 14.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colors.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${prov.language} • ${prov.version} • ${prov.types.take(3).joinToString(", ")}",
+                                    fontSize = 11.5.sp,
+                                    color = colors.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (!prov.isMangaOrNovel && prov.downloadUrl.isNotBlank()) {
+                                KestrelGlassPillButton(
+                                    label = if (testing) "..." else "Test",
+                                    icon = Icons.Outlined.PlayArrow,
+                                    busy = testing,
+                                    accentTint = when {
+                                        testRes?.passed == true -> Color(0xFF38BDF8)
+                                        testRes?.passed == false -> Color(0xFFEF4444)
+                                        else -> colors.textPrimary
+                                    },
+                                    onClick = { onTest(prov) }
+                                )
+                            }
+                            if (prov.isInstalled) {
+                                KestrelGlassPillButton(
+                                    label = "Installed",
+                                    icon = Icons.Outlined.Check,
+                                    accentTint = Color(0xFF4ADE80),
+                                    onClick = {}
                                 )
                             } else {
-                                Text(
-                                    text = prov.name.take(1).uppercase(Locale.US),
-                                    fontSize = 17.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = colors.accent
+                                KestrelGlassPillButton(
+                                    label = if (busy) "..." else "Install",
+                                    icon = Icons.Outlined.Download,
+                                    busy = busy,
+                                    filled = true,
+                                    onClick = { onDownload(prov) }
                                 )
                             }
                         }
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        if (testRes != null) {
                             Text(
-                                text = prov.name,
-                                fontSize = 14.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = colors.textPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "${prov.language} • ${prov.version} • ${prov.types.take(3).joinToString(", ")}",
+                                text = testRes.summary,
                                 fontSize = 11.5.sp,
-                                color = colors.textSecondary,
-                                maxLines = 1,
+                                fontWeight = FontWeight.Medium,
+                                color = if (testRes.passed) Color(0xFF4ADE80) else Color(0xFFF87171),
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        if (prov.isInstalled) {
-                            KestrelGlassPillButton(
-                                label = "Installed",
-                                icon = Icons.Outlined.Check,
-                                accentTint = Color(0xFF4ADE80),
-                                onClick = {}
-                            )
-                        } else {
-                            KestrelGlassPillButton(
-                                label = if (busy) "..." else "Install",
-                                icon = Icons.Outlined.Download,
-                                busy = busy,
-                                filled = true,
-                                onClick = { onDownload(prov) }
                             )
                         }
                     }

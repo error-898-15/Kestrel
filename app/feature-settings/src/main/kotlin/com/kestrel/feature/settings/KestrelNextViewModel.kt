@@ -26,7 +26,12 @@ import com.kestrel.domain.model.QuickConnectChallenge
 import com.kestrel.domain.model.RepoEcosystemCategory
 import com.kestrel.domain.model.UserMediaRating
 import com.kestrel.domain.repository.AiCuratorRepository
+import com.kestrel.domain.model.PluginInstallState
+import com.kestrel.domain.model.PluginMetadata
+import com.kestrel.domain.model.RepoType
+import com.kestrel.domain.repository.CatalogRepository
 import com.kestrel.domain.repository.GitHubRepoBrowserRepository
+import com.kestrel.domain.repository.PluginTestResult
 import com.kestrel.domain.repository.HomeServerRepository
 import com.kestrel.domain.repository.IntegrationRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -52,6 +57,8 @@ data class BrowseRepoUiState(
     val inspectedProviders: List<DiscoveredProviderPreview> = emptyList(),
     val isInspecting: Boolean = false,
     val installingProviderIds: Set<String> = emptySet(),
+    val testingProviderIds: Set<String> = emptySet(),
+    val providerTestResults: Map<String, PluginTestResult> = emptyMap(),
     val addingRepoIds: Set<String> = emptySet(),
     val notice: String? = null,
     val error: String? = null
@@ -94,7 +101,8 @@ class KestrelNextViewModel @Inject constructor(
     private val homeServerRepository: HomeServerRepository,
     private val integrationRepository: IntegrationRepository,
     private val aiCuratorRepository: AiCuratorRepository,
-    private val repoBrowserRepository: GitHubRepoBrowserRepository
+    private val repoBrowserRepository: GitHubRepoBrowserRepository,
+    private val catalogRepository: CatalogRepository
 ) : ViewModel() {
 
     val homeServers: StateFlow<List<HomeServerConfig>> = homeServerRepository.servers
@@ -235,6 +243,56 @@ class KestrelNextViewModel @Inject constructor(
                         )
                     }
                 }
+        }
+    }
+
+    fun testProviderFromBrowser(repo: DiscoveredGitHubRepo, provider: DiscoveredProviderPreview) {
+        if (provider.id in _browseUi.value.testingProviderIds) return
+        viewModelScope.launch {
+            _browseUi.update {
+                it.copy(
+                    testingProviderIds = it.testingProviderIds + provider.id,
+                    notice = "Testing ${provider.name} (Home → Details → Servers)...",
+                    error = null
+                )
+            }
+            val mappedRepoType = when (repo.ecosystem) {
+                RepoEcosystemCategory.CLOUDSTREAM -> RepoType.CLOUDSTREAM
+                RepoEcosystemCategory.ECHO -> RepoType.ECHO
+                RepoEcosystemCategory.SEANIME -> RepoType.SEANIME
+                RepoEcosystemCategory.NUVIO -> RepoType.NUVIO
+                RepoEcosystemCategory.STREMIO -> RepoType.STREMIO
+                RepoEcosystemCategory.VEGA -> RepoType.VEGA
+                RepoEcosystemCategory.ZANGETSU -> RepoType.ZANGETSU
+                RepoEcosystemCategory.SKYSTREAM -> RepoType.SKYSTREAM
+                RepoEcosystemCategory.HIKARI -> RepoType.HIKARI
+                RepoEcosystemCategory.SORA, RepoEcosystemCategory.ANYMEX -> RepoType.ANYMEX
+                RepoEcosystemCategory.LEGADO -> RepoType.LEGADO
+                else -> RepoType.NUVIO
+            }
+            val synthetic = PluginMetadata(
+                id = provider.pluginId ?: "browse:${repo.id}:${provider.id}",
+                repoId = repo.id,
+                repoType = mappedRepoType,
+                internalName = provider.id.ifBlank { provider.name },
+                displayName = provider.name,
+                description = provider.description,
+                language = provider.language,
+                version = provider.version.toIntOrNull() ?: 1,
+                downloadUrl = provider.downloadUrl,
+                iconUrl = provider.iconUrl,
+                tvTypes = provider.types,
+                installState = if (provider.isInstalled) PluginInstallState.INSTALLED else PluginInstallState.AVAILABLE
+            )
+            val result = catalogRepository.testPlugin(synthetic)
+            _browseUi.update { st ->
+                st.copy(
+                    testingProviderIds = st.testingProviderIds - provider.id,
+                    providerTestResults = st.providerTestResults + (provider.id to result),
+                    notice = if (result.passed) "${provider.name}: ${result.summary}" else null,
+                    error = if (!result.passed) "${provider.name}: ${result.summary}" else null
+                )
+            }
         }
     }
 

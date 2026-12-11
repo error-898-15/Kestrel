@@ -107,6 +107,7 @@ class AidokuWasmRuntime(
     private val nextRid = AtomicInteger(1)
     private val resources = ConcurrentHashMap<Int, HostResource>()
     private val defaultsStore = ConcurrentHashMap<String, ByteArray>()
+    private val partialHomeMangas = LinkedHashMap<String, AidokuManga>()
 
     @Volatile
     private var instance: Instance? = null
@@ -145,42 +146,79 @@ class AidokuWasmRuntime(
         // Seed from Payload/defaults.json if present
         runCatching {
             val raw = readBytesEntry("Payload/defaults.json", "defaults.json")?.decodeToString() ?: return@runCatching
-            val obj = JSONObject(raw)
-            val keys = obj.keys()
-            while (keys.hasNext()) {
-                val k = keys.next()
-                val v = obj.opt(k) ?: continue
-                encodeDefaultJsonValue(v)?.let { defaultsStore[k] = it }
+            val trimmed = raw.trim()
+            if (trimmed.startsWith("{")) {
+                val obj = JSONObject(trimmed)
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = obj.opt(k)
+                    encodeDefaultJsonValue(v)?.let { defaultsStore[k] = it }
+                }
             }
         }
-        // Seed from Payload/settings.json default fields
+        // Seed default values declared inside Payload/settings.json (supports groups, pages, nested items)
         runCatching {
             val raw = readBytesEntry("Payload/settings.json", "settings.json")?.decodeToString() ?: return@runCatching
-            val trimmed = raw.trimStart()
-            if (trimmed.startsWith("[")) {
-                collectSettingsDefaults(JSONArray(trimmed))
-            } else if (trimmed.startsWith("{")) {
-                val obj = JSONObject(trimmed)
-                obj.optJSONArray("items")?.let { collectSettingsDefaults(it) }
+            val trimmed = raw.trim()
+            when {
+                trimmed.startsWith("[") -> collectSettingsDefaults(JSONArray(trimmed))
+                trimmed.startsWith("{") -> {
+                    val obj = JSONObject(trimmed)
+                    obj.optJSONArray("items")?.let { collectSettingsDefaults(it) }
+                    obj.optJSONArray("settings")?.let { collectSettingsDefaults(it) }
+                }
             }
         }
-        // Seed common Aidoku languages default so multilingual sources don't return empty lists
+        // Ensure `languages` default is always populated from source.json
         if (!defaultsStore.containsKey("languages")) {
-            val langs = mutableListOf<String>()
             val info = sourceMeta.optJSONObject("info")
-            val arr = info?.optJSONArray("languages")
-            if (arr != null) {
-                for (i in 0 until arr.length()) {
-                    arr.optString(i).takeIf { it.isNotBlank() }?.let { langs.add(it) }
+            val langs = mutableListOf<String>()
+            val langArr = info?.optJSONArray("languages")
+            if (langArr != null) {
+                for (i in 0 until langArr.length()) {
+                    val code = langArr.optString(i)
+                    if (code.isNotBlank()) langs.add(code)
                 }
             }
             if (langs.isEmpty()) {
-                val single = info?.optString("lang").orEmpty().ifBlank { "en" }
-                langs.add(single)
+                val single = info?.optString("lang").orEmpty()
+                langs.add(if (single.isNotBlank()) single else "en")
+            }
+            val selectedLangs = when {
+                langs.any { it.equals("All", ignoreCase = true) } -> listOf("All")
+                langs.contains("en") -> listOf("en")
+                else -> langs.take(3)
             }
             val w = PostcardWriter()
-            w.writeStringList(langs)
+            w.writeStringList(selectedLangs)
             defaultsStore["languages"] = w.toByteArray()
+        }
+        // Guarantee standard Aidoku defaults (fixes MangaDex "Unable to fetch default content ratings" & Atsumaru!)
+        if (!defaultsStore.containsKey("contentRating")) {
+            val w = PostcardWriter()
+            w.writeStringList(listOf("safe", "suggestive"))
+            defaultsStore["contentRating"] = w.toByteArray()
+        }
+        if (!defaultsStore.containsKey("contentRatings")) {
+            val w = PostcardWriter()
+            w.writeStringList(listOf("Safe", "Suggestive"))
+            defaultsStore["contentRatings"] = w.toByteArray()
+        }
+        if (!defaultsStore.containsKey("coverQuality")) {
+            val w = PostcardWriter()
+            w.writeString(".512.jpg")
+            defaultsStore["coverQuality"] = w.toByteArray()
+        }
+        if (!defaultsStore.containsKey("dataSaver")) {
+            val w = PostcardWriter()
+            w.writeBool(false)
+            defaultsStore["dataSaver"] = w.toByteArray()
+        }
+        if (!defaultsStore.containsKey("lockedChapters")) {
+            val w = PostcardWriter()
+            w.writeBool(true)
+            defaultsStore["lockedChapters"] = w.toByteArray()
         }
     }
 
@@ -188,10 +226,23 @@ class AidokuWasmRuntime(
         for (i in 0 until arr.length()) {
             val item = arr.optJSONObject(i) ?: continue
             val key = item.optString("key")
-            if (key.isNotBlank() && item.has("default") && !defaultsStore.containsKey(key)) {
-                encodeDefaultJsonValue(item.opt("default"))?.let { defaultsStore[key] = it }
+            val type = item.optString("type").lowercase()
+            if (key.isNotBlank() && !defaultsStore.containsKey(key)) {
+                if (item.has("default") && !item.isNull("default")) {
+                    encodeDefaultJsonValue(item.opt("default"))?.let { defaultsStore[key] = it }
+                } else if (type == "select" || type == "segment") {
+                    val vals = item.optJSONArray("values")
+                    if (vals != null && vals.length() > 0) {
+                        encodeDefaultJsonValue(vals.opt(0))?.let { defaultsStore[key] = it }
+                    }
+                } else if (type == "switch" || type == "toggle") {
+                    val w = PostcardWriter()
+                    w.writeBool(false)
+                    defaultsStore[key] = w.toByteArray()
+                }
             }
             item.optJSONArray("items")?.let { collectSettingsDefaults(it) }
+            item.optJSONArray("children")?.let { collectSettingsDefaults(it) }
         }
     }
 
@@ -301,7 +352,15 @@ class AidokuWasmRuntime(
             if (secs > 0) runCatching { Thread.sleep(secs * 1000L) }
             null
         }
-        m["env.send_partial_result"] = WasmFunctionHandle { _, _ -> null }
+        m["env.send_partial_result"] = WasmFunctionHandle { inst, args ->
+            val ptr = args.firstOrNull()?.toInt() ?: return@WasmFunctionHandle null
+            runCatching {
+                val bytes = readEncodedResultBytes(inst, ptr) ?: return@runCatching
+                val mangas = PostcardReader(bytes).readHomePartialResultMangas()
+                mangas.forEach { partialHomeMangas.putIfAbsent(it.key, it) }
+            }
+            null
+        }
 
         // -------- std --------
         m["std.destroy"] = WasmFunctionHandle { _, args ->
@@ -869,12 +928,49 @@ class AidokuWasmRuntime(
     }
 
     private fun callGetHome(inst: Instance): List<AidokuManga> {
-        return runCatching {
-            val ptr = inst.export("get_home").apply().firstOrNull()?.toInt() ?: return emptyList()
-            val bytes = readEncodedResultBytes(inst, ptr) ?: return emptyList()
+        partialHomeMangas.clear()
+        val finalEntries = runCatching {
+            val ptr = inst.export("get_home").apply().firstOrNull()?.toInt() ?: return@runCatching emptyList()
+            val bytes = readEncodedResultBytes(inst, ptr) ?: return@runCatching emptyList()
             PostcardReader(bytes).readHomeLayoutMangas()
         }.getOrDefault(emptyList())
+        val merged = LinkedHashMap<String, AidokuManga>()
+        finalEntries.forEach { merged.putIfAbsent(it.key, it) }
+        partialHomeMangas.values.forEach { merged.putIfAbsent(it.key, it) }
+        return merged.values.toList()
     }
+
+    fun getImageHeaders(url: String, contextMap: Map<String, String> = emptyMap()): Map<String, String> =
+        synchronized(lock) {
+            val inst = ensureInstance()
+            if (!hasExport(inst, "get_image_request")) return emptyMap()
+            val urlRid = allocBuffer(url.toByteArray(Charsets.UTF_8))
+            val ctxRid = if (contextMap.isEmpty()) {
+                -1
+            } else {
+                val w = PostcardWriter()
+                w.writeVarint(contextMap.size.toLong())
+                contextMap.forEach { (k, v) ->
+                    w.writeString(k)
+                    w.writeString(v)
+                }
+                allocBuffer(w.toByteArray())
+            }
+            try {
+                val reqRid = inst.export("get_image_request")
+                    .apply(urlRid.toLong(), ctxRid.toLong())
+                    .firstOrNull()?.toInt() ?: return emptyMap()
+                val req = resources[reqRid] as? HostResource.HttpReq ?: return emptyMap()
+                val hdrs = LinkedHashMap(req.headers)
+                resources.remove(reqRid)
+                hdrs
+            } catch (_: Throwable) {
+                emptyMap()
+            } finally {
+                resources.remove(urlRid)
+                if (ctxRid > 0) resources.remove(ctxRid)
+            }
+        }
 
     private fun writeMangaStub(w: PostcardWriter, key: String, title: String) {
         w.writeString(key)       // key: String
@@ -1112,59 +1208,96 @@ class AidokuWasmRuntime(
             }
         }
 
+        fun readHomePartialResultMangas(): List<AidokuManga> {
+            return runCatching {
+                when (readVarint().toInt()) {
+                    0 -> readHomeLayoutMangas()
+                    1 -> {
+                        val out = LinkedHashMap<String, AidokuManga>()
+                        readHomeComponentInto(out)
+                        out.values.toList()
+                    }
+                    else -> emptyList()
+                }
+            }.getOrDefault(emptyList())
+        }
+
         fun readHomeLayoutMangas(): List<AidokuManga> {
             val out = LinkedHashMap<String, AidokuManga>()
             val compCount = readVarint().toInt().coerceIn(0, 200)
             repeat(compCount) {
-                readOption { readString() } // title
-                readOption { readString() } // subtitle
-                when (val valueKind = readVarint().toInt()) {
-                    0 -> { // ImageScroller
-                        val links = readVec { readLink() }
-                        links.forEach { it?.let { m -> out.putIfAbsent(m.key, m) } }
-                        readOption { readF32() } // auto_scroll_interval
-                        readOption { readVarintSigned() } // width
-                        readOption { readVarintSigned() } // height
-                    }
-                    1 -> { // BigScroller
-                        val entries = readVec { readManga() }
-                        entries.forEach { out.putIfAbsent(it.key, it) }
-                        readOption { readF32() }
-                    }
-                    2 -> { // Scroller
-                        val links = readVec { readLink() }
-                        links.forEach { it?.let { m -> out.putIfAbsent(m.key, m) } }
-                        readOption { readListing() }
-                    }
-                    3 -> { // MangaList
-                        readBool() // ranking
-                        readOption { readVarintSigned() } // page_size
-                        val links = readVec { readLink() }
-                        links.forEach { it?.let { m -> out.putIfAbsent(m.key, m) } }
-                        readOption { readListing() }
-                    }
-                    4 -> { // MangaChapterList
-                        readOption { readVarintSigned() } // page_size
-                        val pairs = readVec {
-                            val m = readManga()
-                            readChapter()
-                            m
-                        }
-                        pairs.forEach { out.putIfAbsent(it.key, it) }
-                        readOption { readListing() }
-                    }
-                    5 -> { // Filters
-                        // Stop parsing remaining components if FilterValue union encountered (not needed once we have entries)
-                        return out.values.toList()
-                    }
-                    6 -> { // Links
-                        val links = readVec { readLink() }
-                        links.forEach { it?.let { m -> out.putIfAbsent(m.key, m) } }
-                    }
-                    else -> return out.values.toList()
-                }
+                if (!readHomeComponentInto(out)) return out.values.toList()
             }
             return out.values.toList()
+        }
+
+        private fun readHomeComponentInto(out: LinkedHashMap<String, AidokuManga>): Boolean {
+            readOption { readString() }
+            readOption { readString() }
+            when (readVarint().toInt()) {
+                0 -> {
+                    val links = readVec { readLink() }
+                    links.forEach { it?.let { m -> out.putIfAbsent(m.key, m) } }
+                    readOption { readF32() }
+                    readOption { readVarintSigned() }
+                    readOption { readVarintSigned() }
+                }
+                1 -> {
+                    val entries = readVec { readManga() }
+                    entries.forEach { out.putIfAbsent(it.key, it) }
+                    readOption { readF32() }
+                }
+                2 -> {
+                    val links = readVec { readLink() }
+                    links.forEach { it?.let { m -> out.putIfAbsent(m.key, m) } }
+                    readOption { readListing() }
+                }
+                3 -> {
+                    readBool()
+                    readOption { readVarintSigned() }
+                    val links = readVec { readLink() }
+                    links.forEach { it?.let { m -> out.putIfAbsent(m.key, m) } }
+                    readOption { readListing() }
+                }
+                4 -> {
+                    readOption { readVarintSigned() }
+                    val pairs = readVec {
+                        val m = readManga()
+                        readChapter()
+                        m
+                    }
+                    pairs.forEach { out.putIfAbsent(it.key, it) }
+                    readOption { readListing() }
+                }
+                5 -> {
+                    val filterCount = readVarint().toInt().coerceIn(0, 200)
+                    repeat(filterCount) {
+                        readString()
+                        readOption {
+                            val fvCount = readVarint().toInt().coerceIn(0, 200)
+                            repeat(fvCount) { skipFilterValue() }
+                        }
+                    }
+                }
+                6 -> {
+                    val links = readVec { readLink() }
+                    links.forEach { it?.let { m -> out.putIfAbsent(m.key, m) } }
+                }
+                else -> return false
+            }
+            return true
+        }
+
+        private fun skipFilterValue() {
+            when (readVarint().toInt()) {
+                0 -> { readString(); readString() }
+                1 -> { readString(); readVarintSigned(); readVarintSigned() }
+                2 -> { readString(); readVarintSigned() }
+                3 -> { readString(); readString() }
+                4 -> { readString(); readVec { readString() }; readVec { readString() } }
+                5 -> { readString(); readOption { readF32() }; readOption { readF32() } }
+                else -> error("Unknown FilterValue variant")
+            }
         }
 
         private fun readLink(): AidokuManga? {

@@ -12,6 +12,7 @@ import com.kestrel.domain.model.MediaType
 import com.kestrel.domain.model.MetaAddons
 import com.kestrel.domain.model.MultiServerResolutionUpdate
 import com.kestrel.domain.model.PluginInstallState
+import com.kestrel.domain.model.PluginMetadata
 import com.kestrel.domain.model.ProviderServerProgress
 import com.kestrel.domain.model.RepoType
 import com.kestrel.domain.model.ResolvedLinks
@@ -25,6 +26,10 @@ import com.kestrel.domain.model.SubtitleTrack
 import com.kestrel.domain.model.TrailerInfo
 import com.kestrel.domain.provider.SourceProvider
 import com.kestrel.domain.repository.CatalogRepository
+import com.kestrel.domain.repository.EchoMusicItemKind
+import com.kestrel.domain.repository.EchoMusicRuntimeBridge
+import com.kestrel.domain.repository.PluginTestResult
+import com.kestrel.domain.repository.PluginTestStage
 import com.kestrel.domain.repository.PluginRuntimeLoader
 import com.kestrel.domain.repository.ProviderCatalogResult
 import com.kestrel.domain.repository.ProviderSearchResult
@@ -70,6 +75,7 @@ class CatalogRepositoryImpl @Inject constructor(
     private val cinemetaCatalogClient: CinemetaCatalogClient,
     private val metaAddonHub: MetaAddonHub,
     private val providerSettingsStore: ProviderSettingsStore,
+    private val echoMusicBridge: EchoMusicRuntimeBridge,
     private val json: Json,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher
 ) : CatalogRepository {
@@ -1116,6 +1122,236 @@ class CatalogRepositoryImpl @Inject constructor(
             }
         }
         return MetaAddonConfig.TMDB_API_KEYS.firstOrNull()
+    }
+
+    override suspend fun testPlugin(plugin: PluginMetadata): PluginTestResult = withContext(ioDispatcher) {
+        val startedAt = System.currentTimeMillis()
+        val stages = mutableListOf<PluginTestStage>()
+        val isAlreadyInstalled = (plugin.installState == PluginInstallState.INSTALLED ||
+            plugin.installState == PluginInstallState.UPDATE_AVAILABLE) &&
+            installer.isInstalledOnDisk(plugin)
+
+        var tempPlugin: PluginMetadata? = null
+        var tempFile: java.io.File? = null
+        try {
+            // 1. Resolve or transiently load the provider (works for both installed & uninstalled!)
+            var providers: List<SourceProvider> = emptyList()
+            var echoMusicProviderId: String? = null
+
+            if (isAlreadyInstalled) {
+                providers = runtimeLoader.activeProviders.first().filter { it.pluginId == plugin.id }
+                echoMusicProviderId = echoMusicBridge.installedMusicProviders.value
+                    .firstOrNull { it.pluginId == plugin.id }?.id
+                if (providers.isEmpty() && echoMusicProviderId == null) {
+                    val loaded = runtimeLoader.loadPlugin(plugin).getOrNull().orEmpty()
+                    providers = loaded
+                    echoMusicProviderId = echoMusicBridge.installedMusicProviders.value
+                        .firstOrNull { it.pluginId == plugin.id }?.id
+                }
+            } else {
+                val probeId = "__test__:${plugin.id}"
+                val probePlugin = if (plugin.repoType == RepoType.STREMIO) {
+                    plugin.copy(id = probeId, installState = PluginInstallState.INSTALLED)
+                } else {
+                    val downloaded = withTimeoutOrNull(25_000L) {
+                        installer.downloadAndVerify(
+                            plugin.copy(
+                                id = probeId,
+                                repoId = "__test_cache__"
+                            )
+                        )
+                    } ?: error("Download timed out while preparing test sandbox")
+                    tempFile = downloaded
+                    plugin.copy(
+                        id = probeId,
+                        localFilePath = downloaded.absolutePath,
+                        installState = PluginInstallState.INSTALLED
+                    )
+                }
+                tempPlugin = probePlugin
+                val loaded = withTimeoutOrNull(20_000L) {
+                    runtimeLoader.loadPlugin(probePlugin).getOrThrow()
+                } ?: error("Provider failed to initialize within 20s")
+                providers = loaded
+                echoMusicProviderId = echoMusicBridge.installedMusicProviders.value
+                    .firstOrNull { it.pluginId == probeId }?.id
+            }
+
+            // 2A. Echo Music provider diagnostic flow (Home -> Search -> Stream)
+            if (echoMusicProviderId != null && providers.isEmpty()) {
+                val homeRes = withTimeoutOrNull(18_000L) { echoMusicBridge.fetchHome(echoMusicProviderId) }
+                val homeShelves = homeRes?.getOrNull().orEmpty()
+                val homeItems = homeShelves.flatMap { it.items }
+                val homeErr = homeRes?.exceptionOrNull()?.message
+                stages.add(
+                    PluginTestStage(
+                        label = "Home",
+                        passed = homeItems.isNotEmpty(),
+                        detail = if (homeItems.isNotEmpty()) "${homeItems.size} items" else (homeErr ?: "Empty")
+                    )
+                )
+
+                val searchRes = withTimeoutOrNull(16_000L) { echoMusicBridge.search(echoMusicProviderId, "weeknd") }
+                val searchItems = searchRes?.getOrNull().orEmpty().flatMap { it.items }
+                stages.add(
+                    PluginTestStage(
+                        label = "Search",
+                        passed = searchItems.isNotEmpty(),
+                        detail = if (searchItems.isNotEmpty()) "${searchItems.size} hits" else (searchRes?.exceptionOrNull()?.message ?: "Empty")
+                    )
+                )
+
+                val candidateTrack = (homeItems + searchItems).firstOrNull { it.kind == EchoMusicItemKind.TRACK }
+                    ?: run {
+                        val coll = (homeItems + searchItems).firstOrNull {
+                            it.kind == EchoMusicItemKind.ALBUM || it.kind == EchoMusicItemKind.PLAYLIST
+                        }
+                        if (coll != null) {
+                            withTimeoutOrNull(12_000L) {
+                                echoMusicBridge.loadCollection(echoMusicProviderId, coll.id, coll.kind).getOrNull()
+                            }?.tracks?.firstOrNull()
+                        } else null
+                    }
+
+                var streamOk = false
+                if (candidateTrack != null) {
+                    val streamRes = withTimeoutOrNull(15_000L) {
+                        echoMusicBridge.resolveStream(echoMusicProviderId, candidateTrack.id)
+                    }
+                    val stream = streamRes?.getOrNull()
+                    streamOk = stream != null && stream.url.isNotBlank()
+                    stages.add(
+                        PluginTestStage(
+                            label = "Playback",
+                            passed = streamOk,
+                            detail = if (streamOk) "${stream!!.codec} OK" else (streamRes?.exceptionOrNull()?.message ?: "No audio URL")
+                        )
+                    )
+                } else {
+                    stages.add(PluginTestStage("Playback", false, "No test track found"))
+                }
+
+                val elapsed = System.currentTimeMillis() - startedAt
+                val passed = homeItems.isNotEmpty() || searchItems.isNotEmpty() || streamOk
+                val summary = stages.joinToString(" • ") { s ->
+                    "${s.label}: ${if (s.passed) "✓ ${s.detail}" else "✗ ${s.detail}"}"
+                } + " • ${elapsed}ms"
+                return@withContext PluginTestResult(
+                    pluginId = plugin.id,
+                    passed = passed,
+                    latencyMs = elapsed,
+                    summary = summary,
+                    stages = stages,
+                    error = if (!passed) (homeErr ?: "Provider returned no playable items") else null
+                )
+            }
+
+            // 2B. Video / Anime / Movie / Seanime / CloudStream / Nuvio / Stremio / Vega diagnostic flow
+            val provider = providers.firstOrNull()
+                ?: error("Provider loaded with 0 active sources")
+
+            // Stage 1: Home / Catalog
+            val catalogRes = withTimeoutOrNull(20_000L) { provider.getCatalog(1) }
+            val catalogItems = catalogRes?.getOrNull().orEmpty().flatMap { it.items }
+            val homePassed = catalogItems.isNotEmpty()
+            stages.add(
+                PluginTestStage(
+                    label = "Home",
+                    passed = homePassed,
+                    detail = if (homePassed) "${catalogItems.size} items" else (catalogRes?.exceptionOrNull()?.message ?: "No catalog")
+                )
+            )
+
+            // Fallback Search if Home is empty
+            var testItem = catalogItems.firstOrNull()
+            if (testItem == null) {
+                for (q in listOf("one piece", "avengers", "naruto")) {
+                    val sr = withTimeoutOrNull(14_000L) { provider.search(q, 1) }?.getOrNull().orEmpty()
+                    if (sr.isNotEmpty()) {
+                        testItem = sr.first()
+                        stages.add(PluginTestStage("Search", true, "${sr.size} hits"))
+                        break
+                    }
+                }
+            }
+
+            // Stage 2: Load Details / Episodes
+            var details: MediaDetails? = null
+            if (testItem != null) {
+                val loadRes = withTimeoutOrNull(20_000L) { provider.load(testItem.url) }
+                details = loadRes?.getOrNull()
+                val epCount = details?.episodes?.size ?: 0
+                val hasPlayable = !details?.playDataUrl.isNullOrBlank() || epCount > 0
+                stages.add(
+                    PluginTestStage(
+                        label = "Details",
+                        passed = details != null && hasPlayable,
+                        detail = when {
+                            details == null -> loadRes?.exceptionOrNull()?.message ?: "Load failed"
+                            epCount > 0 -> "$epCount eps"
+                            !details.playDataUrl.isNullOrBlank() -> "Movie OK"
+                            else -> "0 episodes"
+                        }
+                    )
+                )
+            } else {
+                stages.add(PluginTestStage("Details", false, "No item to load"))
+            }
+
+            // Stage 3: Servers / Playback Links
+            val linkTarget = details?.playDataUrl ?: details?.episodes?.firstOrNull()?.dataUrl
+            var streamCount = 0
+            if (!linkTarget.isNullOrBlank()) {
+                val linkRes = withTimeoutOrNull(22_000L) { provider.getLinks(linkTarget) }
+                val resolved = linkRes?.getOrNull()
+                streamCount = resolved?.streams?.size ?: 0
+                stages.add(
+                    PluginTestStage(
+                        label = "Servers",
+                        passed = streamCount > 0,
+                        detail = if (streamCount > 0) "$streamCount stream(s)" else (linkRes?.exceptionOrNull()?.message ?: "0 servers")
+                    )
+                )
+            } else {
+                stages.add(PluginTestStage("Servers", false, "No episode/data URL"))
+            }
+
+            val elapsed = System.currentTimeMillis() - startedAt
+            val passed = streamCount > 0 || (homePassed && details != null)
+            val summary = stages.joinToString(" • ") { s ->
+                "${s.label}: ${if (s.passed) "✓ ${s.detail}" else "✗ ${s.detail}"}"
+            } + " • ${elapsed}ms"
+
+            PluginTestResult(
+                pluginId = plugin.id,
+                passed = passed,
+                latencyMs = elapsed,
+                summary = summary,
+                stages = stages,
+                error = if (!passed) stages.firstOrNull { !it.passed }?.detail else null
+            )
+        } catch (t: Throwable) {
+            val elapsed = System.currentTimeMillis() - startedAt
+            val msg = t.message?.take(120) ?: t.javaClass.simpleName
+            PluginTestResult(
+                pluginId = plugin.id,
+                passed = false,
+                latencyMs = elapsed,
+                summary = "Failed: $msg • ${elapsed}ms",
+                stages = stages + PluginTestStage("Init", false, msg),
+                error = msg
+            )
+        } finally {
+            tempPlugin?.let { tp ->
+                runCatching { runtimeLoader.unloadPlugin(tp.id) }
+            }
+            tempFile?.let { tf ->
+                runCatching {
+                    tf.setWritable(true)
+                    tf.delete()
+                }
+            }
+        }
     }
 
     companion object {

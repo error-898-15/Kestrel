@@ -50,6 +50,7 @@ import com.kestrel.domain.model.UiLayoutMode
 import com.kestrel.domain.repository.AppUpdateRepository
 import com.kestrel.domain.repository.BuiltInRuntimeEngineInfo
 import com.kestrel.domain.repository.CatalogRepository
+import com.kestrel.domain.repository.PluginTestResult
 import com.kestrel.domain.repository.ExtensionRepository
 import com.kestrel.domain.repository.LibraryRepository
 import com.kestrel.domain.repository.MangaRepository
@@ -124,6 +125,8 @@ data class SettingsActionState(
     val refreshingRepoIds: Set<String> = emptySet(),
     val installingRepoIds: Set<String> = emptySet(),
     val busyPluginIds: Set<String> = emptySet(),
+    val testingPluginIds: Set<String> = emptySet(),
+    val pluginTestResults: Map<String, PluginTestResult> = emptyMap(),
     val loadingSettingsPluginIds: Set<String> = emptySet(),
     val activeSettingsTarget: ProviderSettingsUiTarget? = null,
     val isSavingSettings: Boolean = false,
@@ -1001,6 +1004,28 @@ class SettingsViewModel @Inject constructor(
                         )
                     }
                 }
+        }
+    }
+
+    fun testPlugin(plugin: PluginMetadata) {
+        if (plugin.id in actionState.value.testingPluginIds) return
+        viewModelScope.launch {
+            actionState.update {
+                it.copy(
+                    testingPluginIds = it.testingPluginIds + plugin.id,
+                    bannerMessage = "Testing ${plugin.displayName} (Home → Details → Servers)...",
+                    bannerIsError = false
+                )
+            }
+            val result = catalogRepository.testPlugin(plugin)
+            actionState.update {
+                it.copy(
+                    testingPluginIds = it.testingPluginIds - plugin.id,
+                    pluginTestResults = it.pluginTestResults + (plugin.id to result),
+                    bannerMessage = "${plugin.displayName}: ${result.summary}",
+                    bannerIsError = !result.passed
+                )
+            }
         }
     }
 

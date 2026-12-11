@@ -39,6 +39,7 @@ import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
@@ -99,6 +100,7 @@ import com.kestrel.core.designsystem.rememberKestrelFling
 import com.kestrel.core.designsystem.rememberKestrelImageRequest
 import com.kestrel.domain.model.PluginInstallState
 import com.kestrel.domain.model.PluginMetadata
+import com.kestrel.domain.repository.PluginTestResult
 import com.kestrel.domain.model.RepoConfig
 import com.kestrel.domain.model.RepoType
 import java.util.Locale
@@ -928,7 +930,8 @@ internal fun RepoDetailPage(
     onInstallOrUpdatePlugin: (PluginMetadata) -> Unit,
     onUninstallPlugin: (String) -> Unit,
     onOpenPluginSettings: (PluginMetadata) -> Unit,
-    onDismissBanner: () -> Unit
+    onDismissBanner: () -> Unit,
+    onTestPlugin: (PluginMetadata) -> Unit = {}
 ) = RepoThemeScopeHost { headerTextColor, headerSubtextColor ->
     RepoDetailPageContent(
         state = state,
@@ -941,7 +944,8 @@ internal fun RepoDetailPage(
         onInstallOrUpdatePlugin = onInstallOrUpdatePlugin,
         onUninstallPlugin = onUninstallPlugin,
         onOpenPluginSettings = onOpenPluginSettings,
-        onDismissBanner = onDismissBanner
+        onDismissBanner = onDismissBanner,
+        onTestPlugin = onTestPlugin
     )
 }
 
@@ -957,7 +961,8 @@ private fun RepoDetailPageContent(
     onInstallOrUpdatePlugin: (PluginMetadata) -> Unit,
     onUninstallPlugin: (String) -> Unit,
     onOpenPluginSettings: (PluginMetadata) -> Unit,
-    onDismissBanner: () -> Unit
+    onDismissBanner: () -> Unit,
+    onTestPlugin: (PluginMetadata) -> Unit = {}
 ) {
     val colors = KestrelTheme.colors
     val liquid = KestrelTheme.liquidGlass
@@ -1135,10 +1140,13 @@ private fun RepoDetailPageContent(
                 PluginDownloadRowCard(
                     row = row,
                     busy = row.plugin.id in state.actions.busyPluginIds,
+                    testing = row.plugin.id in state.actions.testingPluginIds,
+                    testResult = state.actions.pluginTestResults[row.plugin.id],
                     canConfigure = row.plugin.id in state.configurablePluginIds,
                     onInstallOrUpdate = onInstallOrUpdatePlugin,
                     onUninstall = onUninstallPlugin,
-                    onOpenSettings = onOpenPluginSettings
+                    onOpenSettings = onOpenPluginSettings,
+                    onTest = onTestPlugin
                 )
             }
         }
@@ -1159,7 +1167,8 @@ internal fun PluginDownloadPage(
     onInstallOrUpdatePlugin: (PluginMetadata) -> Unit,
     onUninstallPlugin: (String) -> Unit,
     onOpenPluginSettings: (PluginMetadata) -> Unit,
-    onDismissBanner: () -> Unit
+    onDismissBanner: () -> Unit,
+    onTestPlugin: (PluginMetadata) -> Unit = {}
 ) = RepoThemeScopeHost { headerTextColor, _ ->
     PluginDownloadPageContent(
         state = state,
@@ -1172,7 +1181,8 @@ internal fun PluginDownloadPage(
         onInstallOrUpdatePlugin = onInstallOrUpdatePlugin,
         onUninstallPlugin = onUninstallPlugin,
         onOpenPluginSettings = onOpenPluginSettings,
-        onDismissBanner = onDismissBanner
+        onDismissBanner = onDismissBanner,
+        onTestPlugin = onTestPlugin
     )
 }
 
@@ -1189,7 +1199,8 @@ private fun PluginDownloadPageContent(
     onInstallOrUpdatePlugin: (PluginMetadata) -> Unit,
     onUninstallPlugin: (String) -> Unit,
     onOpenPluginSettings: (PluginMetadata) -> Unit,
-    onDismissBanner: () -> Unit
+    onDismissBanner: () -> Unit,
+    onTestPlugin: (PluginMetadata) -> Unit = {}
 ) {
     val colors = KestrelTheme.colors
     val liquid = KestrelTheme.liquidGlass
@@ -1442,10 +1453,13 @@ private fun PluginDownloadPageContent(
                     PluginDownloadRowCard(
                         row = row,
                         busy = row.plugin.id in state.actions.busyPluginIds,
+                        testing = row.plugin.id in state.actions.testingPluginIds,
+                        testResult = state.actions.pluginTestResults[row.plugin.id],
                         canConfigure = row.plugin.id in state.configurablePluginIds,
                         onInstallOrUpdate = onInstallOrUpdatePlugin,
                         onUninstall = onUninstallPlugin,
-                        onOpenSettings = onOpenPluginSettings
+                        onOpenSettings = onOpenPluginSettings,
+                        onTest = onTestPlugin
                     )
                 }
             }
@@ -1592,10 +1606,13 @@ private fun buildPluginRowUiModel(
 private fun PluginDownloadRowCard(
     row: PluginRowUiModel,
     busy: Boolean,
+    testing: Boolean = false,
+    testResult: PluginTestResult? = null,
     canConfigure: Boolean,
     onInstallOrUpdate: (PluginMetadata) -> Unit,
     onUninstall: (String) -> Unit,
-    onOpenSettings: (PluginMetadata) -> Unit
+    onOpenSettings: (PluginMetadata) -> Unit,
+    onTest: (PluginMetadata) -> Unit = {}
 ) {
     val colors = KestrelTheme.colors
     val liquid = KestrelTheme.liquidGlass
@@ -1604,117 +1621,208 @@ private fun PluginDownloadRowCard(
     val hasUpdate = row.hasUpdate
     val hasError = row.hasError
 
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .kestrelSettingsGlass(tokens = liquid, cornerRadius = 20.dp, fast = true)
             .padding(14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        PluginIconBadge(iconUrl = plugin.iconUrl, fallbackTitle = plugin.displayName)
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(
-                text = plugin.displayName,
-                fontSize = 15.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = row.subtitle,
-                fontSize = 12.sp,
-                color = colors.textSecondary,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = row.metaText,
-                fontSize = 11.sp,
-                color = if (hasError) Color(0xFFEF4444) else colors.textMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        if (isInstalled && canConfigure) {
-            GlassRoundOrbButton(
-                icon = Icons.Outlined.Settings,
-                contentDescription = "Plugin Settings",
-                sizeDp = 36.dp,
-                onClick = { onOpenSettings(plugin) }
-            )
-        }
-        Box(
-            modifier = Modifier
-                .clip(CircleShape)
-                .background(
-                    when {
-                        hasError -> Color(0x33EF4444)
-                        hasUpdate -> colors.accentDim
-                        isInstalled -> Color(0x224ADE80)
-                        else -> Color.White.copy(alpha = 0.08f)
-                    }
-                )
-                .border(
-                    1.dp,
-                    when {
-                        hasError -> Color(0xFFEF4444)
-                        hasUpdate -> colors.accent
-                        isInstalled -> Color(0xFF4ADE80).copy(alpha = 0.55f)
-                        else -> Color.White.copy(alpha = 0.16f)
-                    },
-                    CircleShape
-                )
-                .clickable(enabled = !busy) {
-                    if (isInstalled) onUninstall(plugin.id) else onInstallOrUpdate(plugin)
-                }
-                .padding(horizontal = 12.dp, vertical = 9.dp),
-            contentAlignment = Alignment.Center
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            if (busy) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(16.dp),
-                    strokeWidth = 2.dp,
-                    color = colors.accent
+            PluginIconBadge(iconUrl = plugin.iconUrl, fallbackTitle = plugin.displayName)
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    text = plugin.displayName,
+                    fontSize = 15.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-            } else {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Icon(
-                        imageVector = when {
-                            hasError -> Icons.Outlined.Refresh
-                            isInstalled -> Icons.Outlined.Check
-                            else -> Icons.Outlined.Download
-                        },
-                        contentDescription = null,
-                        tint = when {
-                            hasError -> Color(0xFFEF4444)
-                            hasUpdate -> colors.accent
-                            isInstalled -> Color(0xFF4ADE80)
-                            else -> colors.textPrimary
-                        },
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = when {
-                            hasError -> "Retry"
-                            hasUpdate -> "Update"
-                            isInstalled -> "Installed"
-                            else -> "Install"
-                        },
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = when {
-                            hasError -> Color(0xFFEF4444)
-                            hasUpdate -> colors.accent
-                            isInstalled -> Color(0xFF4ADE80)
-                            else -> colors.textPrimary
+                Text(
+                    text = row.subtitle,
+                    fontSize = 12.sp,
+                    color = colors.textSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = row.metaText,
+                    fontSize = 11.sp,
+                    color = if (hasError) Color(0xFFEF4444) else colors.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (isInstalled && canConfigure) {
+                GlassRoundOrbButton(
+                    icon = Icons.Outlined.Settings,
+                    contentDescription = "Plugin Settings",
+                    sizeDp = 36.dp,
+                    onClick = { onOpenSettings(plugin) }
+                )
+            }
+            // CloudStream-style Test button (works for both installed & uninstalled providers!)
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(
+                        when {
+                            testResult?.passed == true -> Color(0x2238BDF8)
+                            testResult?.passed == false -> Color(0x28EF4444)
+                            else -> colors.surfaceHigh.copy(alpha = 0.72f)
                         }
                     )
+                    .border(
+                        1.dp,
+                        when {
+                            testResult?.passed == true -> Color(0xFF38BDF8).copy(alpha = 0.65f)
+                            testResult?.passed == false -> Color(0xFFEF4444).copy(alpha = 0.65f)
+                            else -> colors.borderSubtle
+                        },
+                        CircleShape
+                    )
+                    .clickable(enabled = !testing && !busy) { onTest(plugin) }
+                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                if (testing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = colors.accent
+                    )
+                } else {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.PlayArrow,
+                            contentDescription = "Test provider",
+                            tint = when {
+                                testResult?.passed == true -> Color(0xFF38BDF8)
+                                testResult?.passed == false -> Color(0xFFEF4444)
+                                else -> colors.textPrimary
+                            },
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Test",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = when {
+                                testResult?.passed == true -> Color(0xFF38BDF8)
+                                testResult?.passed == false -> Color(0xFFEF4444)
+                                else -> colors.textPrimary
+                            }
+                        )
+                    }
                 }
+            }
+            // Install / Installed / Update action button
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(
+                        when {
+                            hasError -> Color(0x33EF4444)
+                            hasUpdate -> colors.accentDim
+                            isInstalled -> Color(0x224ADE80)
+                            else -> colors.surfaceHigh.copy(alpha = 0.72f)
+                        }
+                    )
+                    .border(
+                        1.dp,
+                        when {
+                            hasError -> Color(0xFFEF4444)
+                            hasUpdate -> colors.accent
+                            isInstalled -> Color(0xFF4ADE80).copy(alpha = 0.55f)
+                            else -> colors.borderSubtle
+                        },
+                        CircleShape
+                    )
+                    .clickable(enabled = !busy) {
+                        if (isInstalled) onUninstall(plugin.id) else onInstallOrUpdate(plugin)
+                    }
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                if (busy) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = colors.accent
+                    )
+                } else {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Icon(
+                            imageVector = when {
+                                hasError -> Icons.Outlined.Refresh
+                                isInstalled -> Icons.Outlined.Check
+                                else -> Icons.Outlined.Download
+                            },
+                            contentDescription = null,
+                            tint = when {
+                                hasError -> Color(0xFFEF4444)
+                                hasUpdate -> colors.accent
+                                isInstalled -> Color(0xFF4ADE80)
+                                else -> colors.textPrimary
+                            },
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = when {
+                                hasError -> "Retry"
+                                hasUpdate -> "Update"
+                                isInstalled -> "Installed"
+                                else -> "Install"
+                            },
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = when {
+                                hasError -> Color(0xFFEF4444)
+                                hasUpdate -> colors.accent
+                                isInstalled -> Color(0xFF4ADE80)
+                                else -> colors.textPrimary
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        if (testResult != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(
+                        if (testResult.passed) Color(0x184ADE80) else Color(0x1AEF4444)
+                    )
+                    .border(
+                        1.dp,
+                        if (testResult.passed) Color(0xFF4ADE80).copy(alpha = 0.38f)
+                        else Color(0xFFEF4444).copy(alpha = 0.42f),
+                        RoundedCornerShape(12.dp)
+                    )
+                    .padding(horizontal = 10.dp, vertical = 7.dp)
+            ) {
+                Text(
+                    text = testResult.summary,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (testResult.passed) Color(0xFF4ADE80) else Color(0xFFF87171),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }

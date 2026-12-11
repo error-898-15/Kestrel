@@ -132,7 +132,11 @@ data class MangaExtensionTestResult(
     val statusCode: Int,
     val latencyMs: Long,
     val checkedUrl: String,
-    val error: String? = null
+    val error: String? = null,
+    val summary: String? = null,
+    val catalogCount: Int = 0,
+    val chapterCount: Int = 0,
+    val pageCount: Int = 0
 )
 
 @Serializable

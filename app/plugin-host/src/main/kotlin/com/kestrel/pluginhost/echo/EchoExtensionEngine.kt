@@ -2,10 +2,18 @@
 package com.kestrel.pluginhost.echo
 
 import android.content.Context
+import android.annotation.SuppressLint
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.os.Build
 import android.util.Log
+import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebStorage
+import android.webkit.WebView
 import com.kestrel.core.di.IoDispatcher
 import com.kestrel.core.network.KestrelCookieJar
 import com.kestrel.domain.model.CatalogRow
@@ -34,6 +42,7 @@ import dev.brahmkshatriya.echo.common.clients.AlbumClient
 import dev.brahmkshatriya.echo.common.clients.ArtistClient
 import dev.brahmkshatriya.echo.common.clients.ExtensionClient
 import dev.brahmkshatriya.echo.common.clients.HomeFeedClient
+import dev.brahmkshatriya.echo.common.clients.LoginClient
 import dev.brahmkshatriya.echo.common.clients.LyricsClient
 import dev.brahmkshatriya.echo.common.clients.PlaylistClient
 import dev.brahmkshatriya.echo.common.clients.SearchFeedClient
@@ -44,22 +53,43 @@ import dev.brahmkshatriya.echo.common.helpers.WebViewRequest
 import dev.brahmkshatriya.echo.common.models.Album
 import dev.brahmkshatriya.echo.common.models.Artist
 import dev.brahmkshatriya.echo.common.models.EchoMediaItem
+import dev.brahmkshatriya.echo.common.models.ExtensionType
 import dev.brahmkshatriya.echo.common.models.Feed
 import dev.brahmkshatriya.echo.common.models.ImageHolder
+import dev.brahmkshatriya.echo.common.models.ImportType
 import dev.brahmkshatriya.echo.common.models.Lyrics
+import dev.brahmkshatriya.echo.common.models.Metadata
+import dev.brahmkshatriya.echo.common.models.NetworkConnection
+import dev.brahmkshatriya.echo.common.models.NetworkRequest
 import dev.brahmkshatriya.echo.common.models.Playlist
 import dev.brahmkshatriya.echo.common.models.Radio
 import dev.brahmkshatriya.echo.common.models.Shelf
 import dev.brahmkshatriya.echo.common.models.Streamable
 import dev.brahmkshatriya.echo.common.models.Track
+import dev.brahmkshatriya.echo.common.providers.GlobalSettingsProvider
+import dev.brahmkshatriya.echo.common.providers.MetadataProvider
+import dev.brahmkshatriya.echo.common.providers.NetworkConnectionProvider
 import dev.brahmkshatriya.echo.common.providers.WebViewClientProvider
 import dev.brahmkshatriya.echo.common.settings.Settings
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
+import java.util.Collections
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.resume
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -201,13 +231,48 @@ class EchoExtensionEngine @Inject constructor(
                 lastErr?.message ?: "Could not find an ExtensionClient inside ${apkFile.name} (checked ${classNames.size} candidates)"
             )
 
+            val globalSettings = AndroidEchoSettings(context, "echo_global_settings")
             val settings = AndroidEchoSettings(context, "echo_ext_${plugin.internalName}")
+            val extMetadata = Metadata(
+                className = client.javaClass.name,
+                path = apkFile.absolutePath,
+                importType = ImportType.File,
+                type = if (client is LyricsClient && client !is HomeFeedClient && client !is SearchFeedClient) {
+                    ExtensionType.LYRICS
+                } else {
+                    ExtensionType.MUSIC
+                },
+                id = plugin.internalName,
+                name = plugin.displayName,
+                version = plugin.version.toString(),
+                description = plugin.description,
+                author = plugin.authors.joinToString(", ").ifBlank { "Echo" },
+                icon = plugin.iconUrl?.takeIf { it.isNotBlank() }?.let {
+                    ImageHolder.NetworkRequestImageHolder(NetworkRequest(url = it))
+                },
+                isEnabled = true
+            )
+            if (client is MetadataProvider) {
+                runCatching { client.setMetadata(extMetadata) }
+            }
+            if (client is GlobalSettingsProvider) {
+                runCatching { client.setGlobalSettings(globalSettings) }
+            }
             runCatching { client.setSettings(settings) }
             if (client is WebViewClientProvider) {
-                runCatching { client.setWebViewClient(createHeadlessWebViewClient()) }
+                runCatching { client.setWebViewClient(createHeadlessWebViewClient(plugin.internalName)) }
+            }
+            if (client is NetworkConnectionProvider) {
+                runCatching { client.setNetworkConnection(NetworkConnection.Unmetered) }
             }
             runCatching { client.onInitialize() }
+                .onFailure { Log.w(TAG, "Echo onInitialize warning (${plugin.displayName}): ${it.message}") }
+            if (client is LoginClient) {
+                runCatching { client.setLoginUser(null) }
+                    .onFailure { Log.w(TAG, "Echo setLoginUser(null) warning (${plugin.displayName}): ${it.message}") }
+            }
             runCatching { client.onExtensionSelected() }
+                .onFailure { Log.w(TAG, "Echo onExtensionSelected warning (${plugin.displayName}): ${it.message}") }
 
             val providerId = "echo:${plugin.internalName}"
             val isVideo = isEchoVideoExtension(plugin)
@@ -259,15 +324,37 @@ class EchoExtensionEngine @Inject constructor(
 
     // ==================== EchoMusicRuntimeBridge (Music Tab) ====================
 
+    private suspend fun <T> withEchoAuthRetry(entry: LoadedEchoEntry, block: suspend () -> T): T {
+        return try {
+            block()
+        } catch (t: Throwable) {
+            val msg = t.message.orEmpty()
+            val looksUnauthorized = msg.contains("unauthoriz", ignoreCase = true) ||
+                msg.contains("401", ignoreCase = true) ||
+                msg.contains("token", ignoreCase = true) ||
+                msg.contains("expired", ignoreCase = true) ||
+                t.javaClass.simpleName.contains("Unauthorized", ignoreCase = true)
+            if (!looksUnauthorized) throw t
+            Log.i(TAG, "Echo auth refresh retry for ${entry.plugin.displayName} after: $msg")
+            if (entry.client is LoginClient) {
+                runCatching { entry.client.setLoginUser(null) }
+            }
+            runCatching { entry.client.onExtensionSelected() }
+            block()
+        }
+    }
+
     override suspend fun fetchHome(providerId: String): Result<List<EchoMusicShelf>> = withContext(ioDispatcher) {
         runCatching {
             val entry = loadedEntries[providerId]
                 ?: error("Echo music provider $providerId is not loaded")
             val homeClient = entry.client as? HomeFeedClient
                 ?: error("${entry.plugin.displayName} does not provide a home feed")
-            val feed = homeClient.loadHomeFeed()
-            val shelves = loadFirstPageShelves(feed)
-            convertShelvesToMusicShelves(entry, shelves)
+            withEchoAuthRetry(entry) {
+                val feed = homeClient.loadHomeFeed()
+                val shelves = loadFirstPageShelves(feed)
+                convertShelvesToMusicShelves(entry, shelves)
+            }
         }
     }
 
@@ -278,9 +365,11 @@ class EchoExtensionEngine @Inject constructor(
                     ?: error("Echo music provider $providerId is not loaded")
                 val searchClient = entry.client as? SearchFeedClient
                     ?: error("${entry.plugin.displayName} does not support search")
-                val feed = searchClient.loadSearchFeed(query)
-                val shelves = loadFirstPageShelves(feed)
-                convertShelvesToMusicShelves(entry, shelves)
+                withEchoAuthRetry(entry) {
+                    val feed = searchClient.loadSearchFeed(query)
+                    val shelves = loadFirstPageShelves(feed)
+                    convertShelvesToMusicShelves(entry, shelves)
+                }
             }
         }
 
@@ -635,25 +724,224 @@ class EchoExtensionEngine @Inject constructor(
         }
     }
 
-    // ==================== Headless WebViewClient for Echo Extensions ====================
+    // ==================== Real Headless Android WebViewClient for Echo Extensions ====================
+    // Matches brahmkshatriya/echo WebViewUtils.kt: supports WebViewRequest.Headers, Cookie, and Evaluate
+    // so extensions like Spotify, Deezer, Tidal, and YouTube Music can obtain anonymous bearer/client tokens.
 
-    private fun createHeadlessWebViewClient(): WebViewClient = object : WebViewClient {
+    private val webViewScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private fun createHeadlessWebViewClient(extKey: String): WebViewClient = object : WebViewClient {
         override suspend fun await(
             showWebView: Boolean,
             reason: String,
             request: WebViewRequest<String>
-        ): Result<String?> = withContext(ioDispatcher) {
-            runCatching {
-                val url = request.initialUrl.url
-                val builder = Request.Builder()
-                    .url(url)
-                    .header("User-Agent", KestrelCookieJar.getEffectiveUserAgent(url))
-                request.initialUrl.headers.forEach { (k, v) -> builder.header(k, v) }
-                okHttpClient.newCall(builder.build()).execute().use { resp ->
-                    resp.body?.string()
+        ): Result<String?> = executeEchoWebViewRequest(extKey, request)
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private suspend fun executeEchoWebViewRequest(
+        extKey: String,
+        target: WebViewRequest<String>
+    ): Result<String?> {
+        val stopRegex = target.stopUrlRegex
+        val interceptRegex = (target as? WebViewRequest.Headers)?.interceptUrlRegex
+        val timeoutMs = target.maxTimeout.coerceIn(15_000L, 35_000L)
+        val completion = CompletableDeferred<Result<String?>>()
+        val capturedRequests = Collections.synchronizedList(mutableListOf<NetworkRequest>())
+        val stopMutex = Mutex()
+        val finished = AtomicBoolean(false)
+        var webViewRef: WebView? = null
+
+        suspend fun evaluateJsInWebView(webView: WebView, script: String): String? =
+            withContext(Dispatchers.Main.immediate) {
+                suspendCancellableCoroutine { cont ->
+                    try {
+                        val wrapped = "(function(){ try { var __r = (function(){ $script })(); return __r === undefined ? null : (typeof __r === 'string' ? __r : JSON.stringify(__r)); } catch(e) { return null; } })()"
+                        webView.evaluateJavascript(wrapped) { raw ->
+                            val decoded = decodeEvaluateJsResult(raw)
+                            if (cont.isActive) cont.resume(decoded)
+                        }
+                    } catch (_: Throwable) {
+                        if (cont.isActive) cont.resume(null)
+                    }
+                }
+            }
+
+        fun recordAndCheckStop(webView: WebView, netReq: NetworkRequest) {
+            if (finished.get()) return
+            if (target is WebViewRequest.Headers) {
+                if (interceptRegex == null || interceptRegex.matches(netReq.url) || interceptRegex.containsMatchIn(netReq.url)) {
+                    capturedRequests.add(netReq)
+                }
+            }
+            if (stopRegex.find(netReq.url) == null) return
+
+            webViewScope.launch(ioDispatcher) {
+                stopMutex.withLock {
+                    if (!finished.compareAndSet(false, true)) return@withLock
+                    val outcome = runCatching {
+                        val snapshot = synchronized(capturedRequests) { capturedRequests.toList() }
+                        val headerRes = if (target is WebViewRequest.Headers) {
+                            target.onStop(snapshot)
+                        } else null
+                        val cookieRes = if (target is WebViewRequest.Cookie) {
+                            val cookieStr = withContext(Dispatchers.Main.immediate) {
+                                runCatching {
+                                    CookieManager.getInstance().getCookie(netReq.url)
+                                        ?: CookieManager.getInstance().getCookie(target.initialUrl.url)
+                                        ?: ""
+                                }.getOrDefault("")
+                            }
+                            target.onStop(netReq, cookieStr)
+                        } else null
+                        val evalRes = if (target is WebViewRequest.Evaluate) {
+                            val jsResult = evaluateJsInWebView(webView, target.javascriptToEvaluate)
+                            target.onStop(netReq, jsResult)
+                        } else null
+                        evalRes ?: cookieRes ?: headerRes
+                    }
+                    if (!completion.isCompleted) completion.complete(outcome)
                 }
             }
         }
+
+        try {
+            withContext(Dispatchers.Main.immediate) {
+                val cm = CookieManager.getInstance()
+                if (target.dontCache) {
+                    runCatching { WebStorage.getInstance().deleteAllData() }
+                    runCatching {
+                        cm.removeAllCookies(null)
+                        cm.flush()
+                    }
+                }
+                val wv = WebView(context)
+                webViewRef = wv
+                cm.setAcceptCookie(true)
+                runCatching { cm.setAcceptThirdPartyCookies(wv, true) }
+
+                wv.settings.apply {
+                    javaScriptEnabled = true
+                    domStorageEnabled = true
+                    databaseEnabled = true
+                    mediaPlaybackRequiresUserGesture = true
+                    loadsImagesAutomatically = false
+                    blockNetworkImage = true
+                    userAgentString = target.initialUrl.headers.entries
+                        .firstOrNull { it.key.equals("user-agent", ignoreCase = true) }
+                        ?.value
+                        ?: ECHO_WEBVIEW_USER_AGENT
+                }
+
+                // JS bridge mirrors fetch() and XMLHttpRequest headers (including Authorization / client-token
+                // headers that Android WebView may omit on certain subresource calls) straight into recordAndCheckStop.
+                val jsInterceptorBridge = object {
+                    @JavascriptInterface
+                    fun onHttpRequest(method: String?, url: String?, headersJson: String?) {
+                        val u = url?.takeIf { it.startsWith("http", ignoreCase = true) } ?: return
+                        val hdrs = LinkedHashMap<String, String>()
+                        if (!headersJson.isNullOrBlank()) {
+                            runCatching {
+                                val obj = JSONObject(headersJson)
+                                val it = obj.keys()
+                                while (it.hasNext()) {
+                                    val k = it.next()
+                                    val v = obj.optString(k)
+                                    if (v.isNotBlank()) hdrs[k] = v
+                                }
+                            }
+                        }
+                        val m = runCatching {
+                            NetworkRequest.Method.valueOf((method ?: "GET").uppercase())
+                        }.getOrDefault(NetworkRequest.Method.GET)
+                        recordAndCheckStop(wv, NetworkRequest(url = u, headers = hdrs, method = m))
+                    }
+                }
+                wv.addJavascriptInterface(jsInterceptorBridge, "__kestrelEchoNet")
+
+                wv.webViewClient = object : android.webkit.WebViewClient() {
+                    override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                        super.onPageStarted(view, url, favicon)
+                        if (finished.get()) return
+                        view.evaluateJavascript(ECHO_WEBVIEW_SPY_JS, null)
+                        if (target is WebViewRequest.Evaluate) {
+                            target.javascriptToEvaluateOnPageStart?.let { startJs ->
+                                view.evaluateJavascript(startJs, null)
+                            }
+                        }
+                    }
+
+                    override fun shouldInterceptRequest(
+                        view: WebView,
+                        request: WebResourceRequest
+                    ): WebResourceResponse? {
+                        val reqUrl = request.url?.toString()
+                        if (!reqUrl.isNullOrBlank()) {
+                            val method = runCatching {
+                                NetworkRequest.Method.valueOf(request.method.uppercase())
+                            }.getOrDefault(NetworkRequest.Method.GET)
+                            val hdrs = LinkedHashMap<String, String>()
+                            request.requestHeaders?.forEach { (k, v) ->
+                                if (!k.isNullOrBlank() && !v.isNullOrBlank()) hdrs[k] = v
+                            }
+                            recordAndCheckStop(view, NetworkRequest(url = reqUrl, headers = hdrs, method = method))
+                        }
+                        return super.shouldInterceptRequest(view, request)
+                    }
+
+                    override fun onPageFinished(view: WebView, url: String) {
+                        super.onPageFinished(view, url)
+                        if (!finished.get() && stopRegex.find(url) != null) {
+                            recordAndCheckStop(view, NetworkRequest(url = url, headers = target.initialUrl.headers))
+                        }
+                    }
+                }
+
+                val initHeaders = LinkedHashMap<String, String>(target.initialUrl.headers)
+                wv.loadUrl(target.initialUrl.url, initHeaders)
+            }
+
+            val result = withTimeoutOrNull(timeoutMs) { completion.await() }
+            if (result != null) {
+                return result
+            }
+
+            val snapshot = synchronized(capturedRequests) { capturedRequests.toList() }
+            if (target is WebViewRequest.Headers && snapshot.isNotEmpty()) {
+                val fallback = runCatching { target.onStop(snapshot) }
+                if (fallback.isSuccess && fallback.getOrNull() != null) {
+                    return fallback
+                }
+            }
+            Log.w(TAG, "Echo WebView timed out for $extKey after ${timeoutMs}ms (captured ${snapshot.size} requests)")
+            return Result.failure(IllegalStateException("Echo WebView timed out after ${timeoutMs}ms"))
+        } catch (t: Throwable) {
+            return Result.failure(t)
+        } finally {
+            withContext(Dispatchers.Main.immediate) {
+                runCatching {
+                    webViewRef?.apply {
+                        stopLoading()
+                        loadUrl("about:blank")
+                        removeJavascriptInterface("__kestrelEchoNet")
+                        clearHistory()
+                        removeAllViews()
+                        destroy()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun decodeEvaluateJsResult(raw: String?): String? {
+        if (raw == null || raw == "null" || raw == "undefined") return null
+        return runCatching {
+            if (raw.startsWith(""") && raw.endsWith(""")) {
+                JSONObject("{"v":$raw}").optString("v")
+            } else {
+                raw
+            }
+        }.getOrDefault(raw)
     }
 
     // ==================== Class Discovery (AXML + DEX + PM) ====================
@@ -1187,6 +1475,58 @@ class EchoExtensionEngine @Inject constructor(
 
     companion object {
         private const val TAG = "EchoExtensionEngine"
+        private const val ECHO_WEBVIEW_USER_AGENT =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        private const val ECHO_WEBVIEW_SPY_JS = """
+            (function(){
+              if (window.__kestrelEchoHooked) return;
+              window.__kestrelEchoHooked = true;
+              function emit(method, url, hdrs) {
+                try {
+                  var fullUrl = String(url || '');
+                  if (fullUrl && fullUrl.indexOf('http') !== 0) {
+                    try { fullUrl = new URL(fullUrl, location.href).href; } catch(_) {}
+                  }
+                  if (window.__kestrelEchoNet && fullUrl) {
+                    window.__kestrelEchoNet.onHttpRequest(String(method || 'GET'), fullUrl, JSON.stringify(hdrs || {}));
+                  }
+                } catch(_) {}
+              }
+              var origFetch = window.fetch;
+              if (origFetch) {
+                window.fetch = function(input, init) {
+                  try {
+                    var url = (typeof input === 'string') ? input : (input && input.url) || '';
+                    var method = (init && init.method) || (input && input.method) || 'GET';
+                    var hdrs = {};
+                    var h = (init && init.headers) || (input && input.headers);
+                    if (h) {
+                      if (typeof h.forEach === 'function') h.forEach(function(v, k){ hdrs[k] = v; });
+                      else if (Array.isArray(h)) h.forEach(function(p){ if (p && p.length >= 2) hdrs[p[0]] = p[1]; });
+                      else Object.keys(h).forEach(function(k){ hdrs[k] = String(h[k]); });
+                    }
+                    emit(method, url, hdrs);
+                  } catch(_) {}
+                  return origFetch.apply(this, arguments);
+                };
+              }
+              var origOpen = XMLHttpRequest.prototype.open;
+              var origSetHdr = XMLHttpRequest.prototype.setRequestHeader;
+              var origSend = XMLHttpRequest.prototype.send;
+              XMLHttpRequest.prototype.open = function(m, u) {
+                this.__keMethod = m; this.__keUrl = u; this.__keHdrs = {};
+                return origOpen.apply(this, arguments);
+              };
+              XMLHttpRequest.prototype.setRequestHeader = function(k, v) {
+                if (this.__keHdrs) this.__keHdrs[k] = String(v);
+                return origSetHdr.apply(this, arguments);
+              };
+              XMLHttpRequest.prototype.send = function() {
+                emit(this.__keMethod || 'GET', this.__keUrl || '', this.__keHdrs || {});
+                return origSend.apply(this, arguments);
+              };
+            })();
+        """
 
         fun isEchoVideoExtension(plugin: PluginMetadata): Boolean {
             if (plugin.tvTypes.any {

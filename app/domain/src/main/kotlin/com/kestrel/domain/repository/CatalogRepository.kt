@@ -5,6 +5,7 @@ import com.kestrel.domain.model.CatalogRow
 import com.kestrel.domain.model.MediaDetails
 import com.kestrel.domain.model.MediaSummary
 import com.kestrel.domain.model.MultiServerResolutionUpdate
+import com.kestrel.domain.model.PluginMetadata
 import com.kestrel.domain.model.ResolvedLinks
 import com.kestrel.domain.model.ServerSearchSettings
 import com.kestrel.domain.model.ServerSearchTarget
@@ -26,6 +27,21 @@ data class ProviderSearchResult(
     val providerName: String,
     val items: List<MediaSummary> = emptyList(),
     val errorMessage: String? = null
+)
+
+data class PluginTestStage(
+    val label: String,
+    val passed: Boolean,
+    val detail: String
+)
+
+data class PluginTestResult(
+    val pluginId: String,
+    val passed: Boolean,
+    val latencyMs: Long,
+    val summary: String,
+    val stages: List<PluginTestStage> = emptyList(),
+    val error: String? = null
 )
 
 interface CatalogRepository {
@@ -117,4 +133,10 @@ interface CatalogRepository {
         settings: ServerSearchSettings,
         onlyOriginProvider: Boolean = false
     ): Flow<MultiServerResolutionUpdate>
+
+    /**
+     * CloudStream-style live end-to-end provider diagnostic (Home -> Details/Episodes -> Servers/Streams).
+     * Works for both already-installed and uninstalled plugins (using a transient sandboxed download).
+     */
+    suspend fun testPlugin(plugin: PluginMetadata): PluginTestResult
 }

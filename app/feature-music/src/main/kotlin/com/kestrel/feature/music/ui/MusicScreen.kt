@@ -32,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.DownloadForOffline
@@ -1395,46 +1396,73 @@ private fun PhoneMusicHeader(
     val activeProviderName = browseState.echoProviders
         .firstOrNull { it.id == browseState.selectedEchoProviderId }
         ?.name ?: "YouTube Music"
+    val orbBg = if (colors.isLightTheme) colors.surfaceLow else Color.White.copy(alpha = 0.09f)
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 18.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
-            Box(
+            Text(
+                text = "Music",
+                color = colors.textPrimary,
+                fontSize = 26.sp,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1
+            )
+            Row(
                 modifier = Modifier
-                    .size(36.dp)
                     .clip(CircleShape)
-                    .background(colors.accentDim)
-                    .border(1.dp, colors.accent.copy(alpha = 0.4f), CircleShape),
-                contentAlignment = Alignment.Center
+                    .background(orbBg)
+                    .border(
+                        1.dp,
+                        if (browseState.offlineOnlyMode || browseState.selectedEchoProviderId != null) {
+                            colors.accent.copy(alpha = 0.45f)
+                        } else {
+                            colors.borderSubtle
+                        },
+                        CircleShape
+                    )
+                    .clickable(onClick = onProviderPickerClick)
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Outlined.MusicNote,
-                    contentDescription = null,
-                    tint = colors.accent,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-            Column {
-                Text(
-                    text = "Music",
-                    color = colors.textPrimary,
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.ExtraBold
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (browseState.offlineOnlyMode || browseState.selectedEchoProviderId != null) {
+                                colors.accent
+                            } else {
+                                Color(0xFF4ADE80)
+                            }
+                        )
                 )
                 Text(
                     text = if (browseState.offlineOnlyMode) "Offline Library" else activeProviderName,
-                    color = if (browseState.offlineOnlyMode || browseState.selectedEchoProviderId != null) colors.accent else colors.textSecondary,
-                    fontSize = 11.5.sp,
+                    color = if (browseState.offlineOnlyMode || browseState.selectedEchoProviderId != null) {
+                        colors.accent
+                    } else {
+                        colors.textSecondary
+                    },
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
+                )
+                Icon(
+                    imageVector = Icons.Outlined.KeyboardArrowDown,
+                    contentDescription = "Switch Music Provider",
+                    tint = colors.textMuted,
+                    modifier = Modifier.size(14.dp)
                 )
             }
         }
@@ -1443,12 +1471,6 @@ private fun PhoneMusicHeader(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            HeaderGlassActionButton(
-                icon = Icons.Outlined.LibraryMusic,
-                contentDescription = "Select Music Provider",
-                active = browseState.selectedEchoProviderId != null,
-                onClick = onProviderPickerClick
-            )
             HeaderGlassActionButton(
                 icon = if (browseState.searchActive) Icons.Outlined.Close else Icons.Outlined.Search,
                 contentDescription = "Search Music",
@@ -1487,6 +1509,12 @@ private fun PhoneMusicHeader(
                 active = browseState.offlineOnlyMode,
                 onClick = onOfflineToggle
             )
+            HeaderGlassActionButton(
+                icon = Icons.Outlined.LibraryMusic,
+                contentDescription = "Select Music Provider",
+                active = browseState.selectedEchoProviderId != null,
+                onClick = onProviderPickerClick
+            )
         }
     }
 }
@@ -1499,15 +1527,16 @@ private fun HeaderGlassActionButton(
     onClick: () -> Unit
 ) {
     val colors = KestrelTheme.colors
+    val idleBg = if (colors.isLightTheme) colors.surfaceLow else Color.White.copy(alpha = 0.09f)
     Box(
         modifier = Modifier
-            .size(42.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (active) colors.accentDim else colors.surface.copy(alpha = 0.8f))
+            .size(40.dp)
+            .clip(CircleShape)
+            .background(if (active) colors.accentDim else idleBg)
             .border(
                 1.dp,
                 if (active) colors.accent else colors.borderSubtle,
-                RoundedCornerShape(14.dp)
+                CircleShape
             )
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
@@ -1516,7 +1545,7 @@ private fun HeaderGlassActionButton(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = if (active) colors.accent else colors.textPrimary,
-            modifier = Modifier.size(20.dp)
+            modifier = Modifier.size(19.dp)
         )
     }
 }

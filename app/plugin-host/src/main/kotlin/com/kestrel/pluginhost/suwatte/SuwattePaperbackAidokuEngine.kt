@@ -236,7 +236,8 @@ class SuwattePaperbackAidokuEngine @Inject constructor(
                         scraperId = ext.packageName,
                         setupScript = buildSuwatteHostSetup(baseUrl),
                         scriptCode = scriptCode,
-                        callScript = call
+                        callScript = call,
+                        timeoutMs = 30_000L
                     )
                     val arr = obj.optJSONArray("items") ?: JSONArray()
                     val items = (0 until arr.length()).mapNotNull { idx ->
@@ -255,7 +256,8 @@ class SuwattePaperbackAidokuEngine @Inject constructor(
                             sourceName = name,
                             title = title,
                             url = contentId,
-                            coverUrl = cover
+                            coverUrl = cover,
+                            coverHeaders = buildCoverHeaders(cover, baseUrl)
                         )
                     }
                     if (items.isEmpty()) {
@@ -294,7 +296,8 @@ class SuwattePaperbackAidokuEngine @Inject constructor(
                     scraperId = ext.packageName,
                     setupScript = buildSuwatteHostSetup(baseUrl),
                     scriptCode = scriptCode,
-                    callScript = call
+                    callScript = call,
+                    timeoutMs = 30_000L
                 )
                 val detail = obj.optJSONObject("detail") ?: JSONObject()
                 val chArr = obj.optJSONArray("chapters") ?: JSONArray()
@@ -374,7 +377,8 @@ class SuwattePaperbackAidokuEngine @Inject constructor(
                     scraperId = ext.packageName,
                     setupScript = buildSuwatteHostSetup(baseUrl),
                     scriptCode = scriptCode,
-                    callScript = call
+                    callScript = call,
+                    timeoutMs = 30_000L
                 )
                 val arr = obj.optJSONArray("pages") ?: JSONArray()
                 (0 until arr.length()).mapNotNull { idx ->
@@ -430,7 +434,8 @@ class SuwattePaperbackAidokuEngine @Inject constructor(
                         scraperId = ext.packageName,
                         setupScript = buildSuwatteHostSetup(baseUrl),
                         scriptCode = scriptCode,
-                        callScript = call
+                        callScript = call,
+                        timeoutMs = 30_000L
                     )
                     val rawText = obj.optString("text")
                     val paragraphs = htmlToParagraphs(rawText)
@@ -493,49 +498,62 @@ class SuwattePaperbackAidokuEngine @Inject constructor(
                               var r = await src.getSearchResults({ title: queryStr, includedTags: [], excludedTags: [], filters: [] }, meta);
                               results = (r && (r.items || r.results)) || (Array.isArray(r) ? r : []);
                               hasNext = !!(r && r.metadata);
-                            } else if (typeof src.getDiscoverSections === 'function' && typeof src.getDiscoverSectionItems === 'function') {
-                              var secs = await src.getDiscoverSections();
-                              if (Array.isArray(secs) && secs.length > 0) {
-                                // Skip genre-only sections when looking for manga items
-                                var mangaSecs = secs.filter(function(s) {
-                                  var t = String((s && s.type) || '').toLowerCase();
-                                  return t !== 'genres';
-                                });
-                                if (mangaSecs.length === 0) mangaSecs = secs;
-                                var picked = null;
-                                for (var i = 0; i < mangaSecs.length; i++) {
-                                  var st = String((mangaSecs[i] && (mangaSecs[i].title || mangaSecs[i].id)) || '').toLowerCase();
-                                  if ($prefLatestJs && (st.indexOf('latest') >= 0 || st.indexOf('recent') >= 0 || st.indexOf('update') >= 0 || st.indexOf('new') >= 0)) {
-                                    picked = mangaSecs[i]; break;
-                                  }
-                                  if (!$prefLatestJs && (st.indexOf('popular') >= 0 || st.indexOf('trending') >= 0 || st.indexOf('hot') >= 0 || st.indexOf('featured') >= 0)) {
-                                    picked = mangaSecs[i]; break;
-                                  }
-                                }
-                                var ordered = picked ? [picked].concat(mangaSecs.filter(function(s){ return s !== picked; })) : mangaSecs;
-                                for (var oi = 0; oi < ordered.length && results.length === 0; oi++) {
-                                  try {
-                                    var sr = await src.getDiscoverSectionItems(ordered[oi], meta);
-                                    var items = (sr && (sr.items || sr.results)) || (Array.isArray(sr) ? sr : []);
-                                    if (items.length > 0) {
-                                      results = items;
-                                      hasNext = !!(sr && sr.metadata);
+                            } else {
+                              if (typeof src.getDiscoverSections === 'function' && typeof src.getDiscoverSectionItems === 'function') {
+                                try {
+                                  var secs = await __pbWithTimeout(Promise.resolve(src.getDiscoverSections()), 12000);
+                                  if (Array.isArray(secs) && secs.length > 0) {
+                                    // Skip Paperback 0.9 DiscoverSectionType.genres (4) & genre/tag-only sections
+                                    var mangaSecs = secs.filter(function(s) {
+                                      if (!s) return false;
+                                      var t = String(s.type !== undefined ? s.type : '').toLowerCase();
+                                      if (s.type === 4 || t === '4' || t === 'genres') return false;
+                                      var sid = String(s.id || s.title || '').toLowerCase();
+                                      return sid.indexOf('genre') < 0 && sid.indexOf('tag') < 0;
+                                    });
+                                    if (mangaSecs.length === 0) mangaSecs = secs;
+                                    var picked = null;
+                                    for (var i = 0; i < mangaSecs.length; i++) {
+                                      var st = String((mangaSecs[i] && (mangaSecs[i].title || mangaSecs[i].id)) || '').toLowerCase();
+                                      if ($prefLatestJs && (st.indexOf('latest') >= 0 || st.indexOf('recent') >= 0 || st.indexOf('update') >= 0 || st.indexOf('new') >= 0)) {
+                                        picked = mangaSecs[i]; break;
+                                      }
+                                      if (!$prefLatestJs && (st.indexOf('popular') >= 0 || st.indexOf('trending') >= 0 || st.indexOf('hot') >= 0 || st.indexOf('featured') >= 0)) {
+                                        picked = mangaSecs[i]; break;
+                                      }
                                     }
-                                  } catch (_) {}
-                                }
+                                    var ordered = picked ? [picked].concat(mangaSecs.filter(function(s){ return s !== picked; })) : mangaSecs;
+                                    for (var oi = 0; oi < ordered.length && results.length === 0; oi++) {
+                                      try {
+                                        var sr = await __pbWithTimeout(Promise.resolve(src.getDiscoverSectionItems(ordered[oi], meta)), 18000);
+                                        var items = (sr && (sr.items || sr.results)) || (Array.isArray(sr) ? sr : []);
+                                        if (items.length > 0) {
+                                          results = items;
+                                          hasNext = !!(sr && sr.metadata);
+                                        }
+                                      } catch (_) {}
+                                    }
+                                  }
+                                } catch (_) {}
                               }
-                            } else if (typeof src.getHomePageSections === 'function') {
-                              var collected = [];
-                              await src.getHomePageSections(function(section) {
-                                if (section && Array.isArray(section.items)) {
-                                  collected = collected.concat(section.items);
-                                }
-                              });
-                              results = collected;
-                            } else if (typeof src.getSearchResults === 'function') {
-                              var r2 = await src.getSearchResults({ title: '', includedTags: [], excludedTags: [], filters: [] }, meta);
-                              results = (r2 && (r2.items || r2.results)) || (Array.isArray(r2) ? r2 : []);
-                              hasNext = !!(r2 && r2.metadata);
+                              if (results.length === 0 && typeof src.getHomePageSections === 'function') {
+                                try {
+                                  var collected = [];
+                                  await __pbWithTimeout(Promise.resolve(src.getHomePageSections(function(section) {
+                                    if (section && Array.isArray(section.items)) {
+                                      collected = collected.concat(section.items);
+                                    }
+                                  })), 18000);
+                                  results = collected;
+                                } catch (_) {}
+                              }
+                              if (results.length === 0 && typeof src.getSearchResults === 'function') {
+                                try {
+                                  var r2 = await __pbWithTimeout(Promise.resolve(src.getSearchResults({ title: '', includedTags: [], excludedTags: [], filters: [] }, meta)), 18000);
+                                  results = (r2 && (r2.items || r2.results)) || (Array.isArray(r2) ? r2 : []);
+                                  hasNext = !!(r2 && r2.metadata);
+                                } catch (_) {}
+                              }
                             }
 
                             __nuvioResult({ items: Array.isArray(results) ? results : [], hasNextPage: hasNext });
@@ -549,7 +567,8 @@ class SuwattePaperbackAidokuEngine @Inject constructor(
                         scraperId = ext.packageName,
                         setupScript = buildPaperbackHostSetup(baseUrl),
                         scriptCode = scriptCode,
-                        callScript = call
+                        callScript = call,
+                        timeoutMs = 30_000L
                     )
                     val arr = obj.optJSONArray("items") ?: JSONArray()
                     val items = (0 until arr.length()).mapNotNull { idx ->
@@ -574,7 +593,8 @@ class SuwattePaperbackAidokuEngine @Inject constructor(
                             sourceName = name,
                             title = title,
                             url = id,
-                            coverUrl = cover
+                            coverUrl = cover,
+                            coverHeaders = buildCoverHeaders(cover, baseUrl)
                         )
                     }
                     if (items.isEmpty()) {
@@ -625,7 +645,8 @@ class SuwattePaperbackAidokuEngine @Inject constructor(
                     scraperId = ext.packageName,
                     setupScript = buildPaperbackHostSetup(baseUrl),
                     scriptCode = scriptCode,
-                    callScript = call
+                    callScript = call,
+                    timeoutMs = 30_000L
                 )
                 val detail = obj.optJSONObject("detail") ?: JSONObject()
                 val info = detail.optJSONObject("mangaInfo") ?: detail
@@ -710,7 +731,8 @@ class SuwattePaperbackAidokuEngine @Inject constructor(
                     scraperId = ext.packageName,
                     setupScript = buildPaperbackHostSetup(baseUrl),
                     scriptCode = scriptCode,
-                    callScript = call
+                    callScript = call,
+                    timeoutMs = 30_000L
                 )
                 val arr = obj.optJSONArray("pages") ?: JSONArray()
                 (0 until arr.length()).mapNotNull { idx ->
@@ -901,10 +923,20 @@ class SuwattePaperbackAidokuEngine @Inject constructor(
                     val mapped = wasmPages.mapIndexedNotNull { idx, pg ->
                         val url = pg.url?.takeIf { it.isNotBlank() } ?: return@mapIndexedNotNull null
                         val hdrs = LinkedHashMap(pg.headers)
+                        if (hdrs.keys.none { it.equals("Referer", true) || it.equals("Authorization", true) }) {
+                            val wasmImgHeaders = runCatching {
+                                wasmRuntime.getImageHeaders(url)
+                            }.getOrDefault(emptyMap())
+                            wasmImgHeaders.forEach { (k, v) ->
+                                if (k.isNotBlank() && v.isNotBlank() && hdrs.keys.none { it.equals(k, true) }) {
+                                    hdrs[k] = v
+                                }
+                            }
+                        }
                         if (hdrs.keys.none { it.equals("User-Agent", true) }) {
                             hdrs["User-Agent"] = KestrelCookieJar.getEffectiveUserAgent(url)
                         }
-                        if (baseUrl.isNotBlank() && hdrs.keys.none { it.equals("Referer", true) }) {
+                        if (baseUrl.startsWith("http") && hdrs.keys.none { it.equals("Referer", true) }) {
                             hdrs["Referer"] = baseUrl
                         }
                         MangaPage(index = idx, imageUrl = url, headers = hdrs)
@@ -933,15 +965,19 @@ class SuwattePaperbackAidokuEngine @Inject constructor(
             }
         }
 
-        private fun AidokuWasmRuntime.AidokuManga.toMangaSummary(): MangaSummary = MangaSummary(
-            id = "${sourceId}:$key",
-            sourceId = sourceId,
-            extensionId = ext.id,
-            sourceName = name,
-            title = title.ifBlank { key },
-            url = key,
-            coverUrl = cover?.takeIf { it.isNotBlank() }
-        )
+        private fun AidokuWasmRuntime.AidokuManga.toMangaSummary(): MangaSummary {
+            val cleanCover = cover?.takeIf { it.isNotBlank() }
+            return MangaSummary(
+                id = "${sourceId}:$key",
+                sourceId = sourceId,
+                extensionId = ext.id,
+                sourceName = name,
+                title = title.ifBlank { key },
+                url = key,
+                coverUrl = cleanCover,
+                coverHeaders = buildCoverHeaders(cleanCover, baseUrl)
+            )
+        }
 
         private fun scrapeGenericCatalog(url: String, page: Int): MangaCatalogPage {
             val targetUrl = if (page > 1) "$url/page/$page/" else url
@@ -981,6 +1017,16 @@ class SuwattePaperbackAidokuEngine @Inject constructor(
 
     companion object {
         private const val TAG = "SuwattePaperbackAidoku"
+
+        private fun buildCoverHeaders(coverUrl: String?, siteBaseUrl: String): Map<String, String> {
+            val url = coverUrl?.takeIf { it.startsWith("http") } ?: return emptyMap()
+            return buildMap {
+                put("User-Agent", KestrelCookieJar.getEffectiveUserAgent(url))
+                if (siteBaseUrl.startsWith("http")) {
+                    put("Referer", siteBaseUrl)
+                }
+            }
+        }
 
         private fun extractCoverUrl(obj: JSONObject): String? {
             val direct = obj.opt("coverImage") ?: obj.opt("cover") ?: obj.opt("image") ?: obj.opt("thumbnail")
@@ -1228,6 +1274,85 @@ class SuwattePaperbackAidokuEngine @Inject constructor(
                 .replace(/&#(\d+);/g, function(_, d) { return String.fromCharCode(parseInt(d, 10)); });
             }
 
+            global.__pbWithTimeout = function(promise, ms) {
+              return new Promise(function(resolve, reject) {
+                var settled = false;
+                var timer = setTimeout(function() {
+                  if (!settled) { settled = true; reject(new Error('Paperback source timed out')); }
+                }, ms || 22000);
+                Promise.resolve(promise).then(function(v) {
+                  if (!settled) { settled = true; clearTimeout(timer); resolve(v); }
+                }, function(err) {
+                  if (!settled) { settled = true; clearTimeout(timer); reject(err); }
+                });
+              });
+            };
+            global.DiscoverSectionType = {
+              featured: 0,
+              prominentCarousel: 1,
+              simpleCarousel: 2,
+              chapterUpdates: 3,
+              genres: 4
+            };
+            global.ContentRating = {
+              EVERYONE: 'EVERYONE',
+              MATURE: 'MATURE',
+              ADULT: 'ADULT'
+            };
+            global.BasicRateLimiter = function(id, opts) {
+              this.id = id || 'rateLimiter';
+              this.opts = opts || {};
+              this.interceptRequest = async function(req) { return req; };
+              this.interceptResponse = async function(req, res, data) { return data; };
+              this.registerInterceptor = function() {
+                global.Application.registerInterceptor(this.id, this);
+              };
+            };
+            global.PaperbackInterceptor = function(id) {
+              this.id = id || 'interceptor';
+              this.interceptRequest = async function(req) { return req; };
+              this.interceptResponse = async function(req, res, data) { return data; };
+              this.registerInterceptor = function() {
+                global.Application.registerInterceptor(this.id, this);
+              };
+            };
+            global.Form = function() {
+              this.getSections = function() { return []; };
+              this.reloadForm = function() {};
+            };
+            global.Section = function(props, rows) { return { props: props || {}, rows: rows || [] }; };
+            global.LabelRow = function(id, props) { return Object.assign({ id: id, type: 'label' }, props || {}); };
+            global.ToggleRow = function(id, props) { return Object.assign({ id: id, type: 'toggle' }, props || {}); };
+            global.SelectRow = function(id, props) { return Object.assign({ id: id, type: 'select' }, props || {}); };
+            global.InputRow = function(id, props) { return Object.assign({ id: id, type: 'input' }, props || {}); };
+            global.ButtonRow = function(id, props) { return Object.assign({ id: id, type: 'button' }, props || {}); };
+            global.NavigationRow = function(id, props) { return Object.assign({ id: id, type: 'navigation' }, props || {}); };
+            global.OAuthButtonRow = function(id, props) { return Object.assign({ id: id, type: 'oauth' }, props || {}); };
+            global.URLBuilder = function(base) {
+              this._base = String(base || '').replace(/\/+$/, '');
+              this._paths = [];
+              this._query = [];
+              this.setHost = function(h) { this._base = String(h || '').replace(/\/+$/, ''); return this; };
+              this.addPathComponent = function(p) {
+                var clean = String(p || '').replace(/^\/+|\/+$/g, '');
+                if (clean) this._paths.push(clean);
+                return this;
+              };
+              this.setQueryItem = function(k, v) {
+                if (v !== undefined && v !== null) this._query.push([String(k), String(v)]);
+                return this;
+              };
+              this.toString = this.build = function() {
+                var u = this._base + (this._paths.length ? '/' + this._paths.join('/') : '');
+                if (this._query.length) {
+                  u += (u.indexOf('?') >= 0 ? '&' : '?') + this._query.map(function(q) {
+                    return encodeURIComponent(q[0]) + '=' + encodeURIComponent(q[1]);
+                  }).join('&');
+                }
+                return u;
+              };
+            };
+
             global.Application = {
               Selector: function(target, fn) { return { target: target, fn: fn }; },
               SelectorRegistry: { register: function() {} },
@@ -1244,10 +1369,25 @@ class SuwattePaperbackAidokuEngine @Inject constructor(
                 }
                 return String(buf || '');
               },
-              base64Decode: function(s) {
-                if (typeof atob === 'function') return atob(String(s || ''));
+              utf8StringToArrayBuffer: function(str) {
+                var s = String(str || '');
+                var buf = new Uint8Array(s.length);
+                for (var i = 0; i < s.length; i++) buf[i] = s.charCodeAt(i) & 0xff;
+                return buf.buffer;
+              },
+              base64Encode: function(s) {
+                if (typeof btoa === 'function') return btoa(String(s || ''));
+                if (global.Buffer) return global.Buffer.from(String(s || ''), 'utf8').toString('base64');
                 return String(s || '');
               },
+              base64Decode: function(s) {
+                if (typeof atob === 'function') return atob(String(s || ''));
+                if (global.Buffer) return global.Buffer.from(String(s || ''), 'base64').toString('utf8');
+                return String(s || '');
+              },
+              invalidateSearchFilters: function() {},
+              getAllStateKeys: function() { return Object.keys(__pbState); },
+              resetAllState: function() { __pbState = {}; },
               getState: function(k) { return __pbState[k]; },
               setState: function(v, k) { __pbState[k] = v; },
               getSecureState: function(k) { return __pbSecureState[k]; },

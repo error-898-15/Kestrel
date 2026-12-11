@@ -791,34 +791,210 @@ class MangaRepositoryImpl @Inject constructor(
                     statusCode = 0,
                     latencyMs = 0L,
                     checkedUrl = "",
-                    error = "Extension not found"
+                    error = "Extension not found",
+                    summary = "Extension not found"
                 )
             val target = ext.sources.firstOrNull { it.baseUrl.isNotBlank() }?.baseUrl ?: ext.apkUrl
             val started = System.currentTimeMillis()
-            runCatching {
+            val isInstalled = ext.installState == MangaExtensionInstallState.INSTALLED
+            var tempExtId: String? = null
+            var tempFile: File? = null
+
+            try {
+                var mangaProvider: MangaSourceProvider? = null
+                var suwNovelProvider: SuwattePaperbackAidokuEngine.NovelCapableProvider? = null
+                var lnNovelProviderId: String? = null
+
+                if (isInstalled) {
+                    ensureInstalledExtensionsLoadedInternal()
+                    val firstSrcId = ext.sources.firstOrNull()?.id.orEmpty()
+                    mangaProvider = findMangaProvider(ext.id, firstSrcId)
+                        ?: findScriptNovelProvider(ext.id, firstSrcId)
+                    suwNovelProvider = suwattePaperbackAidokuEngine.findNovelProvider(ext.id, firstSrcId)
+                    if (mangaProvider == null && ext.pluginKind == MangaPluginKind.LNREADER) {
+                        lnNovelProviderId = lnKotatsuRuntime.getAllNovelSources()
+                            .firstOrNull { it.extensionId == ext.id }?.sourceId
+                    }
+                } else {
+                    val probeId = "__test_ext__:${ext.id}"
+                    tempExtId = probeId
+                    val probeExt = ext.copy(id = probeId)
+                    val cacheDir = File(context.cacheDir, "kestrel_ext_test").apply { mkdirs() }
+                    when (ext.pluginKind) {
+                        MangaPluginKind.SUWATTE, MangaPluginKind.SUWATTE_NOVEL,
+                        MangaPluginKind.PAPERBACK, MangaPluginKind.PAPERBACK_NOVEL,
+                        MangaPluginKind.AIDOKU -> {
+                            val fileExt = when (ext.pluginKind) {
+                                MangaPluginKind.AIDOKU -> "aix"
+                                MangaPluginKind.SUWATTE, MangaPluginKind.SUWATTE_NOVEL -> "stt"
+                                else -> "js"
+                            }
+                            val f = File(cacheDir, "${safeHash(probeId)}.$fileExt")
+                            f.writeBytes(downloadBytesWithMirrors(ext.apkUrl, ext.name))
+                            tempFile = f
+                            val p = suwattePaperbackAidokuEngine.registerExtension(
+                                probeExt.copy(localApkPath = f.absolutePath),
+                                f
+                            )
+                            mangaProvider = p
+                            suwNovelProvider = suwattePaperbackAidokuEngine.findNovelProvider(probeId, p.sourceId)
+                        }
+                        MangaPluginKind.SEANIME_MANGA -> {
+                            val manifestUrl = ext.apkUrl.removePrefix("seanime-manga://").trim()
+                            val body = downloadBytesWithMirrors(manifestUrl, ext.name).decodeToString()
+                            val scriptText = if (body.trimStart().startsWith("{")) {
+                                val mo = org.json.JSONObject(body)
+                                val inline = mo.optString("payload")
+                                if (inline.isNotBlank()) inline else {
+                                    val rawUri = mo.optString("payloadURI")
+                                    val resolvedUri = if (rawUri.startsWith("http", true)) rawUri
+                                    else "${manifestUrl.substringBefore('?').substringBeforeLast('/')}/${rawUri.trimStart('/')}"
+                                    downloadBytesWithMirrors(resolvedUri, ext.name).decodeToString()
+                                }
+                            } else body
+                            val f = File(cacheDir, "${safeHash(probeId)}.js").apply { writeText(scriptText) }
+                            tempFile = f
+                            mangaProvider = seanimeRuntimeEngine.registerMangaProvider(
+                                probeExt.copy(localApkPath = f.absolutePath),
+                                f
+                            )
+                        }
+                        MangaPluginKind.LNREADER -> {
+                            val f = File(cacheDir, "${safeHash(probeId)}.js")
+                            f.writeBytes(downloadBytesWithMirrors(ext.apkUrl, ext.name))
+                            tempFile = f
+                            val reg = lnKotatsuRuntime.registerNovelPlugin(probeExt.copy(localApkPath = f.absolutePath), f)
+                            lnNovelProviderId = reg.sourceId
+                        }
+                        else -> Unit
+                    }
+                }
+
+                // Live multi-stage test for LNReader Novel plugins
+                if (lnNovelProviderId != null) {
+                    val novelProv = lnKotatsuRuntime.findNovelSource(tempExtId ?: ext.id, lnNovelProviderId)
+                        ?: error("LNReader provider failed to register")
+                    val pop = withTimeoutOrNull(22_000L) { novelProv.getPopular(1) }
+                    val items = pop?.getOrNull()?.items.orEmpty()
+                    val first = items.firstOrNull()
+                    val det = first?.let { m -> withTimeoutOrNull(18_000L) { novelProv.loadDetails(m.url) }?.getOrNull() }
+                    val chCount = det?.chapters?.size ?: 0
+                    val firstCh = det?.chapters?.firstOrNull()
+                    val textCount = firstCh?.let { ch ->
+                        withTimeoutOrNull(18_000L) { novelProv.loadChapterContent(ch) }?.getOrNull()?.paragraphs?.size ?: 0
+                    } ?: 0
+                    val elapsed = System.currentTimeMillis() - started
+                    val ok = items.isNotEmpty()
+                    val summary = "Home: ${if (ok) "✓ ${items.size}" else "✗ 0"} • Chapters: ${if (chCount > 0) "✓ $chCount" else "✗ 0"} • Text: ${if (textCount > 0) "✓ ${textCount}p" else "✗ 0"} • ${elapsed}ms"
+                    return@withContext MangaExtensionTestResult(
+                        extensionId = extensionId,
+                        isReachable = ok,
+                        statusCode = if (ok) 200 else 0,
+                        latencyMs = elapsed,
+                        checkedUrl = target,
+                        error = if (!ok) (pop?.exceptionOrNull()?.message ?: "Empty catalog") else null,
+                        summary = summary,
+                        catalogCount = items.size,
+                        chapterCount = chCount,
+                        pageCount = textCount
+                    )
+                }
+
+                // Live multi-stage test for Manga / Suwatte / Paperback / Aidoku / Seanime / Aniyomi / AnymeX / Legado
+                if (mangaProvider != null) {
+                    val popRes = withTimeoutOrNull(25_000L) { mangaProvider.getPopular(1) }
+                    var items = popRes?.getOrNull()?.items.orEmpty()
+                    if (items.isEmpty()) {
+                        items = withTimeoutOrNull(18_000L) { mangaProvider.getLatest(1) }?.getOrNull()?.items.orEmpty()
+                    }
+                    val first = items.firstOrNull()
+                    var chCount = 0
+                    var pageCount = 0
+                    var stageErr = popRes?.exceptionOrNull()?.message
+
+                    if (first != null) {
+                        val detRes = withTimeoutOrNull(20_000L) { mangaProvider.getDetails(first) }
+                        val chapters = detRes?.getOrNull()?.chapters.orEmpty().ifEmpty {
+                            withTimeoutOrNull(18_000L) { mangaProvider.getChapters(first) }?.getOrNull().orEmpty()
+                        }
+                        chCount = chapters.size
+                        val firstCh = chapters.firstOrNull()
+                        if (firstCh != null) {
+                            if (ext.isNovelExtension) {
+                                val novelRes = withTimeoutOrNull(20_000L) {
+                                    when (val p = mangaProvider) {
+                                        is LegadoNovelProvider -> p.loadNovelChapter(firstCh)
+                                        is AnymeXMangaNovelAdapter -> p.getNovelChapterContent(firstCh)
+                                        is IReaderNovelProvider -> p.loadNovelChapterContent(firstCh)
+                                        is TsundokuNovelSourceProvider -> p.loadNovelChapterContent(firstCh)
+                                        is SuwattePaperbackAidokuEngine.NovelCapableProvider -> p.loadNovelChapterContent(firstCh)
+                                        else -> suwNovelProvider?.loadNovelChapterContent(firstCh)
+                                    }
+                                }
+                                pageCount = novelRes?.getOrNull()?.paragraphs?.size ?: 0
+                            } else {
+                                pageCount = withTimeoutOrNull(20_000L) {
+                                    mangaProvider.getPages(firstCh)
+                                }?.getOrNull()?.size ?: 0
+                            }
+                        }
+                    }
+
+                    val elapsed = System.currentTimeMillis() - started
+                    val ok = items.isNotEmpty()
+                    val unitLabel = if (ext.isNovelExtension) "Text" else "Pages"
+                    val summary = "Home: ${if (ok) "✓ ${items.size}" else "✗ 0"} • Chapters: ${if (chCount > 0) "✓ $chCount" else "✗ 0"} • $unitLabel: ${if (pageCount > 0) "✓ $pageCount" else "✗ 0"} • ${elapsed}ms"
+                    return@withContext MangaExtensionTestResult(
+                        extensionId = extensionId,
+                        isReachable = ok,
+                        statusCode = if (ok) 200 else 0,
+                        latencyMs = elapsed,
+                        checkedUrl = target,
+                        error = if (!ok) (stageErr ?: "No items returned by source") else null,
+                        summary = summary,
+                        catalogCount = items.size,
+                        chapterCount = chCount,
+                        pageCount = pageCount
+                    )
+                }
+
+                // Fallback HTTP reachability check for uninstalled APK-only extensions (Aniyomi/IReader)
                 val req = Request.Builder()
                     .url(target)
                     .head()
                     .header("User-Agent", RepoUrlResolver.BROWSER_USER_AGENT)
                     .build()
                 okHttpClient.newCall(req).execute().use { resp ->
+                    val elapsed = System.currentTimeMillis() - started
+                    val ok = resp.code < 500
                     MangaExtensionTestResult(
                         extensionId = extensionId,
-                        isReachable = resp.code < 500,
+                        isReachable = ok,
                         statusCode = resp.code,
-                        latencyMs = System.currentTimeMillis() - started,
-                        checkedUrl = target
+                        latencyMs = elapsed,
+                        checkedUrl = target,
+                        summary = if (ok) "Reachable • HTTP ${resp.code} • ${elapsed}ms (install for full page test)" else "HTTP ${resp.code} • ${elapsed}ms"
                     )
                 }
-            }.getOrElse { err ->
+            } catch (err: Throwable) {
+                val elapsed = System.currentTimeMillis() - started
+                val msg = err.message?.take(120) ?: err.javaClass.simpleName
                 MangaExtensionTestResult(
                     extensionId = extensionId,
                     isReachable = false,
                     statusCode = 0,
-                    latencyMs = System.currentTimeMillis() - started,
+                    latencyMs = elapsed,
                     checkedUrl = target,
-                    error = err.message
+                    error = msg,
+                    summary = "Failed: $msg • ${elapsed}ms"
                 )
+            } finally {
+                tempExtId?.let { tid ->
+                    runCatching { suwattePaperbackAidokuEngine.unload(tid) }
+                    runCatching { seanimeRuntimeEngine.unloadManga(tid) }
+                    runCatching { lnKotatsuRuntime.unload(tid) }
+                }
+                tempFile?.let { f -> runCatching { f.delete() } }
             }
         }
 

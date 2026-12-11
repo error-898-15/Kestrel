@@ -134,7 +134,6 @@ fun NovelCatalogScreen(
     val colors = KestrelTheme.colors
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var showSearchBar by remember { mutableStateOf(false) }
-    var showGenreMenu by remember { mutableStateOf(false) }
     var showProviderSheet by remember { mutableStateOf(false) }
     var webViewSolverUrl by remember { mutableStateOf<String?>(null) }
 
@@ -176,157 +175,172 @@ fun NovelCatalogScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp),
             flingBehavior = rememberKestrelFling()
         ) {
-            // Minimal Top Bar lifted up: Genre dropdown (left) + Search & Provider Select (right)
+            // Echo-inspired Editorial Header (Light & Dark Mode safe)
             item(key = "novel_top_bar") {
-                val genreLabel = if (state.selectedCategory == NovelCategoryChip.ALL) {
-                    "Genres"
-                } else {
-                    state.selectedCategory.label
+                val activeNovelSourceLabel = remember(state.selectedSourceId, state.installedNovelPlugins) {
+                    val sel = state.selectedSourceId
+                    if (sel.isNullOrBlank()) {
+                        if (state.installedNovelPlugins.isNotEmpty()) {
+                            "All Sources (${state.installedNovelPlugins.size})"
+                        } else {
+                            "No Sources"
+                        }
+                    } else {
+                        state.installedNovelPlugins.firstOrNull { ext ->
+                            ext.id == sel || ext.sources.any { it.id == sel }
+                        }?.name ?: "Selected Source"
+                    }
                 }
-                val orbBg = if (colors.isLightTheme) colors.surfaceLow else Color.White.copy(alpha = 0.10f)
-                val orbBorder = if (colors.isLightTheme) colors.borderSubtle else Color.White.copy(alpha = 0.14f)
-                Row(
+                val orbBg = if (colors.isLightTheme) colors.surfaceLow else Color.White.copy(alpha = 0.09f)
+                val orbBorder = colors.borderSubtle
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 18.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .padding(top = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    // Left: Compact Genre Dropdown Button ([ Genres ▾ ])
-                    Box {
-                        Row(
-                            modifier = Modifier
-                                .height(40.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(
-                                    if (state.selectedCategory != NovelCategoryChip.ALL) {
-                                        NovelAccent.copy(alpha = 0.22f)
-                                    } else {
-                                        orbBg
-                                    }
-                                )
-                                .border(
-                                    1.dp,
-                                    if (state.selectedCategory != NovelCategoryChip.ALL) {
-                                        NovelAccentBright.copy(alpha = 0.55f)
-                                    } else {
-                                        orbBorder
-                                    },
-                                    RoundedCornerShape(14.dp)
-                                )
-                                .clickable { showGenreMenu = true }
-                                .padding(horizontal = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
                             Text(
-                                text = genreLabel,
+                                text = "Novels",
                                 color = colors.textPrimary,
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 26.sp,
+                                fontWeight = FontWeight.ExtraBold,
                                 maxLines = 1
                             )
-                            Icon(
-                                imageVector = Icons.Filled.KeyboardArrowDown,
-                                contentDescription = "Select Genre",
-                                tint = colors.textPrimary.copy(alpha = 0.85f),
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = showGenreMenu,
-                            onDismissRequest = { showGenreMenu = false },
-                            modifier = Modifier
-                                .background(cardBg)
-                                .heightIn(max = 360.dp)
-                        ) {
-                            NovelCategoryChip.entries.forEach { genre ->
-                                val isSelected = state.selectedCategory == genre
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = genre.label,
-                                            color = if (isSelected) NovelAccentBright else colors.textPrimary,
-                                            fontSize = 14.sp,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                            Row(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(orbBg)
+                                    .border(1.dp, orbBorder, CircleShape)
+                                    .clickable { showProviderSheet = true }
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (state.installedNovelPlugins.isNotEmpty()) NovelAccentBright
+                                            else colors.textMuted
                                         )
-                                    },
-                                    trailingIcon = if (isSelected) {
-                                        {
-                                            Icon(
-                                                imageVector = Icons.Filled.Check,
-                                                contentDescription = null,
-                                                tint = NovelAccentBright,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                    } else null,
-                                    onClick = {
-                                        viewModel.selectCategory(genre)
-                                        showGenreMenu = false
-                                    }
+                                )
+                                Text(
+                                    text = activeNovelSourceLabel,
+                                    color = colors.textSecondary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Icon(
+                                    imageVector = Icons.Filled.KeyboardArrowDown,
+                                    contentDescription = "Switch Novel Provider",
+                                    tint = colors.textMuted,
+                                    modifier = Modifier.size(14.dp)
                                 )
                             }
                         }
-                    }
 
-                    // Right: ONLY Search + Provider Select buttons (matching Home & Manga)
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(orbBg)
-                                .border(1.dp, orbBorder, CircleShape)
-                                .clickable {
-                                    showSearchBar = !showSearchBar
-                                    if (!showSearchBar) viewModel.onQueryChanged("")
-                                },
-                            contentAlignment = Alignment.Center
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = if (showSearchBar) Icons.Outlined.Close else Icons.Filled.Search,
-                                contentDescription = "Search Novels",
-                                tint = colors.textPrimary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        if (activeWebViewUrl != null) {
                             Box(
                                 modifier = Modifier
                                     .size(40.dp)
                                     .clip(CircleShape)
                                     .background(orbBg)
                                     .border(1.dp, orbBorder, CircleShape)
-                                    .clickable { webViewSolverUrl = activeWebViewUrl },
+                                    .clickable {
+                                        showSearchBar = !showSearchBar
+                                        if (!showSearchBar) viewModel.onQueryChanged("")
+                                    },
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.Public,
-                                    contentDescription = "Open Source in WebView",
-                                    tint = colors.textPrimary,
+                                    imageVector = if (showSearchBar) Icons.Outlined.Close else Icons.Filled.Search,
+                                    contentDescription = "Search Novels",
+                                    tint = if (showSearchBar) NovelAccentBright else colors.textPrimary,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                            if (activeWebViewUrl != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(orbBg)
+                                        .border(1.dp, orbBorder, CircleShape)
+                                        .clickable { webViewSolverUrl = activeWebViewUrl },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Public,
+                                        contentDescription = "Open Source in WebView",
+                                        tint = colors.textPrimary,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(orbBg)
+                                    .border(1.dp, orbBorder, CircleShape)
+                                    .clickable { showProviderSheet = true },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.VideoLibrary,
+                                    contentDescription = "Select Novel Provider",
+                                    tint = if (state.selectedSourceId != null) NovelAccentBright else colors.textPrimary,
                                     modifier = Modifier.size(19.dp)
                                 )
                             }
                         }
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(orbBg)
-                                .border(1.dp, orbBorder, CircleShape)
-                                .clickable { showProviderSheet = true },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.VideoLibrary,
-                                contentDescription = "Select Novel Provider",
-                                tint = colors.textPrimary,
-                                modifier = Modifier.size(20.dp)
-                            )
+                    }
+
+                    // Echo-style horizontal Genre filter pills
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 18.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        items(NovelCategoryChip.entries, key = { "novel_genre_${it.name}" }) { genre ->
+                            val isSelected = state.selectedCategory == genre
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (isSelected) NovelAccent else orbBg)
+                                    .border(
+                                        1.dp,
+                                        if (isSelected) NovelAccentBright else orbBorder,
+                                        CircleShape
+                                    )
+                                    .clickable { viewModel.selectCategory(genre) }
+                                    .padding(horizontal = 14.dp, vertical = 7.dp)
+                            ) {
+                                Text(
+                                    text = genre.label,
+                                    color = if (isSelected) Color.White else colors.textPrimary,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
                 }

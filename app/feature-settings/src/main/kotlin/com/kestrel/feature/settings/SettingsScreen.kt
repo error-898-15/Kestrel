@@ -848,7 +848,8 @@ fun SettingsScreen(
                             onInstallOrUpdatePlugin = viewModel::installOrUpdatePlugin,
                             onUninstallPlugin = viewModel::uninstallPlugin,
                             onOpenPluginSettings = viewModel::openPluginSettings,
-                            onDismissBanner = viewModel::dismissBanner
+                            onDismissBanner = viewModel::dismissBanner,
+                            onTestPlugin = viewModel::testPlugin
                         )
                     }
                 }
@@ -886,7 +887,8 @@ fun SettingsScreen(
                             onInstallOrUpdatePlugin = viewModel::installOrUpdatePlugin,
                             onUninstallPlugin = viewModel::uninstallPlugin,
                             onOpenPluginSettings = viewModel::openPluginSettings,
-                            onDismissBanner = viewModel::dismissBanner
+                            onDismissBanner = viewModel::dismissBanner,
+                            onTestPlugin = viewModel::testPlugin
                         )
                     }
                 }
@@ -5442,7 +5444,7 @@ private fun MangaExtensionCard(
             if (testResult != null) {
                 val ok = testResult.isReachable
                 Text(
-                    text = if (ok) {
+                    text = testResult.summary?.takeIf { it.isNotBlank() } ?: if (ok) {
                         "Reachable • HTTP ${testResult.statusCode} • ${testResult.latencyMs} ms"
                     } else {
                         "Unreachable • ${testResult.error ?: "HTTP ${testResult.statusCode}"}"
