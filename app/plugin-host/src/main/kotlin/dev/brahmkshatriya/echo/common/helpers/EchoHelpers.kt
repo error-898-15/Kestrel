@@ -30,7 +30,7 @@ sealed class PagedData<T> {
     }
 }
 
-class ClientException(
+open class ClientException(
     override val message: String? = null,
     override val cause: Throwable? = null
 ) : Exception(message, cause) {

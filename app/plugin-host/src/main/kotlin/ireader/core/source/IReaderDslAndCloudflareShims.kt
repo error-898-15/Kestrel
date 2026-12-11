@@ -4,7 +4,6 @@ package ireader.core.source
 
 import com.fleeksoft.ksoup.nodes.Document
 import com.fleeksoft.ksoup.nodes.Element
-import ireader.core.http.DEFAULT_USER_AGENT
 import ireader.core.source.model.ChapterInfo
 import ireader.core.source.model.MangaInfo
 
@@ -16,7 +15,7 @@ import ireader.core.source.model.MangaInfo
 abstract class CloudflareHttpSource(
     deps: Dependencies
 ) : ParsedHttpSource(deps) {
-    open fun getUserAgent(): String = DEFAULT_USER_AGENT
+    override fun getUserAgent(): String = super.getUserAgent()
 }
 
 class DetailBuilder {
