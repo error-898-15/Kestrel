@@ -31,11 +31,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.outlined.ChatBubbleOutline
-import androidx.compose.material.icons.outlined.Storage
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CheckCircleOutline
 import androidx.compose.material.icons.outlined.FavoriteBorder
@@ -75,8 +71,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
-import com.kestrel.core.designsystem.AuthenticServerMetadataParser
-import com.kestrel.core.designsystem.KestrelCinematicLoader
 import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.TvModalFocusScope
 import com.kestrel.core.designsystem.tvBlockFocus
@@ -189,9 +183,8 @@ fun TvDetailsScreen(
             }
     ) {
         if (state.isLoading && details == null) {
-            KestrelCinematicLoader(
-                statusText = "Loading media details…",
-                compact = false,
+            CircularProgressIndicator(
+                color = colors.accent,
                 modifier = Modifier.align(Alignment.Center)
             )
             return
@@ -1320,7 +1313,6 @@ fun TvDetailsScreen(
             TvStreamSourceDrawer(
                 state = state,
                 onSelectFilter = viewModel::selectServerFilter,
-                onToggleCrossProvider = viewModel::setSearchAcrossProviders,
                 onSelectStream = { stream ->
                     viewModel.startPlayback(stream)
                     onPlayStarted()
@@ -1738,45 +1730,24 @@ private fun TvDetailStat(label: String, value: String) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TvStreamSourceDrawer(
     state: DetailsUiState,
     onSelectFilter: (String?) -> Unit,
-    onToggleCrossProvider: (Boolean) -> Unit,
     onSelectStream: (StreamSource) -> Unit,
     onRefresh: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val colors = KestrelTheme.colors
     val allStreams = state.resolvedLinks?.streams.orEmpty()
-    val resolutionOptions = remember { listOf("Any", "2160p", "1080p", "720p", "540p", "480p") }
-    var selectedResolution by remember { mutableStateOf("Any") }
-    var selectedStreamKey by remember { mutableStateOf<String?>(null) }
-
-    val enrichedStreams = remember(allStreams, state.resolvingEpisode) {
-        allStreams.mapIndexed { idx, stream ->
-            Triple("${stream.providerId}_${stream.id}_$idx", stream, AuthenticServerMetadataParser.parse(stream, state.resolvingEpisode))
-        }
-    }
-
-    val filteredStreams = remember(enrichedStreams, state.selectedServerFilterProviderId, selectedResolution) {
-        var list = enrichedStreams
+    val filteredStreams = remember(allStreams, state.selectedServerFilterProviderId) {
         val pid = state.selectedServerFilterProviderId
-        if (pid != null) {
-            list = list.filter { it.second.providerId == pid }
-        }
-        if (selectedResolution != "Any") {
-            list = list.filter { (_, _, meta) ->
-                meta.normalizedResolutionKey.equals(selectedResolution, ignoreCase = true) ||
-                    (meta.resolutionBadge?.contains(selectedResolution.removeSuffix("p"), ignoreCase = true) == true)
-            }
-        }
-        list
+        if (pid == null) allStreams else allStreams.filter { it.providerId == pid }
     }
-
     val providerTabs = remember(allStreams) {
         allStreams.distinctBy { it.providerId }.map { it.providerId to it.providerName }
     }
+
     val closeFocus = remember { FocusRequester() }
     val firstStreamFocus = remember { FocusRequester() }
     var didAutoFocusFirstStream by remember { mutableStateOf(false) }
@@ -1789,31 +1760,10 @@ private fun TvStreamSourceDrawer(
         }
     }
 
-    val headerTitle = remember(state.resolvingEpisode, state.details) {
-        val ep = state.resolvingEpisode
-        when {
-            ep?.episodeNumber != null -> "Episode ${ep.episodeNumber}"
-            ep?.name?.isNotBlank() == true -> ep.name
-            else -> state.details?.title ?: "Select Video Server"
-        }
-    }
-    val headerSubtitle = remember(state.resolvingEpisode, state.details) {
-        val ep = state.resolvingEpisode
-        when {
-            ep?.name?.isNotBlank() == true && ep.episodeNumber != null -> ep.name
-            ep != null -> state.details?.title ?: "Available video servers"
-            else -> "Select server or release"
-        }
-    }
-
-    val selectedEntry = remember(filteredStreams, selectedStreamKey) {
-        filteredStreams.firstOrNull { it.first == selectedStreamKey }
-    }
-
     TvModalFocusScope(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.56f)),
+            .background(Color.Black.copy(alpha = 0.42f)),
         contentAlignment = Alignment.CenterEnd,
         initialFocus = if (filteredStreams.isNotEmpty()) firstStreamFocus else closeFocus,
         onDismissRequest = onDismiss
@@ -1821,13 +1771,12 @@ private fun TvStreamSourceDrawer(
         Column(
             modifier = Modifier
                 .fillMaxHeight()
-                .fillMaxWidth(0.56f)
-                .background(Color(0xF5111214))
-                .border(1.dp, Color(0xFF282A33))
-                .padding(horizontal = 24.dp, vertical = 22.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .fillMaxWidth(0.54f)
+                .background(Color(0xF00B0D12))
+                .border(1.dp, Color.White.copy(alpha = 0.16f))
+                .padding(horizontal = 24.dp, vertical = 26.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Top Header + Utility Controls
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1838,73 +1787,79 @@ private fun TvStreamSourceDrawer(
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
-                        text = headerTitle,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFFF3F4F6),
+                        text = state.resolvingEpisode?.let { "S${it.season ?: 1} E${it.episodeNumber ?: 1} • ${it.name}" }
+                            ?: "Select Stream Source",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Text(
-                        text = headerSubtitle,
-                        fontSize = 13.sp,
-                        color = Color(0xFF9CA3AF),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .tvFocusable(
-                                shape = RoundedCornerShape(10.dp),
-                                focusedBorderColor = Color.White,
-                                unfocusedBorderColor = if (state.searchAcrossProviders) Color(0xFF5B5CE2) else Color(0xFF282A33),
-                                focusedBackground = Color(0xFF252734),
-                                unfocusedBackground = if (state.searchAcrossProviders) Color(0x385B5CE2) else Color(0xFF18191D),
-                                onClick = { onToggleCrossProvider(!state.searchAcrossProviders) }
-                            )
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
+                    if (state.isResolvingLinks) {
                         Text(
-                            text = if (state.searchAcrossProviders) "All Providers On" else "Origin Only",
-                            color = Color.White,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold
+                            text = "Searching providers (${state.completedServerCount}/${state.totalServerCount})...",
+                            fontSize = 12.sp,
+                            color = colors.accent
+                        )
+                    } else {
+                        Text(
+                            text = "${filteredStreams.size} streams ready",
+                            fontSize = 12.sp,
+                            color = Color.White.copy(alpha = 0.72f)
                         )
                     }
-
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
+                            .size(38.dp)
                             .tvFocusable(
-                                shape = RoundedCornerShape(10.dp),
+                                shape = CircleShape,
                                 focusedBorderColor = Color.White,
-                                unfocusedBorderColor = Color(0xFF282A33),
-                                focusedBackground = Color(0xFF252734),
-                                unfocusedBackground = Color(0xFF18191D),
+                                focusedBackground = Color.White.copy(alpha = 0.22f),
+                                unfocusedBackground = Color.White.copy(alpha = 0.10f),
                                 onClick = onRefresh
                             ),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Refresh,
-                            contentDescription = "Refresh servers",
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        Icon(Icons.Outlined.Refresh, contentDescription = "Refresh", tint = Color.White, modifier = Modifier.size(18.dp))
+                    }
+                    Box(
+                        modifier = Modifier
+                            .tvFocusable(
+                                shape = CircleShape,
+                                focusedBorderColor = Color.White,
+                                focusedBackground = Color.White.copy(alpha = 0.22f),
+                                unfocusedBackground = Color.White.copy(alpha = 0.10f),
+                                focusRequester = closeFocus,
+                                onClick = onDismiss
+                            )
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("Close", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
 
-            // PROVIDER Filter Row
+            if (state.isResolvingLinks) {
+                LinearProgressIndicator(
+                    progress = {
+                        if (state.totalServerCount > 0) {
+                            state.completedServerCount.toFloat() / state.totalServerCount.toFloat()
+                        } else 0.35f
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .clip(CircleShape),
+                    color = colors.accent,
+                    trackColor = Color.White.copy(alpha = 0.16f)
+                )
+            }
+
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                item(key = "tv_filter_all") {
+                item(key = "filter_all") {
                     val selected = state.selectedServerFilterProviderId == null
                     Box(
                         modifier = Modifier
@@ -1912,18 +1867,18 @@ private fun TvStreamSourceDrawer(
                                 shape = CircleShape,
                                 focusedScale = 1.04f,
                                 focusedBorderColor = Color.White,
-                                unfocusedBorderColor = if (selected) Color(0xFF5B5CE2) else Color(0xFF282A33),
-                                focusedBackground = Color.White,
-                                unfocusedBackground = if (selected) Color(0xFF5B5CE2) else Color(0xFF18191D),
+                                unfocusedBorderColor = if (selected) Color.White else Color.White.copy(alpha = 0.16f),
+                                focusedBackground = if (selected) Color.White else Color.White.copy(alpha = 0.20f),
+                                unfocusedBackground = if (selected) Color.White else Color.White.copy(alpha = 0.08f),
                                 onClick = { onSelectFilter(null) }
                             )
-                            .padding(horizontal = 14.dp, vertical = 7.dp)
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
                     ) {
                         Text(
                             text = "All (${allStreams.size})",
                             fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (selected) Color.White else Color(0xFFD1D5DB)
+                            fontWeight = FontWeight.Bold,
+                            color = if (selected) Color.Black else Color.White
                         )
                     }
                 }
@@ -1936,318 +1891,159 @@ private fun TvStreamSourceDrawer(
                                 shape = CircleShape,
                                 focusedScale = 1.04f,
                                 focusedBorderColor = Color.White,
-                                unfocusedBorderColor = if (selected) Color(0xFF5B5CE2) else Color(0xFF282A33),
-                                focusedBackground = Color.White,
-                                unfocusedBackground = if (selected) Color(0xFF5B5CE2) else Color(0xFF18191D),
+                                unfocusedBorderColor = if (selected) Color.White else Color.White.copy(alpha = 0.16f),
+                                focusedBackground = if (selected) Color.White else Color.White.copy(alpha = 0.20f),
+                                unfocusedBackground = if (selected) Color.White else Color.White.copy(alpha = 0.08f),
                                 onClick = { onSelectFilter(pid) }
                             )
-                            .padding(horizontal = 14.dp, vertical = 7.dp)
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
                     ) {
                         Text(
                             text = "$pname ($count)",
                             fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (selected) Color.White else Color(0xFFD1D5DB)
+                            fontWeight = FontWeight.Bold,
+                            color = if (selected) Color.Black else Color.White
                         )
                     }
                 }
             }
 
-            // RESOLUTION Filter Row
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(resolutionOptions, key = { "res_$it" }) { res ->
-                    val selected = selectedResolution == res
-                    Box(
-                        modifier = Modifier
-                            .tvFocusable(
-                                shape = CircleShape,
-                                focusedScale = 1.04f,
-                                focusedBorderColor = Color.White,
-                                unfocusedBorderColor = if (selected) Color(0xFF5B5CE2) else Color(0xFF282A33),
-                                focusedBackground = Color.White,
-                                unfocusedBackground = if (selected) Color(0xFF5B5CE2) else Color(0xFF1A1C23),
-                                onClick = { selectedResolution = res }
-                            )
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                    ) {
-                        Text(
-                            text = res,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (selected) Color.White else Color(0xFF9CA3AF)
-                        )
-                    }
-                }
-            }
-
-            if (state.isResolvingLinks && filteredStreams.isEmpty()) {
+            if (!state.isResolvingLinks && filteredStreams.isEmpty()) {
                 Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    KestrelCinematicLoader(
-                        statusText = if (state.totalServerCount > 0) {
-                            "Checking providers (${state.completedServerCount}/${state.totalServerCount})..."
-                        } else {
-                            "Searching video servers..."
-                        },
-                        subtitle = headerSubtitle,
-                        compact = false
-                    )
-                }
-            } else if (!state.isResolvingLinks && filteredStreams.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
+                    modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = if (allStreams.isNotEmpty()) {
-                            "No servers match the selected filter."
-                        } else {
-                            state.linkError ?: "No streams found for this title."
-                        },
-                        color = Color(0xFF9CA3AF),
+                        text = state.linkError ?: "No streams found for this title.",
+                        color = Color.White.copy(alpha = 0.72f),
                         fontSize = 14.sp
                     )
                 }
             } else {
-                if (state.isResolvingLinks) {
-                    KestrelCinematicLoader(
-                        statusText = if (state.totalServerCount > 0) {
-                            "Checking remaining providers (${state.completedServerCount}/${state.totalServerCount})..."
-                        } else {
-                            "Resolving more streams..."
-                        },
-                        compact = true
-                    )
-                }
-
                 LazyColumn(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
+                    modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
-                    contentPadding = PaddingValues(bottom = 12.dp)
+                    contentPadding = PaddingValues(bottom = 20.dp)
                 ) {
-                    itemsIndexed(filteredStreams, key = { _, entry -> entry.first }) { idx, (key, stream, meta) ->
-                        val isCardSelected = selectedStreamKey == key
-                        Column(
+                    itemsIndexed(filteredStreams, key = { idx, s -> "${s.id}_$idx" }) { idx, stream ->
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .tvFocusable(
                                     shape = RoundedCornerShape(16.dp),
                                     focusedScale = 1.02f,
                                     focusedBorderColor = FocusGold,
-                                    unfocusedBorderColor = if (isCardSelected) Color(0xFF5B5CE2) else Color(0xFF282A33),
-                                    focusedBackground = Color(0xFF1F222C),
-                                    unfocusedBackground = if (isCardSelected) Color(0xFF191B24) else Color(0xFF15161A),
+                                    unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
+                                    focusedBackground = Color.White.copy(alpha = 0.22f),
+                                    unfocusedBackground = Color.White.copy(alpha = 0.08f),
                                     focusRequester = if (idx == 0) firstStreamFocus else null,
-                                    onClick = {
-                                        if (isCardSelected) {
-                                            onSelectStream(stream)
-                                        } else {
-                                            selectedStreamKey = key
-                                        }
-                                    }
+                                    onClick = { onSelectStream(stream) }
                                 )
-                                .padding(horizontal = 16.dp, vertical = 13.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    modifier = Modifier.weight(1f),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            val showBadges = state.appCustomize.tvStreamSizeBadges
+                            val badgePos = state.appCustomize.tvStreamBadgePosition
+                            val showAddonTag = state.appCustomize.tvShowAddonLogos
+                            if (showAddonTag) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .background(colors.accent.copy(alpha = 0.18f))
+                                        .border(1.dp, colors.accent.copy(alpha = 0.40f), RoundedCornerShape(9.dp)),
+                                    contentAlignment = Alignment.Center
                                 ) {
                                     Text(
-                                        text = meta.primaryLabel,
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = Color(0xFFF3F4F6),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Icon(
-                                        imageVector = Icons.Filled.CheckCircle,
-                                        contentDescription = null,
-                                        tint = if (isCardSelected) Color(0xFF5B5CE2) else Color(0xFF4B5563),
-                                        modifier = Modifier.size(14.dp)
+                                        text = stream.providerName.take(2).uppercase(Locale.US),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = colors.accent
                                     )
                                 }
-
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                if (showBadges && badgePos == TvStreamBadgePosition.TOP) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = stream.qualityLabel,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = colors.accent
+                                        )
+                                        Text(
+                                            text = "• ${stream.format.name}",
+                                            fontSize = 12.sp,
+                                            color = Color.White.copy(alpha = 0.78f)
+                                        )
+                                    }
+                                }
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    if (!meta.releaseGroupOrServer.isNullOrBlank()) {
+                                    Text(
+                                        text = stream.extractorName,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (showBadges && badgePos == TvStreamBadgePosition.INLINE) {
                                         Text(
-                                            text = meta.releaseGroupOrServer!!,
-                                            fontSize = 12.5.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = Color(0xFFD1D5DB),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            text = "${stream.qualityLabel} • ${stream.format.name}",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = colors.accent
                                         )
                                     }
-                                    if (!meta.resolutionBadge.isNullOrBlank()) {
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (showBadges && badgePos == TvStreamBadgePosition.BOTTOM) {
                                         Text(
-                                            text = meta.resolutionBadge!!,
-                                            fontSize = 12.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color(0xFF60A5FA)
+                                            text = "${stream.qualityLabel} • ${stream.format.name}",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = colors.accent
+                                        )
+                                    }
+                                    if (showAddonTag) {
+                                        Text(
+                                            text = stream.providerName,
+                                            fontSize = 11.sp,
+                                            color = Color.White.copy(alpha = 0.65f)
                                         )
                                     }
                                 }
                             }
-
-                            Text(
-                                text = meta.releaseTitle,
-                                fontSize = 12.sp,
-                                color = Color(0xFF9CA3AF),
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.14f)),
+                                contentAlignment = Alignment.Center
                             ) {
-                                if (!meta.seedersLabel.isNullOrBlank()) {
-                                    Text(
-                                        text = meta.seedersLabel!!,
-                                        fontSize = 11.sp,
-                                        color = Color(0xFF34D399)
-                                    )
-                                }
-                                if (!meta.sizeLabel.isNullOrBlank()) {
-                                    Text(
-                                        text = meta.sizeLabel!!,
-                                        fontSize = 11.sp,
-                                        color = Color(0xFF9CA3AF)
-                                    )
-                                }
-                                if (meta.providerName.isNotBlank()) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Storage,
-                                            contentDescription = null,
-                                            tint = Color(0xFF6B7280),
-                                            modifier = Modifier.size(12.dp)
-                                        )
-                                        Text(
-                                            text = meta.providerName,
-                                            fontSize = 11.sp,
-                                            color = Color(0xFF9CA3AF)
-                                        )
-                                    }
-                                }
-                                meta.codecAndContainerTags.forEach { tag ->
-                                    Text(
-                                        text = tag,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = Color(0xFFD1D5DB)
-                                    )
-                                }
-                                if (!meta.languageOrAudioLabel.isNullOrBlank()) {
-                                    Text(
-                                        text = meta.languageOrAudioLabel!!,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = Color(0xFF93C5FD)
-                                    )
-                                }
-                                if (!meta.subtitleLabel.isNullOrBlank()) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.ChatBubbleOutline,
-                                            contentDescription = null,
-                                            tint = Color(0xFF60A5FA),
-                                            modifier = Modifier.size(11.dp)
-                                        )
-                                        Text(
-                                            text = meta.subtitleLabel!!,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = Color(0xFF60A5FA)
-                                        )
-                                    }
-                                }
+                                Icon(
+                                    imageVector = Icons.Outlined.PlayArrow,
+                                    contentDescription = "Play Stream",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
                             }
                         }
                     }
-                }
-            }
-
-            // Bottom Footer Bar (Close | Auto select now / Start selected)
-            HorizontalDivider(color = Color(0xFF282A33))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(44.dp)
-                        .tvFocusable(
-                            shape = RoundedCornerShape(12.dp),
-                            focusedBorderColor = FocusGold,
-                            unfocusedBorderColor = Color(0xFF282A33),
-                            focusedBackground = Color(0xFF252730),
-                            unfocusedBackground = Color(0xFF1D1F24),
-                            focusRequester = closeFocus,
-                            onClick = onDismiss
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "Close",
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFFF3F4F6)
-                    )
-                }
-
-                val targetSource = selectedEntry?.second ?: filteredStreams.firstOrNull()?.second
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(44.dp)
-                        .tvFocusable(
-                            shape = RoundedCornerShape(12.dp),
-                            focusedBorderColor = FocusGold,
-                            unfocusedBorderColor = Color.Transparent,
-                            focusedBackground = Color.White,
-                            unfocusedBackground = if (targetSource != null) Color.White else Color(0xFF2B2D35),
-                            onClick = {
-                                if (targetSource != null) {
-                                    onSelectStream(targetSource)
-                                }
-                            }
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = if (selectedEntry != null) "Start selected" else "Auto select now",
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (targetSource != null) Color(0xFF0E1015) else Color(0xFF6B7280)
-                    )
                 }
             }
         }

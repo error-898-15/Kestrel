@@ -52,7 +52,6 @@ data class DetailsUiState(
     val pendingPlayEpisode: Episode? = null,
     val serverSearchProgress: List<ProviderServerProgress> = emptyList(),
     val selectedServerFilterProviderId: String? = null,
-    val searchAcrossProviders: Boolean = true,
     val completedServerCount: Int = 0,
     val totalServerCount: Int = 0,
     val isWaitingForAutoPlay: Boolean = false,
@@ -284,7 +283,6 @@ class DetailsViewModel @Inject constructor(
                     isSourceSheetOpen = openSheetImmediately,
                     serverSearchProgress = emptyList(),
                     selectedServerFilterProviderId = null,
-                    searchAcrossProviders = !onlyOrigin,
                     completedServerCount = 0,
                     totalServerCount = 0,
                     isWaitingForAutoPlay = waitForAutoPlay
@@ -390,15 +388,6 @@ class DetailsViewModel @Inject constructor(
 
     fun selectServerFilter(providerId: String?) {
         _uiState.update { it.copy(selectedServerFilterProviderId = providerId) }
-    }
-
-    fun setSearchAcrossProviders(enabled: Boolean) {
-        val currentEp = _uiState.value.resolvingEpisode
-        resolveForPlay(
-            episode = currentEp,
-            forceOriginOnly = !enabled,
-            forceShowSheet = true
-        )
     }
 
     fun dismissSourcePicker() {

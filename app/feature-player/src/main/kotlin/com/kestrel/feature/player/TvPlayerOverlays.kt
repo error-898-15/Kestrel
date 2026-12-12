@@ -73,7 +73,6 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
-import com.kestrel.core.designsystem.KestrelCinematicLoadingOverlay
 import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.tvFocusable
 import com.kestrel.domain.model.AppCustomizeSettings
@@ -136,16 +135,76 @@ fun TvLoadingOverlay(
     statusText: String?,
     modifier: Modifier = Modifier
 ) {
-    // Delegates directly to the 3D green/blue cinematic loading card overlay
-    @Suppress("UNUSED_VARIABLE")
-    val ignoredBackdrop = backdropUrl
-    KestrelCinematicLoadingOverlay(
+    val accent = KestrelTheme.colors.accent
+    AnimatedVisibility(
         visible = visible,
-        title = title,
-        subtitle = subtitle,
-        statusText = statusText,
-        modifier = modifier
-    )
+        enter = fadeIn(),
+        exit = fadeOut(),
+        modifier = modifier.fillMaxSize()
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xFF07080C))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                accent.copy(alpha = 0.20f),
+                                Color(0xFF0A0C14),
+                                Color(0xFF05060A)
+                            )
+                        )
+                    )
+            )
+            Column(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 48.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                CircularProgressIndicator(
+                    color = accent,
+                    strokeWidth = 3.dp,
+                    modifier = Modifier.size(44.dp)
+                )
+                Text(
+                    text = title,
+                    fontSize = 28.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White.copy(alpha = 0.78f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (!statusText.isNullOrBlank()) {
+                    Text(
+                        text = statusText,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = accent.copy(alpha = 0.92f),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                    )
+                }
+            }
+        }
+    }
 }
 
 /**

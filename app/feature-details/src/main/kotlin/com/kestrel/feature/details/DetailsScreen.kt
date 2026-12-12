@@ -50,7 +50,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -90,7 +89,6 @@ import com.kestrel.core.designsystem.ImdbRatingBadge
 import com.kestrel.core.designsystem.KestrelBackdrop
 import com.kestrel.core.designsystem.KestrelBackground
 import com.kestrel.core.designsystem.KestrelCard
-import com.kestrel.core.designsystem.KestrelCinematicLoader
 import com.kestrel.core.designsystem.KestrelPrimaryButton
 import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.LocalGlassState
@@ -188,10 +186,8 @@ fun DetailsScreen(
         when {
             state.isLoading -> {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    KestrelCinematicLoader(
-                        statusText = "Loading media details…",
-                        subtitle = null,
-                        compact = false,
+                    CircularProgressIndicator(
+                        color = if (isModernHub) Color.White else colors.accentAmber,
                         modifier = Modifier.align(Alignment.Center)
                     )
                     GlassCircleButton(
@@ -979,28 +975,22 @@ fun DetailsScreen(
         }
 
         if (state.isSourceSheetOpen) {
-            val serverSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
             ModalBottomSheet(
                 onDismissRequest = viewModel::dismissSourcePicker,
-                sheetState = serverSheetState,
-                containerColor = Color(0xFF111214),
-                contentColor = Color(0xFFF3F4F6)
+                containerColor = colors.surfaceLow.copy(alpha = 0.94f)
             ) {
-                RedesignedServerSelectionSheet(
-                    title = state.details?.title ?: "Select Video Server",
+                SourcePickerSheet(
+                    title = state.details?.title ?: "Select Stream Source",
                     episode = state.resolvingEpisode,
                     streams = state.resolvedLinks?.streams.orEmpty(),
                     providers = state.serverSearchProgress,
                     selectedProviderId = state.selectedServerFilterProviderId,
-                    searchAcrossProviders = state.searchAcrossProviders,
                     isResolving = state.isResolvingLinks,
                     completedCount = state.completedServerCount,
                     totalCount = state.totalServerCount,
                     linkError = state.linkError,
                     onSelectFilter = viewModel::selectServerFilter,
-                    onToggleSearchAcrossProviders = viewModel::setSearchAcrossProviders,
                     onRefresh = viewModel::refreshStreams,
-                    onDismiss = viewModel::dismissSourcePicker,
                     onSelect = { source ->
                         viewModel.startPlayback(source)
                         onPlayStarted()
@@ -2310,6 +2300,257 @@ private fun ShowDetailsTable(
 }
 
 @Composable
+private fun SourcePickerSheet(
+    title: String,
+    episode: Episode?,
+    streams: List<StreamSource>,
+    providers: List<ProviderServerProgress>,
+    selectedProviderId: String?,
+    isResolving: Boolean,
+    completedCount: Int,
+    totalCount: Int,
+    linkError: String?,
+    onSelectFilter: (String?) -> Unit,
+    onRefresh: () -> Unit,
+    onSelect: (StreamSource) -> Unit,
+    onDownloadSource: (StreamSource) -> Unit = {}
+) {
+    val colors = KestrelTheme.colors
+    val visibleStreams = remember(streams, selectedProviderId) {
+        if (selectedProviderId == null) streams
+        else streams.filter { it.providerId == selectedProviderId }
+    }
+    val filterProviders = remember(providers) {
+        providers.filter { it.isFetching || it.streams.isNotEmpty() }
+    }
+    val subtitleText = buildString {
+        if (episode != null) {
+            if (episode.season != null && episode.episodeNumber != null) {
+                append("S${episode.season}E${episode.episodeNumber} • ")
+            }
+            append(episode.name)
+            append(" • ")
+        }
+        append("${streams.size} server(s)")
+        if (totalCount > 0) {
+            append(" • $completedCount/$totalCount checked")
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+        contentPadding = PaddingValues(bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item(key = "sheet_header") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = subtitleText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                GlassCircleButton(
+                    icon = Icons.Outlined.Refresh,
+                    contentDescription = "Refresh servers",
+                    onClick = onRefresh,
+                    diameter = 38.dp
+                )
+            }
+        }
+
+        if (filterProviders.isNotEmpty()) {
+            item(key = "provider_filters") {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    item(key = "filter_all") {
+                        GlassChip(
+                            text = "All (${streams.size})",
+                            selected = selectedProviderId == null,
+                            onClick = { onSelectFilter(null) }
+                        )
+                    }
+                    items(filterProviders, key = { it.providerId }) { prov ->
+                        val suffix = if (prov.isFetching) "…" else "${prov.streams.size}"
+                        GlassChip(
+                            text = "${prov.providerName} ($suffix)",
+                            selected = selectedProviderId == prov.providerId,
+                            onClick = { onSelectFilter(prov.providerId) }
+                        )
+                    }
+                }
+            }
+        }
+
+        if (isResolving) {
+            item(key = "resolving_banner") {
+                KestrelCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = colors.accentAmber
+                        )
+                        Text(
+                            text = if (totalCount > 0) {
+                                "Checking more extensions ($completedCount/$totalCount)..."
+                            } else {
+                                "Searching servers..."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.textSecondary
+                        )
+                    }
+                }
+            }
+        }
+
+        if (visibleStreams.isEmpty() && !isResolving) {
+            item(key = "empty_streams") {
+                KestrelCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(16.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.ErrorOutline,
+                                contentDescription = null,
+                                tint = colors.statusError
+                            )
+                            Text(
+                                text = linkError ?: "No playable streams found",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.statusError
+                            )
+                        }
+                        KestrelPrimaryButton(
+                            text = "Retry Server Search",
+                            onClick = onRefresh
+                        )
+                    }
+                }
+            }
+        }
+
+        itemsIndexed(visibleStreams, key = { idx, source -> "stream_${source.id}_$idx" }) { _, source ->
+            KestrelCard(
+                onClick = { onSelect(source) },
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(14.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = source.extractorName,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = colors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = source.providerName,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        SourceBadge(
+                            label = source.qualityLabel,
+                            accent = colors.accentAmber,
+                            container = colors.accentAmberDim
+                        )
+                        SourceBadge(label = source.format.name)
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(colors.accent.copy(alpha = 0.18f))
+                                .border(1.dp, colors.accent.copy(alpha = 0.45f), CircleShape)
+                                .clickable { onDownloadSource(source) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Download,
+                                contentDescription = "Download from this server",
+                                tint = colors.accent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        val fetchingProviders = providers.filter { it.isFetching }
+        if (fetchingProviders.isNotEmpty() && visibleStreams.isNotEmpty()) {
+            item(key = "fetching_footer") {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    fetchingProviders.take(4).forEach { prov ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = prov.providerName,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = colors.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Fetching...",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.accentTeal
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun HighSpeedDownloadSheet(
     title: String,
     episode: Episode?,
@@ -2502,14 +2743,25 @@ private fun HighSpeedDownloadSheet(
                     modifier = Modifier.fillMaxWidth(),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
                 ) {
-                    KestrelCinematicLoader(
-                        statusText = if (totalCount > 0) {
-                            "Finding high-speed servers ($completedCount/$totalCount checked)..."
-                        } else {
-                            "Finding high-speed download servers..."
-                        },
-                        compact = true
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = colors.accent
+                        )
+                        Text(
+                            text = if (totalCount > 0) {
+                                "Finding high-speed servers ($completedCount/$totalCount checked)..."
+                            } else {
+                                "Finding high-speed download servers..."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.textSecondary
+                        )
+                    }
                 }
             }
         }
