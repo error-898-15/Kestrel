@@ -942,7 +942,7 @@ private fun AuthenticReleaseCard(
     val primaryHeader = remember(source) {
         when {
             source.isBatch -> "Batch"
-            source.episodeNumber != null && source.episodeNumber > 0 -> "Episode ${source.episodeNumber}"
+            (source.episodeNumber ?: 0) > 0 -> "Episode ${source.episodeNumber}"
             source.extractorName.isNotBlank() -> source.extractorName
             else -> source.providerName
         }
@@ -1078,8 +1078,9 @@ private fun AuthenticReleaseCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (source.seeders != null) {
-                    val s = source.seeders
+                val seedersValue = source.seeders
+                if (seedersValue != null) {
+                    val s = seedersValue
                     val seedColor = when {
                         s >= 10 -> SeedGreen
                         s >= 1 -> SeedAmber
@@ -1103,9 +1104,10 @@ private fun AuthenticReleaseCard(
                         )
                     }
                 }
-                if (!source.fileSizeLabel.isNullOrBlank()) {
+                val fileSizeText = source.fileSizeLabel
+                if (!fileSizeText.isNullOrBlank()) {
                     Text(
-                        text = source.fileSizeLabel,
+                        text = fileSizeText,
                         fontSize = 12.sp,
                         color = TextSecondary
                     )

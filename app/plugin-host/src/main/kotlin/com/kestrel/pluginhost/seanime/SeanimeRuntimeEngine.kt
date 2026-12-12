@@ -854,11 +854,13 @@ class SeanimeRuntimeEngine @Inject constructor(
         private val ioDispatcher: CoroutineDispatcher
     ) : SourceProvider, SeanimeDirectResolver {
 
-        override val providerId: String = "seanime:${plugin.id}"
+        override val providerId: String = "seanime:${plugin.internalName}"
         override val pluginId: String = plugin.id
         override val name: String = plugin.displayName
+        override val language: String = plugin.language
         override val repoType: RepoType = RepoType.SEANIME
-        override val supportedTypes: Set<MediaType> = plugin.tvTypes.ifEmpty { setOf(MediaType.ANIME, MediaType.MOVIE) }
+        override val supportedTypes: Set<MediaType> = setOf(MediaType.ANIME, MediaType.MOVIE, MediaType.TV_SERIES)
+        override val hasCatalog: Boolean = true
         override val iconUrl: String? = plugin.iconUrl
 
         private val summaryCache = ConcurrentHashMap<String, MediaSummary>()
@@ -2184,7 +2186,7 @@ class SeanimeRuntimeEngine @Inject constructor(
                         val alId = manga.url.removePrefix(ANILIST_MANGA_PREFIX).toIntOrNull()
                         val entry: AniListEntry? = null
                             ?: alId?.let { aniList.getById(it, "MANGA") }
-                        val queries = entry?.searchQueries?.ifEmpty { listOf(manga.title) } ?: listOf(manga.title)
+                        val queries = entry?.allSearchTitles?.ifEmpty { listOf(manga.title) } ?: listOf(manga.title)
                         val qArrJson = JSONArray(queries).toString()
                         val resolveCall = """
                             (async function() {
