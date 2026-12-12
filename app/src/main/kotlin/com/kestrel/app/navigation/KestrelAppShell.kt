@@ -3,33 +3,15 @@ package com.kestrel.app.navigation
 
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.Bookmarks
@@ -44,19 +26,13 @@ import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.Bookmarks
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.List
 import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.outlined.MenuBook
-import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Subscriptions
-import androidx.compose.material.icons.outlined.Tv
-import androidx.compose.material.icons.outlined.VideoLibrary
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -67,29 +43,17 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlin.math.abs
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
-import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -99,6 +63,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.kestrel.core.designsystem.GlassDockItem
 import com.kestrel.core.designsystem.LiquidGlassDock
+import com.kestrel.core.designsystem.StyledBottomNavBar
 import com.kestrel.core.designsystem.kestrelScreenEnterTransition
 import com.kestrel.core.designsystem.kestrelScreenExitTransition
 import com.kestrel.core.designsystem.LiquidGlassUiConfig
@@ -106,12 +71,10 @@ import com.kestrel.core.designsystem.glassBackdropSource
 import com.kestrel.core.designsystem.rememberGlassBackdrop
 import com.kestrel.core.designsystem.HubTopBar
 import com.kestrel.core.designsystem.KestrelTheme
-import com.kestrel.core.designsystem.ProfileAvatarBadge
-import com.kestrel.core.designsystem.ProviderLogoBadge
-import com.kestrel.core.designsystem.iosLiquidGlass
 import com.kestrel.core.designsystem.rememberIsTvLayout
 import com.kestrel.core.designsystem.tvBlockFocus
 import com.kestrel.domain.model.AppCustomizeSettings
+import com.kestrel.domain.model.NavBarStyleMode
 import com.kestrel.domain.model.AppReleaseInfo
 import com.kestrel.domain.model.AppUpdateDownloadState
 import com.kestrel.domain.model.KestrelPlugState
@@ -149,7 +112,6 @@ import com.kestrel.feature.settings.InAppUpdateDialog
 import com.kestrel.feature.settings.SettingsDestination
 import com.kestrel.feature.settings.SettingsScreen
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -386,8 +348,12 @@ fun KestrelAppShell(
 
     // ---- Sliding Liquid Glass Navigation Bar (default on phone, shrinks on scroll) ----
     // Note: customize.liquidGlassUiEnabled remains false by default and only toggles full Liquid Glass UI styling.
+    val isSettingsRoute = currentRoute == KestrelRoute.Settings.route
+    val isLiquidGlassDockStyle = customize.navBarStyle.isLiquidGlassStyle
     val liquidDockVisible = !isTvLayout &&
-        (isTopLevelModern || currentRoute == KestrelRoute.Settings.route)
+        (isTopLevelModern || isSettingsRoute)
+    val enableScrollShrink = liquidDockVisible && !isSettingsRoute && customize.navBarStyle == NavBarStyleMode.ADAPTIVE
+    val enableBackdropCapture = liquidDockVisible && !isSettingsRoute && isLiquidGlassDockStyle
     val liquidGlassConfig = remember(customize.liquidGlassBlurPercent) {
         LiquidGlassUiConfig(enabled = true, blurPercent = customize.liquidGlassBlurPercent)
     }
@@ -427,7 +393,7 @@ fun KestrelAppShell(
             }
         }
     }
-    LaunchedEffect(currentRoute, liquidDockVisible) { liquidDockShrunk = false }
+    LaunchedEffect(currentRoute, liquidDockVisible, enableScrollShrink) { liquidDockShrunk = false }
 
     val navigateToTopTab: (String) -> Unit = { route ->
         navController.navigate(route) {
@@ -761,9 +727,9 @@ fun KestrelAppShell(
                 modifier = Modifier
                     .fillMaxSize()
                     .then(
-                        if (liquidDockVisible) Modifier.nestedScroll(liquidScrollConnection) else Modifier
+                        if (enableScrollShrink) Modifier.nestedScroll(liquidScrollConnection) else Modifier
                     )
-                    .glassBackdropSource(backdrop = liquidBackdrop, enabled = liquidDockVisible, bottomStripDp = 96.dp)
+                    .glassBackdropSource(backdrop = liquidBackdrop, enabled = enableBackdropCapture, bottomStripDp = 96.dp)
             ) {
                 navHostContent()
             }
@@ -827,27 +793,50 @@ fun KestrelAppShell(
                 currentRoute == KestrelRoute.Settings.route -> 6
                 else -> -1
             }
-            LiquidGlassDock(
-                items = liquidItems,
-                selectedIndex = liquidSelectedIndex,
-                onSelect = { index ->
-                    when (index) {
-                        0 -> navigateToTopTab(KestrelRoute.Home.route)
-                        1 -> navigateToTopTab(KestrelRoute.LiveTv.route)
-                        2 -> navigateToTopTab(KestrelRoute.Music.route)
-                        3 -> navigateToTopTab(KestrelRoute.Manga.route)
-                        4 -> navigateToTopTab(KestrelRoute.Novels.route)
-                        5 -> navigateToTopTab(KestrelRoute.Library.route)
-                        6 -> openSettingsAt(SettingsDestination.HUB)
+            val handleDockSelect: (Int) -> Unit = { index ->
+                when (index) {
+                    0 -> navigateToTopTab(KestrelRoute.Home.route)
+                    1 -> navigateToTopTab(KestrelRoute.LiveTv.route)
+                    2 -> navigateToTopTab(KestrelRoute.Music.route)
+                    3 -> navigateToTopTab(KestrelRoute.Manga.route)
+                    4 -> navigateToTopTab(KestrelRoute.Novels.route)
+                    5 -> navigateToTopTab(KestrelRoute.Library.route)
+                    6 -> openSettingsAt(SettingsDestination.HUB)
+                }
+            }
+            if (isLiquidGlassDockStyle) {
+                val effectiveShrunk = when (customize.navBarStyle) {
+                    NavBarStyleMode.ALWAYS_COMPACT -> true
+                    NavBarStyleMode.ALWAYS_EXPANDED -> false
+                    else -> liquidDockShrunk
+                }
+                LiquidGlassDock(
+                    items = liquidItems,
+                    selectedIndex = liquidSelectedIndex,
+                    onSelect = handleDockSelect,
+                    shrunk = effectiveShrunk,
+                    backdrop = liquidBackdrop,
+                    config = liquidGlassConfig,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                )
+            } else {
+                StyledBottomNavBar(
+                    items = liquidItems,
+                    selectedIndex = liquidSelectedIndex,
+                    onSelect = handleDockSelect,
+                    style = customize.navBarStyle,
+                    glassGlow = customize.navBarGlassGlow,
+                    modifier = if (customize.navBarStyle == NavBarStyleMode.CLASSIC) {
+                        Modifier.align(Alignment.BottomCenter)
+                    } else {
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
                     }
-                },
-                shrunk = liquidDockShrunk,
-                backdrop = liquidBackdrop,
-                config = liquidGlassConfig,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-            )
+                )
+            }
         }
 
                 if (showTvProfilePicker) {

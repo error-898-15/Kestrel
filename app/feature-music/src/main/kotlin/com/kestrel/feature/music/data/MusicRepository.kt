@@ -39,6 +39,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -88,6 +89,8 @@ class MusicRepository @Inject constructor(
 
     private val _recentTracks = MutableStateFlow<List<MusicTrack>>(emptyList())
     val recentTracks: StateFlow<List<MusicTrack>> = _recentTracks.asStateFlow()
+
+    private val echoTrackMetaCache = ConcurrentHashMap<String, EchoMusicItem>()
 
     val echoMusicProviders: StateFlow<List<EchoMusicProviderInfo>> = echoMusicBridge.installedMusicProviders
 
@@ -165,11 +168,50 @@ class MusicRepository @Inject constructor(
         return youTubeMusicClient.fetchCollection(browseId = browseId, params = params)
     }
 
-    suspend fun fetchUpNextAndRelated(videoId: String, playlistId: String? = null): Result<MusicUpNextResult> =
-        youTubeMusicClient.fetchUpNextAndRelated(videoId = videoId, playlistId = playlistId)
+    private suspend fun findYtmMatchForEchoTrack(
+        videoId: String,
+        providerId: String,
+        trackId: String
+    ): Pair<EchoMusicItem, String>? {
+        val meta = echoTrackMetaCache[videoId]
+            ?: echoMusicBridge.resolveTrackMetadata(providerId, trackId)?.also {
+                echoTrackMetaCache[videoId] = it
+            }
+            ?: return null
+        val query = listOf(meta.title, meta.artist)
+            .filter { it.isNotBlank() && it != trackId }
+            .joinToString(" ")
+            .trim()
+        if (query.isBlank()) return null
+        val shelves = youTubeMusicClient.search(query, MusicSearchFilter.SONGS).getOrNull().orEmpty()
+        val matchedId = shelves.asSequence()
+            .flatMap { it.items.asSequence() }
+            .firstOrNull { !it.videoId.isNullOrBlank() }
+            ?.videoId
+            ?: return null
+        return meta to matchedId
+    }
 
-    suspend fun fetchMixForTrack(videoId: String): Result<MusicUpNextResult> =
-        youTubeMusicClient.fetchUpNextAndRelated(videoId = videoId, playlistId = "RDAMVM$videoId")
+    suspend fun fetchUpNextAndRelated(videoId: String, playlistId: String? = null): Result<MusicUpNextResult> {
+        if (videoId.startsWith(ECHO_TRACK_PREFIX)) {
+            val parts = videoId.removePrefix(ECHO_TRACK_PREFIX).split("::", limit = 2)
+            val providerId = parts.getOrNull(0).orEmpty()
+            val trackId = parts.getOrNull(1).orEmpty()
+            val match = findYtmMatchForEchoTrack(videoId, providerId, trackId)
+            if (match != null) {
+                return youTubeMusicClient.fetchUpNextAndRelated(videoId = match.second, playlistId = null)
+            }
+            return Result.success(MusicUpNextResult())
+        }
+        return youTubeMusicClient.fetchUpNextAndRelated(videoId = videoId, playlistId = playlistId)
+    }
+
+    suspend fun fetchMixForTrack(videoId: String): Result<MusicUpNextResult> {
+        if (videoId.startsWith(ECHO_TRACK_PREFIX)) {
+            return fetchUpNextAndRelated(videoId, null)
+        }
+        return youTubeMusicClient.fetchUpNextAndRelated(videoId = videoId, playlistId = "RDAMVM$videoId")
+    }
 
     suspend fun resolveStreams(
         videoId: String,
@@ -179,34 +221,61 @@ class MusicRepository @Inject constructor(
             val parts = videoId.removePrefix(ECHO_TRACK_PREFIX).split("::", limit = 2)
             val providerId = parts.getOrNull(0).orEmpty()
             val trackId = parts.getOrNull(1).orEmpty()
-            return echoMusicBridge.resolveStream(providerId, trackId).map { stream ->
+            val direct = echoMusicBridge.resolveStream(providerId, trackId)
+            val directStream = direct.getOrNull()
+            if (directStream != null && directStream.url.isNotBlank()) {
                 val option = AudioQualityOption(
                     itag = 0,
-                    label = if (stream.bitrateKbps > 0) "${stream.bitrateKbps} kbps ${stream.codec}" else stream.codec,
+                    label = if (directStream.bitrateKbps > 0) "${directStream.bitrateKbps} kbps ${directStream.codec}" else directStream.codec,
                     subtitle = "Echo Stream",
-                    codec = stream.codec,
-                    bitrateKbps = stream.bitrateKbps.coerceAtLeast(128),
-                    mimeType = stream.mimeType ?: "audio/mp4",
-                    url = stream.url,
-                    isHiRes = stream.bitrateKbps >= 256 || stream.codec.equals("FLAC", true),
-                    isHls = stream.isHls
+                    codec = directStream.codec,
+                    bitrateKbps = directStream.bitrateKbps.coerceAtLeast(128),
+                    mimeType = directStream.mimeType ?: "audio/mp4",
+                    url = directStream.url,
+                    isHiRes = directStream.bitrateKbps >= 256 || directStream.codec.equals("FLAC", true),
+                    isHls = directStream.isHls
                 )
-                ResolvedMusicStreams(
-                    videoId = videoId,
-                    audioUrl = if (stream.isHls) null else stream.url,
-                    audioHlsUrl = if (stream.isHls) stream.url else null,
-                    audioMimeType = stream.mimeType,
-                    audioBitrateKbps = stream.bitrateKbps,
-                    audioCodec = stream.codec,
-                    audioQualityOptions = listOf(option),
-                    requestHeaders = stream.headers,
-                    clientTag = "ECHO:$providerId",
-                    durationSeconds = stream.durationSeconds,
-                    title = stream.title,
-                    author = stream.artist,
-                    thumbnailUrl = stream.artworkUrl
+                return Result.success(
+                    ResolvedMusicStreams(
+                        videoId = videoId,
+                        audioUrl = if (directStream.isHls) null else directStream.url,
+                        audioHlsUrl = if (directStream.isHls) directStream.url else null,
+                        audioMimeType = directStream.mimeType,
+                        audioBitrateKbps = directStream.bitrateKbps,
+                        audioCodec = directStream.codec,
+                        audioQualityOptions = listOf(option),
+                        requestHeaders = directStream.headers,
+                        clientTag = "ECHO:$providerId",
+                        durationSeconds = directStream.durationSeconds,
+                        title = directStream.title,
+                        author = directStream.artist,
+                        thumbnailUrl = directStream.artworkUrl
+                    )
                 )
             }
+
+            val ytmMatch = findYtmMatchForEchoTrack(videoId, providerId, trackId)
+            if (ytmMatch != null) {
+                val (meta, matchedVideoId) = ytmMatch
+                val resolvedFallback = youTubeMusicClient.resolveStreams(
+                    videoId = matchedVideoId,
+                    excludeClients = excludeClients
+                )
+                if (resolvedFallback.isSuccess) {
+                    return resolvedFallback.map { stream ->
+                        stream.copy(
+                            videoId = videoId,
+                            title = meta.title.ifBlank { stream.title.orEmpty() },
+                            author = meta.artist.ifBlank { stream.author.orEmpty() },
+                            thumbnailUrl = meta.artworkUrl.ifBlank { stream.thumbnailUrl },
+                            durationSeconds = if (meta.durationSeconds > 0) meta.durationSeconds else stream.durationSeconds
+                        )
+                    }
+                }
+            }
+            return Result.failure(
+                direct.exceptionOrNull() ?: IllegalStateException("No playable stream available for $providerId")
+            )
         }
         return youTubeMusicClient.resolveStreams(
             videoId = videoId,
@@ -282,7 +351,7 @@ class MusicRepository @Inject constructor(
                 highSpeedDownloadManager.deleteMusicDownloadByVideoId(track.videoId)
             }
         }
-        return youTubeMusicClient.resolveStreams(track.videoId).mapCatching { resolved ->
+        return resolveStreams(track.videoId).mapCatching { resolved ->
             val downloadableOptions = resolved.audioQualityOptions.filterNot { it.isHls }
             val selectedOpt = preferredQuality?.takeUnless { it.isHls }?.let { pref ->
                 downloadableOptions.firstOrNull { it.itag == pref.itag && it.itag != 0 }
@@ -404,15 +473,19 @@ class MusicRepository @Inject constructor(
 
     private fun EchoMusicItem.toMusicCardItem(): MusicCardItem = when (kind) {
         EchoMusicItemKind.TRACK,
-        EchoMusicItemKind.RADIO -> MusicCardItem(
-            id = "$ECHO_TRACK_PREFIX$providerId::$id",
-            title = title,
-            subtitle = subtitle.ifBlank { artist },
-            thumbnailUrl = artworkUrl,
-            type = MusicItemType.SONG,
-            videoId = "$ECHO_TRACK_PREFIX$providerId::$id",
-            durationSeconds = durationSeconds
-        )
+        EchoMusicItemKind.RADIO -> {
+            val fullId = "$ECHO_TRACK_PREFIX$providerId::$id"
+            echoTrackMetaCache[fullId] = this
+            MusicCardItem(
+                id = fullId,
+                title = title,
+                subtitle = subtitle.ifBlank { artist },
+                thumbnailUrl = artworkUrl,
+                type = MusicItemType.SONG,
+                videoId = fullId,
+                durationSeconds = durationSeconds
+            )
+        }
         EchoMusicItemKind.ALBUM -> MusicCardItem(
             id = "$ECHO_COLLECTION_PREFIX$providerId::ALBUM::$id",
             title = title,
@@ -439,14 +512,18 @@ class MusicRepository @Inject constructor(
         )
     }
 
-    private fun EchoMusicItem.toMusicTrack(): MusicTrack = MusicTrack(
-        videoId = "$ECHO_TRACK_PREFIX$providerId::$id",
-        title = title,
-        artist = artist.ifBlank { subtitle.ifBlank { "Echo Artist" } },
-        albumTitle = albumTitle,
-        thumbnailUrl = artworkUrl,
-        durationSeconds = durationSeconds
-    )
+    private fun EchoMusicItem.toMusicTrack(): MusicTrack {
+        val fullId = "$ECHO_TRACK_PREFIX$providerId::$id"
+        echoTrackMetaCache[fullId] = this
+        return MusicTrack(
+            videoId = fullId,
+            title = title,
+            artist = artist.ifBlank { subtitle.ifBlank { "Echo Artist" } },
+            albumTitle = albumTitle,
+            thumbnailUrl = artworkUrl,
+            durationSeconds = durationSeconds
+        )
+    }
 
     companion object {
         const val ECHO_TRACK_PREFIX = "echo::"

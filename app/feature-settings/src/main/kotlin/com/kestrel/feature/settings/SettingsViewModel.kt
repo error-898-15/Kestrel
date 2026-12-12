@@ -149,6 +149,26 @@ data class SettingsActionState(
 )
 
 @Immutable
+data class SettingsHubSummaryState(
+    val settingsSearchQuery: String = "",
+    val bannerMessage: String? = null,
+    val bannerIsError: Boolean = false,
+    val plugSummary: String = "Interface modes, iOS Liquid Glass & visual packs",
+    val studioSummary: String = "Live resizable header, editable text, angled posters & dock",
+    val appearanceSummary: String = "",
+    val layoutSummary: String = "",
+    val customizeSummary: String = "",
+    val repoManagerSummary: String = "",
+    val pluginDownloadSummary: String = "",
+    val addonsSummary: String = "Install and manage Stremio addons",
+    val serversSummary: String = "Origin only",
+    val playerSummary: String = "",
+    val notificationsSummary: String = "Smart background checks paused",
+    val currentVersionName: String = "0.2.1",
+    val totalActiveExtensions: Int = 0
+)
+
+@Immutable
 data class SettingsUiState(
     val settings: ServerSearchSettings = ServerSearchSettings(),
     val appCustomize: AppCustomizeSettings = AppCustomizeSettings(),
@@ -254,6 +274,84 @@ class SettingsViewModel @Inject constructor(
     )
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
 
+    private val cachedBuiltInEngines by lazy { extensionRepository.getBuiltInRuntimeEngines() }
+
+    val hubSummary: StateFlow<SettingsHubSummaryState> = combine(
+        _uiState,
+        playerCustomization
+    ) { s, playerCustom ->
+        val plugSummary = if (s.kestrelPlug.enabled && s.kestrelPlug.activeColorPack != null) {
+            "${s.kestrelPlug.activeColorPack!!.displayName} • ${s.kestrelPlug.downloadedPackIds.size} packs active"
+        } else if (s.kestrelPlug.downloadedPackIds.isNotEmpty()) {
+            "${s.kestrelPlug.downloadedPackIds.size} glass packs installed • Tap to configure"
+        } else {
+            "Interface modes, iOS Liquid Glass & visual packs"
+        }
+        val studioState = s.appCustomize.studio
+        val studioSummary = if (studioState.enabled) {
+            "Active • ${studioState.headerStyle.displayName} • ${studioState.headerHeightDp}dp header"
+        } else {
+            "Live resizable header, editable text, angled posters & dock"
+        }
+        val appearanceSummary = "${s.appAppearance.themePreset.displayName} • ${if (s.appAppearance.amoledBlack) "AMOLED Black" else "Dark Slate"}"
+        val navGlowLabel = if (s.appCustomize.navBarGlassGlow) "Glow on" else "Glow off"
+        val layoutSummary = "${s.appAppearance.themeMode.displayName} • Nav: ${s.appCustomize.navBarStyle.displayName} ($navGlowLabel)"
+        val modeLabel = when (s.appCustomize.uiLayoutMode) {
+            UiLayoutMode.SPOTLIGHT_SIMPLE -> "Spotlight Simple"
+            UiLayoutMode.MODERN_HUB -> "Modern Hub"
+            UiLayoutMode.CLASSIC_KESTREL -> "Classic Kizaku"
+        }
+        val customizeSummary = "$modeLabel • Header ${s.appCustomize.heroHeightDp}dp"
+        val addonCount = s.stremioAddons.size
+        val addonActive = s.stremioAddons.count { it.isEnabled }
+        val addonsSummary = if (addonCount == 0) {
+            "Install and manage Stremio addons"
+        } else {
+            "$addonCount installed • $addonActive active"
+        }
+        val srv = s.settings
+        val serversSummary = if (srv.searchAllInstalled) {
+            "Searching all ${s.totalActiveExtensions} active extensions"
+        } else {
+            val fams = buildList {
+                if (srv.searchEveryNuvio || srv.selectedNuvioIds.isNotEmpty()) add("Nuvio")
+                if (srv.searchEveryStremio || srv.selectedStremioIds.isNotEmpty()) add("Stremio")
+                if (srv.searchEveryCloudStream || srv.selectedCloudStreamIds.isNotEmpty()) add("CloudStream")
+            }.ifEmpty { listOf("Origin only") }
+            "Multi-server search: ${fams.joinToString(", ")}"
+        }
+        val orientLabel = if (s.playerOrientationMode == PlayerOrientationMode.LANDSCAPE) "Landscape" else "Adaptive (Auto)"
+        val speedLabel = if (s.defaultPlaybackSpeed == 1.0f) "1x" else "${s.defaultPlaybackSpeed}x"
+        val boostBadge = if (playerCustom.volumeBoosterEnabled) "200% Boost" else "100% Vol"
+        val qualityBadge = playerCustom.defaultPlaybackQuality.displayName
+        val notificationsSummary = if (s.notificationPrefs.enabled) {
+            "Daily checks enabled • ${s.notificationHistory.size} alert(s)"
+        } else {
+            "Smart background checks paused"
+        }
+        SettingsHubSummaryState(
+            settingsSearchQuery = s.actions.settingsSearchQuery,
+            bannerMessage = s.actions.bannerMessage,
+            bannerIsError = s.actions.bannerIsError,
+            plugSummary = plugSummary,
+            studioSummary = studioSummary,
+            appearanceSummary = appearanceSummary,
+            layoutSummary = layoutSummary,
+            customizeSummary = customizeSummary,
+            repoManagerSummary = "${s.pluginRepos.size} repositories • ${s.installedPluginsCount} installed plugins",
+            pluginDownloadSummary = "Explore & install from ${s.allNonStremioPlugins.size} repository providers",
+            addonsSummary = addonsSummary,
+            serversSummary = serversSummary,
+            playerSummary = "$orientLabel • $qualityBadge • $boostBadge • $speedLabel",
+            notificationsSummary = notificationsSummary,
+            currentVersionName = s.currentVersionName,
+            totalActiveExtensions = s.totalActiveExtensions
+        )
+    }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), SettingsHubSummaryState())
+
     // Incremental search-blob cache keyed by pluginId -> (signature, lowercasedSearchBlob)
     // so downloading/installing 1 provider never rebuilds 1,000+ search strings.
     private val searchBlobCache = HashMap<String, Pair<String, String>>()
@@ -261,7 +359,7 @@ class SettingsViewModel @Inject constructor(
     init {
         if (KestrelPerfGuards.shouldRunSettingsInitialSync()) {
             viewModelScope.launch(Dispatchers.IO) {
-                delay(500L)
+                delay(1_400L)
                 runCatching { extensionRepository.ensureDefaultRepositoriesSeeded() }
                 runCatching { extensionRepository.reconcileMissingFiles() }
                 runCatching { catalogRepository.syncEnabledPlugins(force = false) }
@@ -599,7 +697,7 @@ class SettingsViewModel @Inject constructor(
                     pluginCountByRepo = repoData.pluginCountByRepo,
                     enabledNonStremioCount = repoData.enabledNonStremioCount,
                     configurablePluginIds = repoData.configurableIds,
-                    builtInEngines = extensionRepository.getBuiltInRuntimeEngines(),
+                    builtInEngines = cachedBuiltInEngines,
                     currentVersionName = appUpdateRepository.currentVersionName,
                     appUpdateState = updateState,
                     notificationPrefs = notifPrefs,

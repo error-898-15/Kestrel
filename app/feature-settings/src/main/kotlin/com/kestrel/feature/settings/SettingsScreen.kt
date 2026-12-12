@@ -18,7 +18,6 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.unit.Dp
 import androidx.compose.material.icons.outlined.Palette
 import android.annotation.SuppressLint
 import android.os.Message
@@ -29,12 +28,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -78,7 +72,6 @@ import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Language
@@ -86,14 +79,12 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PlayCircle
-import androidx.compose.material.icons.outlined.ScreenRotation
 import androidx.compose.material.icons.outlined.SwipeVertical
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Speed
-import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
@@ -185,7 +176,6 @@ import com.kestrel.domain.model.ProviderSettingsUiTarget
 import com.kestrel.domain.model.RepoConfig
 import com.kestrel.domain.model.RepoType
 import com.kestrel.domain.model.ServerSearchSettings
-import com.kestrel.domain.model.UiLayoutMode
 import com.kestrel.domain.model.UserProfile
 import java.net.URLDecoder
 import java.util.Locale
@@ -375,6 +365,7 @@ fun SettingsScreen(
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val hubSummary by viewModel.hubSummary.collectAsStateWithLifecycle()
     val isTvLayout = rememberIsTvLayout(state.appCustomize.appDeviceMode)
     val mangaSummaryCounts by viewModel.mangaSummaryCounts.collectAsStateWithLifecycle()
     val mangaRepoCount = mangaSummaryCounts.first
@@ -400,14 +391,24 @@ fun SettingsScreen(
     }
 
     val currentPage = backStack.lastOrNull() ?: SettingsDestination.HUB
-    val navigateTo: (SettingsDestination) -> Unit = { dest ->
-        if (backStack.lastOrNull() != dest) {
-            backStack.add(dest)
+    val navigateTo: (SettingsDestination) -> Unit = remember {
+        { dest ->
+            if (backStack.lastOrNull() != dest) {
+                backStack.add(dest)
+            }
         }
     }
-    val navigateBack: () -> Unit = {
-        if (backStack.size > 1) {
-            backStack.removeAt(backStack.lastIndex)
+    val navigateBack: () -> Unit = remember {
+        {
+            if (backStack.size > 1) {
+                backStack.removeAt(backStack.lastIndex)
+            }
+        }
+    }
+    val onCheckUpdatesClick: () -> Unit = remember(viewModel, onOpenAppUpdateDialog) {
+        {
+            viewModel.checkForAppUpdate(manual = true)
+            onOpenAppUpdateDialog()
         }
     }
 
@@ -437,8 +438,7 @@ fun SettingsScreen(
                         )
                     } else {
                         SettingsHubPage(
-                            state = state,
-                            playerCustomization = playerCustomization,
+                            summary = hubSummary,
                             activeProfile = activeProfile,
                             mangaRepoCount = mangaRepoCount,
                             mangaInstalledCount = mangaInstalledCount,
@@ -446,10 +446,7 @@ fun SettingsScreen(
                             onNavigate = navigateTo,
                             onExitSettings = onExitSettings,
                             onSwitchProfile = onSwitchProfile,
-                            onCheckForUpdates = {
-                                viewModel.checkForAppUpdate(manual = true)
-                                onOpenAppUpdateDialog()
-                            },
+                            onCheckForUpdates = onCheckUpdatesClick,
                             onResetDisclaimer = viewModel::resetDisclaimer,
                             onDismissBanner = viewModel::dismissBanner
                         )
@@ -1061,10 +1058,49 @@ fun SettingsScreen(
     }
 }
 
+private enum class GroupRowPosition {
+    TOP,
+    MIDDLE,
+    BOTTOM
+}
+
+@Composable
+private fun OledGroupedRow(
+    position: GroupRowPosition,
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit
+) {
+    val cardShape = when (position) {
+        GroupRowPosition.TOP -> RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+        GroupRowPosition.MIDDLE -> RoundedCornerShape(0.dp)
+        GroupRowPosition.BOTTOM -> RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .background(CardSurface)
+    ) {
+        SettingsMenuRow(
+            icon = icon,
+            title = title,
+            subtitle = subtitle,
+            onClick = onClick
+        )
+        if (position != GroupRowPosition.BOTTOM) {
+            HorizontalDivider(
+                color = DividerLine,
+                modifier = Modifier.padding(start = 72.dp, end = 16.dp)
+            )
+        }
+    }
+}
+
 @Composable
 private fun SettingsHubPage(
-    state: SettingsUiState,
-    playerCustomization: PlayerCustomizationSettings = PlayerCustomizationSettings(),
+    summary: SettingsHubSummaryState,
     onSearchChanged: (String) -> Unit,
     onNavigate: (SettingsDestination) -> Unit,
     onResetDisclaimer: () -> Unit,
@@ -1076,10 +1112,8 @@ private fun SettingsHubPage(
     mangaRepoCount: Int = 0,
     mangaInstalledCount: Int = 0
 ) {
-    val liquid = KestrelTheme.liquidGlass
     val navClearance = kestrelNavClearance()
-    val query = state.actions.settingsSearchQuery
-    val installedPluginsCount = state.installedPluginsCount
+    val query = summary.settingsSearchQuery
     val searchableItems = remember {
         listOf(
             SettingsSearchEntry(
@@ -1141,7 +1175,7 @@ private fun SettingsHubPage(
             SettingsSearchEntry(
                 title = "App Layout & Navigation Bar",
                 breadcrumb = "Display • App Theme (System, Black, White, Purple), Nav Bar & TV Layouts",
-                keywords = "app layout app theme system black white purple navigation bar adaptive compact expanded classic glow phone tv auto android tv",
+                keywords = "app navigation app layout app theme system black white purple navigation bar adaptive compact expanded classic dark neon lens bounce neon wave spotlight floating button glow phone tv auto android tv",
                 icon = Icons.Outlined.DashboardCustomize,
                 destination = SettingsDestination.APP_LAYOUT
             ),
@@ -1235,18 +1269,36 @@ private fun SettingsHubPage(
         }
     }
 
+    val onOpenPlug = remember(onNavigate) { { onNavigate(SettingsDestination.KESTREL_PLUG) } }
+    val onOpenStudio = remember(onNavigate) { { onNavigate(SettingsDestination.APP_UI_EDITOR_STUDIO) } }
+    val onOpenAppearance = remember(onNavigate) { { onNavigate(SettingsDestination.APP_APPEARANCE) } }
+    val onOpenAppLayout = remember(onNavigate) { { onNavigate(SettingsDestination.APP_LAYOUT) } }
+    val onOpenAppCustomize = remember(onNavigate) { { onNavigate(SettingsDestination.APP_CUSTOMIZE) } }
+    val onOpenRepoInstalls = remember(onNavigate) { { onNavigate(SettingsDestination.REPO_INSTALLS) } }
+    val onOpenPluginDownload = remember(onNavigate) { { onNavigate(SettingsDestination.PLUGIN_DOWNLOAD) } }
+    val onOpenAddons = remember(onNavigate) { { onNavigate(SettingsDestination.ADDONS) } }
+    val onOpenMangaNovel = remember(onNavigate) { { onNavigate(SettingsDestination.MANGA_NOVEL_HUB) } }
+    val onOpenScraper = remember(onNavigate) { { onNavigate(SettingsDestination.UNIVERSAL_SCRAPER) } }
+    val onOpenServers = remember(onNavigate) { { onNavigate(SettingsDestination.SERVERS) } }
+    val onOpenWatchParty = remember(onNavigate) { { onNavigate(SettingsDestination.WATCH_PARTY) } }
+    val onOpenPlayerCust = remember(onNavigate) { { onNavigate(SettingsDestination.PLAYER_CUSTOMIZATION) } }
+    val onOpenPlayer = remember(onNavigate) { { onNavigate(SettingsDestination.PLAYER) } }
+    val onOpenNotifs = remember(onNavigate) { { onNavigate(SettingsDestination.NOTIFICATIONS) } }
+    val onClearQuery = remember(onSearchChanged) { { onSearchChanged("") } }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = navClearance + 24.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(0.dp),
         flingBehavior = rememberKestrelFling()
     ) {
-        // FlixHUB-inspired Settings Header
-        item(key = "hub_title") {
+        item(key = "hub_title", contentType = "settings_header") {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -1290,6 +1342,7 @@ private fun SettingsHubPage(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .padding(bottom = 14.dp)
                     .clip(RoundedCornerShape(24.dp))
                     .background(CardSurface)
                     .border(1.dp, DividerLine.copy(alpha = 0.65f), RoundedCornerShape(24.dp))
@@ -1343,31 +1396,37 @@ private fun SettingsHubPage(
             }
         }
 
-        item(key = "hub_search") {
-            OledSearchField(
-                value = query,
-                onValueChange = onSearchChanged,
-                placeholder = "Search settings...",
-                onClear = { onSearchChanged("") }
-            )
-        }
-
-        if (!state.actions.bannerMessage.isNullOrBlank()) {
-            item(key = "hub_banner") {
-                OledBanner(
-                    message = state.actions.bannerMessage,
-                    isError = state.actions.bannerIsError,
-                    onDismiss = onDismissBanner
+        item(key = "hub_search", contentType = "settings_search") {
+            Box(modifier = Modifier.padding(bottom = 14.dp)) {
+                OledSearchField(
+                    value = query,
+                    onValueChange = onSearchChanged,
+                    placeholder = "Search settings...",
+                    onClear = onClearQuery
                 )
             }
         }
 
-        if (query.isNotBlank()) {
-            item(key = "results_label") {
-                SectionEyebrow("RESULTS")
+        if (!summary.bannerMessage.isNullOrBlank()) {
+            item(key = "hub_banner", contentType = "settings_banner") {
+                Box(modifier = Modifier.padding(bottom = 14.dp)) {
+                    OledBanner(
+                        message = summary.bannerMessage,
+                        isError = summary.bannerIsError,
+                        onDismiss = onDismissBanner
+                    )
+                }
             }
-            item(key = "results_card") {
-                if (filteredResults.isEmpty()) {
+        }
+
+        if (query.isNotBlank()) {
+            item(key = "results_label", contentType = "settings_eyebrow") {
+                Box(modifier = Modifier.padding(bottom = 10.dp)) {
+                    SectionEyebrow("RESULTS")
+                }
+            }
+            if (filteredResults.isEmpty()) {
+                item(key = "results_empty", contentType = "settings_card") {
                     OledGroupCard {
                         Text(
                             text = "No matching settings for \"$query\".",
@@ -1376,282 +1435,242 @@ private fun SettingsHubPage(
                             modifier = Modifier.padding(16.dp)
                         )
                     }
-                } else {
-                    OledGroupCard {
-                        filteredResults.forEachIndexed { idx, entry ->
+                }
+            } else {
+                items(
+                    count = filteredResults.size,
+                    key = { idx -> "search_res_${filteredResults[idx].destination.name}" },
+                    contentType = { "settings_row" }
+                ) { idx ->
+                    val entry = filteredResults[idx]
+                    if (filteredResults.size == 1) {
+                        OledGroupCard {
                             SettingsMenuRow(
                                 icon = entry.icon,
                                 title = entry.title,
                                 subtitle = entry.breadcrumb,
                                 onClick = { onNavigate(entry.destination) }
                             )
-                            if (idx < filteredResults.lastIndex) {
-                                HorizontalDivider(
-                                    color = DividerLine,
-                                    modifier = Modifier.padding(start = 72.dp, end = 16.dp)
-                                )
-                            }
                         }
+                    } else {
+                        val pos = when (idx) {
+                            0 -> GroupRowPosition.TOP
+                            filteredResults.lastIndex -> GroupRowPosition.BOTTOM
+                            else -> GroupRowPosition.MIDDLE
+                        }
+                        OledGroupedRow(
+                            position = pos,
+                            icon = entry.icon,
+                            title = entry.title,
+                            subtitle = entry.breadcrumb,
+                            onClick = { onNavigate(entry.destination) }
+                        )
                     }
                 }
             }
         } else {
-            // App Mode Featured Folder Card
-            item(key = "group_app_mode_folder") {
-                val plugSummary = if (state.kestrelPlug.enabled && state.kestrelPlug.activeColorPack != null) {
-                    "${state.kestrelPlug.activeColorPack!!.displayName} • ${state.kestrelPlug.downloadedPackIds.size} packs active"
-                } else if (state.kestrelPlug.downloadedPackIds.isNotEmpty()) {
-                    "${state.kestrelPlug.downloadedPackIds.size} glass packs installed • Tap to configure"
-                } else {
-                    "Interface modes, iOS Liquid Glass & visual packs"
-                }
-                OledGroupCard {
+            item(key = "group_app_mode_folder", contentType = "settings_card") {
+                OledGroupCard(modifier = Modifier.padding(bottom = 14.dp)) {
                     TextOnlyMenuRow(
                         title = "App Mode",
-                        subtitle = plugSummary,
-                        onClick = { onNavigate(SettingsDestination.KESTREL_PLUG) }
+                        subtitle = summary.plugSummary,
+                        onClick = onOpenPlug
                     )
                 }
             }
 
-            // Section 1: Appearance & Layout
-            item(key = "label_appearance_layout") {
-                SectionEyebrow("APPEARANCE & LAYOUT")
+            // Section 1: Appearance & Layout (recycled row-by-row for smooth 120fps scrolling)
+            item(key = "label_appearance_layout", contentType = "settings_eyebrow") {
+                Box(modifier = Modifier.padding(bottom = 10.dp)) {
+                    SectionEyebrow("APPEARANCE & LAYOUT")
+                }
             }
-            item(key = "group_app_customize") {
-                OledGroupCard {
-                    val studioState = state.appCustomize.studio
-                    val studioSummary = if (studioState.enabled) {
-                        "Active • ${studioState.headerStyle.displayName} • ${studioState.headerHeightDp}dp header"
-                    } else {
-                        "Live resizable header, editable text, angled posters & dock"
-                    }
-                    SettingsMenuRow(
-                        icon = Icons.Outlined.DesignServices,
-                        title = "App UI Editor Studio",
-                        subtitle = studioSummary,
-                        onClick = { onNavigate(SettingsDestination.APP_UI_EDITOR_STUDIO) }
-                    )
-                    HorizontalDivider(
-                        color = DividerLine,
-                        modifier = Modifier.padding(start = 72.dp, end = 16.dp)
-                    )
-                    val appearanceSummary = "${state.appAppearance.themePreset.displayName} • ${if (state.appAppearance.amoledBlack) "AMOLED Black" else "Dark Slate"}"
-                    SettingsMenuRow(
-                        icon = Icons.Outlined.Palette,
-                        title = "App Appearance",
-                        subtitle = appearanceSummary,
-                        onClick = { onNavigate(SettingsDestination.APP_APPEARANCE) }
-                    )
-                    HorizontalDivider(
-                        color = DividerLine,
-                        modifier = Modifier.padding(start = 72.dp, end = 16.dp)
-                    )
-                    val navGlowLabel = if (state.appCustomize.navBarGlassGlow) "Glow on" else "Glow off"
-                    val layoutSummary = "${state.appAppearance.themeMode.displayName} • Nav: ${state.appCustomize.navBarStyle.displayName} ($navGlowLabel)"
-                    SettingsMenuRow(
-                        icon = Icons.Outlined.DashboardCustomize,
-                        title = "App Layout & Navigation Bar",
-                        subtitle = layoutSummary,
-                        onClick = { onNavigate(SettingsDestination.APP_LAYOUT) }
-                    )
-                    HorizontalDivider(
-                        color = DividerLine,
-                        modifier = Modifier.padding(start = 72.dp, end = 16.dp)
-                    )
-                    val modeLabel = when (state.appCustomize.uiLayoutMode) {
-                        UiLayoutMode.SPOTLIGHT_SIMPLE -> "Spotlight Simple"
-                        UiLayoutMode.MODERN_HUB -> "Modern Hub"
-                        UiLayoutMode.CLASSIC_KESTREL -> "Classic Kizaku"
-                    }
-                    SettingsMenuRow(
+            item(key = "row_studio", contentType = "settings_row") {
+                OledGroupedRow(
+                    position = GroupRowPosition.TOP,
+                    icon = Icons.Outlined.DesignServices,
+                    title = "App UI Editor Studio",
+                    subtitle = summary.studioSummary,
+                    onClick = onOpenStudio
+                )
+            }
+            item(key = "row_appearance", contentType = "settings_row") {
+                OledGroupedRow(
+                    position = GroupRowPosition.MIDDLE,
+                    icon = Icons.Outlined.Palette,
+                    title = "App Appearance",
+                    subtitle = summary.appearanceSummary,
+                    onClick = onOpenAppearance
+                )
+            }
+            item(key = "row_layout", contentType = "settings_row") {
+                OledGroupedRow(
+                    position = GroupRowPosition.MIDDLE,
+                    icon = Icons.Outlined.DashboardCustomize,
+                    title = "App Layout & Navigation Bar",
+                    subtitle = summary.layoutSummary,
+                    onClick = onOpenAppLayout
+                )
+            }
+            item(key = "row_customize", contentType = "settings_row") {
+                Box(modifier = Modifier.padding(bottom = 14.dp)) {
+                    OledGroupedRow(
+                        position = GroupRowPosition.BOTTOM,
                         icon = Icons.Outlined.Tune,
                         title = "App Customize",
-                        subtitle = "$modeLabel • Header ${state.appCustomize.heroHeightDp}dp",
-                        onClick = { onNavigate(SettingsDestination.APP_CUSTOMIZE) }
+                        subtitle = summary.customizeSummary,
+                        onClick = onOpenAppCustomize
                     )
                 }
             }
 
             // Section 2: Sources & Plugins
-            item(key = "label_sources") {
-                SectionEyebrow("SOURCES & REPOSITORIES")
+            item(key = "label_sources", contentType = "settings_eyebrow") {
+                Box(modifier = Modifier.padding(bottom = 10.dp)) {
+                    SectionEyebrow("SOURCES & REPOSITORIES")
+                }
             }
-            item(key = "group_sources_shortcuts") {
-                OledGroupCard {
-                    SettingsMenuRow(
-                        icon = Icons.Outlined.FolderOpen,
-                        title = "Repository & Provider Manager",
-                        subtitle = "${state.pluginRepos.size} repositories • $installedPluginsCount installed plugins",
-                        onClick = { onNavigate(SettingsDestination.REPO_INSTALLS) }
-                    )
-                    HorizontalDivider(
-                        color = DividerLine,
-                        modifier = Modifier.padding(start = 72.dp, end = 16.dp)
-                    )
-                    SettingsMenuRow(
-                        icon = Icons.Outlined.Download,
-                        title = "Plugin Download",
-                        subtitle = "Explore & install from ${state.allNonStremioPlugins.size} repository providers",
-                        onClick = { onNavigate(SettingsDestination.PLUGIN_DOWNLOAD) }
-                    )
-                    HorizontalDivider(
-                        color = DividerLine,
-                        modifier = Modifier.padding(start = 72.dp, end = 16.dp)
-                    )
-                    val addonCount = state.stremioAddons.size
-                    val addonActive = state.stremioAddons.count { it.isEnabled }
-                    SettingsMenuRow(
-                        icon = Icons.Outlined.Extension,
-                        title = "Addons",
-                        subtitle = if (addonCount == 0) {
-                            "Install and manage Stremio addons"
-                        } else {
-                            "$addonCount installed • $addonActive active"
-                        },
-                        onClick = { onNavigate(SettingsDestination.ADDONS) }
-                    )
-                    HorizontalDivider(
-                        color = DividerLine,
-                        modifier = Modifier.padding(start = 72.dp, end = 16.dp)
-                    )
-                    SettingsMenuRow(
-                        icon = Icons.Outlined.AutoStories,
-                        title = "Novels & Manga",
-                        subtitle = "$mangaRepoCount repositories (LNReader, Kotatsu, Aniyomi) • $mangaInstalledCount installed",
-                        onClick = { onNavigate(SettingsDestination.MANGA_NOVEL_HUB) }
-                    )
-                    HorizontalDivider(
-                        color = DividerLine,
-                        modifier = Modifier.padding(start = 72.dp, end = 16.dp)
-                    )
-                    val s = state.settings
-                    val modeSummary = if (s.searchAllInstalled) {
-                        "Searching all ${state.totalActiveExtensions} active extensions"
-                    } else {
-                        val fams = buildList {
-                            if (s.searchEveryNuvio || s.selectedNuvioIds.isNotEmpty()) add("Nuvio")
-                            if (s.searchEveryStremio || s.selectedStremioIds.isNotEmpty()) add("Stremio")
-                            if (s.searchEveryCloudStream || s.selectedCloudStreamIds.isNotEmpty()) add("CloudStream")
-                        }.ifEmpty { listOf("Origin only") }
-                        "Multi-server search: ${fams.joinToString(", ")}"
-                    }
-                    SettingsMenuRow(
-                        icon = Icons.Outlined.Language,
-                        title = "Universal Scraper",
-                        subtitle = "Scrape any website via link inside Kizaku without ads or redirects",
-                        onClick = { onNavigate(SettingsDestination.UNIVERSAL_SCRAPER) }
-                    )
-                    HorizontalDivider(
-                        color = DividerLine,
-                        modifier = Modifier.padding(start = 72.dp, end = 16.dp)
-                    )
-                    SettingsMenuRow(
+            item(key = "row_repo_manager", contentType = "settings_row") {
+                OledGroupedRow(
+                    position = GroupRowPosition.TOP,
+                    icon = Icons.Outlined.FolderOpen,
+                    title = "Repository & Provider Manager",
+                    subtitle = summary.repoManagerSummary,
+                    onClick = onOpenRepoInstalls
+                )
+            }
+            item(key = "row_plugin_download", contentType = "settings_row") {
+                OledGroupedRow(
+                    position = GroupRowPosition.MIDDLE,
+                    icon = Icons.Outlined.Download,
+                    title = "Plugin Download",
+                    subtitle = summary.pluginDownloadSummary,
+                    onClick = onOpenPluginDownload
+                )
+            }
+            item(key = "row_addons", contentType = "settings_row") {
+                OledGroupedRow(
+                    position = GroupRowPosition.MIDDLE,
+                    icon = Icons.Outlined.Extension,
+                    title = "Addons",
+                    subtitle = summary.addonsSummary,
+                    onClick = onOpenAddons
+                )
+            }
+            item(key = "row_manga_novel", contentType = "settings_row") {
+                OledGroupedRow(
+                    position = GroupRowPosition.MIDDLE,
+                    icon = Icons.Outlined.AutoStories,
+                    title = "Novels & Manga",
+                    subtitle = "$mangaRepoCount repositories (LNReader, Kotatsu, Aniyomi) • $mangaInstalledCount installed",
+                    onClick = onOpenMangaNovel
+                )
+            }
+            item(key = "row_universal_scraper", contentType = "settings_row") {
+                OledGroupedRow(
+                    position = GroupRowPosition.MIDDLE,
+                    icon = Icons.Outlined.Language,
+                    title = "Universal Scraper",
+                    subtitle = "Scrape any website via link inside Kizaku without ads or redirects",
+                    onClick = onOpenScraper
+                )
+            }
+            item(key = "row_servers", contentType = "settings_row") {
+                Box(modifier = Modifier.padding(bottom = 14.dp)) {
+                    OledGroupedRow(
+                        position = GroupRowPosition.BOTTOM,
                         icon = Icons.Outlined.Dns,
                         title = "Servers",
-                        subtitle = modeSummary,
-                        onClick = { onNavigate(SettingsDestination.SERVERS) }
+                        subtitle = summary.serversSummary,
+                        onClick = onOpenServers
                     )
                 }
             }
 
             // Section 2b: Discover, Home Servers, Integrations & AI Curator
-            item(key = "label_kestrel_next") {
-                SectionEyebrow("DISCOVER & INTEGRATIONS")
+            item(key = "label_kestrel_next", contentType = "settings_eyebrow") {
+                Box(modifier = Modifier.padding(bottom = 10.dp)) {
+                    SectionEyebrow("DISCOVER & INTEGRATIONS")
+                }
             }
-            item(key = "group_kestrel_next") {
-                OledGroupCard {
-                    val folders = KestrelNextSettingsFolder.entries
-                    folders.forEachIndexed { index, folder ->
-                        SettingsMenuRow(
-                            icon = folder.icon,
-                            title = folder.title,
-                            subtitle = folder.subtitle,
-                            onClick = { onNavigate(folder.destination) }
-                        )
-                        if (index < folders.lastIndex) {
-                            HorizontalDivider(
-                                color = DividerLine,
-                                modifier = Modifier.padding(start = 72.dp, end = 16.dp)
-                            )
-                        }
-                    }
+            val nextFolders = KestrelNextSettingsFolder.entries
+            items(
+                count = nextFolders.size,
+                key = { idx -> "kestrel_next_${nextFolders[idx].name}" },
+                contentType = { "settings_row" }
+            ) { idx ->
+                val folder = nextFolders[idx]
+                val pos = when (idx) {
+                    0 -> GroupRowPosition.TOP
+                    nextFolders.lastIndex -> GroupRowPosition.BOTTOM
+                    else -> GroupRowPosition.MIDDLE
+                }
+                Box(modifier = if (idx == nextFolders.lastIndex) Modifier.padding(bottom = 14.dp) else Modifier) {
+                    OledGroupedRow(
+                        position = pos,
+                        icon = folder.icon,
+                        title = folder.title,
+                        subtitle = folder.subtitle,
+                        onClick = { onNavigate(folder.destination) }
+                    )
                 }
             }
 
             // Section 3: Player, Notifications & Updates
-            item(key = "label_system") {
-                SectionEyebrow("PLAYER & SYSTEM")
+            item(key = "label_system", contentType = "settings_eyebrow") {
+                Box(modifier = Modifier.padding(bottom = 10.dp)) {
+                    SectionEyebrow("PLAYER & SYSTEM")
+                }
             }
-            item(key = "group_player_and_system") {
-                OledGroupCard {
-                    val orientLabel = if (state.playerOrientationMode == PlayerOrientationMode.LANDSCAPE) {
-                        "Landscape"
-                    } else {
-                        "Adaptive (Auto)"
-                    }
-                    val speedLabel = if (state.defaultPlaybackSpeed == 1.0f) {
-                        "1x"
-                    } else {
-                        "${state.defaultPlaybackSpeed}x"
-                    }
-                    SettingsMenuRow(
-                        icon = Icons.Outlined.Group,
-                        title = "Watch Party",
-                        subtitle = "Join friends with a party code • Sync playback & live chat",
-                        onClick = { onNavigate(SettingsDestination.WATCH_PARTY) }
-                    )
-                    HorizontalDivider(
-                        color = DividerLine,
-                        modifier = Modifier.padding(start = 72.dp, end = 16.dp)
-                    )
-                    SettingsMenuRow(
-                        icon = Icons.Outlined.DisplaySettings,
-                        title = "Player UI Customization & Icon Studio",
-                        subtitle = "Draw icons, AI Auto Fix, sizes, colors, sliders & progress bar",
-                        onClick = { onNavigate(SettingsDestination.PLAYER_CUSTOMIZATION) }
-                    )
-                    HorizontalDivider(
-                        color = DividerLine,
-                        modifier = Modifier.padding(start = 72.dp, end = 16.dp)
-                    )
-                    val boostBadge = if (playerCustomization.volumeBoosterEnabled) "200% Boost" else "100% Vol"
-                    val qualityBadge = playerCustomization.defaultPlaybackQuality.displayName
-                    SettingsMenuRow(
-                        icon = Icons.Outlined.PlayCircle,
-                        title = "Player",
-                        subtitle = "$orientLabel • $qualityBadge • $boostBadge • $speedLabel",
-                        onClick = { onNavigate(SettingsDestination.PLAYER) }
-                    )
-                    HorizontalDivider(
-                        color = DividerLine,
-                        modifier = Modifier.padding(start = 72.dp, end = 16.dp)
-                    )
-                    SettingsMenuRow(
-                        icon = Icons.Outlined.NotificationsActive,
-                        title = "Notifications & Smart Sync",
-                        subtitle = if (state.notificationPrefs.enabled) {
-                            "Daily checks enabled • ${state.notificationHistory.size} alert(s)"
-                        } else {
-                            "Smart background checks paused"
-                        },
-                        onClick = { onNavigate(SettingsDestination.NOTIFICATIONS) }
-                    )
-                    HorizontalDivider(
-                        color = DividerLine,
-                        modifier = Modifier.padding(start = 72.dp, end = 16.dp)
-                    )
-                    SettingsMenuRow(
-                        icon = Icons.Outlined.SystemUpdate,
-                        title = "Check for Updates",
-                        subtitle = "Installed version v${state.currentVersionName} • GitHub Releases",
-                        onClick = onCheckForUpdates
-                    )
-                    HorizontalDivider(
-                        color = DividerLine,
-                        modifier = Modifier.padding(start = 72.dp, end = 16.dp)
-                    )
-                    SettingsMenuRow(
+            item(key = "row_watch_party", contentType = "settings_row") {
+                OledGroupedRow(
+                    position = GroupRowPosition.TOP,
+                    icon = Icons.Outlined.Group,
+                    title = "Watch Party",
+                    subtitle = "Join friends with a party code • Sync playback & live chat",
+                    onClick = onOpenWatchParty
+                )
+            }
+            item(key = "row_player_cust", contentType = "settings_row") {
+                OledGroupedRow(
+                    position = GroupRowPosition.MIDDLE,
+                    icon = Icons.Outlined.DisplaySettings,
+                    title = "Player UI Customization & Icon Studio",
+                    subtitle = "Draw icons, AI Auto Fix, sizes, colors, sliders & progress bar",
+                    onClick = onOpenPlayerCust
+                )
+            }
+            item(key = "row_player", contentType = "settings_row") {
+                OledGroupedRow(
+                    position = GroupRowPosition.MIDDLE,
+                    icon = Icons.Outlined.PlayCircle,
+                    title = "Player",
+                    subtitle = summary.playerSummary,
+                    onClick = onOpenPlayer
+                )
+            }
+            item(key = "row_notifications", contentType = "settings_row") {
+                OledGroupedRow(
+                    position = GroupRowPosition.MIDDLE,
+                    icon = Icons.Outlined.NotificationsActive,
+                    title = "Notifications & Smart Sync",
+                    subtitle = summary.notificationsSummary,
+                    onClick = onOpenNotifs
+                )
+            }
+            item(key = "row_updates", contentType = "settings_row") {
+                OledGroupedRow(
+                    position = GroupRowPosition.MIDDLE,
+                    icon = Icons.Outlined.SystemUpdate,
+                    title = "Check for Updates",
+                    subtitle = "Installed version v${summary.currentVersionName} • GitHub Releases",
+                    onClick = onCheckForUpdates
+                )
+            }
+            item(key = "row_disclaimer", contentType = "settings_row") {
+                Box(modifier = Modifier.padding(bottom = 14.dp)) {
+                    OledGroupedRow(
+                        position = GroupRowPosition.BOTTOM,
                         icon = Icons.Outlined.Refresh,
                         title = "Startup Disclaimer",
                         subtitle = "Show the extension & source notice again on next launch.",
@@ -1660,10 +1679,12 @@ private fun SettingsHubPage(
                 }
             }
 
-            // FlixHUB-style Tinted Action Pills
-            item(key = "hub_quick_pills") {
+            // Tinted Action Pills
+            item(key = "hub_quick_pills", contentType = "settings_pills") {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 14.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Box(
@@ -1673,7 +1694,7 @@ private fun SettingsHubPage(
                             .clip(CircleShape)
                             .background(CrimsonAccent.copy(alpha = 0.22f))
                             .border(1.dp, CrimsonAccent.copy(alpha = 0.45f), CircleShape)
-                            .clickable { onNavigate(SettingsDestination.REPO_INSTALLS) },
+                            .clickable(onClick = onOpenRepoInstalls),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -1703,9 +1724,9 @@ private fun SettingsHubPage(
                 }
             }
 
-            item(key = "hub_version_footer") {
+            item(key = "hub_version_footer", contentType = "settings_footer") {
                 Text(
-                    text = "Kizaku v${state.currentVersionName} • ${state.totalActiveExtensions} active extensions",
+                    text = "Kizaku v${summary.currentVersionName} • ${summary.totalActiveExtensions} active extensions",
                     fontSize = 12.sp,
                     color = InkMuted,
                     modifier = Modifier

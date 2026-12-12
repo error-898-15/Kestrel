@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.net.URLDecoder
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 
 data class MangaBrowseUiState(
@@ -51,6 +52,7 @@ class MangaViewModel @Inject constructor(
 
     private var catalogJob: Job? = null
     private var loadMoreJob: Job? = null
+    private val requestSeq = AtomicLong(0L)
 
     init {
         viewModelScope.launch {
@@ -172,6 +174,7 @@ class MangaViewModel @Inject constructor(
     fun loadCatalog() {
         loadMoreJob?.cancel()
         catalogJob?.cancel()
+        val reqId = requestSeq.incrementAndGet()
         val snapshotSource = _uiState.value.selectedSourceId
         val snapshotMode = _uiState.value.browseMode
         val snapshotQuery = _uiState.value.query.trim()
@@ -192,7 +195,8 @@ class MangaViewModel @Inject constructor(
 
             if (snapshotSource == null && snapshotQuery.isBlank() && snapshotSeeAll == null) {
                 val rowsResult = mangaRepository.loadAllCatalogRows()
-                if (_uiState.value.selectedSourceId != null ||
+                if (requestSeq.get() != reqId ||
+                    _uiState.value.selectedSourceId != null ||
                     _uiState.value.query.trim().isNotEmpty() ||
                     _uiState.value.seeAllTitle != null
                 ) return@launch
@@ -225,7 +229,8 @@ class MangaViewModel @Inject constructor(
                     snapshotMode == MangaBrowseMode.LATEST -> mangaRepository.browseLatest(snapshotSource, 1)
                     else -> mangaRepository.browsePopular(snapshotSource, 1)
                 }
-                if (_uiState.value.selectedSourceId != snapshotSource ||
+                if (requestSeq.get() != reqId ||
+                    _uiState.value.selectedSourceId != snapshotSource ||
                     _uiState.value.browseMode != snapshotMode ||
                     _uiState.value.query.trim() != snapshotQuery
                 ) return@launch
@@ -258,11 +263,13 @@ class MangaViewModel @Inject constructor(
     fun loadNextPage() {
         val st = _uiState.value
         if (st.isLoading || st.isLoadingMore || !st.hasNextPage) return
+        val reqId = requestSeq.get()
         val nextPage = st.currentPage + 1
         val snapshotSource = st.selectedSourceId
         val snapshotMode = st.browseMode
         val snapshotQuery = st.query.trim()
 
+        loadMoreJob?.cancel()
         loadMoreJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoadingMore = true) }
             val result = when {
@@ -270,7 +277,8 @@ class MangaViewModel @Inject constructor(
                 snapshotMode == MangaBrowseMode.LATEST -> mangaRepository.browseLatest(snapshotSource, nextPage)
                 else -> mangaRepository.browsePopular(snapshotSource, nextPage)
             }
-            if (_uiState.value.selectedSourceId != snapshotSource ||
+            if (requestSeq.get() != reqId ||
+                _uiState.value.selectedSourceId != snapshotSource ||
                 _uiState.value.browseMode != snapshotMode ||
                 _uiState.value.query.trim() != snapshotQuery
             ) return@launch

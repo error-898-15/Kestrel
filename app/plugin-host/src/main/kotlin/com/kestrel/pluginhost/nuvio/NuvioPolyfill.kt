@@ -127,6 +127,9 @@ internal object NuvioPolyfill {
             global.TextDecoder = function() {};
             global.TextDecoder.prototype.decode = function(arr) {
               if (!arr) return '';
+              if (arr instanceof ArrayBuffer || (arr.byteLength !== undefined && arr.length === undefined)) {
+                return bytesToUtf8Str(new Uint8Array(arr));
+              }
               return bytesToUtf8Str(arr);
             };
           }
@@ -152,6 +155,12 @@ internal object NuvioPolyfill {
             global.Buffer = {
               isBuffer: function(b) { return b instanceof Uint8Array; },
               from: function(input, encoding) {
+                if (input instanceof ArrayBuffer) {
+                  return makeBuffer(new Uint8Array(input));
+                }
+                if (ArrayBuffer.isView && ArrayBuffer.isView(input)) {
+                  return makeBuffer(new Uint8Array(input.buffer, input.byteOffset, input.byteLength));
+                }
                 if (input && typeof input !== 'string' && typeof input.length === 'number') {
                   return makeBuffer(input);
                 }
@@ -364,6 +373,21 @@ internal object NuvioPolyfill {
             for (var ck in custom) {
               if (Object.prototype.hasOwnProperty.call(custom, ck) && custom[ck] !== undefined && custom[ck] !== null) {
                 mergedHeaders[ck] = String(custom[ck]);
+              }
+            }
+            var __reservedFetchOpts = {
+              method: true, headers: true, body: true, redirect: true,
+              followRedirects: true, timeout: true, timeoutMs: true, browser: true,
+              mode: true, cache: true, credentials: true, referrer: true,
+              referrerPolicy: true, integrity: true, keepalive: true, signal: true,
+              params: true, responseType: true
+            };
+            for (var topKey in opts) {
+              if (Object.prototype.hasOwnProperty.call(opts, topKey) && !__reservedFetchOpts[topKey]) {
+                var tv = opts[topKey];
+                if (typeof tv === 'string' || typeof tv === 'number') {
+                  mergedHeaders[topKey] = String(tv);
+                }
               }
             }
             if (opts.headers) {

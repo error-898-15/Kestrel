@@ -14,6 +14,7 @@ import com.kestrel.domain.repository.PluginRuntimeLoader
 import com.kestrel.pluginhost.anymex.AnymeXAndLegadoRuntimeBridge
 import com.kestrel.pluginhost.echo.EchoExtensionEngine
 import com.kestrel.pluginhost.seanime.SeanimeRuntimeEngine
+import com.kestrel.pluginhost.sourcerepo.SourceRepoHandlerEngine
 import com.kestrel.pluginhost.cloudstream.Cs3PluginLoader
 import com.kestrel.pluginhost.hikari.HikiPluginLoader
 import com.kestrel.pluginhost.nuvio.CinemetaCatalogClient
@@ -68,6 +69,7 @@ class CompositePluginRuntimeLoader @Inject constructor(
     private val anymeXAndLegadoRuntimeBridge: AnymeXAndLegadoRuntimeBridge,
     private val echoExtensionEngine: EchoExtensionEngine,
     private val seanimeRuntimeEngine: SeanimeRuntimeEngine,
+    private val sourceRepoHandlerEngine: SourceRepoHandlerEngine,
     private val unifiedRuntimeEngineRegistry: UnifiedRuntimeEngineRegistry,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher
 ) : PluginRuntimeLoader {
@@ -251,8 +253,8 @@ class CompositePluginRuntimeLoader @Inject constructor(
                     val filePath = plugin.localFilePath ?: error("Seanime script is not installed")
                     val scriptFile = File(filePath)
                     require(scriptFile.exists()) { "Missing Seanime script at $filePath" }
-                    val adapter = seanimeRuntimeEngine.createVideoProvider(plugin, scriptFile)
-                    adapterRegistry.register(adapter)
+                    val adapter = sourceRepoHandlerEngine.registerVideoPlugin(plugin, scriptFile)
+                        ?: seanimeRuntimeEngine.createVideoProvider(plugin, scriptFile).also { adapterRegistry.register(it) }
                     sandbox.markHealthy(plugin.id)
                     if (pendingReloadPluginIds.remove(plugin.id)) {
                         _localHomeReloadRequests.tryEmit(Unit)
@@ -273,6 +275,7 @@ class CompositePluginRuntimeLoader @Inject constructor(
         cs3PluginLoader.unloadPlugin(pluginId)
         hikiPluginLoader.unloadPlugin(pluginId)
         echoExtensionEngine.unloadPlugin(pluginId)
+        sourceRepoHandlerEngine.unloadVideoPlugin(pluginId, RepoType.SEANIME)
         _otherConfigurableIds.update { it - pluginId }
         adapterRegistry.unregisterByPlugin(pluginId)
     }

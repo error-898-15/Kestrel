@@ -22,7 +22,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup
 import java.io.File
-import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipFile
 import javax.inject.Inject
@@ -789,55 +788,46 @@ class SuwattePaperbackAidokuEngine @Inject constructor(
 
         override suspend fun getPopular(page: Int): Result<MangaCatalogPage> = withContext(ioDispatcher) {
             runCatching {
-                val wasmRes = runCatching { wasmRuntime.getPopularOrHome(page, preferLatest = false) }
-                    .onFailure { Log.w(TAG, "Aidoku WASM getPopular failed for $name: ${it.message}") }
-                    .getOrNull()
-                if (wasmRes != null && wasmRes.entries.isNotEmpty()) {
-                    return@runCatching MangaCatalogPage(
+                val wasmRes = wasmRuntime.getPopularOrHome(page, preferLatest = false)
+                if (wasmRes.entries.isNotEmpty()) {
+                    MangaCatalogPage(
                         items = wasmRes.entries.map { it.toMangaSummary() },
                         hasNextPage = wasmRes.hasNextPage
                     )
-                }
-                if (baseUrl.isNotBlank()) {
-                    scrapeGenericCatalog(baseUrl, page)
                 } else {
                     MangaCatalogPage(emptyList(), false)
+                }
+            }.recoverCatching { err ->
+                Log.w(TAG, "Aidoku WASM getPopular failed for $name: ${err.message}")
+                if (baseUrl.isNotBlank() && err.message?.contains("missing", ignoreCase = true) == true) {
+                    scrapeGenericCatalog(baseUrl, page)
+                } else {
+                    throw err
                 }
             }
         }
 
         override suspend fun getLatest(page: Int): Result<MangaCatalogPage> = withContext(ioDispatcher) {
             runCatching {
-                val wasmRes = runCatching { wasmRuntime.getPopularOrHome(page, preferLatest = true) }
-                    .onFailure { Log.w(TAG, "Aidoku WASM getLatest failed for $name: ${it.message}") }
-                    .getOrNull()
-                if (wasmRes != null && wasmRes.entries.isNotEmpty()) {
-                    return@runCatching MangaCatalogPage(
+                val wasmRes = wasmRuntime.getPopularOrHome(page, preferLatest = true)
+                if (wasmRes.entries.isNotEmpty()) {
+                    MangaCatalogPage(
                         items = wasmRes.entries.map { it.toMangaSummary() },
                         hasNextPage = wasmRes.hasNextPage
                     )
+                } else {
+                    getPopular(page).getOrThrow()
                 }
-                getPopular(page).getOrThrow()
             }
         }
 
         override suspend fun search(query: String, page: Int): Result<MangaCatalogPage> = withContext(ioDispatcher) {
             runCatching {
-                val wasmRes = runCatching { wasmRuntime.search(query, page) }
-                    .onFailure { Log.w(TAG, "Aidoku WASM search failed for $name: ${it.message}") }
-                    .getOrNull()
-                if (wasmRes != null && wasmRes.entries.isNotEmpty()) {
-                    return@runCatching MangaCatalogPage(
-                        items = wasmRes.entries.map { it.toMangaSummary() },
-                        hasNextPage = wasmRes.hasNextPage
-                    )
-                }
-                if (baseUrl.isNotBlank()) {
-                    val encoded = URLEncoder.encode(query, "UTF-8")
-                    scrapeGenericCatalog("$baseUrl/?s=$encoded&post_type=wp-manga", page)
-                } else {
-                    MangaCatalogPage(emptyList(), false)
-                }
+                val wasmRes = wasmRuntime.search(query, page)
+                MangaCatalogPage(
+                    items = wasmRes.entries.map { it.toMangaSummary() },
+                    hasNextPage = wasmRes.hasNextPage
+                )
             }
         }
 
@@ -1258,7 +1248,8 @@ class SuwattePaperbackAidokuEngine @Inject constructor(
 
         private fun buildPaperbackHostSetup(siteBaseUrl: String): String = """
             var global = globalThis;
-            var __pbState = {};
+            if (!global.__kestrelPbStateByExt) global.__kestrelPbStateByExt = {};
+            var __pbState = (global.SCRAPER_SETTINGS && typeof global.SCRAPER_SETTINGS === 'object') ? Object.assign({}, global.SCRAPER_SETTINGS) : {};
             var __pbSecureState = {};
             var __pbInterceptors = [];
             var __pbUa = ${JSONObject.quote(KestrelCookieJar.getEffectiveUserAgent(siteBaseUrl))};
@@ -1362,6 +1353,9 @@ class SuwattePaperbackAidokuEngine @Inject constructor(
               arrayBufferToUTF8String: function(buf) {
                 if (typeof buf === 'string') return buf;
                 if (buf && typeof buf.byteLength === 'number') {
+                  if (typeof global.TextDecoder === 'function') {
+                    try { return new global.TextDecoder().decode(buf); } catch (_) {}
+                  }
                   var bytes = new Uint8Array(buf);
                   var s = '';
                   for (var i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
@@ -1371,6 +1365,9 @@ class SuwattePaperbackAidokuEngine @Inject constructor(
               },
               utf8StringToArrayBuffer: function(str) {
                 var s = String(str || '');
+                if (typeof global.TextEncoder === 'function') {
+                  try { return new global.TextEncoder().encode(s).buffer; } catch (_) {}
+                }
                 var buf = new Uint8Array(s.length);
                 for (var i = 0; i < s.length; i++) buf[i] = s.charCodeAt(i) & 0xff;
                 return buf.buffer;
@@ -1413,22 +1410,66 @@ class SuwattePaperbackAidokuEngine @Inject constructor(
                 }
                 var url = r.url || '';
                 if (r.param) url += String(r.param);
+                if (r.params !== undefined && r.params !== null) {
+                  if (typeof r.params === 'string' && r.params.length > 0) {
+                    var sp = r.params;
+                    url += (url.indexOf('?') >= 0 ? '&' : '?') + sp.replace(/^[?&]+/, '');
+                  } else if (typeof r.params === 'object') {
+                    var qParts = [];
+                    Object.keys(r.params).forEach(function(pk) {
+                      var pv = r.params[pk];
+                      if (pv !== undefined && pv !== null) {
+                        qParts.push(encodeURIComponent(pk) + '=' + encodeURIComponent(String(pv)));
+                      }
+                    });
+                    if (qParts.length > 0) url += (url.indexOf('?') >= 0 ? '&' : '?') + qParts.join('&');
+                  }
+                }
+                if (r.cookies) {
+                  var cookiePairs = [];
+                  if (Array.isArray(r.cookies)) {
+                    r.cookies.forEach(function(c) {
+                      if (c && c.name) cookiePairs.push(c.name + '=' + (c.value || ''));
+                    });
+                  } else if (typeof r.cookies === 'object') {
+                    Object.keys(r.cookies).forEach(function(ck) {
+                      cookiePairs.push(ck + '=' + String(r.cookies[ck]));
+                    });
+                  }
+                  if (cookiePairs.length > 0) {
+                    r.headers['Cookie'] = r.headers['Cookie']
+                      ? (r.headers['Cookie'] + '; ' + cookiePairs.join('; '))
+                      : cookiePairs.join('; ');
+                  }
+                }
                 var opts = { method: r.method || 'GET', headers: r.headers || {} };
                 if (r.body !== undefined && r.body !== null) {
-                  opts.body = typeof r.body === 'string' ? r.body : JSON.stringify(r.body);
+                  if (typeof r.body === 'string') {
+                    opts.body = r.body;
+                  } else if (r.body instanceof ArrayBuffer || ArrayBuffer.isView(r.body)) {
+                    opts.body = global.Application.arrayBufferToUTF8String(r.body);
+                  } else if (r.headers && String(r.headers['Content-Type'] || r.headers['content-type'] || '').indexOf('x-www-form-urlencoded') >= 0) {
+                    opts.body = new global.URLSearchParams(r.body).toString();
+                  } else {
+                    opts.body = JSON.stringify(r.body);
+                  }
                 }
                 var resp = await global.fetch(url, opts);
                 var text = resp ? await resp.text() : '';
                 var respMeta = {
-                  url: url,
+                  url: (resp && resp.url) || url,
                   status: resp ? (resp.status || 200) : 0,
                   headers: (resp && resp.headers) || {}
                 };
-                var data = text;
+                var bufData = global.Application.utf8StringToArrayBuffer(text);
+                var data = bufData;
                 for (var j = 0; j < __pbInterceptors.length; j++) {
                   var ic2 = __pbInterceptors[j].interceptor;
                   if (ic2 && typeof ic2.interceptResponse === 'function') {
-                    try { data = (await ic2.interceptResponse(r, respMeta, data)) || data; } catch (_) {}
+                    try {
+                      var outIc = await ic2.interceptResponse(r, respMeta, data);
+                      if (outIc !== undefined && outIc !== null) data = outIc;
+                    } catch (_) {}
                   }
                 }
                 return [respMeta, data];
@@ -1441,7 +1482,10 @@ class SuwattePaperbackAidokuEngine @Inject constructor(
                 return {
                   schedule: async function(req) {
                     var res = await global.Application.scheduleRequest(req);
-                    return { data: res[1], status: res[0].status, headers: res[0].headers };
+                    var strData = typeof res[1] === 'string'
+                      ? res[1]
+                      : global.Application.arrayBufferToUTF8String(res[1]);
+                    return { data: strData, status: res[0].status, headers: res[0].headers };
                   }
                 };
               },

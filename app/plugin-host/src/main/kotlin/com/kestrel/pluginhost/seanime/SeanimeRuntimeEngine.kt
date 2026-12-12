@@ -57,17 +57,25 @@ class SeanimeRuntimeEngine @Inject constructor(
     private val okHttpClient: OkHttpClient,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher
 ) {
-    private val mangaProviders = ConcurrentHashMap<String, MangaSourceProvider>()
+    private val videoProviders = ConcurrentHashMap<String, SeanimeVideoAdapter>()
+    private val mangaProviders = ConcurrentHashMap<String, SeanimeMangaAdapter>()
     private val aniListClient = AniListMetadataClient(okHttpClient)
 
-    fun createVideoProvider(plugin: PluginMetadata, scriptFile: File): SourceProvider =
-        SeanimeVideoAdapter(
+    fun createVideoProvider(plugin: PluginMetadata, scriptFile: File): SourceProvider {
+        val adapter = SeanimeVideoAdapter(
             plugin = plugin,
             scriptCode = transpileTypeScriptToJs(scriptFile.readText()),
             jsEngine = jsEngine,
             aniList = aniListClient,
             ioDispatcher = ioDispatcher
         )
+        videoProviders[plugin.id] = adapter
+        return adapter
+    }
+
+    fun unloadVideo(pluginId: String) {
+        videoProviders.remove(pluginId)?.clearCaches()
+    }
 
     fun registerMangaProvider(ext: MangaExtensionMetadata, scriptFile: File): MangaSourceProvider {
         val provider = SeanimeMangaAdapter(
@@ -82,7 +90,7 @@ class SeanimeRuntimeEngine @Inject constructor(
     }
 
     fun unloadManga(extensionId: String) {
-        mangaProviders.remove(extensionId)
+        mangaProviders.remove(extensionId)?.clearCaches()
     }
 
     fun getAllMangaProviders(): List<MangaSourceProvider> = mangaProviders.values.toList()
@@ -412,82 +420,60 @@ class SeanimeRuntimeEngine @Inject constructor(
 
         private val itemCache = ConcurrentHashMap<String, CachedVideoItem>()
 
+        fun clearCaches() {
+            itemCache.clear()
+        }
+
         override suspend fun getCatalog(page: Int): Result<List<CatalogRow>> = withContext(ioDispatcher) {
             runCatching {
                 val rows = mutableListOf<CatalogRow>()
 
-                // 1. Check if this Seanime provider natively supplies catalog listings (`listAnime` for
-                //    custom-source, `getLatest` for torrent providers, or `getPopular`).
+                // 1. Call native Seanime catalog methods (`listAnime`, `getLatest`, `getPopular`, `getTrending`) directly on this provider.
                 val nativeItems = fetchNativeCatalogFromProvider(page)
                 if (nativeItems.isNotEmpty()) {
                     rows.add(
                         CatalogRow(
-                            id = "${providerId}_latest_$page",
+                            id = "${providerId}_native_$page",
                             providerId = providerId,
                             providerName = name,
-                            title = "Latest on $name",
+                            title = "Catalog on $name",
                             items = nativeItems,
-                            hasNextPage = false
+                            hasNextPage = nativeItems.size >= 15
                         )
                     )
-                }
-
-                // 2. Authentic Seanime catalog: AniList Trending Anime & Anime Movies (full posters,
-                //    backdrops, metadata, and exact AniList IDs resolved on-demand through this provider!).
-                val trendingEntries = aniList.fetchCatalog("ANIME", page = page, sort = "TRENDING_DESC")
-                if (trendingEntries.isNotEmpty()) {
-                    rows.add(
-                        CatalogRow(
-                            id = "${providerId}_trending_$page",
-                            providerId = providerId,
-                            providerName = name,
-                            title = if (nativeItems.isEmpty()) "Trending on $name" else "Trending Anime",
-                            items = trendingEntries.map(::aniListEntryToSummary),
-                            hasNextPage = true
-                        )
-                    )
-                }
-
-                if (page <= 1) {
-                    val movieEntries = aniList.fetchCatalog(
-                        mediaType = "ANIME",
-                        page = 1,
-                        sort = "POPULARITY_DESC",
-                        formatFilter = "MOVIE"
-                    )
-                    if (movieEntries.isNotEmpty()) {
-                        rows.add(
-                            CatalogRow(
-                                id = "${providerId}_movies",
-                                providerId = providerId,
-                                providerName = name,
-                                title = "Anime Movies on $name",
-                                items = movieEntries.map(::aniListEntryToSummary),
-                                hasNextPage = false
-                            )
-                        )
-                    }
                 }
 
                 if (rows.isNotEmpty()) return@runCatching rows
 
-                // 3. Offline / AniList fallback: direct seed search on the provider itself.
-                for (q in listOf("one piece", "solo", "naruto", "a")) {
-                    val items = search(q, page).getOrDefault(emptyList())
-                    if (items.isNotEmpty()) {
-                        return@runCatching listOf(
-                            CatalogRow(
-                                id = "${providerId}_featured",
-                                providerId = providerId,
-                                providerName = name,
-                                title = "Featured on $name",
-                                items = items,
-                                hasNextPage = false
-                            )
-                        )
-                    }
+                // 2. For OnlineStreaming / Torrent providers without a listAnime/getPopular method,
+                //    query the provider's own `search()` directly with real discovery seeds.
+                //    NEVER fabricate fake AniList catalogs!
+                val seedQueries = if (page <= 1) {
+                    listOf("a", "e", "one", "naruto", "solo")
+                } else {
+                    listOf("o", "the", "dragon", "bleach")
                 }
-                emptyList()
+                val collected = LinkedHashMap<String, MediaSummary>()
+                for (q in seedQueries) {
+                    val found = search(q, page).getOrDefault(emptyList())
+                    for (item in found) {
+                        collected.putIfAbsent(item.url, item)
+                    }
+                    if (collected.size >= 18) break
+                }
+                if (collected.isNotEmpty()) {
+                    rows.add(
+                        CatalogRow(
+                            id = "${providerId}_featured_$page",
+                            providerId = providerId,
+                            providerName = name,
+                            title = "Catalog on $name",
+                            items = collected.values.toList(),
+                            hasNextPage = page < 3 && collected.size >= 8
+                        )
+                    )
+                }
+                rows
             }
         }
 
@@ -703,13 +689,21 @@ class SeanimeRuntimeEngine @Inject constructor(
                     ?: it.optInt("year", 0).takeIf { y -> y > 0 }
                 val nativeFormat = it.optString("format").uppercase(Locale.ROOT)
 
-                val matchedAni = pickBestAniListMatch(title, aniListHints)
+                val matchedAni = if (nativePoster == null || nativeDesc == null) {
+                    pickBestAniListMatch(title, aniListHints)
+                } else null
                 val poster = nativePoster ?: matchedAni?.posterUrl
                 val backdrop = nativeBanner ?: matchedAni?.backdropUrl
                 val year = nativeYear ?: matchedAni?.year
                 val rating = it.optInt("averageScore", 0).takeIf { s -> s > 0 }?.let { s -> s / 10.0 }
                     ?: matchedAni?.rating
-                val genres = matchedAni?.genres ?: emptyList()
+                val genresArr = it.optJSONArray("genres")
+                val nativeGenres = if (genresArr != null) {
+                    (0 until genresArr.length()).mapNotNull { gIdx ->
+                        genresArr.optString(gIdx).takeIf { g -> g.isNotBlank() }
+                    }
+                } else emptyList()
+                val genres = nativeGenres.ifEmpty { matchedAni?.genres ?: emptyList() }
                 val mediaType = when {
                     nativeFormat == "MOVIE" -> MediaType.MOVIE
                     matchedAni != null -> matchedAni.toMediaType()
@@ -1318,65 +1312,180 @@ class SeanimeRuntimeEngine @Inject constructor(
         override val baseUrl: String = ext.sources.firstOrNull()?.baseUrl.orEmpty().ifBlank { ext.apkUrl }
         override val supportsLatest: Boolean = true
 
-        private val mangaAniListCache = ConcurrentHashMap<String, AniListEntry>()
+        private val mangaDetailsCache = ConcurrentHashMap<String, MangaSummary>()
+
+        fun clearCaches() {
+            mangaDetailsCache.clear()
+        }
 
         override suspend fun getPopular(page: Int): Result<MangaCatalogPage> = withContext(ioDispatcher) {
             runCatching {
-                val entries = aniList.fetchCatalog("MANGA", page = page, sort = "POPULARITY_DESC")
-                if (entries.isNotEmpty()) {
-                    return@runCatching MangaCatalogPage(
-                        items = entries.map(::aniListToMangaSummary),
-                        hasNextPage = true
-                    )
-                }
-                for (seed in listOf("one", "solo", "naruto", "a")) {
-                    val found = search(seed, page).getOrNull()
-                    if (found != null && found.items.isNotEmpty()) return@runCatching found
-                }
-                MangaCatalogPage(emptyList(), false)
+                browseNativeOrSeeded(preferLatest = false, page = page)
             }
         }
 
         override suspend fun getLatest(page: Int): Result<MangaCatalogPage> = withContext(ioDispatcher) {
             runCatching {
-                val entries = aniList.fetchCatalog("MANGA", page = page, sort = "TRENDING_DESC")
-                if (entries.isNotEmpty()) {
-                    return@runCatching MangaCatalogPage(
-                        items = entries.map(::aniListToMangaSummary),
-                        hasNextPage = true
-                    )
-                }
-                getPopular(page).getOrDefault(MangaCatalogPage(emptyList(), false))
+                browseNativeOrSeeded(preferLatest = true, page = page)
             }
         }
 
-        private fun aniListToMangaSummary(entry: AniListEntry): MangaSummary {
-            val url = "$ANILIST_MANGA_PREFIX${entry.id}"
-            mangaAniListCache[url] = entry
-            return MangaSummary(
-                id = "${sourceId}:al:${entry.id}",
-                sourceId = sourceId,
-                extensionId = ext.id,
-                sourceName = name,
-                title = entry.displayTitle,
-                url = url,
-                coverUrl = entry.posterUrl,
-                status = entry.status,
-                description = entry.description,
-                rating = entry.rating
+        private suspend fun browseNativeOrSeeded(preferLatest: Boolean, page: Int): MangaCatalogPage {
+            val seedList = when {
+                preferLatest && page <= 1 -> listOf("o", "new", "no", "re")
+                preferLatest -> listOf("ka", "in", "la", "to")
+                page <= 1 -> listOf("", "a", "e", "o")
+                else -> listOf("i", "u", "the", "man")
+            }
+            val seedsJson = JSONArray(seedList).toString()
+            val call = """
+                (async function() {
+                  try {
+                    var p = __createSeanimeProvider();
+                    var providerApi = String((p && (p.api || p.baseUrl || p.url)) || '');
+                    var res = [];
+                    var hasMore = false;
+                    if (${if (preferLatest) "true" else "false"}) {
+                      if (typeof p.getLatest === 'function') {
+                        var gl = await __withTimeout(Promise.resolve(p.getLatest($page)), 20000);
+                        res = Array.isArray(gl) ? gl : ((gl && Array.isArray(gl.results)) ? gl.results : []);
+                      } else if (typeof p.listLatest === 'function') {
+                        var ll = await __withTimeout(Promise.resolve(p.listLatest($page)), 20000);
+                        res = Array.isArray(ll) ? ll : ((ll && Array.isArray(ll.results)) ? ll.results : []);
+                      }
+                    } else {
+                      if (typeof p.getPopular === 'function') {
+                        var gp = await __withTimeout(Promise.resolve(p.getPopular($page)), 20000);
+                        res = Array.isArray(gp) ? gp : ((gp && Array.isArray(gp.results)) ? gp.results : []);
+                      } else if (typeof p.listManga === 'function') {
+                        var lm = await __withTimeout(Promise.resolve(p.listManga('', $page, 24)), 20000);
+                        res = Array.isArray(lm) ? lm : ((lm && Array.isArray(lm.results)) ? lm.results : []);
+                      }
+                    }
+                    if ((!res || !res.length) && typeof p.search === 'function') {
+                      var seen = {};
+                      var collected = [];
+                      var seeds = $seedsJson;
+                      var lastErr = '';
+                      for (var si = 0; si < seeds.length && collected.length < 24; si++) {
+                        var sq = seeds[si];
+                        try {
+                          var sr = [];
+                          try {
+                            sr = await __withTimeout(Promise.resolve(p.search({ query: sq })), 18000);
+                          } catch (_) {
+                            sr = await __withTimeout(Promise.resolve(p.search(sq)), 18000);
+                          }
+                          if (!Array.isArray(sr) && sr && Array.isArray(sr.results)) sr = sr.results;
+                          if (Array.isArray(sr)) {
+                            for (var ri = 0; ri < sr.length; ri++) {
+                              var item = sr[ri];
+                              if (!item) continue;
+                              var key = String(item.id || item.url || item.title || '');
+                              if (key && !seen[key]) {
+                                seen[key] = true;
+                                collected.push(item);
+                              }
+                            }
+                          }
+                        } catch (se) {
+                          lastErr = String((se && se.message) || se);
+                        }
+                      }
+                      res = collected;
+                      hasMore = collected.length >= 10 && $page < 4;
+                      if (!res.length && lastErr) {
+                        __nuvioResult({ items: [], hasNextPage: false, api: providerApi, error: lastErr });
+                        return;
+                      }
+                    }
+                    __nuvioResult({ items: Array.isArray(res) ? res : [], hasNextPage: hasMore, api: providerApi });
+                  } catch (e) {
+                    __nuvioResult({ items: [], hasNextPage: false, error: String((e && e.message) || e) });
+                  }
+                })();
+            """.trimIndent()
+            val obj = jsEngine.evaluateCustomScript(
+                pluginId = ext.id,
+                scraperId = ext.packageName,
+                setupScript = buildSeanimeHostSetup(),
+                scriptCode = scriptCode,
+                callScript = call,
+                timeoutMs = 35_000L
             )
+            val providerApi = obj.optString("api").ifBlank { baseUrl }
+            val arr = obj.optJSONArray("items") ?: JSONArray()
+            val items = parseMangaResultArray(arr, providerApi)
+            if (items.isEmpty()) {
+                val err = obj.optString("error")
+                if (err.isNotBlank()) error(err)
+            }
+            return MangaCatalogPage(
+                items = items,
+                hasNextPage = obj.optBoolean("hasNextPage", items.size >= 16)
+            )
+        }
+
+        private fun resolveCoverUrl(raw: String, providerApi: String): String? {
+            val clean = raw.trim()
+            if (clean.isBlank() || clean == "null" || clean == "undefined") return null
+            if (clean.startsWith("http://", true) || clean.startsWith("https://", true)) return clean
+            if (clean.startsWith("//")) return "https:$clean"
+            val root = providerApi.ifBlank { baseUrl }.trimEnd('/')
+            if (root.startsWith("http://", true) || root.startsWith("https://", true)) {
+                return if (clean.startsWith("/")) "$root$clean" else "$root/$clean"
+            }
+            return clean
+        }
+
+        private fun parseMangaResultArray(arr: JSONArray, providerApi: String): List<MangaSummary> {
+            val effBase = providerApi.ifBlank { baseUrl }
+            val coverHdrs = buildMap {
+                put("User-Agent", KestrelCookieJar.getEffectiveUserAgent(effBase))
+                if (effBase.startsWith("http://", true) || effBase.startsWith("https://", true)) {
+                    put("Referer", effBase.trimEnd('/') + "/")
+                }
+            }
+            return (0 until arr.length()).mapNotNull { idx ->
+                val it = arr.optJSONObject(idx) ?: return@mapNotNull null
+                val id = it.optString("id").ifBlank { it.optString("url") }
+                val title = cleanHtmlText(it.optString("title").ifBlank { it.optString("name") })
+                if (id.isBlank() || title.isBlank()) return@mapNotNull null
+                val rawCover = it.optString("image")
+                    .ifBlank { it.optString("cover") }
+                    .ifBlank { it.optString("thumbnail") }
+                    .ifBlank { it.optString("poster") }
+                val cover = resolveCoverUrl(rawCover, effBase)
+                val desc = it.optString("description")
+                    .ifBlank { it.optString("synopsis") }
+                    .takeIf { d -> d.isNotBlank() && d != "null" }
+                    ?.let(::cleanHtmlText)
+                val summary = MangaSummary(
+                    id = "${sourceId}:$id",
+                    sourceId = sourceId,
+                    extensionId = ext.id,
+                    sourceName = name,
+                    title = title,
+                    url = id,
+                    coverUrl = cover,
+                    coverHeaders = coverHdrs,
+                    description = desc
+                )
+                mangaDetailsCache[id] = summary
+                summary
+            }
         }
 
         override suspend fun search(query: String, page: Int): Result<MangaCatalogPage> = withContext(ioDispatcher) {
             runCatching {
                 val trimmed = query.trim()
                 if (trimmed.isBlank()) return@runCatching MangaCatalogPage(emptyList(), false)
-                val aniHints = aniList.search(trimmed, mediaType = "MANGA", perPage = 8)
                 val qJson = JSONObject.quote(trimmed)
                 val call = """
                     (async function() {
                       try {
                         var p = __createSeanimeProvider();
+                        var providerApi = String((p && (p.api || p.baseUrl || p.url)) || '');
                         var res = [];
                         if (typeof p.search === 'function') {
                           try {
@@ -1388,7 +1497,7 @@ class SeanimeRuntimeEngine @Inject constructor(
                         if (!Array.isArray(res) && res && Array.isArray(res.results)) {
                           res = res.results;
                         }
-                        __nuvioResult({ items: Array.isArray(res) ? res : [] });
+                        __nuvioResult({ items: Array.isArray(res) ? res : [], api: providerApi });
                       } catch (e) {
                         __nuvioResult({ items: [], error: String((e && e.message) || e) });
                       }
@@ -1403,29 +1512,8 @@ class SeanimeRuntimeEngine @Inject constructor(
                     timeoutMs = 28_000L
                 )
                 val arr = obj.optJSONArray("items") ?: JSONArray()
-                val items = (0 until arr.length()).mapNotNull { idx ->
-                    val it = arr.optJSONObject(idx) ?: return@mapNotNull null
-                    val id = it.optString("id").ifBlank { it.optString("url") }
-                    val title = cleanHtmlText(it.optString("title").ifBlank { it.optString("name") })
-                    if (id.isBlank() || title.isBlank()) return@mapNotNull null
-                    val matchAni = pickBestAniListMatch(title, aniHints)
-                    val cover = it.optString("image")
-                        .ifBlank { it.optString("cover") }
-                        .takeIf { s -> s.isNotBlank() && s != "null" }
-                        ?: matchAni?.posterUrl
-                    if (matchAni != null) mangaAniListCache[id] = matchAni
-                    MangaSummary(
-                        id = "${sourceId}:$id",
-                        sourceId = sourceId,
-                        extensionId = ext.id,
-                        sourceName = name,
-                        title = title,
-                        url = id,
-                        coverUrl = cover,
-                        description = matchAni?.description,
-                        rating = matchAni?.rating
-                    )
-                }
+                val providerApi = obj.optString("api").ifBlank { baseUrl }
+                val items = parseMangaResultArray(arr, providerApi)
                 if (items.isEmpty()) {
                     val err = obj.optString("error")
                     if (err.isNotBlank()) error(err)
@@ -1436,20 +1524,11 @@ class SeanimeRuntimeEngine @Inject constructor(
 
         override suspend fun getDetails(manga: MangaSummary): Result<MangaDetails> = withContext(ioDispatcher) {
             runCatching {
-                val ani = mangaAniListCache[manga.url] ?: if (manga.url.startsWith(ANILIST_MANGA_PREFIX)) {
-                    manga.url.removePrefix(ANILIST_MANGA_PREFIX).toIntOrNull()
-                        ?.let { aniList.getById(it, "MANGA") }
-                } else null
-                val chapters = getChapters(manga).getOrDefault(emptyList())
+                val seed = mangaDetailsCache[manga.url] ?: manga
+                val chapters = getChapters(seed).getOrDefault(emptyList())
                 MangaDetails(
-                    summary = manga.copy(
-                        coverUrl = manga.coverUrl ?: ani?.posterUrl,
-                        description = manga.description ?: ani?.description,
-                        status = manga.status ?: ani?.status,
-                        rating = manga.rating ?: ani?.rating
-                    ),
-                    description = manga.description ?: ani?.description,
-                    genres = ani?.genres ?: emptyList(),
+                    summary = seed,
+                    description = seed.description,
                     chapters = chapters
                 )
             }
@@ -1460,7 +1539,7 @@ class SeanimeRuntimeEngine @Inject constructor(
                 runCatching {
                     val resolvedMangaUrl = if (manga.url.startsWith(ANILIST_MANGA_PREFIX)) {
                         val alId = manga.url.removePrefix(ANILIST_MANGA_PREFIX).toIntOrNull()
-                        val entry = mangaAniListCache[manga.url]
+                        val entry: AniListEntry? = null
                             ?: alId?.let { aniList.getById(it, "MANGA") }
                         val queries = entry?.searchQueries?.ifEmpty { listOf(manga.title) } ?: listOf(manga.title)
                         val qArrJson = JSONArray(queries).toString()
@@ -2434,7 +2513,15 @@ class SeanimeRuntimeEngine @Inject constructor(
                 obj.attrs = obj.Attrs = function() {
                   if (!list.length) return {};
                   var s0 = list[0];
-                  return Object.assign({}, s0.attribs || (s0._nodes && s0._nodes[0] && s0._nodes[0].attrs) || {});
+                  var raw = s0.attribs || (s0._nodes && s0._nodes[0] && s0._nodes[0].attrs) || {};
+                  var out = {};
+                  var ks = Object.keys(raw);
+                  for (var i = 0; i < ks.length; i++) {
+                    out[ks[i]] = raw[ks[i]];
+                    var lk = ks[i].toLowerCase();
+                    if (out[lk] === undefined) out[lk] = raw[ks[i]];
+                  }
+                  return out;
                 };
                 obj.data = obj.Data = function(k) { return obj.attr('data-' + k); };
                 obj.first = obj.First = function() { return wrapList(list.length ? [list[0]] : []); };
@@ -2443,7 +2530,8 @@ class SeanimeRuntimeEngine @Inject constructor(
                   var idx = i < 0 ? list.length + i : i;
                   return wrapList((idx >= 0 && idx < list.length) ? [list[idx]] : []);
                 };
-                obj.length = obj.Length = function() { return list.length; };
+                obj.length = list.length;
+                obj.Length = function() { return list.length; };
                 obj.children = obj.Children = function(q) {
                   var out = [];
                   for (var i = 0; i < list.length; i++) {
@@ -2576,6 +2664,7 @@ class SeanimeRuntimeEngine @Inject constructor(
                 var k = methodKeys[mk];
                 if (k !== 'length') doc[k] = rootWrapped[k];
               }
+              doc.length = rootWrapped.length;
               doc.Length = rootWrapped.Length;
               return doc;
             };

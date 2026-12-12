@@ -558,9 +558,8 @@ fun GlassNavBar(
 
     val effectiveCollapsed = when (navBarStyle) {
         NavBarStyleMode.ADAPTIVE -> collapsed
-        NavBarStyleMode.ALWAYS_EXPANDED -> false
         NavBarStyleMode.ALWAYS_COMPACT -> true
-        NavBarStyleMode.CLASSIC -> false
+        else -> false
     }
     val isClassic = navBarStyle == NavBarStyleMode.CLASSIC
 
@@ -834,4 +833,3 @@ fun GlassNavBar(
         }
     }
 }
-

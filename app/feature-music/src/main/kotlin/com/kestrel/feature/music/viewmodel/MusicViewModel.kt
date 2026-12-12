@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 
 @Immutable
@@ -93,7 +94,10 @@ class MusicViewModel @Inject constructor(
 
     private var searchJob: Job? = null
     private var suggestionJob: Job? = null
+    private var homeLoadJob: Job? = null
     private var homeLoadMoreJob: Job? = null
+    private val homeRequestSeq = AtomicLong(0L)
+    private val searchRequestSeq = AtomicLong(0L)
     private var hasLoadedInitial = false
     private var homeContinuationToken: String? = null
     private var homePageIndex: Int = 1
@@ -167,6 +171,11 @@ class MusicViewModel @Inject constructor(
 
     fun selectEchoProvider(providerId: String?) {
         if (_browseState.value.selectedEchoProviderId == providerId) return
+        homeLoadJob?.cancel()
+        homeLoadMoreJob?.cancel()
+        searchJob?.cancel()
+        homeRequestSeq.incrementAndGet()
+        searchRequestSeq.incrementAndGet()
         _browseState.update {
             it.copy(
                 selectedEchoProviderId = providerId,
@@ -174,6 +183,7 @@ class MusicViewModel @Inject constructor(
                 offlineOnlyMode = false,
                 activeDetail = null,
                 shelves = emptyList(),
+                searchResults = emptyList(),
                 errorMessage = null
             )
         }
@@ -219,13 +229,16 @@ class MusicViewModel @Inject constructor(
     }
 
     private fun loadHomeForChip(chip: MusicMoodChip, forceRefresh: Boolean = false) {
+        homeLoadJob?.cancel()
         homeLoadMoreJob?.cancel()
         homeContinuationToken = null
         homePageIndex = 1
         fallbackFeedIndex = 0
         seenShelfSignatures.clear()
+        val reqSeq = homeRequestSeq.incrementAndGet()
+        val selectedEcho = _browseState.value.selectedEchoProviderId
 
-        viewModelScope.launch {
+        homeLoadJob = viewModelScope.launch {
             _browseState.update {
                 it.copy(
                     isLoading = it.shelves.isEmpty() || forceRefresh,
@@ -235,13 +248,15 @@ class MusicViewModel @Inject constructor(
                 )
             }
             val browseId = chip.browseId ?: "FEmusic_home"
-            val selectedEcho = _browseState.value.selectedEchoProviderId
             val result = musicRepository.fetchHome(
                 browseId = browseId,
                 params = chip.params,
                 forceRefresh = forceRefresh,
                 echoProviderId = selectedEcho
             )
+            if (homeRequestSeq.get() != reqSeq || _browseState.value.selectedEchoProviderId != selectedEcho) {
+                return@launch
+            }
             result.onSuccess { home ->
                 homeContinuationToken = home.continuationToken
                 val uniqueShelves = filterUniqueShelves(home.shelves)
@@ -444,12 +459,20 @@ class MusicViewModel @Inject constructor(
     }
 
     private suspend fun executeSearch(query: String, filter: MusicSearchFilter) {
+        val reqSeq = searchRequestSeq.incrementAndGet()
+        val selectedEcho = _browseState.value.selectedEchoProviderId
         _browseState.update { it.copy(isSearching = true) }
-        musicRepository.search(query, filter, echoProviderId = _browseState.value.selectedEchoProviderId)
+        musicRepository.search(query, filter, echoProviderId = selectedEcho)
             .onSuccess { shelves ->
+                if (searchRequestSeq.get() != reqSeq || _browseState.value.selectedEchoProviderId != selectedEcho) {
+                    return@onSuccess
+                }
                 _browseState.update { it.copy(isSearching = false, searchResults = shelves) }
             }
             .onFailure { err ->
+                if (searchRequestSeq.get() != reqSeq || _browseState.value.selectedEchoProviderId != selectedEcho) {
+                    return@onFailure
+                }
                 _browseState.update {
                     it.copy(
                         isSearching = false,

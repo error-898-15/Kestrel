@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,13 +27,10 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Coffee
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Extension
-import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.HistoryEdu
@@ -49,7 +45,6 @@ import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.TheaterComedy
 import androidx.compose.material.icons.filled.Theaters
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.CircularProgressIndicator
@@ -58,9 +53,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.VideoLibrary
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -102,7 +95,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -115,7 +107,6 @@ import com.kestrel.core.designsystem.rememberKestrelFling
 import com.kestrel.core.designsystem.posterReveal
 import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.rememberKestrelImageRequest
-import com.kestrel.domain.model.MangaProgressInfo
 import com.kestrel.domain.model.MangaSummary
 import kotlin.math.abs
 
@@ -175,22 +166,8 @@ fun NovelCatalogScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp),
             flingBehavior = rememberKestrelFling()
         ) {
-            // Echo-inspired Editorial Header (Light & Dark Mode safe)
+            // Clean Section Header: Title + Search + Provider Picker
             item(key = "novel_top_bar") {
-                val activeNovelSourceLabel = remember(state.selectedSourceId, state.installedNovelPlugins) {
-                    val sel = state.selectedSourceId
-                    if (sel.isNullOrBlank()) {
-                        if (state.installedNovelPlugins.isNotEmpty()) {
-                            "All Sources (${state.installedNovelPlugins.size})"
-                        } else {
-                            "No Sources"
-                        }
-                    } else {
-                        state.installedNovelPlugins.firstOrNull { ext ->
-                            ext.id == sel || ext.sources.any { it.id == sel }
-                        }?.name ?: "Selected Source"
-                    }
-                }
                 val orbBg = if (colors.isLightTheme) colors.surfaceLow else Color.White.copy(alpha = 0.09f)
                 val orbBorder = colors.borderSubtle
                 Column(
@@ -206,52 +183,14 @@ fun NovelCatalogScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Text(
-                                text = "Novels",
-                                color = colors.textPrimary,
-                                fontSize = 26.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                maxLines = 1
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(orbBg)
-                                    .border(1.dp, orbBorder, CircleShape)
-                                    .clickable { showProviderSheet = true }
-                                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(6.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (state.installedNovelPlugins.isNotEmpty()) NovelAccentBright
-                                            else colors.textMuted
-                                        )
-                                )
-                                Text(
-                                    text = activeNovelSourceLabel,
-                                    color = colors.textSecondary,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Icon(
-                                    imageVector = Icons.Filled.KeyboardArrowDown,
-                                    contentDescription = "Switch Novel Provider",
-                                    tint = colors.textMuted,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
-                        }
+                        Text(
+                            text = "Novels",
+                            color = colors.textPrimary,
+                            fontSize = 26.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            modifier = Modifier.weight(1f)
+                        )
 
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -276,24 +215,6 @@ fun NovelCatalogScreen(
                                     modifier = Modifier.size(19.dp)
                                 )
                             }
-                            if (activeWebViewUrl != null) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .clip(CircleShape)
-                                        .background(orbBg)
-                                        .border(1.dp, orbBorder, CircleShape)
-                                        .clickable { webViewSolverUrl = activeWebViewUrl },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Public,
-                                        contentDescription = "Open Source in WebView",
-                                        tint = colors.textPrimary,
-                                        modifier = Modifier.size(19.dp)
-                                    )
-                                }
-                            }
                             Box(
                                 modifier = Modifier
                                     .size(40.dp)
@@ -313,7 +234,7 @@ fun NovelCatalogScreen(
                         }
                     }
 
-                    // Echo-style horizontal Genre filter pills
+                    // Genre filter pills
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 18.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -335,7 +256,7 @@ fun NovelCatalogScreen(
                             ) {
                                 Text(
                                     text = genre.label,
-                                    color = if (isSelected) Color.White else colors.textPrimary,
+                                    color = if (isSelected) NovelOnAccent else colors.textPrimary,
                                     fontSize = 12.5.sp,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                     maxLines = 1
@@ -761,6 +682,12 @@ fun NovelCatalogScreen(
                 onManageSources = {
                     showProviderSheet = false
                     onOpenNovelSources()
+                },
+                onOpenWebView = activeWebViewUrl?.let { targetUrl ->
+                    {
+                        showProviderSheet = false
+                        webViewSolverUrl = targetUrl
+                    }
                 },
                 onDismiss = { showProviderSheet = false }
             )
@@ -1271,6 +1198,7 @@ private fun NovelProviderSelectorSheet(
     selectedSourceId: String?,
     onSelectSource: (String?) -> Unit,
     onManageSources: () -> Unit,
+    onOpenWebView: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val colors = KestrelTheme.colors
@@ -1488,6 +1416,34 @@ private fun NovelProviderSelectorSheet(
                             )
                         }
                     }
+                }
+            }
+
+            if (onOpenWebView != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(colors.surfaceLow)
+                        .border(1.dp, colors.borderSubtle, RoundedCornerShape(14.dp))
+                        .clickable(onClick = onOpenWebView)
+                        .padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Public,
+                        contentDescription = null,
+                        tint = colors.textPrimary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Open Active Source in WebView",
+                        color = colors.textPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
 

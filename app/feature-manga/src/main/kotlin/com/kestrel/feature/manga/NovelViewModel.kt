@@ -315,17 +315,24 @@ class NovelCatalogViewModel @Inject constructor(
     fun loadMore() {
         val state = _uiState.value
         if (state.isLoading || state.isLoadingMore || !state.hasNextPage) return
+        val requestId = catalogRequestSeq.get()
+        val requestedSourceId = state.selectedSourceId
+        val requestedCategory = state.selectedCategory
+        val requestedQuery = state.query.trim()
         val nextPage = state.currentPage + 1
         loadMoreJob?.cancel()
         loadMoreJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoadingMore = true) }
-            val categoryToken = state.selectedCategory.searchToken
-            val result = if (state.query.isNotBlank()) {
-                mangaRepository.searchNovels(state.query.trim(), state.selectedSourceId, nextPage)
+            val categoryToken = requestedCategory.searchToken
+            val result = if (requestedQuery.isNotBlank()) {
+                mangaRepository.searchNovels(requestedQuery, requestedSourceId, nextPage)
             } else if (categoryToken != null) {
-                mangaRepository.searchNovels(categoryToken, state.selectedSourceId, nextPage)
+                mangaRepository.searchNovels(categoryToken, requestedSourceId, nextPage)
             } else {
-                mangaRepository.browseNovelsPopular(state.selectedSourceId, nextPage)
+                mangaRepository.browseNovelsPopular(requestedSourceId, nextPage)
+            }
+            if (catalogRequestSeq.get() != requestId || _uiState.value.selectedSourceId != requestedSourceId) {
+                return@launch
             }
             result
                 .onSuccess { page ->

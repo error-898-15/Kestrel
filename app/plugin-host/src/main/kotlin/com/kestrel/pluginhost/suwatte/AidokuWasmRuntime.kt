@@ -11,6 +11,7 @@ import com.dylibso.chicory.wasm.types.FunctionImport
 import com.dylibso.chicory.wasm.types.FunctionType
 import com.dylibso.chicory.wasm.types.ValType
 import com.kestrel.core.network.KestrelCookieJar
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -18,9 +19,13 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup
+import org.jsoup.nodes.Comment
+import org.jsoup.nodes.DataNode
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import org.jsoup.nodes.Entities
+import org.jsoup.nodes.Node
+import org.jsoup.nodes.TextNode
 import org.jsoup.select.Elements
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -101,6 +106,13 @@ class AidokuWasmRuntime(
         class HtmlDoc(val doc: Document) : HostResource()
         class HtmlElem(val elem: Element) : HostResource()
         class HtmlList(val elems: Elements) : HostResource()
+        class HtmlNode(val node: Node) : HostResource()
+        class HtmlNodeList(val nodes: List<Node>) : HostResource()
+        class WebViewSession(
+            var url: String = "",
+            var html: String = "",
+            var loaded: Boolean = false
+        ) : HostResource()
     }
 
     private val lock = Any()
@@ -291,7 +303,8 @@ class AidokuWasmRuntime(
                 if (imp is FunctionImport) {
                     val fnType = typeSection.getType(imp.typeIndex())
                     val key = "${imp.module()}.${imp.name()}"
-                    val handler = knownHandlers[key] ?: createDefaultStubHandler(key, fnType)
+                    val rawHandler = knownHandlers[key] ?: createDefaultStubHandler(key, fnType)
+                    val handler = adaptReturnArity(rawHandler, fnType)
                     importsBuilder.addFunction(HostFunction(imp.module(), imp.name(), fnType, handler))
                 }
             }
@@ -442,7 +455,7 @@ class AidokuWasmRuntime(
             longArrayOf(0L)
         }
         m["net.set_timeout"] = WasmFunctionHandle { _, _ -> longArrayOf(0L) }
-        m["net.set_rate_limit"] = WasmFunctionHandle { _, _ -> null }
+        m["net.set_rate_limit"] = WasmFunctionHandle { _, _ -> longArrayOf() }
         m["net.send"] = WasmFunctionHandle { _, args ->
             val req = resources[args[0].toInt()] as? HostResource.HttpReq
                 ?: return@WasmFunctionHandle longArrayOf(-1L)
@@ -505,6 +518,8 @@ class AidokuWasmRuntime(
             is HostResource.HtmlDoc -> Elements(r.doc)
             is HostResource.HtmlElem -> Elements(r.elem)
             is HostResource.HtmlList -> r.elems
+            is HostResource.HtmlNode -> (r.node as? Element)?.let { Elements(it) }
+            is HostResource.HtmlNodeList -> Elements(r.nodes.filterIsInstance<Element>())
             else -> null
         }
 
@@ -512,6 +527,8 @@ class AidokuWasmRuntime(
             is HostResource.HtmlDoc -> r.doc
             is HostResource.HtmlElem -> r.elem
             is HostResource.HtmlList -> r.elems.firstOrNull()
+            is HostResource.HtmlNode -> r.node as? Element
+            is HostResource.HtmlNodeList -> r.nodes.filterIsInstance<Element>().firstOrNull()
             else -> null
         }
 
@@ -536,10 +553,16 @@ class AidokuWasmRuntime(
             longArrayOf(allocBuffer(Entities.unescape(text).toByteArray()).toLong())
         }
         m["html.kind"] = WasmFunctionHandle { _, args ->
-            val k = when (resources[args[0].toInt()]) {
+            val k = when (val r = resources[args[0].toInt()]) {
                 is HostResource.HtmlDoc -> 0
                 is HostResource.HtmlElem -> 1
-                is HostResource.HtmlList -> 2
+                is HostResource.HtmlList, is HostResource.HtmlNodeList -> 2
+                is HostResource.HtmlNode -> when (r.node) {
+                    is Element -> 1
+                    is TextNode -> 3
+                    is Comment, is DataNode -> 4
+                    else -> 3
+                }
                 else -> -1
             }
             longArrayOf(k.toLong())
@@ -565,18 +588,40 @@ class AidokuWasmRuntime(
             longArrayOf(allocResource(HostResource.HtmlElem(el)).toLong())
         }
         m["html.get"] = WasmFunctionHandle { _, args ->
-            val els = asElements(args[0].toInt()) ?: return@WasmFunctionHandle longArrayOf(-1L)
+            val rid = args[0].toInt()
             val idx = args[1].toInt()
-            val el = els.getOrNull(idx) ?: return@WasmFunctionHandle longArrayOf(-5L)
-            longArrayOf(allocResource(HostResource.HtmlElem(el)).toLong())
+            when (val r = resources[rid]) {
+                is HostResource.HtmlNodeList -> {
+                    val node = r.nodes.getOrNull(idx) ?: return@WasmFunctionHandle longArrayOf(-5L)
+                    val wrapped = if (node is Element) HostResource.HtmlElem(node) else HostResource.HtmlNode(node)
+                    longArrayOf(allocResource(wrapped).toLong())
+                }
+                else -> {
+                    val els = asElements(rid) ?: return@WasmFunctionHandle longArrayOf(-1L)
+                    val el = els.getOrNull(idx) ?: return@WasmFunctionHandle longArrayOf(-5L)
+                    longArrayOf(allocResource(HostResource.HtmlElem(el)).toLong())
+                }
+            }
         }
         m["html.size"] = WasmFunctionHandle { _, args ->
-            val els = asElements(args[0].toInt()) ?: return@WasmFunctionHandle longArrayOf(0L)
-            longArrayOf(els.size.toLong())
+            val rid = args[0].toInt()
+            val sz = when (val r = resources[rid]) {
+                is HostResource.HtmlNodeList -> r.nodes.size
+                else -> asElements(rid)?.size ?: 0
+            }
+            longArrayOf(sz.toLong())
         }
         m["html.children"] = WasmFunctionHandle { _, args ->
             val el = asFirstElement(args[0].toInt()) ?: return@WasmFunctionHandle longArrayOf(-1L)
             longArrayOf(allocResource(HostResource.HtmlList(el.children())).toLong())
+        }
+        m["html.child_nodes"] = WasmFunctionHandle { _, args ->
+            val rid = args[0].toInt()
+            val node = when (val r = resources[rid]) {
+                is HostResource.HtmlNode -> r.node
+                else -> asFirstElement(rid)
+            } ?: return@WasmFunctionHandle longArrayOf(-1L)
+            longArrayOf(allocResource(HostResource.HtmlNodeList(node.childNodes())).toLong())
         }
         m["html.parent"] = WasmFunctionHandle { _, args ->
             val p = asFirstElement(args[0].toInt())?.parent() ?: return@WasmFunctionHandle longArrayOf(-5L)
@@ -617,28 +662,70 @@ class AidokuWasmRuntime(
             longArrayOf(0L)
         }
         m["html.text"] = WasmFunctionHandle { _, args ->
-            val els = asElements(args[0].toInt()) ?: return@WasmFunctionHandle longArrayOf(-1L)
-            longArrayOf(allocBuffer(els.text().toByteArray()).toLong())
+            val rid = args[0].toInt()
+            val textVal = when (val r = resources[rid]) {
+                is HostResource.HtmlNode -> when (val n = r.node) {
+                    is TextNode -> n.text()
+                    is Element -> n.text()
+                    is DataNode -> n.wholeData
+                    else -> ""
+                }
+                else -> asElements(rid)?.text() ?: return@WasmFunctionHandle longArrayOf(-1L)
+            }
+            longArrayOf(allocBuffer(textVal.toByteArray()).toLong())
         }
         m["html.untrimmed_text"] = WasmFunctionHandle { _, args ->
-            val el = asFirstElement(args[0].toInt()) ?: return@WasmFunctionHandle longArrayOf(-1L)
-            longArrayOf(allocBuffer(el.wholeText().toByteArray()).toLong())
+            val rid = args[0].toInt()
+            val textVal = when (val r = resources[rid]) {
+                is HostResource.HtmlNode -> when (val n = r.node) {
+                    is TextNode -> n.wholeText
+                    is Element -> n.wholeText()
+                    is DataNode -> n.wholeData
+                    else -> ""
+                }
+                else -> asFirstElement(rid)?.wholeText() ?: return@WasmFunctionHandle longArrayOf(-1L)
+            }
+            longArrayOf(allocBuffer(textVal.toByteArray()).toLong())
         }
         m["html.own_text"] = WasmFunctionHandle { _, args ->
-            val el = asFirstElement(args[0].toInt()) ?: return@WasmFunctionHandle longArrayOf(-1L)
-            longArrayOf(allocBuffer(el.ownText().toByteArray()).toLong())
+            val rid = args[0].toInt()
+            val textVal = when (val r = resources[rid]) {
+                is HostResource.HtmlNode -> when (val n = r.node) {
+                    is TextNode -> n.text()
+                    is Element -> n.ownText()
+                    else -> ""
+                }
+                else -> asFirstElement(rid)?.ownText() ?: return@WasmFunctionHandle longArrayOf(-1L)
+            }
+            longArrayOf(allocBuffer(textVal.toByteArray()).toLong())
         }
         m["html.data"] = WasmFunctionHandle { _, args ->
-            val el = asFirstElement(args[0].toInt()) ?: return@WasmFunctionHandle longArrayOf(-1L)
-            longArrayOf(allocBuffer(el.data().toByteArray()).toLong())
+            val rid = args[0].toInt()
+            val textVal = when (val r = resources[rid]) {
+                is HostResource.HtmlNode -> when (val n = r.node) {
+                    is DataNode -> n.wholeData
+                    is Element -> n.data()
+                    else -> ""
+                }
+                else -> asFirstElement(rid)?.data() ?: return@WasmFunctionHandle longArrayOf(-1L)
+            }
+            longArrayOf(allocBuffer(textVal.toByteArray()).toLong())
         }
         m["html.html"] = WasmFunctionHandle { _, args ->
-            val els = asElements(args[0].toInt()) ?: return@WasmFunctionHandle longArrayOf(-1L)
-            longArrayOf(allocBuffer(els.html().toByteArray()).toLong())
+            val rid = args[0].toInt()
+            val htmlVal = when (val r = resources[rid]) {
+                is HostResource.HtmlNode -> r.node.outerHtml()
+                else -> asElements(rid)?.html() ?: return@WasmFunctionHandle longArrayOf(-1L)
+            }
+            longArrayOf(allocBuffer(htmlVal.toByteArray()).toLong())
         }
         m["html.outer_html"] = WasmFunctionHandle { _, args ->
-            val els = asElements(args[0].toInt()) ?: return@WasmFunctionHandle longArrayOf(-1L)
-            longArrayOf(allocBuffer(els.outerHtml().toByteArray()).toLong())
+            val rid = args[0].toInt()
+            val htmlVal = when (val r = resources[rid]) {
+                is HostResource.HtmlNode -> r.node.outerHtml()
+                else -> asElements(rid)?.outerHtml() ?: return@WasmFunctionHandle longArrayOf(-1L)
+            }
+            longArrayOf(allocBuffer(htmlVal.toByteArray()).toLong())
         }
         m["html.id"] = WasmFunctionHandle { _, args ->
             val el = asFirstElement(args[0].toInt()) ?: return@WasmFunctionHandle longArrayOf(-1L)
@@ -690,6 +777,46 @@ class AidokuWasmRuntime(
             longArrayOf(0L)
         }
 
+        // -------- js / webview --------
+        m["js.webview_create"] = WasmFunctionHandle { _, _ ->
+            longArrayOf(allocResource(HostResource.WebViewSession()).toLong())
+        }
+        m["js.webview_load_html"] = WasmFunctionHandle { inst, args ->
+            val session = resources[args[0].toInt()] as? HostResource.WebViewSession
+                ?: return@WasmFunctionHandle longArrayOf(-1L)
+            val htmlContent = if (args.size > 2) readStr(inst, args[1], args[2]) else ""
+            val urlStr = if (args.size > 4) readStr(inst, args[3], args[4]) else ""
+            session.html = htmlContent
+            session.url = urlStr
+            session.loaded = true
+            longArrayOf(0L)
+        }
+        m["js.webview_load"] = WasmFunctionHandle { _, args ->
+            val session = resources[args[0].toInt()] as? HostResource.WebViewSession
+                ?: return@WasmFunctionHandle longArrayOf(-1L)
+            val req = resources[args.getOrNull(1)?.toInt() ?: -1] as? HostResource.HttpReq
+            if (req != null) {
+                executeHttpRequest(req)
+                session.url = req.responseUrl.ifBlank { req.url }
+                session.html = req.responseBody?.decodeToString().orEmpty()
+            }
+            session.loaded = true
+            longArrayOf(0L)
+        }
+        m["js.webview_wait_for_load"] = WasmFunctionHandle { _, args ->
+            val session = resources[args.getOrNull(0)?.toInt() ?: -1] as? HostResource.WebViewSession
+                ?: return@WasmFunctionHandle longArrayOf(-1L)
+            session.loaded = true
+            longArrayOf(0L)
+        }
+        m["js.webview_eval"] = WasmFunctionHandle { inst, args ->
+            val session = resources[args.getOrNull(0)?.toInt() ?: -1] as? HostResource.WebViewSession
+                ?: return@WasmFunctionHandle longArrayOf(-1L)
+            val jsCode = if (args.size > 2) readStr(inst, args[1], args[2]) else ""
+            val evalOut = evaluateAidokuWebViewScript(session, jsCode)
+            longArrayOf(allocBuffer(evalOut.toByteArray(Charsets.UTF_8)).toLong())
+        }
+
         return m
     }
 
@@ -734,6 +861,59 @@ class AidokuWasmRuntime(
         } catch (t: Throwable) {
             Log.w(TAG, "Aidoku net.send failed for ${req.url}: ${t.message}")
             -10
+        }
+    }
+
+    private fun adaptReturnArity(
+        delegate: WasmFunctionHandle,
+        fnType: FunctionType
+    ): WasmFunctionHandle = WasmFunctionHandle { inst, args ->
+        val raw = delegate.apply(inst, args)
+        val expected = fnType.returns().size
+        when {
+            expected == 0 -> null
+            raw == null || raw.isEmpty() -> LongArray(expected) { idx ->
+                if (fnType.returns()[idx] == ValType.I32) 0L else 0L
+            }
+            raw.size == expected -> raw
+            else -> LongArray(expected) { idx -> raw.getOrElse(idx) { 0L } }
+        }
+    }
+
+    private fun evaluateAidokuWebViewScript(session: HostResource.WebViewSession, script: String): String {
+        val trimmed = script.trim()
+        if (trimmed.isBlank()) return ""
+        val doc = runCatching { Jsoup.parse(session.html, session.url.ifBlank { "https://localhost/" }) }.getOrNull()
+        return when {
+            trimmed == "document.body.innerText" || trimmed == "document.body.textContent" ->
+                doc?.body()?.text().orEmpty()
+            trimmed == "document.documentElement.innerHTML" || trimmed == "document.body.innerHTML" ->
+                doc?.body()?.html().orEmpty()
+            trimmed == "document.documentElement.outerHTML" ->
+                doc?.outerHtml().orEmpty()
+            trimmed == "window.location.href" || trimmed == "location.href" ->
+                session.url
+            trimmed == "document.cookie" ->
+                session.url.toHttpUrlOrNull()?.let { httpUrl ->
+                    KestrelCookieJar.loadForRequest(httpUrl).joinToString("; ") { "${it.name}=${it.value}" }
+                }.orEmpty()
+            trimmed == "navigator.userAgent" ->
+                KestrelCookieJar.getEffectiveUserAgent(session.url.ifBlank { "https://localhost/" })
+            trimmed.startsWith("document.querySelector") -> {
+                val sel = Regex("document\\.querySelector(?:All)?\\([\"']([^\"']+)[\"']\\)")
+                    .find(trimmed)?.groupValues?.getOrNull(1)
+                val el = if (!sel.isNullOrBlank()) doc?.selectFirst(sel) else null
+                when {
+                    trimmed.contains(".href") -> el?.absUrl("href").orEmpty().ifBlank { el?.attr("href").orEmpty() }
+                    trimmed.contains(".src") -> el?.absUrl("src").orEmpty().ifBlank { el?.attr("src").orEmpty() }
+                    trimmed.contains(".innerHTML") -> el?.html().orEmpty()
+                    else -> el?.text().orEmpty()
+                }
+            }
+            else -> {
+                // Attempt simple string/HTML literal extraction or DOM text fallback without crashing WASM
+                doc?.body()?.text().orEmpty()
+            }
         }
     }
 

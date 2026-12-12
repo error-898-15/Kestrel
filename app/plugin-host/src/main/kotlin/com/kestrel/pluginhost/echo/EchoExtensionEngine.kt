@@ -15,7 +15,6 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebStorage
 import android.webkit.WebView
 import com.kestrel.core.di.IoDispatcher
-import com.kestrel.core.network.KestrelCookieJar
 import com.kestrel.domain.model.CatalogRow
 import com.kestrel.domain.model.Episode
 import com.kestrel.domain.model.MediaDetails
@@ -86,8 +85,16 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
+import java.io.InputStream
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.URLEncoder
 import java.util.Collections
+import java.util.IdentityHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 import okhttp3.OkHttpClient
@@ -180,8 +187,18 @@ class EchoExtensionEngine @Inject constructor(
         val artistCache: ConcurrentHashMap<String, Artist> = ConcurrentHashMap()
     )
 
+    private data class SpotifyAnonymousSession(
+        val accessToken: String,
+        val clientToken: String,
+        val clientId: String,
+        val expiresAtMs: Long
+    )
+
     private val loadedEntries = ConcurrentHashMap<String, LoadedEchoEntry>()
     private val entryByPluginId = ConcurrentHashMap<String, LoadedEchoEntry>()
+    @Volatile
+    private var spotifySessionCache: SpotifyAnonymousSession? = null
+    private val spotifyAuthMutex = Mutex()
     private val _installedMusicProviders = MutableStateFlow<List<EchoMusicProviderInfo>>(emptyList())
     override val installedMusicProviders: StateFlow<List<EchoMusicProviderInfo>> =
         _installedMusicProviders.asStateFlow()
@@ -265,6 +282,12 @@ class EchoExtensionEngine @Inject constructor(
             if (client is NetworkConnectionProvider) {
                 runCatching { client.setNetworkConnection(NetworkConnection.Unmetered) }
             }
+            val providerId = "echo:${plugin.internalName}"
+            val isSpotify = isSpotifyExtension(plugin, client)
+            if (isSpotify) {
+                runCatching { ensureSpotifyAnonymousAuth(client, forceRefresh = false) }
+                    .onFailure { Log.w(TAG, "Spotify anonymous auth pre-warm failed: ${it.message}") }
+            }
             runCatching { client.onInitialize() }
                 .onFailure { Log.w(TAG, "Echo onInitialize warning (${plugin.displayName}): ${it.message}") }
             if (client is LoginClient) {
@@ -273,8 +296,10 @@ class EchoExtensionEngine @Inject constructor(
             }
             runCatching { client.onExtensionSelected() }
                 .onFailure { Log.w(TAG, "Echo onExtensionSelected warning (${plugin.displayName}): ${it.message}") }
+            if (isSpotify) {
+                runCatching { ensureSpotifyAnonymousAuth(client, forceRefresh = false) }
+            }
 
-            val providerId = "echo:${plugin.internalName}"
             val isVideo = isEchoVideoExtension(plugin)
             val info = EchoMusicProviderInfo(
                 id = providerId,
@@ -324,23 +349,617 @@ class EchoExtensionEngine @Inject constructor(
 
     // ==================== EchoMusicRuntimeBridge (Music Tab) ====================
 
+    private fun isSpotifyExtension(plugin: PluginMetadata, client: ExtensionClient): Boolean {
+        val blob = "${plugin.internalName} ${plugin.displayName} ${client.javaClass.name}".lowercase()
+        return blob.contains("spotify")
+    }
+
+    private suspend fun ensureSpotifyAnonymousAuth(
+        client: ExtensionClient,
+        forceRefresh: Boolean
+    ): SpotifyAnonymousSession? = spotifyAuthMutex.withLock {
+        val now = System.currentTimeMillis()
+        val cached = spotifySessionCache
+        if (!forceRefresh && cached != null && cached.expiresAtMs - now > 120_000L) {
+            injectSpotifyCredentials(client, cached)
+            return@withLock cached
+        }
+
+        val embedUrls = listOf(
+            "https://open.spotify.com/embed/playlist/37i9dQZF1DXcBWIGoYBM5M",
+            "https://open.spotify.com/embed/track/4uLU6hMCjMI75M1A2tKUQC"
+        )
+        var accessToken = ""
+        var clientId = SPOTIFY_WEB_CLIENT_ID
+        var expiresAt = now + 3_000_000L
+
+        for (embedUrl in embedUrls) {
+            val fetched = runCatching {
+                val req = Request.Builder()
+                    .url(embedUrl)
+                    .header("User-Agent", ECHO_WEBVIEW_USER_AGENT)
+                    .header("Accept", "text/html,application/xhtml+xml")
+                    .build()
+                okHttpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use null
+                    val html = resp.body?.string().orEmpty()
+                    val match = NEXT_DATA_REGEX.find(html) ?: return@use null
+                    val root = JSONObject(match.groupValues[1])
+                    val session = root.optJSONObject("props")
+                        ?.optJSONObject("pageProps")
+                        ?.optJSONObject("state")
+                        ?.optJSONObject("settings")
+                        ?.optJSONObject("session")
+                        ?: return@use null
+                    val tok = session.optString("accessToken").trim()
+                    if (tok.isBlank()) return@use null
+                    val cid = session.optString("clientId").trim().ifBlank { SPOTIFY_WEB_CLIENT_ID }
+                    val exp = session.optLong("accessTokenExpirationTimestampMs", now + 3_000_000L)
+                    Triple(tok, cid, exp)
+                }
+            }.getOrNull()
+            if (fetched != null) {
+                accessToken = fetched.first
+                clientId = fetched.second
+                expiresAt = fetched.third
+                break
+            }
+        }
+        if (accessToken.isBlank()) return@withLock cached
+
+        val clientToken = runCatching {
+            val payload = JSONObject().put(
+                "client_data",
+                JSONObject()
+                    .put("client_version", "1.2.52.442.g3a71a760")
+                    .put("client_id", clientId)
+                    .put(
+                        "js_sdk_data",
+                        JSONObject()
+                            .put("device_brand", "unknown")
+                            .put("device_model", "unknown")
+                            .put("os", "android")
+                            .put("os_version", "14")
+                            .put("device_id", "kestrel-${pluginDeviceIdSeed()}")
+                            .put("device_type", "smartphone")
+                    )
+            )
+            val ctReq = Request.Builder()
+                .url("https://clienttoken.spotify.com/v1/clienttoken")
+                .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                .header("Accept", "application/json")
+                .header("User-Agent", ECHO_WEBVIEW_USER_AGENT)
+                .build()
+            okHttpClient.newCall(ctReq).execute().use { resp ->
+                if (!resp.isSuccessful) return@use ""
+                val json = JSONObject(resp.body?.string().orEmpty())
+                json.optJSONObject("granted_token")?.optString("token").orEmpty()
+            }
+        }.getOrDefault("")
+
+        val session = SpotifyAnonymousSession(
+            accessToken = accessToken,
+            clientToken = clientToken,
+            clientId = clientId,
+            expiresAtMs = expiresAt
+        )
+        spotifySessionCache = session
+        injectSpotifyCredentials(client, session)
+        session
+    }
+
+    private fun pluginDeviceIdSeed(): String =
+        Integer.toHexString(context.packageName.hashCode()) + "9f4b2c8e1a"
+
+    private fun injectSpotifyCredentials(root: Any, session: SpotifyAnonymousSession) {
+        val visited = IdentityHashMap<Any, Boolean>()
+        fun walk(target: Any, depth: Int) {
+            if (depth > 4 || visited.containsKey(target)) return
+            val cls = target.javaClass
+            val name = cls.name
+            if (name.startsWith("java.") ||
+                name.startsWith("javax.") ||
+                name.startsWith("kotlin.") ||
+                name.startsWith("android.") ||
+                name.startsWith("okhttp3.")
+            ) return
+            visited[target] = true
+
+            var cur: Class<*>? = cls
+            while (cur != null && cur != Any::class.java) {
+                for (field in cur.declaredFields) {
+                    val fname = field.name.lowercase()
+                    runCatching {
+                        field.isAccessible = true
+                        when {
+                            fname == "accesstoken" || fname == "bearertoken" || fname == "webaccesstoken" -> {
+                                if (field.type == String::class.java) field.set(target, session.accessToken)
+                            }
+                            fname == "clienttoken" -> {
+                                if (field.type == String::class.java && session.clientToken.isNotBlank()) {
+                                    field.set(target, session.clientToken)
+                                }
+                            }
+                            fname == "clientid" -> {
+                                if (field.type == String::class.java && session.clientId.isNotBlank()) {
+                                    field.set(target, session.clientId)
+                                }
+                            }
+                            fname.contains("expiration") || fname == "expiresat" || fname == "tokenexpiry" -> {
+                                if (field.type == Long::class.javaPrimitiveType || field.type == Long::class.javaObjectType) {
+                                    field.set(target, session.expiresAtMs)
+                                }
+                            }
+                            depth < 4 && (fname == "api" || fname == "web" || fname == "auth" ||
+                                fname.contains("client") || fname.contains("session") || fname.contains("token")) -> {
+                                val nested = field.get(target)
+                                if (nested != null && nested !is String && nested !is Number && nested !is Boolean) {
+                                    walk(nested, depth + 1)
+                                }
+                            }
+                        }
+                    }
+                }
+                cur = cur.superclass
+            }
+        }
+        walk(root, 0)
+    }
+
+    private fun Throwable.looksLikeAuthFailure(): Boolean {
+        val msg = message.orEmpty()
+        return msg.contains("unauthoriz", ignoreCase = true) ||
+            msg.contains("401", ignoreCase = true) ||
+            msg.contains("412", ignoreCase = true) ||
+            msg.contains("token", ignoreCase = true) ||
+            msg.contains("totp", ignoreCase = true) ||
+            msg.contains("expired", ignoreCase = true) ||
+            msg.contains("forbidden", ignoreCase = true) ||
+            javaClass.simpleName.contains("Unauthorized", ignoreCase = true)
+    }
+
     private suspend fun <T> withEchoAuthRetry(entry: LoadedEchoEntry, block: suspend () -> T): T {
         return try {
             block()
         } catch (t: Throwable) {
-            val msg = t.message.orEmpty()
-            val looksUnauthorized = msg.contains("unauthoriz", ignoreCase = true) ||
-                msg.contains("401", ignoreCase = true) ||
-                msg.contains("token", ignoreCase = true) ||
-                msg.contains("expired", ignoreCase = true) ||
-                t.javaClass.simpleName.contains("Unauthorized", ignoreCase = true)
-            if (!looksUnauthorized) throw t
-            Log.i(TAG, "Echo auth refresh retry for ${entry.plugin.displayName} after: $msg")
+            if (!t.looksLikeAuthFailure()) throw t
+            Log.i(TAG, "Echo auth refresh retry for ${entry.plugin.displayName} after: ${t.message}")
+            if (isSpotifyExtension(entry.plugin, entry.client)) {
+                runCatching { ensureSpotifyAnonymousAuth(entry.client, forceRefresh = true) }
+            }
             if (entry.client is LoginClient) {
                 runCatching { entry.client.setLoginUser(null) }
             }
             runCatching { entry.client.onExtensionSelected() }
             block()
+        }
+    }
+
+    private suspend fun spotifyApiGetJson(url: String, session: SpotifyAnonymousSession): JSONObject? {
+        val req = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer ${session.accessToken}")
+            .apply {
+                if (session.clientToken.isNotBlank()) header("client-token", session.clientToken)
+            }
+            .header("User-Agent", ECHO_WEBVIEW_USER_AGENT)
+            .header("Accept", "application/json")
+            .build()
+        return runCatching {
+            okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                JSONObject(resp.body?.string().orEmpty())
+            }
+        }.getOrNull()
+    }
+
+    private fun parseSpotifyTrackJson(
+        entry: LoadedEchoEntry,
+        obj: JSONObject,
+        fallbackCover: String = "",
+        fallbackAlbum: String? = null
+    ): EchoMusicItem? {
+        val id = obj.optString("id").ifBlank {
+            obj.optString("uri").substringAfterLast(":", "")
+        }.trim()
+        val title = obj.optString("name").ifBlank { obj.optString("title") }.trim()
+        if (id.isBlank() || title.isBlank()) return null
+
+        val artistNames = mutableListOf<String>()
+        val artistsArr = obj.optJSONArray("artists")
+        if (artistsArr != null) {
+            for (i in 0 until artistsArr.length()) {
+                val aName = artistsArr.optJSONObject(i)?.optString("name")?.trim().orEmpty()
+                if (aName.isNotBlank()) artistNames.add(aName)
+            }
+        }
+        val subtitleArtist = obj.optString("subtitle").trim()
+        val artistStr = artistNames.joinToString(", ").ifBlank { subtitleArtist }
+
+        val albumObj = obj.optJSONObject("album")
+        val albumTitle = albumObj?.optString("name")?.takeIf { it.isNotBlank() } ?: fallbackAlbum
+        val cover = albumObj?.optJSONArray("images")?.optJSONObject(0)?.optString("url")
+            ?.takeIf { it.isNotBlank() }
+            ?: obj.optJSONArray("images")?.optJSONObject(0)?.optString("url")?.takeIf { it.isNotBlank() }
+            ?: fallbackCover
+        val durationSec = ((obj.optLong("duration_ms", obj.optLong("duration", 0L))) / 1000L)
+            .toInt()
+            .coerceAtLeast(0)
+
+        entry.trackCache[id] = Track(
+            id = id,
+            title = title,
+            artists = artistNames.map { Artist(id = it, name = it) },
+            cover = cover.takeIf { it.isNotBlank() }?.let {
+                ImageHolder.NetworkRequestImageHolder(NetworkRequest(url = it), crop = false)
+            },
+            duration = durationSec * 1000L
+        )
+        return EchoMusicItem(
+            id = id,
+            providerId = entry.providerId,
+            title = title,
+            subtitle = artistStr,
+            artist = artistStr,
+            albumTitle = albumTitle,
+            artworkUrl = cover,
+            durationSeconds = durationSec,
+            kind = EchoMusicItemKind.TRACK
+        )
+    }
+
+    private fun fetchSpotifyEmbedPlaylist(entry: LoadedEchoEntry, playlistId: String): EchoMusicCollection? {
+        val url = "https://open.spotify.com/embed/playlist/$playlistId"
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", ECHO_WEBVIEW_USER_AGENT)
+            .build()
+        return runCatching {
+            okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val html = resp.body?.string().orEmpty()
+                val match = NEXT_DATA_REGEX.find(html) ?: return@use null
+                val root = JSONObject(match.groupValues[1])
+                val entity = root.optJSONObject("props")
+                    ?.optJSONObject("pageProps")
+                    ?.optJSONObject("state")
+                    ?.optJSONObject("data")
+                    ?.optJSONObject("entity")
+                    ?: return@use null
+                val title = entity.optString("name").ifBlank { entity.optString("title") }.ifBlank { "Spotify Playlist" }
+                val cover = entity.optJSONObject("coverArt")?.optJSONArray("sources")
+                    ?.optJSONObject(0)?.optString("url").orEmpty()
+                val rawList = entity.optJSONArray("trackList") ?: JSONArray()
+                val tracks = buildList {
+                    for (i in 0 until rawList.length()) {
+                        val tObj = rawList.optJSONObject(i) ?: continue
+                        parseSpotifyTrackJson(entry, tObj, fallbackCover = cover, fallbackAlbum = title)?.let(::add)
+                    }
+                }
+                EchoMusicCollection(
+                    id = playlistId,
+                    providerId = entry.providerId,
+                    title = title,
+                    subtitle = entity.optString("subtitle").ifBlank { "Spotify Playlist" },
+                    artworkUrl = cover,
+                    kind = EchoMusicItemKind.PLAYLIST,
+                    tracks = tracks
+                )
+            }
+        }.getOrNull()
+    }
+
+    private suspend fun fetchSpotifyHomeFallback(entry: LoadedEchoEntry): List<EchoMusicShelf> {
+        val session = ensureSpotifyAnonymousAuth(entry.client, forceRefresh = true) ?: return emptyList()
+        val shelves = mutableListOf<EchoMusicShelf>()
+
+        fetchSpotifyEmbedPlaylist(entry, "37i9dQZF1DXcBWIGoYBM5M")?.let { topHits ->
+            if (topHits.tracks.isNotEmpty()) {
+                shelves.add(
+                    EchoMusicShelf(
+                        id = "${entry.providerId}_top_hits",
+                        title = topHits.title,
+                        subtitle = "Popular Tracks",
+                        items = topHits.tracks
+                    )
+                )
+            }
+        }
+
+        spotifyApiGetJson("https://api.spotify.com/v1/browse/new-releases?limit=20", session)?.let { nrJson ->
+            val albumArr = nrJson.optJSONObject("albums")?.optJSONArray("items")
+            val albums = buildList {
+                if (albumArr != null) {
+                    for (i in 0 until albumArr.length()) {
+                        val aObj = albumArr.optJSONObject(i) ?: continue
+                        val id = aObj.optString("id")
+                        val title = aObj.optString("name")
+                        if (id.isBlank() || title.isBlank()) continue
+                        val cover = aObj.optJSONArray("images")?.optJSONObject(0)?.optString("url").orEmpty()
+                        val artistNames = buildList {
+                            val arr = aObj.optJSONArray("artists")
+                            if (arr != null) {
+                                for (j in 0 until arr.length()) {
+                                    arr.optJSONObject(j)?.optString("name")?.takeIf { it.isNotBlank() }?.let(::add)
+                                }
+                            }
+                        }
+                        val artistStr = artistNames.joinToString(", ")
+                        entry.albumCache[id] = Album(
+                            id = id,
+                            title = title,
+                            artists = artistNames.map { Artist(id = it, name = it) },
+                            cover = cover.takeIf { it.isNotBlank() }?.let {
+                                ImageHolder.NetworkRequestImageHolder(NetworkRequest(url = it), crop = false)
+                            }
+                        )
+                        add(
+                            EchoMusicItem(
+                                id = id,
+                                providerId = entry.providerId,
+                                title = title,
+                                subtitle = artistStr.ifBlank { "Album" },
+                                artist = artistStr,
+                                artworkUrl = cover,
+                                kind = EchoMusicItemKind.ALBUM
+                            )
+                        )
+                    }
+                }
+            }
+            if (albums.isNotEmpty()) {
+                shelves.add(
+                    EchoMusicShelf(
+                        id = "${entry.providerId}_new_releases",
+                        title = "New Releases",
+                        items = albums
+                    )
+                )
+            }
+        }
+
+        fetchSpotifyEmbedPlaylist(entry, "37i9dQZF1DX0XUsuxWHRQd")?.let { rap ->
+            if (rap.tracks.isNotEmpty()) {
+                shelves.add(
+                    EchoMusicShelf(
+                        id = "${entry.providerId}_trending",
+                        title = rap.title,
+                        items = rap.tracks.take(20)
+                    )
+                )
+            }
+        }
+        return shelves
+    }
+
+    private suspend fun searchSpotifyFallback(entry: LoadedEchoEntry, query: String): List<EchoMusicShelf> {
+        val session = ensureSpotifyAnonymousAuth(entry.client, forceRefresh = false) ?: return emptyList()
+        val encoded = URLEncoder.encode(query.trim(), "UTF-8")
+        val json = spotifyApiGetJson(
+            "https://api.spotify.com/v1/search?q=$encoded&type=track,album,playlist,artist&limit=15",
+            session
+        ) ?: return emptyList()
+
+        val shelves = mutableListOf<EchoMusicShelf>()
+
+        val tracksArr = json.optJSONObject("tracks")?.optJSONArray("items")
+        val tracks = buildList {
+            if (tracksArr != null) {
+                for (i in 0 until tracksArr.length()) {
+                    tracksArr.optJSONObject(i)?.let { parseSpotifyTrackJson(entry, it) }?.let(::add)
+                }
+            }
+        }
+        if (tracks.isNotEmpty()) {
+            shelves.add(EchoMusicShelf("${entry.providerId}_search_tracks", "Songs", items = tracks))
+        }
+
+        val albumsArr = json.optJSONObject("albums")?.optJSONArray("items")
+        val albums = buildList {
+            if (albumsArr != null) {
+                for (i in 0 until albumsArr.length()) {
+                    val obj = albumsArr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id")
+                    val title = obj.optString("name")
+                    if (id.isBlank() || title.isBlank()) continue
+                    val cover = obj.optJSONArray("images")?.optJSONObject(0)?.optString("url").orEmpty()
+                    val artists = buildList {
+                        val arr = obj.optJSONArray("artists")
+                        if (arr != null) for (j in 0 until arr.length()) {
+                            arr.optJSONObject(j)?.optString("name")?.takeIf { it.isNotBlank() }?.let(::add)
+                        }
+                    }
+                    val artistStr = artists.joinToString(", ")
+                    entry.albumCache[id] = Album(
+                        id = id,
+                        title = title,
+                        artists = artists.map { Artist(id = it, name = it) },
+                        cover = cover.takeIf { it.isNotBlank() }?.let {
+                            ImageHolder.NetworkRequestImageHolder(NetworkRequest(url = it), crop = false)
+                        }
+                    )
+                    add(
+                        EchoMusicItem(
+                            id = id,
+                            providerId = entry.providerId,
+                            title = title,
+                            subtitle = artistStr.ifBlank { "Album" },
+                            artist = artistStr,
+                            artworkUrl = cover,
+                            kind = EchoMusicItemKind.ALBUM
+                        )
+                    )
+                }
+            }
+        }
+        if (albums.isNotEmpty()) {
+            shelves.add(EchoMusicShelf("${entry.providerId}_search_albums", "Albums", items = albums))
+        }
+
+        val artistsArr = json.optJSONObject("artists")?.optJSONArray("items")
+        val artists = buildList {
+            if (artistsArr != null) {
+                for (i in 0 until artistsArr.length()) {
+                    val obj = artistsArr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id")
+                    val name = obj.optString("name")
+                    if (id.isBlank() || name.isBlank()) continue
+                    val cover = obj.optJSONArray("images")?.optJSONObject(0)?.optString("url").orEmpty()
+                    entry.artistCache[id] = Artist(
+                        id = id,
+                        name = name,
+                        cover = cover.takeIf { it.isNotBlank() }?.let {
+                            ImageHolder.NetworkRequestImageHolder(NetworkRequest(url = it), crop = false)
+                        }
+                    )
+                    add(
+                        EchoMusicItem(
+                            id = id,
+                            providerId = entry.providerId,
+                            title = name,
+                            subtitle = "Artist",
+                            artist = name,
+                            artworkUrl = cover,
+                            kind = EchoMusicItemKind.ARTIST
+                        )
+                    )
+                }
+            }
+        }
+        if (artists.isNotEmpty()) {
+            shelves.add(EchoMusicShelf("${entry.providerId}_search_artists", "Artists", items = artists))
+        }
+
+        val playlistsArr = json.optJSONObject("playlists")?.optJSONArray("items")
+        val playlists = buildList {
+            if (playlistsArr != null) {
+                for (i in 0 until playlistsArr.length()) {
+                    val obj = playlistsArr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id")
+                    val name = obj.optString("name")
+                    if (id.isBlank() || name.isBlank()) continue
+                    val cover = obj.optJSONArray("images")?.optJSONObject(0)?.optString("url").orEmpty()
+                    val owner = obj.optJSONObject("owner")?.optString("display_name").orEmpty()
+                    entry.playlistCache[id] = Playlist(
+                        id = id,
+                        title = name,
+                        isEditable = false,
+                        cover = cover.takeIf { it.isNotBlank() }?.let {
+                            ImageHolder.NetworkRequestImageHolder(NetworkRequest(url = it), crop = false)
+                        }
+                    )
+                    add(
+                        EchoMusicItem(
+                            id = id,
+                            providerId = entry.providerId,
+                            title = name,
+                            subtitle = owner.ifBlank { "Playlist" },
+                            artist = owner,
+                            artworkUrl = cover,
+                            kind = EchoMusicItemKind.PLAYLIST
+                        )
+                    )
+                }
+            }
+        }
+        if (playlists.isNotEmpty()) {
+            shelves.add(EchoMusicShelf("${entry.providerId}_search_playlists", "Playlists", items = playlists))
+        }
+        return shelves
+    }
+
+    private suspend fun loadSpotifyCollectionFallback(
+        entry: LoadedEchoEntry,
+        itemId: String,
+        kind: EchoMusicItemKind
+    ): EchoMusicCollection? {
+        val session = ensureSpotifyAnonymousAuth(entry.client, forceRefresh = false) ?: return null
+        return when (kind) {
+            EchoMusicItemKind.ALBUM -> {
+                val json = spotifyApiGetJson("https://api.spotify.com/v1/albums/$itemId", session) ?: return null
+                val title = json.optString("name").ifBlank { itemId }
+                val cover = json.optJSONArray("images")?.optJSONObject(0)?.optString("url").orEmpty()
+                val artists = buildList {
+                    val arr = json.optJSONArray("artists")
+                    if (arr != null) for (i in 0 until arr.length()) {
+                        arr.optJSONObject(i)?.optString("name")?.takeIf { it.isNotBlank() }?.let(::add)
+                    }
+                }
+                val trackArr = json.optJSONObject("tracks")?.optJSONArray("items") ?: JSONArray()
+                val tracks = buildList {
+                    for (i in 0 until trackArr.length()) {
+                        trackArr.optJSONObject(i)?.let {
+                            parseSpotifyTrackJson(entry, it, fallbackCover = cover, fallbackAlbum = title)
+                        }?.let(::add)
+                    }
+                }
+                EchoMusicCollection(
+                    id = itemId,
+                    providerId = entry.providerId,
+                    title = title,
+                    subtitle = artists.joinToString(", "),
+                    artworkUrl = cover,
+                    kind = EchoMusicItemKind.ALBUM,
+                    tracks = tracks
+                )
+            }
+
+            EchoMusicItemKind.PLAYLIST -> fetchSpotifyEmbedPlaylist(entry, itemId)
+
+            EchoMusicItemKind.ARTIST -> {
+                val artistJson = spotifyApiGetJson("https://api.spotify.com/v1/artists/$itemId", session)
+                val topJson = spotifyApiGetJson("https://api.spotify.com/v1/artists/$itemId/top-tracks?market=US", session)
+                val albumsJson = spotifyApiGetJson("https://api.spotify.com/v1/artists/$itemId/albums?limit=15", session)
+                val name = artistJson?.optString("name")?.ifBlank { itemId } ?: itemId
+                val cover = artistJson?.optJSONArray("images")?.optJSONObject(0)?.optString("url").orEmpty()
+                val topArr = topJson?.optJSONArray("tracks") ?: JSONArray()
+                val tracks = buildList {
+                    for (i in 0 until topArr.length()) {
+                        topArr.optJSONObject(i)?.let { parseSpotifyTrackJson(entry, it, fallbackCover = cover) }?.let(::add)
+                    }
+                }
+                val albumArr = albumsJson?.optJSONArray("items") ?: JSONArray()
+                val albumItems = buildList {
+                    for (i in 0 until albumArr.length()) {
+                        val obj = albumArr.optJSONObject(i) ?: continue
+                        val aid = obj.optString("id")
+                        val atitle = obj.optString("name")
+                        if (aid.isBlank() || atitle.isBlank()) continue
+                        val acover = obj.optJSONArray("images")?.optJSONObject(0)?.optString("url").orEmpty()
+                        add(
+                            EchoMusicItem(
+                                id = aid,
+                                providerId = entry.providerId,
+                                title = atitle,
+                                subtitle = name,
+                                artist = name,
+                                artworkUrl = acover,
+                                kind = EchoMusicItemKind.ALBUM
+                            )
+                        )
+                    }
+                }
+                val subShelves = buildList {
+                    if (tracks.isNotEmpty()) {
+                        add(EchoMusicShelf("${entry.providerId}_artist_top", "Top Tracks", items = tracks))
+                    }
+                    if (albumItems.isNotEmpty()) {
+                        add(EchoMusicShelf("${entry.providerId}_artist_albums", "Discography", items = albumItems))
+                    }
+                }
+                EchoMusicCollection(
+                    id = itemId,
+                    providerId = entry.providerId,
+                    title = name,
+                    subtitle = "Artist",
+                    artworkUrl = cover,
+                    kind = EchoMusicItemKind.ARTIST,
+                    tracks = tracks,
+                    shelves = subShelves
+                )
+            }
+
+            else -> null
         }
     }
 
@@ -350,11 +969,21 @@ class EchoExtensionEngine @Inject constructor(
                 ?: error("Echo music provider $providerId is not loaded")
             val homeClient = entry.client as? HomeFeedClient
                 ?: error("${entry.plugin.displayName} does not provide a home feed")
-            withEchoAuthRetry(entry) {
-                val feed = homeClient.loadHomeFeed()
-                val shelves = loadFirstPageShelves(feed)
-                convertShelvesToMusicShelves(entry, shelves)
+            val primaryAttempt = runCatching {
+                withEchoAuthRetry(entry) {
+                    val feed = homeClient.loadHomeFeed()
+                    val shelves = loadFirstPageShelvesOrThrow(feed)
+                    convertShelvesToMusicShelves(entry, shelves)
+                }
             }
+            val primary = primaryAttempt.getOrNull().orEmpty()
+            if (primary.isNotEmpty()) return@runCatching primary
+
+            if (isSpotifyExtension(entry.plugin, entry.client)) {
+                val spotifyShelves = fetchSpotifyHomeFallback(entry)
+                if (spotifyShelves.isNotEmpty()) return@runCatching spotifyShelves
+            }
+            primaryAttempt.getOrThrow()
         }
     }
 
@@ -365,11 +994,21 @@ class EchoExtensionEngine @Inject constructor(
                     ?: error("Echo music provider $providerId is not loaded")
                 val searchClient = entry.client as? SearchFeedClient
                     ?: error("${entry.plugin.displayName} does not support search")
-                withEchoAuthRetry(entry) {
-                    val feed = searchClient.loadSearchFeed(query)
-                    val shelves = loadFirstPageShelves(feed)
-                    convertShelvesToMusicShelves(entry, shelves)
+                val primaryAttempt = runCatching {
+                    withEchoAuthRetry(entry) {
+                        val feed = searchClient.loadSearchFeed(query)
+                        val shelves = loadFirstPageShelvesOrThrow(feed)
+                        convertShelvesToMusicShelves(entry, shelves)
+                    }
                 }
+                val primary = primaryAttempt.getOrNull().orEmpty()
+                if (primary.isNotEmpty()) return@runCatching primary
+
+                if (isSpotifyExtension(entry.plugin, entry.client)) {
+                    val spotifyShelves = searchSpotifyFallback(entry, query)
+                    if (spotifyShelves.isNotEmpty()) return@runCatching spotifyShelves
+                }
+                primaryAttempt.getOrThrow()
             }
         }
 
@@ -381,30 +1020,48 @@ class EchoExtensionEngine @Inject constructor(
         runCatching {
             val entry = loadedEntries[providerId]
                 ?: error("Echo music provider $providerId is not loaded")
+            val isSpotify = isSpotifyExtension(entry.plugin, entry.client)
             when (kind) {
                 EchoMusicItemKind.ALBUM -> {
                     val albumClient = entry.client as? AlbumClient
                         ?: error("${entry.plugin.displayName} does not support albums")
                     val seed = entry.albumCache[itemId] ?: Album(id = itemId, title = itemId)
-                    val loaded = runCatching { albumClient.loadAlbum(seed) }.getOrDefault(seed)
-                    entry.albumCache[loaded.id] = loaded
-                    val tracks = runCatching {
-                        albumClient.loadTracks(loaded)?.let { loadFeedTracks(it) }.orEmpty()
-                    }.getOrDefault(emptyList())
-                    tracks.forEach { entry.trackCache[it.id] = it }
-                    val subShelves = runCatching {
-                        albumClient.loadFeed(loaded)?.let { loadFirstPageShelves(it) }.orEmpty()
-                    }.getOrDefault(emptyList())
+                    val loaded = runCatching {
+                        withEchoAuthRetry(entry) { albumClient.loadAlbum(seed) }
+                    }.getOrNull()
+                    if (loaded != null) {
+                        entry.albumCache[loaded.id] = loaded
+                        val tracks = runCatching {
+                            albumClient.loadTracks(loaded)?.let { loadFeedTracks(it) }.orEmpty()
+                        }.getOrDefault(emptyList())
+                        if (tracks.isNotEmpty() || !isSpotify) {
+                            tracks.forEach { entry.trackCache[it.id] = it }
+                            val subShelves = runCatching {
+                                albumClient.loadFeed(loaded)?.let { loadFirstPageShelves(it) }.orEmpty()
+                            }.getOrDefault(emptyList())
+                            return@runCatching EchoMusicCollection(
+                                id = loaded.id,
+                                providerId = providerId,
+                                title = loaded.title,
+                                subtitle = loaded.subtitle ?: loaded.artists.joinToString(", ") { it.name },
+                                description = loaded.description.orEmpty(),
+                                artworkUrl = imageUrlOf(loaded.cover),
+                                kind = EchoMusicItemKind.ALBUM,
+                                tracks = tracks.map { trackToEchoItem(entry, it) },
+                                shelves = convertShelvesToMusicShelves(entry, subShelves)
+                            )
+                        }
+                    }
+                    if (isSpotify) {
+                        loadSpotifyCollectionFallback(entry, itemId, kind)?.let { return@runCatching it }
+                    }
                     EchoMusicCollection(
-                        id = loaded.id,
+                        id = seed.id,
                         providerId = providerId,
-                        title = loaded.title,
-                        subtitle = loaded.subtitle ?: loaded.artists.joinToString(", ") { it.name },
-                        description = loaded.description.orEmpty(),
-                        artworkUrl = imageUrlOf(loaded.cover),
-                        kind = EchoMusicItemKind.ALBUM,
-                        tracks = tracks.map { trackToEchoItem(entry, it) },
-                        shelves = convertShelvesToMusicShelves(entry, subShelves)
+                        title = seed.title,
+                        subtitle = seed.artists.joinToString(", ") { it.name },
+                        artworkUrl = imageUrlOf(seed.cover),
+                        kind = EchoMusicItemKind.ALBUM
                     )
                 }
 
@@ -413,25 +1070,42 @@ class EchoExtensionEngine @Inject constructor(
                         ?: error("${entry.plugin.displayName} does not support playlists")
                     val seed = entry.playlistCache[itemId]
                         ?: Playlist(id = itemId, title = itemId, isEditable = false)
-                    val loaded = runCatching { playlistClient.loadPlaylist(seed) }.getOrDefault(seed)
-                    entry.playlistCache[loaded.id] = loaded
-                    val tracks = runCatching {
-                        loadFeedTracks(playlistClient.loadTracks(loaded))
-                    }.getOrDefault(emptyList())
-                    tracks.forEach { entry.trackCache[it.id] = it }
-                    val subShelves = runCatching {
-                        playlistClient.loadFeed(loaded)?.let { loadFirstPageShelves(it) }.orEmpty()
-                    }.getOrDefault(emptyList())
+                    val loaded = runCatching {
+                        withEchoAuthRetry(entry) { playlistClient.loadPlaylist(seed) }
+                    }.getOrNull()
+                    if (loaded != null) {
+                        entry.playlistCache[loaded.id] = loaded
+                        val tracks = runCatching {
+                            loadFeedTracks(playlistClient.loadTracks(loaded))
+                        }.getOrDefault(emptyList())
+                        if (tracks.isNotEmpty() || !isSpotify) {
+                            tracks.forEach { entry.trackCache[it.id] = it }
+                            val subShelves = runCatching {
+                                playlistClient.loadFeed(loaded)?.let { loadFirstPageShelves(it) }.orEmpty()
+                            }.getOrDefault(emptyList())
+                            return@runCatching EchoMusicCollection(
+                                id = loaded.id,
+                                providerId = providerId,
+                                title = loaded.title,
+                                subtitle = loaded.subtitle ?: loaded.authors.joinToString(", ") { it.name },
+                                description = loaded.description.orEmpty(),
+                                artworkUrl = imageUrlOf(loaded.cover),
+                                kind = EchoMusicItemKind.PLAYLIST,
+                                tracks = tracks.map { trackToEchoItem(entry, it) },
+                                shelves = convertShelvesToMusicShelves(entry, subShelves)
+                            )
+                        }
+                    }
+                    if (isSpotify) {
+                        loadSpotifyCollectionFallback(entry, itemId, kind)?.let { return@runCatching it }
+                    }
                     EchoMusicCollection(
-                        id = loaded.id,
+                        id = seed.id,
                         providerId = providerId,
-                        title = loaded.title,
-                        subtitle = loaded.subtitle ?: loaded.authors.joinToString(", ") { it.name },
-                        description = loaded.description.orEmpty(),
-                        artworkUrl = imageUrlOf(loaded.cover),
-                        kind = EchoMusicItemKind.PLAYLIST,
-                        tracks = tracks.map { trackToEchoItem(entry, it) },
-                        shelves = convertShelvesToMusicShelves(entry, subShelves)
+                        title = seed.title,
+                        subtitle = seed.authors.joinToString(", ") { it.name },
+                        artworkUrl = imageUrlOf(seed.cover),
+                        kind = EchoMusicItemKind.PLAYLIST
                     )
                 }
 
@@ -439,32 +1113,166 @@ class EchoExtensionEngine @Inject constructor(
                     val artistClient = entry.client as? ArtistClient
                         ?: error("${entry.plugin.displayName} does not support artists")
                     val seed = entry.artistCache[itemId] ?: Artist(id = itemId, name = itemId)
-                    val loaded = runCatching { artistClient.loadArtist(seed) }.getOrDefault(seed)
-                    entry.artistCache[loaded.id] = loaded
-                    val shelves = runCatching {
-                        loadFirstPageShelves(artistClient.loadFeed(loaded))
-                    }.getOrDefault(emptyList())
-                    val converted = convertShelvesToMusicShelves(entry, shelves)
-                    val tracks = converted
-                        .flatMap { it.items }
-                        .filter { it.kind == EchoMusicItemKind.TRACK }
-                        .distinctBy { it.id }
+                    val loaded = runCatching {
+                        withEchoAuthRetry(entry) { artistClient.loadArtist(seed) }
+                    }.getOrNull()
+                    if (loaded != null) {
+                        entry.artistCache[loaded.id] = loaded
+                        val shelves = runCatching {
+                            loadFirstPageShelves(artistClient.loadFeed(loaded))
+                        }.getOrDefault(emptyList())
+                        val converted = convertShelvesToMusicShelves(entry, shelves)
+                        val tracks = converted
+                            .flatMap { it.items }
+                            .filter { it.kind == EchoMusicItemKind.TRACK }
+                            .distinctBy { it.id }
+                        if (converted.isNotEmpty() || tracks.isNotEmpty() || !isSpotify) {
+                            return@runCatching EchoMusicCollection(
+                                id = loaded.id,
+                                providerId = providerId,
+                                title = loaded.name,
+                                subtitle = loaded.subtitle.orEmpty(),
+                                description = loaded.bio.orEmpty(),
+                                artworkUrl = imageUrlOf(loaded.cover),
+                                kind = EchoMusicItemKind.ARTIST,
+                                tracks = tracks,
+                                shelves = converted
+                            )
+                        }
+                    }
+                    if (isSpotify) {
+                        loadSpotifyCollectionFallback(entry, itemId, kind)?.let { return@runCatching it }
+                    }
                     EchoMusicCollection(
-                        id = loaded.id,
+                        id = seed.id,
                         providerId = providerId,
-                        title = loaded.name,
-                        subtitle = loaded.subtitle.orEmpty(),
-                        description = loaded.bio.orEmpty(),
-                        artworkUrl = imageUrlOf(loaded.cover),
-                        kind = EchoMusicItemKind.ARTIST,
-                        tracks = tracks,
-                        shelves = converted
+                        title = seed.name,
+                        subtitle = seed.subtitle.orEmpty(),
+                        artworkUrl = imageUrlOf(seed.cover),
+                        kind = EchoMusicItemKind.ARTIST
                     )
                 }
 
                 else -> error("Unsupported Echo collection kind: $kind")
             }
         }
+    }
+
+    override suspend fun resolveTrackMetadata(providerId: String, trackId: String): EchoMusicItem? =
+        withContext(ioDispatcher) {
+            val entry = loadedEntries[providerId] ?: return@withContext null
+            entry.trackCache[trackId]?.let { cached ->
+                if (cached.title.isNotBlank() && cached.title != trackId) {
+                    return@withContext trackToEchoItem(entry, cached)
+                }
+            }
+            val trackClient = entry.client as? TrackClient
+            if (trackClient != null) {
+                val seed = entry.trackCache[trackId] ?: Track(id = trackId, title = trackId)
+                val loaded = runCatching {
+                    withEchoAuthRetry(entry) { trackClient.loadTrack(seed, false) }
+                }.getOrNull()
+                if (loaded != null && loaded.title.isNotBlank()) {
+                    entry.trackCache[loaded.id] = loaded
+                    return@withContext trackToEchoItem(entry, loaded)
+                }
+            }
+            if (isSpotifyExtension(entry.plugin, entry.client)) {
+                val session = runCatching { ensureSpotifyAnonymousAuth(entry.client, false) }.getOrNull()
+                if (session != null) {
+                    val obj = spotifyApiGetJson("https://api.spotify.com/v1/tracks/$trackId", session)
+                    if (obj != null) {
+                        parseSpotifyTrackJson(entry, obj)?.let { return@withContext it }
+                    }
+                }
+            }
+            entry.trackCache[trackId]?.let { trackToEchoItem(entry, it) }
+        }
+
+    private fun extractInputProviderStream(source: Streamable.Source): Pair<ByteArray?, InputStream?>? {
+        val cls = source.javaClass
+        val methodNames = listOf("getProvider", "provider", "getInputStream", "openStream", "invoke")
+        for (mName in methodNames) {
+            val method = runCatching { cls.methods.firstOrNull { it.name == mName && it.parameterCount == 0 } }.getOrNull()
+                ?: continue
+            val value = runCatching { method.invoke(source) }.getOrNull() ?: continue
+            when (value) {
+                is ByteArray -> return value to null
+                is InputStream -> return null to value
+                else -> {
+                    val invokeMethod = runCatching {
+                        value.javaClass.methods.firstOrNull {
+                            (it.name == "invoke" || it.name == "getInputStream" || it.name == "open") && it.parameterCount == 0
+                        }
+                    }.getOrNull()
+                    val inner = invokeMethod?.let { runCatching { it.invoke(value) }.getOrNull() }
+                    if (inner is ByteArray) return inner to null
+                    if (inner is InputStream) return null to inner
+                }
+            }
+        }
+        return null
+    }
+
+    private fun startLoopbackStreamServer(bytes: ByteArray?, stream: InputStream?): String? {
+        return runCatching {
+            val payload = bytes ?: stream?.use { it.readBytes() } ?: return@runCatching null
+            if (payload.isEmpty()) return@runCatching null
+            val server = ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"))
+            val port = server.localPort
+            Thread({
+                runCatching {
+                    server.soTimeout = 30_000
+                    server.use { srv ->
+                        val socket = srv.accept()
+                        socket.use { s ->
+                            val reader = s.getInputStream().bufferedReader()
+                            var rangeStart = 0
+                            var rangeEnd = payload.size - 1
+                            var isRange = false
+                            while (true) {
+                                val line = reader.readLine() ?: break
+                                if (line.isBlank()) break
+                                if (line.startsWith("Range:", ignoreCase = true)) {
+                                    val spec = line.substringAfter("bytes=", "").trim()
+                                    val startStr = spec.substringBefore("-").trim()
+                                    val endStr = spec.substringAfter("-", "").trim()
+                                    val parsedStart = startStr.toIntOrNull()
+                                    if (parsedStart != null && parsedStart in 0 until payload.size) {
+                                        isRange = true
+                                        rangeStart = parsedStart
+                                        val parsedEnd = endStr.toIntOrNull()
+                                        if (parsedEnd != null && parsedEnd >= rangeStart) {
+                                            rangeEnd = parsedEnd.coerceAtMost(payload.size - 1)
+                                        }
+                                    }
+                                }
+                            }
+                            val len = (rangeEnd - rangeStart + 1).coerceAtLeast(0)
+                            val out = s.getOutputStream()
+                            val hdr = if (isRange) {
+                                "HTTP/1.1 206 Partial Content\r\n" +
+                                    "Content-Range: bytes $rangeStart-$rangeEnd/${payload.size}\r\n" +
+                                    "Accept-Ranges: bytes\r\n" +
+                                    "Content-Length: $len\r\n" +
+                                    "Content-Type: audio/mpeg\r\n" +
+                                    "Connection: close\r\n\r\n"
+                            } else {
+                                "HTTP/1.1 200 OK\r\n" +
+                                    "Accept-Ranges: bytes\r\n" +
+                                    "Content-Length: ${payload.size}\r\n" +
+                                    "Content-Type: audio/mpeg\r\n" +
+                                    "Connection: close\r\n\r\n"
+                            }
+                            out.write(hdr.toByteArray(Charsets.US_ASCII))
+                            out.write(payload, rangeStart, len)
+                            out.flush()
+                        }
+                    }
+                }
+            }, "kestrel-echo-loopback").start()
+            "http://127.0.0.1:$port/stream.audio"
+        }.getOrNull()
     }
 
     override suspend fun resolveStream(
@@ -477,7 +1285,12 @@ class EchoExtensionEngine @Inject constructor(
             val trackClient = entry.client as? TrackClient
                 ?: error("${entry.plugin.displayName} cannot play tracks")
             val seed = entry.trackCache[trackId] ?: Track(id = trackId, title = trackId)
-            val fullTrack = runCatching { trackClient.loadTrack(seed, false) }.getOrDefault(seed)
+            val fullTrack = withEchoAuthRetry(entry) {
+                runCatching { trackClient.loadTrack(seed, false) }.getOrElse { err ->
+                    if (err.looksLikeAuthFailure()) throw err
+                    seed
+                }
+            }
             entry.trackCache[fullTrack.id] = fullTrack
 
             val serverStreamables = fullTrack.streamables
@@ -486,9 +1299,16 @@ class EchoExtensionEngine @Inject constructor(
                 .sortedByDescending { it.quality }
 
             var bestHttp: Streamable.Source.Http? = null
+            var bestLoopbackUrl: String? = null
+            var bestLoopbackQuality = 0
+
             for (streamable in serverStreamables) {
-                val media = runCatching { trackClient.loadStreamableMedia(streamable, false) }.getOrNull()
-                    ?: continue
+                val media = withEchoAuthRetry(entry) {
+                    runCatching { trackClient.loadStreamableMedia(streamable, false) }.getOrElse { err ->
+                        if (err.looksLikeAuthFailure()) throw err
+                        null
+                    }
+                } ?: continue
                 if (media is Streamable.Media.Server) {
                     val candidates = media.sources.filterIsInstance<Streamable.Source.Http>()
                         .sortedByDescending { it.quality }
@@ -497,38 +1317,69 @@ class EchoExtensionEngine @Inject constructor(
                         bestHttp = audioFirst
                         break
                     }
+                    if (bestLoopbackUrl == null) {
+                        for (src in media.sources.sortedByDescending { it.quality }) {
+                            if (src !is Streamable.Source.Http) {
+                                val extracted = extractInputProviderStream(src)
+                                if (extracted != null) {
+                                    val loopUrl = startLoopbackStreamServer(extracted.first, extracted.second)
+                                    if (!loopUrl.isNullOrBlank()) {
+                                        bestLoopbackUrl = loopUrl
+                                        bestLoopbackQuality = src.quality
+                                        break
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
-            val chosen = bestHttp ?: error("No playable stream returned by ${entry.plugin.displayName}")
-            val url = chosen.request.url
-            val isHls = chosen.type == Streamable.SourceType.HLS || url.contains(".m3u8", ignoreCase = true)
-            val codec = when {
-                url.contains(".flac", ignoreCase = true) -> "FLAC"
-                url.contains(".opus", ignoreCase = true) -> "OPUS"
-                url.contains(".mp3", ignoreCase = true) -> "MP3"
-                isHls -> "HLS"
-                else -> "AAC"
-            }
+            if (bestHttp != null) {
+                val url = bestHttp.request.url
+                val isHls = bestHttp.type == Streamable.SourceType.HLS || url.contains(".m3u8", ignoreCase = true)
+                val codec = when {
+                    url.contains(".flac", ignoreCase = true) -> "FLAC"
+                    url.contains(".opus", ignoreCase = true) -> "OPUS"
+                    url.contains(".mp3", ignoreCase = true) -> "MP3"
+                    isHls -> "HLS"
+                    else -> "AAC"
+                }
 
-            EchoResolvedAudioStream(
-                url = url,
-                mimeType = when (codec) {
-                    "FLAC" -> "audio/flac"
-                    "MP3" -> "audio/mpeg"
-                    "OPUS" -> "audio/opus"
-                    "HLS" -> "application/x-mpegURL"
-                    else -> "audio/mp4"
-                },
-                bitrateKbps = chosen.quality,
-                codec = codec,
-                isHls = isHls,
-                headers = chosen.request.headers,
-                durationSeconds = ((fullTrack.duration ?: 0L) / 1000L).toInt().coerceAtLeast(0),
-                title = fullTrack.title.takeIf { it.isNotBlank() },
-                artist = fullTrack.artists.joinToString(", ") { it.name }.takeIf { it.isNotBlank() },
-                artworkUrl = imageUrlOf(fullTrack.cover).takeIf { it.isNotBlank() }
-            )
+                EchoResolvedAudioStream(
+                    url = url,
+                    mimeType = when (codec) {
+                        "FLAC" -> "audio/flac"
+                        "MP3" -> "audio/mpeg"
+                        "OPUS" -> "audio/opus"
+                        "HLS" -> "application/x-mpegURL"
+                        else -> "audio/mp4"
+                    },
+                    bitrateKbps = bestHttp.quality,
+                    codec = codec,
+                    isHls = isHls,
+                    headers = bestHttp.request.headers,
+                    durationSeconds = ((fullTrack.duration ?: 0L) / 1000L).toInt().coerceAtLeast(0),
+                    title = fullTrack.title.takeIf { it.isNotBlank() },
+                    artist = fullTrack.artists.joinToString(", ") { it.name }.takeIf { it.isNotBlank() },
+                    artworkUrl = imageUrlOf(fullTrack.cover).takeIf { it.isNotBlank() }
+                )
+            } else if (!bestLoopbackUrl.isNullOrBlank()) {
+                EchoResolvedAudioStream(
+                    url = bestLoopbackUrl,
+                    mimeType = "audio/mpeg",
+                    bitrateKbps = bestLoopbackQuality.coerceAtLeast(192),
+                    codec = "MP3",
+                    isHls = false,
+                    headers = emptyMap(),
+                    durationSeconds = ((fullTrack.duration ?: 0L) / 1000L).toInt().coerceAtLeast(0),
+                    title = fullTrack.title.takeIf { it.isNotBlank() },
+                    artist = fullTrack.artists.joinToString(", ") { it.name }.takeIf { it.isNotBlank() },
+                    artworkUrl = imageUrlOf(fullTrack.cover).takeIf { it.isNotBlank() }
+                )
+            } else {
+                error("No playable stream returned by ${entry.plugin.displayName}")
+            }
         }
     }
 
@@ -1477,6 +2328,11 @@ class EchoExtensionEngine @Inject constructor(
         private const val TAG = "EchoExtensionEngine"
         private const val ECHO_WEBVIEW_USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        private const val SPOTIFY_WEB_CLIENT_ID = "d8a5ed958d274c2e8ee717e6a4b0971d"
+        private val NEXT_DATA_REGEX = Regex(
+            """<script[^>]+id=["']__NEXT_DATA__["'][^>]*>(.*?)</script>""",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
+        )
         private const val ECHO_WEBVIEW_SPY_JS = """
             (function(){
               if (window.__kestrelEchoHooked) return;
@@ -1556,17 +2412,29 @@ class EchoExtensionEngine @Inject constructor(
                 blob.contains("drama")
         }
 
-        private suspend fun <T : Any> loadPagedItems(paged: PagedData<T>): List<T> =
-            runCatching { paged.loadPage(null).data }
-                .getOrElse { runCatching { paged.loadAll() }.getOrDefault(emptyList()) }
-
-        private suspend fun loadFirstPageShelves(feed: Feed<Shelf>): List<Shelf> {
-            val firstTab = feed.notSortTabs.firstOrNull() ?: feed.tabs.firstOrNull()
-            return runCatching {
-                val feedData = feed.getPagedData(firstTab)
-                loadPagedItems(feedData.pagedData)
-            }.getOrDefault(emptyList())
+        private suspend fun <T : Any> loadPagedItemsOrThrow(paged: PagedData<T>): List<T> {
+            return try {
+                paged.loadPage(null).data
+            } catch (firstErr: Throwable) {
+                try {
+                    paged.loadAll()
+                } catch (_: Throwable) {
+                    throw firstErr
+                }
+            }
         }
+
+        private suspend fun loadFirstPageShelvesOrThrow(feed: Feed<Shelf>): List<Shelf> {
+            val firstTab = feed.notSortTabs.firstOrNull() ?: feed.tabs.firstOrNull()
+            val feedData = feed.getPagedData(firstTab)
+            return loadPagedItemsOrThrow(feedData.pagedData)
+        }
+
+        private suspend fun <T : Any> loadPagedItems(paged: PagedData<T>): List<T> =
+            runCatching { loadPagedItemsOrThrow(paged) }.getOrDefault(emptyList())
+
+        private suspend fun loadFirstPageShelves(feed: Feed<Shelf>): List<Shelf> =
+            runCatching { loadFirstPageShelvesOrThrow(feed) }.getOrDefault(emptyList())
 
         private suspend fun loadFeedTracks(feed: Feed<Track>): List<Track> {
             val firstTab = feed.notSortTabs.firstOrNull() ?: feed.tabs.firstOrNull()

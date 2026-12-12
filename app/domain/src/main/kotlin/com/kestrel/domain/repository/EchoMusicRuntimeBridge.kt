@@ -93,6 +93,10 @@ interface EchoMusicRuntimeBridge {
         providerId: String,
         trackId: String
     ): Result<EchoResolvedAudioStream>
+    suspend fun resolveTrackMetadata(
+        providerId: String,
+        trackId: String
+    ): EchoMusicItem? = null
     suspend fun fetchLyrics(
         providerId: String?,
         trackId: String?,

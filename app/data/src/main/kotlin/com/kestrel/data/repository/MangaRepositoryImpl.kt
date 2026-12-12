@@ -2,7 +2,6 @@
 package com.kestrel.data.repository
 
 import android.content.Context
-import android.net.Uri
 import com.kestrel.core.di.IoDispatcher
 import com.kestrel.data.local.MangaExtensionDao
 import com.kestrel.data.local.MangaLibraryDao
@@ -39,6 +38,7 @@ import com.kestrel.pluginhost.aniyomi.TsundokuNovelSourceProvider
 import com.kestrel.pluginhost.ireader.IReaderExtensionLoader
 import com.kestrel.pluginhost.ireader.IReaderNovelProvider
 import com.kestrel.pluginhost.seanime.SeanimeRuntimeEngine
+import com.kestrel.pluginhost.sourcerepo.SourceRepoHandlerEngine
 import com.kestrel.pluginhost.suwatte.SuwattePaperbackAidokuEngine
 import com.kestrel.pluginhost.anymex.AnymeXAndLegadoRuntimeBridge
 import com.kestrel.pluginhost.anymex.AnymeXMangaNovelAdapter
@@ -81,6 +81,7 @@ class MangaRepositoryImpl @Inject constructor(
     private val anymeXAndLegadoRuntimeBridge: AnymeXAndLegadoRuntimeBridge,
     private val suwattePaperbackAidokuEngine: SuwattePaperbackAidokuEngine,
     private val seanimeRuntimeEngine: SeanimeRuntimeEngine,
+    private val sourceRepoHandlerEngine: SourceRepoHandlerEngine,
     private val appPreferences: AppPreferences,
     private val okHttpClient: OkHttpClient,
     private val json: Json,
@@ -750,6 +751,11 @@ class MangaRepositoryImpl @Inject constructor(
 
     override suspend fun uninstallExtension(extensionId: String) = withContext(ioDispatcher) {
         val current = mangaExtensionDao.getById(extensionId)?.toDomain(json) ?: return@withContext
+        sourceRepoHandlerEngine.unloadExtension(current)
+        current.sources.forEach { src ->
+            summaryCache.keys.removeIf { k -> k.startsWith("${src.id}||") }
+        }
+        summaryCache.keys.removeIf { k -> k.startsWith("${current.packageName}||") || k.startsWith("${extensionId}||") }
         extensionLoader.unloadExtension(extensionId)
         ireaderExtensionLoader.unloadExtension(extensionId)
         lnKotatsuRuntime.unload(extensionId)
@@ -1168,7 +1174,10 @@ class MangaRepositoryImpl @Inject constructor(
         ensureInstalledExtensionsLoadedInternal()
         val provider = findMangaProvider(extensionId, sourceId)
             ?: return Result.failure(IllegalStateException("Manga source is not loaded"))
-        val seed = summaryCache[mangaUrl] ?: MangaSummary(
+        val seed = summaryCache["${sourceId}||${mangaUrl}"]
+            ?: summaryCache["${provider.sourceId}||${mangaUrl}"]
+            ?: sourceRepoHandlerEngine.getCachedSummary(sourceId, mangaUrl)
+            ?: MangaSummary(
             id = "$sourceId:$mangaUrl",
             extensionId = extensionId,
             sourceId = sourceId,
@@ -1444,7 +1453,10 @@ class MangaRepositoryImpl @Inject constructor(
         }
         val scriptSource = findScriptNovelProvider(extensionId, sourceId)
             ?: return Result.failure(IllegalStateException("Novel source is not loaded"))
-        val cached = summaryCache[novelUrl] ?: MangaSummary(
+        val cached = summaryCache["${sourceId}||${novelUrl}"]
+            ?: summaryCache["${scriptSource.sourceId}||${novelUrl}"]
+            ?: sourceRepoHandlerEngine.getCachedSummary(sourceId, novelUrl)
+            ?: MangaSummary(
             id = "${scriptSource.sourceId}:${novelUrl.hashCode()}",
             extensionId = extensionId,
             sourceId = scriptSource.sourceId,
@@ -1606,7 +1618,8 @@ class MangaRepositoryImpl @Inject constructor(
     }
 
     private fun cacheSummaries(items: List<MangaSummary>) {
-        items.forEach { summaryCache[it.url] = it }
+        items.forEach { summaryCache["${it.sourceId}||${it.url}"] = it }
+        sourceRepoHandlerEngine.cacheSummaries(items)
     }
 
     private fun interleaveSuccessful(results: List<Result<MangaCatalogPage>>): List<MangaSummary> {

@@ -32,11 +32,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.DownloadForOffline
-import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.MoreVert
@@ -244,116 +241,8 @@ fun MusicScreen(
                                 viewModel.refreshEchoProviders()
                                 showProviderSheet = true
                             },
-                            onSearchClick = { viewModel.setSearchActive(!browseState.searchActive) },
-                            onDownloadsClick = {
-                                viewModel.selectChip(
-                                    MusicMoodChip(id = "downloaded", title = "Downloaded", isLocalFilter = true)
-                                )
-                            },
-                            onOfflineToggle = viewModel::toggleOfflineMode
+                            onSearchClick = { viewModel.setSearchActive(!browseState.searchActive) }
                         )
-                    }
-                    item(key = "music_echo_provider_strip") {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            item(key = "echo_src_ytm") {
-                                val isYtmSelected = browseState.selectedEchoProviderId == null
-                                Row(
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(if (isYtmSelected) colors.accent else colors.surfaceHigh.copy(alpha = 0.8f))
-                                        .border(
-                                            1.dp,
-                                            if (isYtmSelected) colors.accent else colors.borderSubtle,
-                                            CircleShape
-                                        )
-                                        .clickable { viewModel.selectEchoProvider(null) }
-                                        .padding(horizontal = 14.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.MusicNote,
-                                        contentDescription = null,
-                                        tint = if (isYtmSelected) colors.onAccent else colors.accent,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Text(
-                                        text = "YouTube Music",
-                                        color = if (isYtmSelected) colors.onAccent else colors.textPrimary,
-                                        fontSize = 12.5.sp,
-                                        fontWeight = if (isYtmSelected) FontWeight.Bold else FontWeight.Medium,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                            items(browseState.echoProviders, key = { "echo_src_${it.id}" }) { provider ->
-                                val selected = browseState.selectedEchoProviderId == provider.id
-                                Row(
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(if (selected) colors.accent else colors.surfaceHigh.copy(alpha = 0.8f))
-                                        .border(
-                                            1.dp,
-                                            if (selected) colors.accent else colors.borderSubtle,
-                                            CircleShape
-                                        )
-                                        .clickable { viewModel.selectEchoProvider(provider.id) }
-                                        .padding(horizontal = 14.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    if (!provider.iconUrl.isNullOrBlank()) {
-                                        AsyncImage(
-                                            model = rememberKestrelImageRequest(provider.iconUrl, emptyMap(), 48, 48),
-                                            contentDescription = provider.name,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier
-                                                .size(16.dp)
-                                                .clip(CircleShape)
-                                        )
-                                    }
-                                    Text(
-                                        text = provider.name,
-                                        color = if (selected) colors.onAccent else colors.textPrimary,
-                                        fontSize = 12.5.sp,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                            item(key = "echo_src_picker_chip") {
-                                Row(
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(colors.surfaceHigh.copy(alpha = 0.65f))
-                                        .border(1.dp, colors.borderSubtle, CircleShape)
-                                        .clickable {
-                                            viewModel.refreshEchoProviders()
-                                            showProviderSheet = true
-                                        }
-                                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Extension,
-                                        contentDescription = "Echo Music Providers",
-                                        tint = colors.textSecondary,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Text(
-                                        text = if (browseState.echoProviders.isEmpty()) "Echo Providers" else "Providers (${browseState.echoProviders.size + 1})",
-                                        color = colors.textPrimary,
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                        }
                     }
 
                     if (browseState.searchActive) {
@@ -732,6 +621,64 @@ fun MusicScreen(
                         Icon(
                             imageVector = Icons.Outlined.CheckCircle,
                             contentDescription = "Selected",
+                            tint = colors.accent,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
+                // Offline Library Mode quick toggle inside provider sheet
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (browseState.offlineOnlyMode) colors.accentDim else colors.surfaceHigh.copy(alpha = 0.65f))
+                        .border(
+                            width = 1.dp,
+                            color = if (browseState.offlineOnlyMode) colors.accent else colors.borderSubtle,
+                            shape = RoundedCornerShape(14.dp)
+                        )
+                        .clickable {
+                            viewModel.toggleOfflineMode()
+                            showProviderSheet = false
+                        }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(colors.surfaceHigh),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.WifiOff,
+                            contentDescription = null,
+                            tint = if (browseState.offlineOnlyMode) colors.accent else colors.textSecondary,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (browseState.offlineOnlyMode) "Offline Mode Active" else "Offline Library Mode",
+                            color = colors.textPrimary,
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = "${browseState.downloadedTracks.size} downloaded track(s) available offline",
+                            color = colors.textSecondary,
+                            fontSize = 12.sp,
+                            maxLines = 1
+                        )
+                    }
+                    if (browseState.offlineOnlyMode) {
+                        Icon(
+                            imageVector = Icons.Outlined.CheckCircle,
+                            contentDescription = "Active",
                             tint = colors.accent,
                             modifier = Modifier.size(20.dp)
                         )
@@ -1388,15 +1335,9 @@ private fun PhoneSearchResultRow(
 private fun PhoneMusicHeader(
     browseState: MusicBrowseUiState,
     onProviderPickerClick: () -> Unit,
-    onSearchClick: () -> Unit,
-    onDownloadsClick: () -> Unit,
-    onOfflineToggle: () -> Unit
+    onSearchClick: () -> Unit
 ) {
     val colors = KestrelTheme.colors
-    val activeProviderName = browseState.echoProviders
-        .firstOrNull { it.id == browseState.selectedEchoProviderId }
-        ?.name ?: "YouTube Music"
-    val orbBg = if (colors.isLightTheme) colors.surfaceLow else Color.White.copy(alpha = 0.09f)
 
     Row(
         modifier = Modifier
@@ -1405,67 +1346,14 @@ private fun PhoneMusicHeader(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
-        ) {
-            Text(
-                text = "Music",
-                color = colors.textPrimary,
-                fontSize = 26.sp,
-                fontWeight = FontWeight.ExtraBold,
-                maxLines = 1
-            )
-            Row(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(orbBg)
-                    .border(
-                        1.dp,
-                        if (browseState.offlineOnlyMode || browseState.selectedEchoProviderId != null) {
-                            colors.accent.copy(alpha = 0.45f)
-                        } else {
-                            colors.borderSubtle
-                        },
-                        CircleShape
-                    )
-                    .clickable(onClick = onProviderPickerClick)
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (browseState.offlineOnlyMode || browseState.selectedEchoProviderId != null) {
-                                colors.accent
-                            } else {
-                                Color(0xFF4ADE80)
-                            }
-                        )
-                )
-                Text(
-                    text = if (browseState.offlineOnlyMode) "Offline Library" else activeProviderName,
-                    color = if (browseState.offlineOnlyMode || browseState.selectedEchoProviderId != null) {
-                        colors.accent
-                    } else {
-                        colors.textSecondary
-                    },
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Icon(
-                    imageVector = Icons.Outlined.KeyboardArrowDown,
-                    contentDescription = "Switch Music Provider",
-                    tint = colors.textMuted,
-                    modifier = Modifier.size(14.dp)
-                )
-            }
-        }
+        Text(
+            text = "Music",
+            color = colors.textPrimary,
+            fontSize = 26.sp,
+            fontWeight = FontWeight.ExtraBold,
+            maxLines = 1,
+            modifier = Modifier.weight(1f)
+        )
 
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1476,38 +1364,6 @@ private fun PhoneMusicHeader(
                 contentDescription = "Search Music",
                 active = browseState.searchActive,
                 onClick = onSearchClick
-            )
-            Box {
-                HeaderGlassActionButton(
-                    icon = Icons.Outlined.DownloadForOffline,
-                    contentDescription = "Downloaded Music",
-                    active = browseState.selectedChipId == "downloaded",
-                    onClick = onDownloadsClick
-                )
-                val badgeCount = browseState.activeDownloadCount.takeIf { it > 0 }
-                    ?: browseState.downloadedTracks.size.takeIf { it > 0 }
-                if (badgeCount != null) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .clip(CircleShape)
-                            .background(colors.accent)
-                            .padding(horizontal = 5.dp, vertical = 1.dp)
-                    ) {
-                        Text(
-                            text = badgeCount.toString(),
-                            color = colors.onAccent,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-            }
-            HeaderGlassActionButton(
-                icon = Icons.Outlined.WifiOff,
-                contentDescription = "Offline Mode",
-                active = browseState.offlineOnlyMode,
-                onClick = onOfflineToggle
             )
             HeaderGlassActionButton(
                 icon = Icons.Outlined.LibraryMusic,

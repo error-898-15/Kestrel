@@ -397,10 +397,25 @@ enum class NavBarStyleMode(
     val displayName: String,
     val subtitle: String
 ) {
-    ADAPTIVE("Adaptive", "Scroll-aware responsive glass bar"),
-    ALWAYS_EXPANDED("Always Expanded", "Show icons and labels at all times"),
-    ALWAYS_COMPACT("Always Compact", "Compact floating icon-only pill"),
-    CLASSIC("Classic", "Full-width classic bottom navigation")
+    ADAPTIVE("Adaptive", "Scroll-aware responsive liquid glass bar"),
+    ALWAYS_EXPANDED("Always Expanded", "Liquid glass dock always expanded"),
+    ALWAYS_COMPACT("Always Compact", "Compact floating icon-only glass pill"),
+    CLASSIC("Classic", "Full-width classic bottom navigation"),
+    DARK_NEON_LENS("Dark Neon Lens", "Sliding translucent lens with glowing neon rim"),
+    BOUNCE("Bounce", "Spring-elevated glowing active orb above dark pill"),
+    NEON_WAVE("Neon Wave", "Animated glowing Bezier crest above active tab"),
+    SPOTLIGHT("Spotlight", "Top emitter bar casting conical light onto active tab"),
+    FLOATING_BUTTON("Floating Button", "Raised glowing circular button hovering over dock");
+
+    val isLiquidGlassStyle: Boolean
+        get() = this == ADAPTIVE || this == ALWAYS_EXPANDED || this == ALWAYS_COMPACT
+
+    val isStyledDesign: Boolean
+        get() = this == DARK_NEON_LENS ||
+            this == BOUNCE ||
+            this == NEON_WAVE ||
+            this == SPOTLIGHT ||
+            this == FLOATING_BUTTON
 }
 
 @Serializable

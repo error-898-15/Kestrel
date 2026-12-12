@@ -4,7 +4,6 @@ package com.kestrel.feature.manga
 import com.kestrel.core.designsystem.rememberKestrelFling
 import com.kestrel.core.designsystem.posterReveal
 import com.kestrel.core.designsystem.KestrelTheme
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.Spring
 import androidx.compose.foundation.layout.heightIn
@@ -49,8 +48,6 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.NorthEast
 import androidx.compose.material.icons.outlined.Search
@@ -58,7 +55,6 @@ import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -167,157 +163,50 @@ fun MangaScreen(
                     .fillMaxSize()
                     .statusBarsPadding()
             ) {
-                // Echo-inspired Editorial Header (Light & Dark Mode safe)
+                // Clean Section Header: Title + Search + Provider Picker
                 val themeColors = KestrelTheme.colors
-                val activeSourceLabel = sources.firstOrNull { it.id == state.selectedSourceId }?.name
-                    ?: if (sources.isNotEmpty()) "All Sources (${sources.size})" else "No Sources"
-                Column(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 8.dp, bottom = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
+                    Text(
+                        text = "Manga",
+                        color = themeColors.textPrimary,
+                        fontSize = 26.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f)
+                    )
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 18.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        PlumCircleAction(
+                            onClick = {
+                                if (searchExpanded && state.query.isNotBlank()) {
+                                    viewModel.onQueryChanged("")
+                                    viewModel.loadCatalog()
+                                }
+                                searchExpanded = !searchExpanded
+                            }
                         ) {
-                            Text(
-                                text = "Manga",
-                                color = themeColors.textPrimary,
-                                fontSize = 26.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                maxLines = 1
+                            Icon(
+                                imageVector = if (searchExpanded) Icons.Outlined.Close else Icons.Outlined.Search,
+                                contentDescription = "Search manga",
+                                tint = if (searchExpanded) LavenderAccent else themeColors.textPrimary,
+                                modifier = Modifier.size(19.dp)
                             )
-                            Row(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(themeColors.surfaceLow)
-                                    .border(1.dp, themeColors.borderSubtle, CircleShape)
-                                    .clickable { showProviderSheet = true }
-                                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(6.dp)
-                                        .clip(CircleShape)
-                                        .background(if (sources.isNotEmpty()) LavenderAccent else themeColors.textMuted)
-                                )
-                                Text(
-                                    text = activeSourceLabel,
-                                    color = themeColors.textSecondary,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Icon(
-                                    imageVector = Icons.Outlined.KeyboardArrowDown,
-                                    contentDescription = "Switch Manga Provider",
-                                    tint = themeColors.textMuted,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
                         }
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            PlumCircleAction(
-                                onClick = {
-                                    if (searchExpanded && state.query.isNotBlank()) {
-                                        viewModel.onQueryChanged("")
-                                        viewModel.loadCatalog()
-                                    }
-                                    searchExpanded = !searchExpanded
-                                }
-                            ) {
-                                Icon(
-                                    imageVector = if (searchExpanded) Icons.Outlined.Close else Icons.Outlined.Search,
-                                    contentDescription = "Search manga",
-                                    tint = if (searchExpanded) LavenderAccent else themeColors.textPrimary,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                            }
-                            PlumCircleAction(onClick = { showProviderSheet = true }) {
-                                Icon(
-                                    imageVector = Icons.Outlined.VideoLibrary,
-                                    contentDescription = "Select Manga Provider",
-                                    tint = if (state.selectedSourceId != null) LavenderAccent else themeColors.textPrimary,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                            }
-                            PlumCircleAction(onClick = viewModel::loadCatalog) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Refresh,
-                                    contentDescription = "Refresh manga catalog",
-                                    tint = themeColors.textPrimary,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    // Sleek Echo-style horizontal source & mode chip strip
-                    if (sources.isNotEmpty() && state.seeAllTitle == null) {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 18.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            item(key = "manga_chip_all") {
-                                val selected = state.selectedSourceId == null
-                                Box(
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(if (selected) LavenderAccent else themeColors.surfaceLow)
-                                        .border(
-                                            1.dp,
-                                            if (selected) LavenderAccent else themeColors.borderSubtle,
-                                            CircleShape
-                                        )
-                                        .clickable { viewModel.selectSource(null) }
-                                        .padding(horizontal = 14.dp, vertical = 7.dp)
-                                ) {
-                                    Text(
-                                        text = "All",
-                                        color = if (selected) themeColors.onAccent else themeColors.textPrimary,
-                                        fontSize = 12.5.sp,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                    )
-                                }
-                            }
-                            items(sources, key = { "manga_chip_${it.id}" }) { src ->
-                                val selected = state.selectedSourceId == src.id
-                                Box(
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(if (selected) LavenderAccent else themeColors.surfaceLow)
-                                        .border(
-                                            1.dp,
-                                            if (selected) LavenderAccent else themeColors.borderSubtle,
-                                            CircleShape
-                                        )
-                                        .clickable { viewModel.selectSource(src.id) }
-                                        .padding(horizontal = 14.dp, vertical = 7.dp)
-                                ) {
-                                    Text(
-                                        text = src.name,
-                                        color = if (selected) themeColors.onAccent else themeColors.textPrimary,
-                                        fontSize = 12.5.sp,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
+                        PlumCircleAction(onClick = { showProviderSheet = true }) {
+                            Icon(
+                                imageVector = Icons.Outlined.VideoLibrary,
+                                contentDescription = "Select Manga Provider",
+                                tint = if (state.selectedSourceId != null) LavenderAccent else themeColors.textPrimary,
+                                modifier = Modifier.size(19.dp)
+                            )
                         }
                     }
                 }

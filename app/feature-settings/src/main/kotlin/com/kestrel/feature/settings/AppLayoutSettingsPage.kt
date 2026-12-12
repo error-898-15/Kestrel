@@ -14,11 +14,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -29,14 +30,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Dock
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SettingsSuggest
@@ -69,7 +72,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kestrel.core.designsystem.GlassDockItem
 import com.kestrel.core.designsystem.KestrelTheme
+import com.kestrel.core.designsystem.StyledBottomNavBar
 import com.kestrel.core.designsystem.kestrelNavClearance
 import com.kestrel.core.designsystem.kestrelRadialGlow
 import com.kestrel.core.designsystem.kestrelSettingsGlass
@@ -757,16 +762,27 @@ private fun NavigationBarModalSheet(
         NavBarStyleMode.ADAPTIVE -> !isPreviewScrolled
         NavBarStyleMode.ALWAYS_EXPANDED -> true
         NavBarStyleMode.ALWAYS_COMPACT -> false
-        NavBarStyleMode.CLASSIC -> true
+        else -> true
     }
 
     val navItems = remember {
         listOf(
             "Home" to (Icons.Outlined.Home to Icons.Filled.Home),
+            "Likes" to (Icons.Outlined.FavoriteBorder to Icons.Filled.Favorite),
             "Search" to (Icons.Outlined.Search to Icons.Filled.Search),
             "Library" to (Icons.Outlined.VideoLibrary to Icons.Filled.VideoLibrary),
-            "Profile" to (Icons.Outlined.Person to Icons.Filled.Person)
+            "Alerts" to (Icons.Outlined.Notifications to Icons.Filled.Notifications)
         )
+    }
+    val previewDockItems = remember(navItems) {
+        navItems.mapIndexed { idx, (label, pair) ->
+            GlassDockItem(
+                id = "preview_$idx",
+                label = label,
+                icon = pair.first,
+                selectedIcon = pair.second
+            )
+        }
     }
 
     ModalBottomSheet(
@@ -780,23 +796,23 @@ private fun NavigationBarModalSheet(
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = "Navigation Bar",
+                text = "App Navigation Bar",
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Bold,
                 color = colors.textPrimary
             )
 
-            // Interactive Dark-Red Preview Card + Floating Preview Bar
+            // Live Interactive Preview Card + Active Bar Style
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(148.dp)
+                        .height(156.dp)
                         .clip(RoundedCornerShape(22.dp))
-                        .background(Color(0xFF0A0A0D))
+                        .background(Color(0xFF070C10))
                         .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(22.dp))
                 ) {
                     Row(
@@ -809,15 +825,15 @@ private fun NavigationBarModalSheet(
                         repeat(6) { idx ->
                             Box(
                                 modifier = Modifier
-                                    .width(98.dp)
-                                    .height(124.dp)
+                                    .width(96.dp)
+                                    .height(132.dp)
                                     .clip(RoundedCornerShape(14.dp))
                                     .background(
                                         Brush.linearGradient(
                                             colors = listOf(
-                                                Color(0xFF280B10),
-                                                colors.accent.copy(alpha = if (idx % 2 == 0) 0.58f else 0.40f),
-                                                Color(0xFF140709)
+                                                Color(0xFF0E1D24),
+                                                colors.accent.copy(alpha = if (idx % 2 == 0) 0.42f else 0.24f),
+                                                Color(0xFF080E12)
                                             )
                                         )
                                     )
@@ -825,85 +841,88 @@ private fun NavigationBarModalSheet(
                         }
                     }
 
-                    // Bottom bar preview inside viewport
-                    val isClassic = currentStyle == NavBarStyleMode.CLASSIC
-                    val pillPaddingH by animateDpAsState(
-                        targetValue = if (isClassic) 0.dp else if (previewExpanded) 18.dp else 44.dp,
-                        animationSpec = tween(220),
-                        label = "navPreviewWidth"
-                    )
-                    val barCorner = if (isClassic) 0.dp else 32.dp
-                    val barHeight = if (isClassic) 56.dp else if (previewExpanded) 58.dp else 48.dp
+                    if (currentStyle.isStyledDesign || currentStyle == NavBarStyleMode.CLASSIC) {
+                        StyledBottomNavBar(
+                            items = previewDockItems,
+                            selectedIndex = previewSelectedTab,
+                            onSelect = { previewSelectedTab = it },
+                            style = currentStyle,
+                            glassGlow = currentGlow,
+                            horizontalMargin = if (currentStyle == NavBarStyleMode.CLASSIC) 0.dp else 10.dp,
+                            bottomPadding = if (currentStyle == NavBarStyleMode.CLASSIC) 0.dp else 10.dp,
+                            modifier = Modifier.align(Alignment.BottomCenter)
+                        )
+                    } else {
+                        val pillPaddingH by animateDpAsState(
+                            targetValue = if (previewExpanded) 18.dp else 44.dp,
+                            animationSpec = tween(220),
+                            label = "navPreviewWidth"
+                        )
+                        val barCorner = 32.dp
+                        val barHeight = if (previewExpanded) 58.dp else 48.dp
 
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .padding(horizontal = pillPaddingH, vertical = if (isClassic) 0.dp else 10.dp)
-                            .then(
-                                if (currentGlow && !isClassic) {
-                                    Modifier.kestrelRadialGlow(colors.accent, alpha = 0.38f)
-                                } else {
-                                    Modifier
-                                }
-                            )
-                    ) {
-                        Row(
+                        Box(
                             modifier = Modifier
+                                .align(Alignment.BottomCenter)
                                 .fillMaxWidth()
-                                .height(barHeight)
-                                .clip(RoundedCornerShape(barCorner))
+                                .padding(horizontal = pillPaddingH, vertical = 10.dp)
                                 .then(
-                                    if (isClassic) {
-                                        Modifier
-                                            .background(Color(0xF0121216))
-                                            .border(0.5.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(0.dp))
+                                    if (currentGlow) {
+                                        Modifier.kestrelRadialGlow(colors.accent, alpha = 0.38f)
                                     } else {
-                                        Modifier.kestrelSettingsGlass(
-                                            tokens = liquid,
-                                            cornerRadius = barCorner,
-                                            elevated = true
-                                        )
+                                        Modifier
                                     }
                                 )
-                                .padding(horizontal = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceEvenly,
-                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            navItems.forEachIndexed { idx, (label, iconsPair) ->
-                                val selected = previewSelectedTab == idx
-                                val tint by animateColorAsState(
-                                    targetValue = if (selected) colors.accent else Color.White.copy(alpha = 0.72f),
-                                    animationSpec = tween(160),
-                                    label = "navPreviewTint"
-                                )
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (selected && !isClassic) Color.White.copy(alpha = 0.12f)
-                                            else Color.Transparent
-                                        )
-                                        .clickable { previewSelectedTab = idx }
-                                        .padding(vertical = 5.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.Center
-                                ) {
-                                    Icon(
-                                        imageVector = if (selected) iconsPair.second else iconsPair.first,
-                                        contentDescription = label,
-                                        tint = tint,
-                                        modifier = Modifier.size(if (previewExpanded) 19.dp else 21.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(barHeight)
+                                    .clip(RoundedCornerShape(barCorner))
+                                    .kestrelSettingsGlass(
+                                        tokens = liquid,
+                                        cornerRadius = barCorner,
+                                        elevated = true
                                     )
-                                    AnimatedVisibility(visible = previewExpanded) {
-                                        Text(
-                                            text = label,
-                                            fontSize = 10.sp,
-                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                            color = tint,
-                                            maxLines = 1
+                                    .padding(horizontal = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceEvenly,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                navItems.forEachIndexed { idx, (label, iconsPair) ->
+                                    val selected = previewSelectedTab == idx
+                                    val tint by animateColorAsState(
+                                        targetValue = if (selected) colors.accent else Color.White.copy(alpha = 0.72f),
+                                        animationSpec = tween(160),
+                                        label = "navPreviewTint"
+                                    )
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (selected) Color.White.copy(alpha = 0.12f)
+                                                else Color.Transparent
+                                            )
+                                            .clickable { previewSelectedTab = idx }
+                                            .padding(vertical = 5.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = if (selected) iconsPair.second else iconsPair.first,
+                                            contentDescription = label,
+                                            tint = tint,
+                                            modifier = Modifier.size(if (previewExpanded) 19.dp else 21.dp)
                                         )
+                                        AnimatedVisibility(visible = previewExpanded) {
+                                            Text(
+                                                text = label,
+                                                fontSize = 10.sp,
+                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                color = tint,
+                                                maxLines = 1
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -911,32 +930,54 @@ private fun NavigationBarModalSheet(
                     }
                 }
                 Text(
-                    text = "Tap the bar to try it. Scroll the preview to try adaptive sizing.",
+                    text = "Tap tabs on the preview bar to test animations and transitions.",
                     fontSize = 11.5.sp,
                     color = colors.textSecondary
                 )
             }
 
-            // 4 Style Radio Rows
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                NavBarStyleMode.entries.forEach { mode ->
+            // Selectable Navigation Bar Designs (Liquid Glass, Dark Neon Lens, Bounce, Neon Wave, Spotlight, Floating Button, Classic)
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 260.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                items(NavBarStyleMode.entries, key = { it.name }) { mode ->
                     val selected = currentStyle == mode
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
-                            .background(if (selected) colors.accentDim else Color.Transparent)
+                            .background(if (selected) colors.accentDim else Color.White.copy(alpha = 0.03f))
+                            .border(
+                                width = 1.dp,
+                                color = if (selected) colors.accent.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.05f),
+                                shape = RoundedCornerShape(14.dp)
+                            )
                             .clickable { onSelectStyle(mode) }
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(
-                            text = mode.displayName,
-                            fontSize = 15.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                            color = colors.textPrimary
-                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = mode.displayName,
+                                fontSize = 14.5.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = colors.textPrimary
+                            )
+                            Text(
+                                text = mode.subtitle,
+                                fontSize = 11.5.sp,
+                                color = colors.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                         if (selected) {
                             Icon(
                                 imageVector = Icons.Outlined.Check,
