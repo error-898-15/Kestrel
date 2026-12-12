@@ -40,6 +40,17 @@ data class ServerSearchSettings(
     val askWhereToPlay: Boolean = false
 )
 
+@Serializable
+data class ServerQueryOptions(
+    val customQuery: String = "",
+    val smartSearch: Boolean = true,
+    val searchAcrossProviders: Boolean = true,
+    val targetProviderId: String? = null,
+    val searchBatches: Boolean = false,
+    val resolution: String = "",
+    val bestReleases: Boolean = false
+)
+
 data class ServerSearchTarget(
     val originProviderId: String,
     val originDataUrl: String,
@@ -48,7 +59,8 @@ data class ServerSearchTarget(
     val year: Int? = null,
     val season: Int? = null,
     val episode: Int? = null,
-    val rawMediaUrl: String? = null
+    val rawMediaUrl: String? = null,
+    val queryOptions: ServerQueryOptions = ServerQueryOptions()
 )
 
 data class ProviderServerProgress(
@@ -58,7 +70,10 @@ data class ProviderServerProgress(
     val isFetching: Boolean,
     val streams: List<StreamSource> = emptyList(),
     val subtitles: List<SubtitleTrack> = emptyList(),
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val supportsSmartSearch: Boolean = false,
+    val smartSearchFilters: List<String> = emptyList(),
+    val isTorrentProvider: Boolean = false
 )
 
 data class MultiServerResolutionUpdate(

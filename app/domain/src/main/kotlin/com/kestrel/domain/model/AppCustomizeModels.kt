@@ -95,7 +95,34 @@ enum class TvHomeHeaderStyle(
     CINEMATIC_HERO(
         "New Dynamic Header",
         "Full-bleed dynamic hero with D-pad sync, rich metadata & 7s auto-trailer"
-    )
+    ),
+    SPLIT_POSTER_CAROUSEL(
+        "Split Poster Carousel",
+        "Left editorial details & Watch Now CTA paired with a glowing vertical poster strip"
+    ),
+    CENTERED_CINEMA_FRAME(
+        "Centered Cinema Frame",
+        "Floating widescreen cinema artwork centered over an ambient blurred backdrop"
+    ),
+    GLASS_SPLIT_SHOWCASE(
+        "Glass Split Showcase",
+        "Wide frosted-glass info card with an overlapping luminous portrait poster"
+    ),
+    FIVE_CARD_SPOTLIGHT_DECK(
+        "5-Card Spotlight Deck",
+        "Compact frosted-glass info panel alongside a 5-poster center-focused spotlight deck"
+    ),
+    WIDE_PEEK_CAROUSEL(
+        "Wide Peek Carousel",
+        "3-panel widescreen center-stage showcase with glowing active frame & side peeks"
+    ),
+    AMBIENT_GLASS_STAGE(
+        "Ambient Glass Stage",
+        "Edge-to-edge cinema banner with a floating frosted-glass bottom action dock"
+    );
+
+    val isGalleryHeader: Boolean
+        get() = this != CLASSIC && this != CINEMATIC_HERO
 }
 
 @Serializable
@@ -309,14 +336,14 @@ data class AppCustomizeSettings(
     val tvSettingsStyle: TvSettingsStyle = TvSettingsStyle.SIDEBAR,
     val tvProfilePickerOnLaunch: Boolean = false,
     val tvPureBlackSurfaces: Boolean = false,
-    val tvPosterScale: Float = 1.0f,
-    val tvEpisodeScale: Float = 1.3f,
+    val tvPosterScale: Float = 1.2f,
+    val tvEpisodeScale: Float = 1.5f,
     val tvEpisodeTextScale: Float = 1.3f,
-    val tvPlayerUiStyle: TvPlayerUiStyle = TvPlayerUiStyle.CLASSIC_HUD,
+    val tvPlayerUiStyle: TvPlayerUiStyle = TvPlayerUiStyle.CINEMA_DOCK,
     val tvHomeHeaderStyle: TvHomeHeaderStyle = TvHomeHeaderStyle.CINEMATIC_HERO,
-    val tvHeaderScale: Float = 1.0f,
-    val tvClassicPlayerButtonScale: Float = 1.0f,
-    val tvCinemaPlayerUiScale: Float = 1.0f,
+    val tvHeaderScale: Float = 1.3f,
+    val tvClassicPlayerButtonScale: Float = 1.4f,
+    val tvCinemaPlayerUiScale: Float = 1.35f,
     val tvSearchStyle: TvSearchStyle = TvSearchStyle.MODERN,
     val tvExperienceMode: TvExperienceMode = TvExperienceMode.ADVANCED,
     val tvCollapseSidebar: Boolean = true,

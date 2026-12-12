@@ -305,6 +305,12 @@ fun PlayerScreen(
     var hasCustomAudioOverride by remember(session.selectedSource.id, session.selectedEpisode?.id) {
         mutableStateOf(false)
     }
+    var hasCustomVideoOverride by remember(session.selectedSource.id, session.selectedEpisode?.id) {
+        mutableStateOf(false)
+    }
+    var tvVideoMaxHeightCap by remember(session.selectedSource.id, session.selectedEpisode?.id) {
+        mutableIntStateOf(playerCust.defaultPlaybackQuality.targetHeight.coerceAtLeast(0))
+    }
     var audioGainDb by remember { mutableIntStateOf(0) }
 
     var resizeModeIndex by remember { mutableIntStateOf(0) }
@@ -1728,6 +1734,7 @@ fun PlayerScreen(
             }
             val audioOpts = remember(currentTracks) { extractTracks(currentTracks, C.TRACK_TYPE_AUDIO) }
             val subOpts = remember(currentTracks) { extractTracks(currentTracks, C.TRACK_TYPE_TEXT) }
+            val videoOpts = remember(currentTracks) { extractVideoTracks(currentTracks) }
             val anySubSelected = subOpts.any { it.isSelected }
 
             val handleTvSeek: (Long) -> Unit = { targetMs ->
@@ -1762,6 +1769,38 @@ fun PlayerScreen(
                     .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
                     .build()
                 exoPlayer.volume = 1f
+            }
+            val handleTvSelectVideoQuality: (TrackOption) -> Unit = { opt ->
+                val group = currentTracks.groups.getOrNull(opt.groupIndex)
+                if (group != null) {
+                    hasCustomVideoOverride = true
+                    tvVideoMaxHeightCap = 0
+                    tvPlaybackManager?.notifyTrackOrLanguageChange()
+                    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                        .buildUpon()
+                        .clearVideoSizeConstraints()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false)
+                        .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, opt.trackIndex))
+                        .build()
+                }
+            }
+            val handleTvChangeVideoQualityCap: (Int) -> Unit = { capHeight ->
+                hasCustomVideoOverride = false
+                tvVideoMaxHeightCap = capHeight.coerceAtLeast(0)
+                tvPlaybackManager?.notifyTrackOrLanguageChange()
+                val builder = exoPlayer.trackSelectionParameters
+                    .buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false)
+                    .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+                if (capHeight > 0) {
+                    builder.setMaxVideoSize(Int.MAX_VALUE, capHeight)
+                } else {
+                    builder.clearVideoSizeConstraints()
+                }
+                exoPlayer.trackSelectionParameters = builder.build()
+            }
+            val handleTvResetVideoAuto: () -> Unit = {
+                handleTvChangeVideoQualityCap(playerCust.defaultPlaybackQuality.targetHeight.coerceAtLeast(0))
             }
             val handleTvSelectSubtitle: (TrackOption) -> Unit = { opt ->
                 val group = currentTracks.groups.getOrNull(opt.groupIndex)
@@ -1835,6 +1874,12 @@ fun PlayerScreen(
                     onSelectSubtitle = handleTvSelectSubtitle,
                     onDisableSubtitles = handleTvDisableSubtitles,
                     formatTimeFn = ::formatTime,
+                    videoTracks = videoOpts,
+                    hasCustomVideoOverride = hasCustomVideoOverride,
+                    videoMaxHeightCap = tvVideoMaxHeightCap,
+                    onSelectVideoQuality = handleTvSelectVideoQuality,
+                    onResetVideoAuto = handleTvResetVideoAuto,
+                    onChangeVideoQualityCap = handleTvChangeVideoQualityCap,
                     uiScale = appCustomize.tvCinemaPlayerUiScale,
                     showOsdClock = appCustomize.tvOsdClock,
                     showSizeBadges = appCustomize.tvStreamSizeBadges,
@@ -3812,6 +3857,57 @@ private fun extractTracks(tracks: Tracks, trackType: Int): List<TrackOption> {
         }
     }
     return out
+}
+
+@OptIn(UnstableApi::class)
+private fun extractVideoTracks(tracks: Tracks): List<TrackOption> {
+    data class RawVideo(val option: TrackOption, val height: Int, val bitrate: Int)
+
+    val raw = mutableListOf<RawVideo>()
+    tracks.groups.forEachIndexed { gIdx, group ->
+        if (group.type != C.TRACK_TYPE_VIDEO) return@forEachIndexed
+        for (tIdx in 0 until group.length) {
+            if (!group.isTrackSupported(tIdx, true)) continue
+            val fmt = group.getTrackFormat(tIdx)
+            val h = fmt.height
+            if (h <= 0) continue
+            val bitrate = if (fmt.averageBitrate > 0) fmt.averageBitrate else fmt.bitrate
+            val codec = fmt.codecs.orEmpty().lowercase(Locale.US).let { c ->
+                when {
+                    c.startsWith("avc") -> "H.264"
+                    c.startsWith("hev") || c.startsWith("hvc") -> "HEVC"
+                    c.startsWith("av01") -> "AV1"
+                    c.startsWith("vp09") || c.startsWith("vp9") -> "VP9"
+                    c.startsWith("dvh") || c.startsWith("dvhe") -> "Dolby Vision"
+                    else -> null
+                }
+            }
+            val meta = listOfNotNull(
+                if (fmt.width > 0) "${fmt.width}x$h" else null,
+                if (bitrate > 0) String.format(Locale.US, "%.1f Mbps", bitrate / 1_000_000f) else null,
+                codec,
+                if (fmt.frameRate > 0f) "${fmt.frameRate.roundToInt()} fps" else null
+            ).joinToString(" | ")
+            val label = if (h >= 2160) "4K (${h}p)" else "${h}p"
+            raw.add(
+                RawVideo(
+                    option = TrackOption(
+                        id = "$gIdx:$tIdx",
+                        label = label,
+                        groupIndex = gIdx,
+                        trackIndex = tIdx,
+                        isSelected = group.isTrackSelected(tIdx),
+                        subLabel = meta.ifBlank { null }
+                    ),
+                    height = h,
+                    bitrate = bitrate
+                )
+            )
+        }
+    }
+    return raw
+        .sortedWith(compareByDescending<RawVideo> { it.height }.thenByDescending { it.bitrate })
+        .map { it.option }
 }
 
 private fun inferStreamMime(src: StreamSource): String? {

@@ -12,6 +12,7 @@ import com.kestrel.domain.model.MediaDetails
 import com.kestrel.domain.model.PlaybackStartMode
 import com.kestrel.domain.model.ProviderServerProgress
 import com.kestrel.domain.model.ResolvedLinks
+import com.kestrel.domain.model.ServerQueryOptions
 import com.kestrel.domain.model.ServerSearchSettings
 import com.kestrel.domain.model.ServerSearchTarget
 import com.kestrel.domain.model.StreamSource
@@ -64,7 +65,12 @@ data class DetailsUiState(
     val downloadCompletedCount: Int = 0,
     val downloadTotalCount: Int = 0,
     val downloadError: String? = null,
-    val downloadNotice: String? = null
+    val downloadNotice: String? = null,
+    val serverQueryOptions: ServerQueryOptions = ServerQueryOptions(),
+    val allKnownProviders: List<ProviderServerProgress> = emptyList(),
+    val selectedStreamId: String? = null,
+    val isResolvingSelectedPlay: Boolean = false,
+    val serverToastMessage: String? = null
 )
 
 @HiltViewModel
@@ -227,13 +233,14 @@ class DetailsViewModel @Inject constructor(
     fun resolveForPlay(
         episode: Episode? = null,
         forceOriginOnly: Boolean? = null,
-        forceShowSheet: Boolean = false
+        forceShowSheet: Boolean = false,
+        overrideQueryOptions: ServerQueryOptions? = null
     ) {
         val details = _uiState.value.details ?: return
         val targetEpisode = episode ?: details.episodes.firstOrNull()
         val settings = serverSettings.value
 
-        if (settings.askWhereToPlay && forceOriginOnly == null && !forceShowSheet) {
+        if (settings.askWhereToPlay && forceOriginOnly == null && !forceShowSheet && overrideQueryOptions == null) {
             _uiState.update {
                 it.copy(
                     isAskWhereToPlayOpen = true,
@@ -247,6 +254,13 @@ class DetailsViewModel @Inject constructor(
         lastOnlyOriginProvider = onlyOrigin
         autoPlayedInCurrentSearch = false
 
+        val episodeChanged = _uiState.value.resolvingEpisode?.id != targetEpisode?.id
+        val effectiveQueryOptions = overrideQueryOptions ?: if (episodeChanged) {
+            ServerQueryOptions()
+        } else {
+            _uiState.value.serverQueryOptions
+        }
+
         val dataUrl = targetEpisode?.dataUrl
             ?: details.playDataUrl
             ?: details.url
@@ -259,7 +273,8 @@ class DetailsViewModel @Inject constructor(
             year = details.year,
             season = targetEpisode?.season,
             episode = targetEpisode?.episodeNumber,
-            rawMediaUrl = details.url
+            rawMediaUrl = details.url,
+            queryOptions = effectiveQueryOptions
         )
 
         val openSheetImmediately = forceShowSheet ||
@@ -282,7 +297,14 @@ class DetailsViewModel @Inject constructor(
                     linkError = null,
                     isSourceSheetOpen = openSheetImmediately,
                     serverSearchProgress = emptyList(),
-                    selectedServerFilterProviderId = null,
+                    selectedServerFilterProviderId = if (effectiveQueryOptions.searchAcrossProviders) {
+                        effectiveQueryOptions.targetProviderId
+                    } else {
+                        effectiveQueryOptions.targetProviderId
+                    },
+                    serverQueryOptions = effectiveQueryOptions,
+                    selectedStreamId = null,
+                    serverToastMessage = null,
                     completedServerCount = 0,
                     totalServerCount = 0,
                     isWaitingForAutoPlay = waitForAutoPlay
@@ -318,16 +340,27 @@ class DetailsViewModel @Inject constructor(
                     } else null
 
                     _uiState.update { state ->
+                        val mergedKnown = LinkedHashMap<String, ProviderServerProgress>()
+                        state.allKnownProviders.forEach { mergedKnown[it.providerId] = it }
+                        update.providers.forEach { mergedKnown[it.providerId] = it }
+                        val knownList = mergedKnown.values.toList()
+
                         val activeFilter = state.selectedServerFilterProviderId
-                        val keepFilter = activeFilter != null && update.providers.any { it.providerId == activeFilter }
+                        val keepFilter = activeFilter != null && knownList.any { it.providerId == activeFilter }
+                        val firstFailedMsg = update.providers.firstOrNull { !it.errorMessage.isNullOrBlank() }?.errorMessage
                         state.copy(
                             isResolvingLinks = !update.isComplete,
                             resolvedLinks = if (update.allStreams.isNotEmpty() || update.allSubtitles.isNotEmpty()) links else null,
                             serverSearchProgress = update.providers,
+                            allKnownProviders = knownList,
                             selectedServerFilterProviderId = if (keepFilter) activeFilter else null,
                             completedServerCount = update.completedCount,
                             totalServerCount = update.totalCount,
                             linkError = errorMsg,
+                            serverToastMessage = when {
+                                noStreamsAtEnd -> firstFailedMsg ?: errorMsg
+                                else -> state.serverToastMessage
+                            },
                             isWaitingForAutoPlay = if (shouldAutoPlayNow || update.isComplete) false else state.isWaitingForAutoPlay,
                             isSourceSheetOpen = when {
                                 shouldAutoPlayNow -> false
@@ -427,7 +460,115 @@ class DetailsViewModel @Inject constructor(
                 resumePositionMs = resumeMs
             )
         )
-        _uiState.update { it.copy(isSourceSheetOpen = false) }
+        _uiState.update { it.copy(isSourceSheetOpen = false, isResolvingSelectedPlay = false) }
+    }
+
+    fun selectProviderFromDropdown(providerId: String?) {
+        val currentOpts = _uiState.value.serverQueryOptions
+        val provider = _uiState.value.allKnownProviders.firstOrNull { it.providerId == providerId }
+        val nextSmart = if (provider != null && !provider.supportsSmartSearch) false else currentOpts.smartSearch
+        val nextOpts = currentOpts.copy(
+            targetProviderId = providerId,
+            searchAcrossProviders = providerId == null,
+            smartSearch = nextSmart
+        )
+        _uiState.update {
+            it.copy(
+                selectedServerFilterProviderId = providerId,
+                serverQueryOptions = nextOpts,
+                selectedStreamId = null
+            )
+        }
+        // If the provider hasn't been fetched yet or has 0 streams with different options, trigger targeted search
+        val existingStreams = _uiState.value.resolvedLinks?.streams.orEmpty()
+        val hasStreamsForSelection = if (providerId == null) {
+            existingStreams.isNotEmpty()
+        } else {
+            existingStreams.any { it.providerId == providerId }
+        }
+        if (!hasStreamsForSelection || provider?.isFetching == false && provider.streams.isEmpty()) {
+            resolveForPlay(
+                episode = _uiState.value.resolvingEpisode,
+                forceOriginOnly = lastOnlyOriginProvider,
+                forceShowSheet = true,
+                overrideQueryOptions = nextOpts
+            )
+        }
+    }
+
+    fun updateServerQueryOptions(
+        transform: (ServerQueryOptions) -> ServerQueryOptions,
+        triggerSearch: Boolean = true
+    ) {
+        val nextOpts = transform(_uiState.value.serverQueryOptions)
+        _uiState.update {
+            it.copy(
+                serverQueryOptions = nextOpts,
+                selectedServerFilterProviderId = if (nextOpts.searchAcrossProviders) null else nextOpts.targetProviderId
+            )
+        }
+        if (triggerSearch) {
+            resolveForPlay(
+                episode = _uiState.value.resolvingEpisode,
+                forceOriginOnly = lastOnlyOriginProvider,
+                forceShowSheet = true,
+                overrideQueryOptions = nextOpts
+            )
+        }
+    }
+
+    fun selectStreamCard(stream: StreamSource?) {
+        _uiState.update { state ->
+            val nextId = if (stream != null && state.selectedStreamId == stream.id) null else stream?.id
+            state.copy(selectedStreamId = nextId)
+        }
+    }
+
+    fun dismissServerToast() {
+        _uiState.update { it.copy(serverToastMessage = null) }
+    }
+
+    fun startStreamWithLazyResolution(source: StreamSource, onPlayReady: () -> Unit) {
+        if (!source.isTorrent || source.url.startsWith("magnet:", ignoreCase = true) || source.rawTorrentJson.isNullOrBlank()) {
+            startPlayback(source)
+            onPlayReady()
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isResolvingSelectedPlay = true, serverToastMessage = null) }
+            val resolved = catalogRepository.resolvePlayableStream(source).getOrElse { source }
+            _uiState.update { it.copy(isResolvingSelectedPlay = false) }
+            if (resolved.url.isBlank()) {
+                _uiState.update { it.copy(serverToastMessage = "Could not resolve magnet link for this release") }
+                return@launch
+            }
+            startPlayback(resolved)
+            onPlayReady()
+        }
+    }
+
+    fun startSelectedOrAutoPlayback(visibleStreams: List<StreamSource>, onPlayReady: () -> Unit) {
+        if (visibleStreams.isEmpty()) return
+        val selectedId = _uiState.value.selectedStreamId
+        val target = visibleStreams.firstOrNull { it.id == selectedId } ?: visibleStreams.first()
+        startStreamWithLazyResolution(target, onPlayReady)
+    }
+
+    fun resolveAndCopyStreamUrl(source: StreamSource, onResolvedUrl: (String) -> Unit) {
+        viewModelScope.launch {
+            val resolved = if (source.isTorrent && !source.url.startsWith("magnet:", true) && !source.rawTorrentJson.isNullOrBlank()) {
+                catalogRepository.resolvePlayableStream(source).getOrElse { source }
+            } else {
+                source
+            }
+            val urlToCopy = resolved.url.ifBlank { resolved.torrentDownloadUrl.orEmpty() }
+            if (urlToCopy.isNotBlank()) {
+                onResolvedUrl(urlToCopy)
+                _uiState.update { it.copy(serverToastMessage = "Copied link to clipboard") }
+            } else {
+                _uiState.update { it.copy(serverToastMessage = "No copyable link available for this release") }
+            }
+        }
     }
 
     // ==================== HIGH-SPEED DOWNLOAD PICKER ====================

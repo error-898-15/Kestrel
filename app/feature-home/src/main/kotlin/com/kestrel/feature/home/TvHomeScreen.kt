@@ -1135,9 +1135,57 @@ private fun TvHomeModernSidebarLayout(
                 activeHeroMedia = activeHeroMedia,
                 defaultContinueEntry = defaultContinueEntry
             )
-            val useCinematicHeader = customizeSettings.tvHomeHeaderStyle == TvHomeHeaderStyle.CINEMATIC_HERO
+            val headerStyle = customizeSettings.tvHomeHeaderStyle
+            val useCinematicHeader = headerStyle == TvHomeHeaderStyle.CINEMATIC_HERO
+            val useGalleryHeader = headerStyle.isGalleryHeader
 
-            if (useCinematicHeader && focusedServiceBrand == null && activeHeroMedia != null) {
+            if (useGalleryHeader && focusedServiceBrand == null && activeHeroMedia != null) {
+                val screenHeightDp = LocalConfiguration.current.screenHeightDp.dp
+                val galleryHeight = (screenHeightDp * 0.62f).coerceIn(330.dp, 540.dp) * headerScale.coerceIn(0.75f, 1.30f)
+                val inWatchlist = watchlist.any {
+                    it.mediaId == activeHeroMedia.id && it.providerId == activeHeroMedia.providerId
+                }
+                val activeDotIndex = spotlightItems.indexOfFirst {
+                    it.id == activeHeroMedia.id && it.providerId == activeHeroMedia.providerId
+                }.let { found -> if (found >= 0) found else homeManager.spotlightIndex }
+
+                TvHeaderDesignGallery(
+                    style = headerStyle,
+                    media = activeHeroMedia,
+                    spotlightItems = spotlightItems,
+                    enrichedDetails = focusedDetails,
+                    headerHeight = galleryHeight,
+                    headerScale = headerScale,
+                    rootBg = rootBg,
+                    activeProvider = activeProvider,
+                    providerCount = state.providers.size,
+                    providerLoading = state.isLoading,
+                    showTopProvider = showTopProvider,
+                    onOpenSidebar = openSidebar,
+                    onOpenProviderPicker = onOpenProviderPicker,
+                    providerButtonFocusRequester = providerButtonFocusRequester,
+                    playFocusRequester = heroPlayFocusRequester,
+                    firstRowFocusRequester = if (rows.isNotEmpty()) firstRowFocusRequester else null,
+                    inWatchlist = inWatchlist,
+                    activeSpotlightIndex = activeDotIndex,
+                    onRequestMetadata = { item -> onRequestHeroMetadata(item) },
+                    onStepSpotlight = { delta ->
+                        homeManager.stepSpotlight(delta, spotlightItems.size)
+                        spotlightItems.getOrNull(homeManager.spotlightIndex)?.let { nextItem ->
+                            onRequestHeroMetadata(nextItem)
+                        }
+                    },
+                    onSelectSpotlight = { idx ->
+                        homeManager.selectSpotlight(idx, spotlightItems.size)
+                        spotlightItems.getOrNull(homeManager.spotlightIndex)?.let { nextItem ->
+                            onRequestHeroMetadata(nextItem)
+                        }
+                    },
+                    onPlayClick = { item -> onOpenMedia(item) },
+                    onToggleWatchlist = { item -> onToggleWatchlist(item, state.heroDetails[heroKey(item)]) },
+                    onInfoClick = { item -> onOpenMedia(item) }
+                )
+            } else if (useCinematicHeader && focusedServiceBrand == null && activeHeroMedia != null) {
                 val screenHeightDp = LocalConfiguration.current.screenHeightDp.dp
                 val baseCinematicHeight = if (customizeSettings.tvFullscreenHero) {
                     (screenHeightDp * 0.72f).coerceIn(390.dp, 680.dp)
@@ -1946,7 +1994,51 @@ private fun TvHomeClassicBillboardLayout(
                     activeHeroMedia = activeHeroMedia,
                     defaultContinueEntry = defaultContinueEntry
                 )
-                if (customizeSettings.tvHomeHeaderStyle == TvHomeHeaderStyle.CINEMATIC_HERO && activeHeroMedia != null) {
+                if (customizeSettings.tvHomeHeaderStyle.isGalleryHeader && activeHeroMedia != null) {
+                    val inWatchlist = watchlist.any {
+                        it.mediaId == activeHeroMedia.id && it.providerId == activeHeroMedia.providerId
+                    }
+                    val activeDotIndex = spotlightItems.indexOfFirst {
+                        it.id == activeHeroMedia.id && it.providerId == activeHeroMedia.providerId
+                    }.let { found -> if (found >= 0) found else homeManager.spotlightIndex }
+                    TvHeaderDesignGallery(
+                        style = customizeSettings.tvHomeHeaderStyle,
+                        media = activeHeroMedia,
+                        spotlightItems = spotlightItems,
+                        enrichedDetails = focusedDetails,
+                        headerHeight = ((LocalConfiguration.current.screenHeightDp.dp - 56.dp) * 0.64f)
+                            .coerceIn(330.dp, 540.dp) * headerScale.coerceIn(0.75f, 1.30f),
+                        headerScale = headerScale,
+                        rootBg = rootBg,
+                        activeProvider = activeProvider,
+                        providerCount = state.providers.size,
+                        providerLoading = state.isLoading,
+                        showTopProvider = customizeSettings.showProviderButton && state.providers.isNotEmpty(),
+                        onOpenSidebar = null,
+                        onOpenProviderPicker = onOpenProviderPicker,
+                        providerButtonFocusRequester = providerButtonFocusRequester,
+                        playFocusRequester = null,
+                        firstRowFocusRequester = null,
+                        inWatchlist = inWatchlist,
+                        activeSpotlightIndex = activeDotIndex,
+                        onRequestMetadata = { item -> onRequestHeroMetadata(item) },
+                        onStepSpotlight = { delta ->
+                            homeManager.stepSpotlight(delta, spotlightItems.size)
+                            spotlightItems.getOrNull(homeManager.spotlightIndex)?.let { nextItem ->
+                                onRequestHeroMetadata(nextItem)
+                            }
+                        },
+                        onSelectSpotlight = { idx ->
+                            homeManager.selectSpotlight(idx, spotlightItems.size)
+                            spotlightItems.getOrNull(homeManager.spotlightIndex)?.let { nextItem ->
+                                onRequestHeroMetadata(nextItem)
+                            }
+                        },
+                        onPlayClick = { item -> onOpenMedia(item) },
+                        onToggleWatchlist = { item -> onToggleWatchlist(item, state.heroDetails[heroKey(item)]) },
+                        onInfoClick = { item -> onOpenMedia(item) }
+                    )
+                } else if (customizeSettings.tvHomeHeaderStyle == TvHomeHeaderStyle.CINEMATIC_HERO && activeHeroMedia != null) {
                     val inWatchlist = watchlist.any {
                         it.mediaId == activeHeroMedia.id && it.providerId == activeHeroMedia.providerId
                     }

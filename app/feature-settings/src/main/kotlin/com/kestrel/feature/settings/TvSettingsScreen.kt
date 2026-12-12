@@ -884,55 +884,70 @@ fun TvSettingsScreen(
                                                 color = colors.textPrimary
                                             )
                                             Text(
-                                                text = "Switch between the Existing Header or the New Dynamic Header (TV only — Phone UI is never affected).",
+                                                text = "Choose any TV Home Header style (TV only — Phone UI is never affected).",
                                                 fontSize = 12.sp,
                                                 color = colors.textSecondary
                                             )
                                         }
-                                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                            TvHomeHeaderStyle.entries.forEach { style ->
-                                                val selected = state.appCustomize.tvHomeHeaderStyle == style
-                                                Column(
-                                                    modifier = Modifier
-                                                        .weight(1f)
-                                                        .tvFocusable(
-                                                            shape = RoundedCornerShape(12.dp),
-                                                            focusedScale = 1.03f,
-                                                            focusedBorderColor = Color.White,
-                                                            unfocusedBorderColor = if (selected) colors.accent else colors.borderSubtle,
-                                                            focusedBackground = if (selected) colors.accentDim else colors.surfaceHigh,
-                                                            unfocusedBackground = if (selected) colors.accentDim else colors.surfaceLow,
-                                                            onClick = { viewModel.setTvHomeHeaderStyle(style) }
-                                                        )
-                                                        .padding(14.dp),
-                                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            TvHomeHeaderStyle.entries.chunked(2).forEach { rowStyles ->
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                                 ) {
-                                                    Row(
-                                                        modifier = Modifier.fillMaxWidth(),
-                                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                                        verticalAlignment = Alignment.CenterVertically
-                                                    ) {
-                                                        Text(
-                                                            text = style.displayName,
-                                                            fontSize = 14.sp,
-                                                            fontWeight = FontWeight.Bold,
-                                                            color = colors.textPrimary
-                                                        )
-                                                        if (selected) {
-                                                            Icon(
-                                                                imageVector = Icons.Outlined.Check,
-                                                                contentDescription = "Selected",
-                                                                tint = colors.accent,
-                                                                modifier = Modifier.size(16.dp)
+                                                    rowStyles.forEach { style ->
+                                                        val selected = state.appCustomize.tvHomeHeaderStyle == style
+                                                        Column(
+                                                            modifier = Modifier
+                                                                .weight(1f)
+                                                                .tvFocusable(
+                                                                    shape = RoundedCornerShape(12.dp),
+                                                                    focusedScale = 1.03f,
+                                                                    focusedBorderColor = Color.White,
+                                                                    unfocusedBorderColor = if (selected) colors.accent else colors.borderSubtle,
+                                                                    focusedBackground = if (selected) colors.accentDim else colors.surfaceHigh,
+                                                                    unfocusedBackground = if (selected) colors.accentDim else colors.surfaceLow,
+                                                                    onClick = { viewModel.setTvHomeHeaderStyle(style) }
+                                                                )
+                                                                .padding(14.dp),
+                                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                        ) {
+                                                            Row(
+                                                                modifier = Modifier.fillMaxWidth(),
+                                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                                verticalAlignment = Alignment.CenterVertically
+                                                            ) {
+                                                                Text(
+                                                                    text = style.displayName,
+                                                                    fontSize = 13.5.sp,
+                                                                    fontWeight = FontWeight.Bold,
+                                                                    color = colors.textPrimary,
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis,
+                                                                    modifier = Modifier.weight(1f)
+                                                                )
+                                                                if (selected) {
+                                                                    Icon(
+                                                                        imageVector = Icons.Outlined.Check,
+                                                                        contentDescription = "Selected",
+                                                                        tint = colors.accent,
+                                                                        modifier = Modifier.size(16.dp)
+                                                                    )
+                                                                }
+                                                            }
+                                                            Text(
+                                                                text = style.subtitle,
+                                                                fontSize = 11.5.sp,
+                                                                lineHeight = 16.sp,
+                                                                color = colors.textSecondary,
+                                                                maxLines = 2,
+                                                                overflow = TextOverflow.Ellipsis
                                                             )
                                                         }
                                                     }
-                                                    Text(
-                                                        text = style.subtitle,
-                                                        fontSize = 11.5.sp,
-                                                        lineHeight = 16.sp,
-                                                        color = colors.textSecondary
-                                                    )
+                                                    if (rowStyles.size == 1) {
+                                                        Spacer(modifier = Modifier.weight(1f))
+                                                    }
                                                 }
                                             }
                                         }

@@ -75,6 +75,7 @@ import kotlin.math.roundToInt
 enum class TvPlayerPopup {
     NONE,
     QUALITY,
+    VIDEO_QUALITY,
     SPEED,
     RESIZE,
     LANGUAGE,

@@ -13,9 +13,14 @@ import com.kestrel.domain.model.MediaSummary
 import com.kestrel.domain.model.PluginMetadata
 import com.kestrel.domain.model.RepoType
 import com.kestrel.domain.model.ResolvedLinks
+import com.kestrel.domain.model.ServerSearchTarget
+import com.kestrel.domain.model.StreamSource
 import com.kestrel.domain.provider.MangaSourceProvider
 import com.kestrel.domain.provider.SourceProvider
 import com.kestrel.pluginhost.AdapterRegistry
+import com.kestrel.pluginhost.seanime.SeanimeDirectResolution
+import com.kestrel.pluginhost.seanime.SeanimeDirectResolver
+import com.kestrel.pluginhost.seanime.SeanimeProviderCapabilities
 import com.kestrel.pluginhost.seanime.SeanimeRuntimeEngine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -29,8 +34,9 @@ import javax.inject.Singleton
  * `OnlineStreamingProvider`, `CustomSourceProvider`) and Seanime Manga (`MangaProvider`)
  * extensions inside [SourceRepoHandlerEngine].
  *
- * Ensures every Seanime provider executes its own JS/TS script natively with strictly
- * provider-scoped caches and never fabricates AniList catalogs.
+ * Implements [SeanimeDirectResolver] on [IsolatedVideoSourceProvider] so multi-server
+ * orchestration routes directly into Seanime's native `smartSearch` / `search` /
+ * `findEpisodes` / `findEpisodeServer` / `getTorrentMagnetLink` workflows with provider-scoped locks.
  */
 @Singleton
 class SeanimeSourceAdapter @Inject constructor(
@@ -130,7 +136,7 @@ class SeanimeSourceAdapter @Inject constructor(
     private class IsolatedVideoSourceProvider(
         private val delegate: SourceProvider,
         private val mutex: Mutex
-    ) : SourceProvider by delegate {
+    ) : SourceProvider by delegate, SeanimeDirectResolver {
         override val repoType: RepoType get() = delegate.repoType
 
         override suspend fun getCatalog(page: Int): Result<List<CatalogRow>> = mutex.withLock {
@@ -147,6 +153,27 @@ class SeanimeSourceAdapter @Inject constructor(
 
         override suspend fun getLinks(data: String): Result<ResolvedLinks> = mutex.withLock {
             delegate.getLinks(data)
+        }
+
+        override suspend fun probeCapabilities(): SeanimeProviderCapabilities = mutex.withLock {
+            (delegate as? SeanimeDirectResolver)?.probeCapabilities() ?: SeanimeProviderCapabilities()
+        }
+
+        override suspend fun resolveDirectForTarget(
+            target: ServerSearchTarget,
+            timeoutMs: Long
+        ): Result<SeanimeDirectResolution> = mutex.withLock {
+            val resolver = delegate as? SeanimeDirectResolver
+                ?: return@withLock Result.failure(IllegalStateException("Provider does not support direct Seanime resolution"))
+            resolver.resolveDirectForTarget(target, timeoutMs)
+        }
+
+        override suspend fun resolveTorrentPlaybackUrl(
+            stream: StreamSource,
+            timeoutMs: Long
+        ): Result<StreamSource> = mutex.withLock {
+            val resolver = delegate as? SeanimeDirectResolver ?: return@withLock Result.success(stream)
+            resolver.resolveTorrentPlaybackUrl(stream, timeoutMs)
         }
     }
 }

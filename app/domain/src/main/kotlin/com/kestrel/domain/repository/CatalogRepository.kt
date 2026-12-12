@@ -9,6 +9,7 @@ import com.kestrel.domain.model.PluginMetadata
 import com.kestrel.domain.model.ResolvedLinks
 import com.kestrel.domain.model.ServerSearchSettings
 import com.kestrel.domain.model.ServerSearchTarget
+import com.kestrel.domain.model.StreamSource
 import com.kestrel.domain.model.ServicePage
 import com.kestrel.domain.model.StreamingServiceFilter
 import com.kestrel.domain.model.TrailerInfo
@@ -127,6 +128,12 @@ interface CatalogRepository {
     suspend fun fetchVerifiedNewReleases(): List<MediaSummary>
 
     suspend fun resolveLinks(providerId: String, dataUrl: String): Result<ResolvedLinks>
+
+    /**
+     * Resolves a lazily-resolved stream (e.g. a Seanime torrent release whose magnet link is
+     * fetched on demand via `getTorrentMagnetLink`) into a final playable/copyable [StreamSource].
+     */
+    suspend fun resolvePlayableStream(source: StreamSource): Result<StreamSource> = Result.success(source)
 
     fun resolveLinksMultiServer(
         target: ServerSearchTarget,

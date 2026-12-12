@@ -267,8 +267,37 @@ class PluginInstaller @Inject constructor(
         val body = fetchModuleWithMirrors(rawUrl, required = true)
             ?: error("Failed to fetch Seanime manifest/script for ${plugin.displayName}")
         val trimmed = body.trimStart()
+        val sidecarFile = File(
+            outFile.parentFile,
+            outFile.name.removeSuffix(".tmp") + ".seanime-meta.json"
+        )
         val scriptBody = if (trimmed.startsWith("{")) {
             val obj = JSONObject(body)
+            // Persist Seanime manifest metadata + userConfig defaults alongside the script so
+            // SeanimeRuntimeEngine can resolve `{{field}}` placeholders & `$getUserPreference(...)`
+            // exactly like official Seanime (`internal/extension/userconfig.go`).
+            val meta = JSONObject().apply {
+                put("id", obj.optString("id").ifBlank { plugin.internalName })
+                put("name", obj.optString("name").ifBlank { plugin.displayName })
+                put("type", obj.optString("type"))
+                put("lang", obj.optString("lang"))
+                put("manifestURI", obj.optString("manifestURI").ifBlank { rawUrl })
+                val defaults = JSONObject()
+                val userConfig = obj.optJSONObject("userConfig")
+                val fields = userConfig?.optJSONArray("fields")
+                if (fields != null) {
+                    for (i in 0 until fields.length()) {
+                        val field = fields.optJSONObject(i) ?: continue
+                        val fieldName = field.optString("name").trim()
+                        if (fieldName.isNotBlank()) {
+                            defaults.put(fieldName, field.optString("default"))
+                        }
+                    }
+                }
+                put("userConfigDefaults", defaults)
+            }
+            runCatching { sidecarFile.writeText(meta.toString()) }
+
             val inlinePayload = obj.optString("payload")
             if (inlinePayload.isNotBlank()) {
                 inlinePayload

@@ -1312,10 +1312,9 @@ fun TvDetailsScreen(
         if (state.isSourceSheetOpen) {
             TvStreamSourceDrawer(
                 state = state,
-                onSelectFilter = viewModel::selectServerFilter,
+                onSelectFilter = viewModel::selectProviderFromDropdown,
                 onSelectStream = { stream ->
-                    viewModel.startPlayback(stream)
-                    onPlayStarted()
+                    viewModel.startStreamWithLazyResolution(stream, onPlayStarted)
                 },
                 onRefresh = viewModel::refreshStreams,
                 onDismiss = viewModel::dismissSourcePicker
@@ -1985,47 +1984,49 @@ private fun TvStreamSourceDrawer(
                                         )
                                     }
                                 }
+                                val primaryTitle = stream.releaseTitle?.takeIf { it.isNotBlank() }
+                                    ?: stream.extractorName
+                                val qualityBadge = stream.qualityLabel.takeIf { it.isNotBlank() && !it.equals("Auto", true) }
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Text(
-                                        text = stream.extractorName,
-                                        fontSize = 14.sp,
+                                        text = primaryTitle,
+                                        fontSize = 13.5.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = Color.White,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f, fill = false)
                                     )
-                                    if (showBadges && badgePos == TvStreamBadgePosition.INLINE) {
+                                    if (showBadges && badgePos == TvStreamBadgePosition.INLINE && qualityBadge != null) {
                                         Text(
-                                            text = "${stream.qualityLabel} • ${stream.format.name}",
+                                            text = qualityBadge,
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = colors.accent
                                         )
                                     }
                                 }
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    if (showBadges && badgePos == TvStreamBadgePosition.BOTTOM) {
-                                        Text(
-                                            text = "${stream.qualityLabel} • ${stream.format.name}",
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = colors.accent
-                                        )
-                                    }
-                                    if (showAddonTag) {
-                                        Text(
-                                            text = stream.providerName,
-                                            fontSize = 11.sp,
-                                            color = Color.White.copy(alpha = 0.65f)
-                                        )
-                                    }
+                                val metaParts = buildList {
+                                    if (showAddonTag) add(stream.providerName)
+                                    stream.releaseGroup?.takeIf { it.isNotBlank() && it != stream.providerName }?.let { add(it) }
+                                    if (showBadges && badgePos == TvStreamBadgePosition.BOTTOM && qualityBadge != null) add(qualityBadge)
+                                    stream.seeders?.let { add("$it seeders") }
+                                    stream.fileSizeLabel?.takeIf { it.isNotBlank() }?.let { add(it) }
+                                    stream.videoCodecTags.firstOrNull()?.let { add(it) }
+                                    stream.audioTags.firstOrNull()?.let { add(it) }
+                                    stream.languageTag?.takeIf { it.isNotBlank() }?.let { add(it) }
+                                }
+                                if (metaParts.isNotEmpty()) {
+                                    Text(
+                                        text = metaParts.joinToString(" • "),
+                                        fontSize = 11.5.sp,
+                                        color = Color.White.copy(alpha = 0.68f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
                             Box(

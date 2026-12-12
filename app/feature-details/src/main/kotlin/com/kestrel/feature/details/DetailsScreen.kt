@@ -977,24 +977,36 @@ fun DetailsScreen(
         if (state.isSourceSheetOpen) {
             ModalBottomSheet(
                 onDismissRequest = viewModel::dismissSourcePicker,
-                containerColor = colors.surfaceLow.copy(alpha = 0.94f)
+                containerColor = Color(0xFF0B0B0F),
+                dragHandle = null
             ) {
-                SourcePickerSheet(
-                    title = state.details?.title ?: "Select Stream Source",
+                ServerSelectionSheet(
+                    title = state.details?.title ?: "Select Server",
                     episode = state.resolvingEpisode,
                     streams = state.resolvedLinks?.streams.orEmpty(),
                     providers = state.serverSearchProgress,
+                    allKnownProviders = state.allKnownProviders,
                     selectedProviderId = state.selectedServerFilterProviderId,
+                    queryOptions = state.serverQueryOptions,
+                    selectedStreamId = state.selectedStreamId,
                     isResolving = state.isResolvingLinks,
+                    isResolvingSelectedPlay = state.isResolvingSelectedPlay,
                     completedCount = state.completedServerCount,
                     totalCount = state.totalServerCount,
                     linkError = state.linkError,
-                    onSelectFilter = viewModel::selectServerFilter,
-                    onRefresh = viewModel::refreshStreams,
-                    onSelect = { source ->
-                        viewModel.startPlayback(source)
-                        onPlayStarted()
+                    toastMessage = state.serverToastMessage,
+                    onSelectProvider = viewModel::selectProviderFromDropdown,
+                    onUpdateQueryOptions = { transform, trigger ->
+                        viewModel.updateServerQueryOptions(transform, trigger)
                     },
+                    onSelectStreamCard = viewModel::selectStreamCard,
+                    onRefresh = viewModel::refreshStreams,
+                    onClose = viewModel::dismissSourcePicker,
+                    onStartSelectedOrAuto = { visible ->
+                        viewModel.startSelectedOrAutoPlayback(visible, onPlayStarted)
+                    },
+                    onCopyStream = viewModel::resolveAndCopyStreamUrl,
+                    onDismissToast = viewModel::dismissServerToast,
                     onDownloadSource = { source ->
                         viewModel.startHighSpeedDownload(
                             source = source,

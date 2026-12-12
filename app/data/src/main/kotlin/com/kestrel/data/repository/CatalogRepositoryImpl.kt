@@ -40,6 +40,8 @@ import com.kestrel.pluginhost.nuvio.CinemetaCatalogClient
 import com.kestrel.pluginhost.nuvio.NuvioAdapter
 import com.kestrel.pluginhost.nuvio.NuvioNiche
 import com.kestrel.pluginhost.nuvio.ResolvedExternalIds
+import com.kestrel.pluginhost.seanime.SeanimeDirectResolver
+import com.kestrel.pluginhost.seanime.SeanimeProviderCapabilities
 import com.kestrel.pluginhost.settings.ProviderSettingsStore
 import com.kestrel.pluginhost.stremio.StremioAdapter
 import kotlinx.coroutines.CoroutineDispatcher
@@ -494,6 +496,20 @@ class CatalogRepositoryImpl @Inject constructor(
             Result.success(merged)
         }
 
+    override suspend fun resolvePlayableStream(source: StreamSource): Result<StreamSource> =
+        withContext(ioDispatcher) {
+            runCatching {
+                val provider = runtimeLoader.getProvider(source.providerId)
+                    ?: runtimeLoader.activeProviders.first().firstOrNull { it.providerId == source.providerId }
+                val resolver = provider as? SeanimeDirectResolver
+                if (resolver != null) {
+                    resolver.resolveTorrentPlaybackUrl(source, timeoutMs = 18_000L).getOrElse { source }
+                } else {
+                    source
+                }
+            }
+        }
+
     override fun resolveLinksMultiServer(
         target: ServerSearchTarget,
         settings: ServerSearchSettings,
@@ -508,7 +524,15 @@ class CatalogRepositoryImpl @Inject constructor(
             provider is StremioAdapter && provider.supportsSubtitles()
         }
 
-        val candidates = if (onlyOriginProvider && originProvider != null) {
+        val explicitTargetId = target.queryOptions.targetProviderId
+            ?.takeIf { it.isNotBlank() && !target.queryOptions.searchAcrossProviders }
+        val explicitTargetProvider = explicitTargetId?.let { id ->
+            allActive.firstOrNull { it.providerId == id } ?: runtimeLoader.getProvider(id)
+        }
+
+        val candidates = if (explicitTargetProvider != null) {
+            listOf(explicitTargetProvider)
+        } else if (onlyOriginProvider && originProvider != null) {
             val selected = LinkedHashMap<String, SourceProvider>()
             selected[originProvider.providerId] = originProvider
             // Always query active Stremio subtitle addons so external subtitles load for every video
@@ -611,9 +635,12 @@ class CatalogRepositoryImpl @Inject constructor(
         fun snapshot(completed: Int): MultiServerResolutionUpdate {
             val list = progressByProvider.values.toList()
             val streams = list.flatMap { it.streams }
-                .distinctBy { "${it.providerId}|${it.url}" }
+                .distinctBy { "${it.providerId}|${it.url.ifBlank { it.id }}" }
                 .sortedWith(
-                    compareByDescending<StreamSource> { it.qualityScore }
+                    compareByDescending<StreamSource> { it.isBestRelease }
+                        .thenByDescending { it.isConfirmed }
+                        .thenByDescending { it.qualityScore }
+                        .thenByDescending { it.seeders ?: -1 }
                         .thenBy { it.providerId != target.originProviderId }
                 )
             val subs = list.flatMap { it.subtitles }.distinctBy { it.url }
@@ -677,14 +704,23 @@ class CatalogRepositoryImpl @Inject constructor(
                         ResolvedExternalIds()
                     }
 
+                    var seanimeCaps: SeanimeProviderCapabilities? = null
                     val result = semaphore.withPermit {
                         withTimeoutOrNull(timeoutMs) {
-                            resolveForSingleProvider(
-                                provider = provider,
-                                target = target,
-                                externalIds = resolvedExternalIds,
-                                timeoutMs = timeoutMs
-                            )
+                            val seanimeResolver = provider as? SeanimeDirectResolver
+                            if (provider.repoType == RepoType.SEANIME && seanimeResolver != null) {
+                                val direct = seanimeResolver.resolveDirectForTarget(target, timeoutMs)
+                                seanimeCaps = direct.getOrNull()?.capabilities
+                                    ?: runCatching { seanimeResolver.probeCapabilities() }.getOrNull()
+                                direct.map { it.links }
+                            } else {
+                                resolveForSingleProvider(
+                                    provider = provider,
+                                    target = target,
+                                    externalIds = resolvedExternalIds,
+                                    timeoutMs = timeoutMs
+                                )
+                            }
                         } ?: Result.failure(IllegalStateException("Timed out after ${timeoutSec}s"))
                     }
 
@@ -701,7 +737,10 @@ class CatalogRepositoryImpl @Inject constructor(
                             isFetching = false,
                             streams = streams,
                             subtitles = subs,
-                            errorMessage = errorMsg
+                            errorMessage = errorMsg,
+                            supportsSmartSearch = seanimeCaps?.canSmartSearch ?: false,
+                            smartSearchFilters = seanimeCaps?.smartSearchFilters.orEmpty(),
+                            isTorrentProvider = seanimeCaps?.isTorrentProvider ?: false
                         )
                         snapshot(completedCount)
                     }
@@ -787,8 +826,13 @@ class CatalogRepositoryImpl @Inject constructor(
             RepoType.SKYSTREAM,
             RepoType.HIKARI,
             RepoType.ANYMEX,
+            RepoType.SEANIME -> {
+                val seanimeResolver = provider as? SeanimeDirectResolver
+                    ?: return Result.success(ResolvedLinks())
+                seanimeResolver.resolveDirectForTarget(target, timeoutMs).map { it.links }
+            }
+
             RepoType.ECHO,
-            RepoType.SEANIME,
             RepoType.HOME_SERVER -> {
                 val query = target.title
                     .replace(Regex("\\(\\d{4}\\)"), " ")

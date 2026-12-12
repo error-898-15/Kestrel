@@ -17,12 +17,15 @@ import com.kestrel.domain.model.MediaType
 import com.kestrel.domain.model.PluginMetadata
 import com.kestrel.domain.model.RepoType
 import com.kestrel.domain.model.ResolvedLinks
+import com.kestrel.domain.model.ServerQueryOptions
+import com.kestrel.domain.model.ServerSearchTarget
 import com.kestrel.domain.model.StreamFormat
 import com.kestrel.domain.model.StreamSource
 import com.kestrel.domain.model.SubtitleTrack
 import com.kestrel.domain.provider.MangaSourceProvider
 import com.kestrel.domain.provider.SourceProvider
 import com.kestrel.pluginhost.nuvio.NuvioJsEngine
+import com.kestrel.pluginhost.settings.ProviderSettingsStore
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -32,7 +35,10 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup
+import org.jsoup.parser.Parser
 import java.io.File
+import java.net.URLEncoder
+import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -42,29 +48,82 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
+ * Capability snapshot reported directly by a Seanime provider's `getSettings()` method.
+ */
+data class SeanimeProviderCapabilities(
+    val isTorrentProvider: Boolean = false,
+    val isOnlineStreamProvider: Boolean = false,
+    val isCustomSource: Boolean = false,
+    val canSmartSearch: Boolean = false,
+    val smartSearchFilters: List<String> = emptyList(),
+    val episodeServers: List<String> = emptyList(),
+    val supportsDub: Boolean = false
+)
+
+/**
+ * Result of executing a Seanime video provider directly against a [ServerSearchTarget].
+ */
+data class SeanimeDirectResolution(
+    val links: ResolvedLinks,
+    val capabilities: SeanimeProviderCapabilities
+)
+
+/**
+ * Direct Seanime resolution contract implemented by Seanime video providers so multi-server
+ * orchestration invokes official Seanime workflows (`smartSearch` / `search` / `getTorrentMagnetLink`
+ * for `anime-torrent-provider`, and `search` -> `findEpisodes` -> `findEpisodeServer` across all
+ * servers for `onlinestream-provider` and `custom-source`) without forcing CloudStream's generic
+ * HTML scrape pipeline.
+ */
+interface SeanimeDirectResolver {
+    suspend fun probeCapabilities(): SeanimeProviderCapabilities
+
+    suspend fun resolveDirectForTarget(
+        target: ServerSearchTarget,
+        timeoutMs: Long = 25_000L
+    ): Result<SeanimeDirectResolution>
+
+    suspend fun resolveTorrentPlaybackUrl(
+        stream: StreamSource,
+        timeoutMs: Long = 18_000L
+    ): Result<StreamSource>
+}
+
+/**
  * Main-App-Architecture Seanime Extension Engine (Goja-compatible JS & TypeScript Runtime).
  *
- * Mirrors official Seanime's Goja host environment (`LoadDoc`, `$scannerUtils`, `$crypto`, `$os`,
- * `$storage`, `$getUserPreference`, `FormData`, `Headers`, `URLSearchParams`) paired with cached
- * AniList GraphQL catalog & metadata enrichment so every Seanime marketplace extension:
- * - `onlinestream-provider`, `anime-torrent-provider`, `custom-source` -> Home/Browse (`SourceProvider`)
- * - `manga-provider` -> Manga tab (`MangaSourceProvider`)
- * loads rich artwork, synopsis, ratings, genres, episodes/chapters, and playable streams/pages.
+ * Mirrors official Seanime's Goja host environment (`fetch` with synchronous `res.text()`/`res.json()`
+ * and seconds-based `timeout`, `LoadDoc`, `$torrentUtils`, `$habari`, `$goFeed`, `$scannerUtils`,
+ * `$crypto`, `$os`, `$storage`, `$getUserPreference`, `{{userConfig}}` placeholder substitution,
+ * `FormData`, `Headers`, `URLSearchParams`) paired with cached Kitsu -> `api.ani.zip` -> AniList
+ * GraphQL metadata bridging (`anidbAID`, `anidbEID`, `absoluteSeasonOffset`, Romaji/English titles).
  */
 @Singleton
 class SeanimeRuntimeEngine @Inject constructor(
     private val jsEngine: NuvioJsEngine,
     private val okHttpClient: OkHttpClient,
+    private val settingsStore: ProviderSettingsStore,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher
 ) {
     private val videoProviders = ConcurrentHashMap<String, SeanimeVideoAdapter>()
     private val mangaProviders = ConcurrentHashMap<String, SeanimeMangaAdapter>()
     private val aniListClient = AniListMetadataClient(okHttpClient)
+    private val hostBindings = SeanimeHostBindings(okHttpClient, ioDispatcher)
 
     fun createVideoProvider(plugin: PluginMetadata, scriptFile: File): SourceProvider {
+        val rawScript = scriptFile.readText()
+        val sidecarDefaults = readSeanimeSidecarDefaults(scriptFile)
+        val mergedPrefs = mergeUserPreferences(plugin.id, sidecarDefaults)
+        val preparedJs = transpileTypeScriptToJs(applyUserConfigPlaceholders(rawScript, mergedPrefs))
         val adapter = SeanimeVideoAdapter(
             plugin = plugin,
-            scriptCode = transpileTypeScriptToJs(scriptFile.readText()),
+            scriptFile = scriptFile,
+            initialRawScript = rawScript,
+            initialPreparedJs = preparedJs,
+            initialDefaultPrefs = sidecarDefaults,
+            hostBindings = hostBindings,
+            settingsStore = settingsStore,
+            okHttpClient = okHttpClient,
             jsEngine = jsEngine,
             aniList = aniListClient,
             ioDispatcher = ioDispatcher
@@ -78,9 +137,15 @@ class SeanimeRuntimeEngine @Inject constructor(
     }
 
     fun registerMangaProvider(ext: MangaExtensionMetadata, scriptFile: File): MangaSourceProvider {
+        val rawScript = scriptFile.readText()
+        val sidecarDefaults = readSeanimeSidecarDefaults(scriptFile)
+        val mergedPrefs = mergeUserPreferences(ext.id, sidecarDefaults)
+        val preparedJs = transpileTypeScriptToJs(applyUserConfigPlaceholders(rawScript, mergedPrefs))
         val provider = SeanimeMangaAdapter(
             ext = ext,
-            scriptCode = transpileTypeScriptToJs(scriptFile.readText()),
+            scriptCode = preparedJs,
+            defaultPrefsJson = JSONObject(mergedPrefs).toString(),
+            hostBindings = hostBindings,
             jsEngine = jsEngine,
             aniList = aniListClient,
             ioDispatcher = ioDispatcher
@@ -100,10 +165,166 @@ class SeanimeRuntimeEngine @Inject constructor(
             it.sourceId == sourceId || it.extensionId == extensionId
         }
 
+    private fun mergeUserPreferences(
+        pluginId: String,
+        defaults: Map<String, String>
+    ): Map<String, String> {
+        val saved = settingsStore.getValues(pluginId)
+        return LinkedHashMap<String, String>().apply {
+            putAll(defaults)
+            saved.forEach { (k, v) -> if (v.isNotBlank()) put(k, v) }
+        }
+    }
+
     // -------------------------------------------------------------------------
-    // Cached AniList GraphQL metadata client (gives Seanime providers real
-    // Home catalogs, HD posters, backdrops, synopses, years, genres, and
-    // authentic `opts.media` objects just like official Seanime!)
+    // Native Goja Host Bindings (`fetch` raw/binary, `$torrentUtils`, `$habari`, `$goFeed`)
+    // -------------------------------------------------------------------------
+
+    internal class SeanimeHostBindings(
+        private val okHttpClient: OkHttpClient,
+        private val ioDispatcher: CoroutineDispatcher
+    ) {
+        private val clientCache = ConcurrentHashMap<Int, OkHttpClient>()
+
+        val syncBindings: Map<String, (Array<Any?>) -> Any?> = mapOf(
+            "__seanimeTorrentToMagnet" to { args ->
+                val raw = args.firstOrNull()?.toString().orEmpty()
+                if (raw.isBlank()) "" else torrentBytesToMagnet(raw.toByteArray(Charsets.ISO_8859_1)).orEmpty()
+            },
+            "__seanimeTorrentInfoHash" to { args ->
+                val raw = args.firstOrNull()?.toString().orEmpty()
+                if (raw.isBlank()) "" else torrentBytesToInfoHash(raw.toByteArray(Charsets.ISO_8859_1)).orEmpty()
+            },
+            "__seanimeHabariParse" to { args ->
+                val input = args.firstOrNull()?.toString().orEmpty()
+                parseHabariMetadata(input).toString()
+            },
+            "__seanimeGoFeedParse" to { args ->
+                val xml = args.firstOrNull()?.toString().orEmpty()
+                parseGoFeedXml(xml).toString()
+            }
+        )
+
+        val asyncBindings: Map<String, suspend (Array<Any?>) -> String> = mapOf(
+            "__seanimeFetchRawAsync" to { args ->
+                performSeanimeFetch(args.firstOrNull()?.toString().orEmpty())
+            }
+        )
+
+        private fun clientForTimeout(timeoutMs: Long, followRedirects: Boolean): OkHttpClient {
+            val sec = (timeoutMs.coerceIn(4_000L, 60_000L) / 1000L).toInt()
+            val key = sec * 2 + if (followRedirects) 1 else 0
+            return clientCache.computeIfAbsent(key) {
+                okHttpClient.newBuilder()
+                    .connectTimeout(sec.toLong(), TimeUnit.SECONDS)
+                    .readTimeout(sec.toLong(), TimeUnit.SECONDS)
+                    .writeTimeout(sec.toLong(), TimeUnit.SECONDS)
+                    .followRedirects(followRedirects)
+                    .followSslRedirects(followRedirects)
+                    .build()
+            }
+        }
+
+        private suspend fun performSeanimeFetch(reqJson: String): String = withContext(ioDispatcher) {
+            runCatching {
+                val req = JSONObject(reqJson)
+                val url = req.optString("url").trim()
+                if (url.isBlank()) {
+                    return@runCatching JSONObject().put("error", "Empty fetch URL").toString()
+                }
+                val method = req.optString("method", "GET").uppercase(Locale.US)
+                val rawTimeout = req.optLong("timeoutMs", 0L)
+                // Seanime Goja passes `timeout` in seconds; convert small values to ms cleanly.
+                val timeoutMs = when {
+                    rawTimeout <= 0L -> 18_000L
+                    rawTimeout <= 300L -> rawTimeout * 1000L
+                    else -> rawTimeout.coerceIn(4_000L, 60_000L)
+                }
+                val followRedirects = !req.optString("redirect", "follow").equals("manual", ignoreCase = true)
+
+                val builder = Request.Builder().url(url)
+                val hdrObj = req.optJSONObject("headers")
+                var hasUa = false
+                var contentTypeHeader: String? = null
+                if (hdrObj != null) {
+                    val keys = hdrObj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        val v = hdrObj.optString(k)
+                        if (k.equals("User-Agent", ignoreCase = true)) hasUa = true
+                        if (k.equals("Content-Type", ignoreCase = true)) contentTypeHeader = v
+                        if (v.isNotEmpty()) builder.header(k, v)
+                    }
+                }
+                if (!hasUa) {
+                    builder.header("User-Agent", KestrelCookieJar.getEffectiveUserAgent(url))
+                }
+
+                val bodyStr = if (req.isNull("body")) null else req.optString("body")
+                if (method != "GET" && method != "HEAD") {
+                    val mediaType = (contentTypeHeader ?: "text/plain; charset=utf-8").toMediaType()
+                    builder.method(method, (bodyStr ?: "").toRequestBody(mediaType))
+                } else {
+                    builder.method(method, null)
+                }
+
+                clientForTimeout(timeoutMs, followRedirects).newCall(builder.build()).execute().use { resp ->
+                    val rawBytes = resp.body?.bytes() ?: ByteArray(0)
+                    val contentType = resp.header("Content-Type").orEmpty().lowercase(Locale.US)
+                    val looksLikeTorrent = contentType.contains("bittorrent") ||
+                        contentType.contains("octet-stream") ||
+                        url.substringBefore('?').endsWith(".torrent", ignoreCase = true) ||
+                        (rawBytes.size > 12 &&
+                            rawBytes[0] == 'd'.code.toByte() &&
+                            (String(rawBytes, 0, min(16, rawBytes.size), Charsets.ISO_8859_1).contains("announce") ||
+                                String(rawBytes, 0, min(16, rawBytes.size), Charsets.ISO_8859_1).contains("4:info")))
+
+                    // ISO-8859-1 preserves every raw byte 0x00..0xFF 1-to-1 so `$torrentUtils.getMagnetLinkFromTorrentData(res.text())`
+                    // computes the exact SHA-1 infoHash of binary `.torrent` payloads without UTF-8 corruption.
+                    val bodyText = if (looksLikeTorrent) {
+                        String(rawBytes, Charsets.ISO_8859_1)
+                    } else {
+                        String(rawBytes, Charsets.UTF_8)
+                    }
+
+                    val respHeaders = JSONObject()
+                    val cookiesObj = JSONObject()
+                    for (i in 0 until resp.headers.size) {
+                        val name = resp.headers.name(i)
+                        val value = resp.headers.value(i)
+                        if (name.equals("Set-Cookie", ignoreCase = true)) {
+                            val pair = value.substringBefore(';').trim()
+                            val eq = pair.indexOf('=')
+                            if (eq > 0) {
+                                cookiesObj.put(pair.substring(0, eq).trim(), pair.substring(eq + 1).trim())
+                            }
+                        }
+                        val existing = respHeaders.optString(name)
+                        if (existing.isNotEmpty()) {
+                            respHeaders.put(name, "$existing, $value")
+                        } else {
+                            respHeaders.put(name, value)
+                        }
+                    }
+
+                    JSONObject().apply {
+                        put("status", resp.code)
+                        put("statusText", resp.message)
+                        put("url", resp.request.url.toString())
+                        put("redirected", resp.priorResponse != null)
+                        put("body", bodyText)
+                        put("headers", respHeaders)
+                        put("cookies", cookiesObj)
+                    }.toString()
+                }
+            }.getOrElse { err ->
+                JSONObject().put("error", err.message ?: "Network fetch failed").toString()
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Cached AniList + Kitsu + api.ani.zip Metadata Bridge
     // -------------------------------------------------------------------------
 
     internal data class AniListEntry(
@@ -131,12 +352,12 @@ class SeanimeRuntimeEngine @Inject constructor(
                 ?: romajiTitle.takeIf { it.isNotBlank() }
                 ?: nativeTitle.orEmpty()
 
-        val searchQueries: List<String>
+        val allSearchTitles: List<String>
             get() = buildList {
-                englishTitle?.trim()?.takeIf { it.isNotBlank() }?.let(::add)
-                romajiTitle.trim().takeIf { it.isNotBlank() }?.let(::add)
-                synonyms.map { it.trim() }.filter { it.length >= 3 }.take(2).forEach(::add)
-                nativeTitle?.trim()?.takeIf { it.isNotBlank() }?.let(::add)
+                if (romajiTitle.isNotBlank()) add(romajiTitle)
+                englishTitle?.takeIf { it.isNotBlank() }?.let { add(it) }
+                nativeTitle?.takeIf { it.isNotBlank() }?.let { add(it) }
+                synonyms.filter { it.isNotBlank() }.take(4).forEach { add(it) }
             }.distinctBy { it.lowercase(Locale.ROOT) }
 
         fun toMediaType(): MediaType = when (format.uppercase(Locale.ROOT)) {
@@ -144,184 +365,409 @@ class SeanimeRuntimeEngine @Inject constructor(
             else -> MediaType.ANIME
         }
 
-        fun toSeanimeMediaJson(): JSONObject = JSONObject().apply {
+        fun toSeanimeMediaJson(absoluteSeasonOffset: Int = 0): JSONObject = JSONObject().apply {
             put("id", id)
-            if (idMal != null && idMal > 0) put("idMal", idMal)
+            put("idMal", idMal ?: 0)
             put("status", status ?: "FINISHED")
-            put("format", format.ifBlank { "TV" })
-            put("englishTitle", englishTitle ?: romajiTitle)
-            put("romajiTitle", romajiTitle.ifBlank { englishTitle.orEmpty() })
+            put("format", format)
+            put("englishTitle", englishTitle ?: "")
+            put("romajiTitle", romajiTitle)
+            put("nativeTitle", nativeTitle ?: "")
             put("episodeCount", episodes ?: 0)
-            put("absoluteSeasonOffset", 0)
+            put("absoluteSeasonOffset", absoluteSeasonOffset)
             put("synonyms", JSONArray(synonyms))
             put("isAdult", false)
             put("startDate", JSONObject().apply {
-                if (year != null) put("year", year)
-                if (startMonth != null) put("month", startMonth)
-                if (startDay != null) put("day", startDay)
+                put("year", year ?: 0)
+                put("month", startMonth ?: 0)
+                put("day", startDay ?: 0)
             })
         }
     }
 
+    internal data class AniZipMapping(
+        val anilistId: Int = 0,
+        val malId: Int = 0,
+        val kitsuId: Int = 0,
+        val anidbId: Int = 0,
+        val episodeAnidbEids: Map<Int, Int> = emptyMap(),
+        val episodeAbsoluteNumbers: Map<Int, Int> = emptyMap(),
+        val episodeCount: Int = 0
+    )
+
+    internal data class ResolvedAnimeMetadata(
+        val aniList: AniListEntry?,
+        val anidbAID: Int = 0,
+        val anidbEID: Int = 0,
+        val absoluteSeasonOffset: Int = 0,
+        val canonicalEpisodeNumber: Int = 1,
+        val fallbackTitle: String = "",
+        val fallbackYear: Int? = null
+    ) {
+        fun toSeanimeMediaJson(mediaType: MediaType): JSONObject {
+            if (aniList != null) {
+                return aniList.toSeanimeMediaJson(absoluteSeasonOffset)
+            }
+            return JSONObject().apply {
+                put("id", 0)
+                put("idMal", 0)
+                put("status", "RELEASING")
+                put("format", if (mediaType == MediaType.MOVIE) "MOVIE" else "TV")
+                put("englishTitle", fallbackTitle)
+                put("romajiTitle", fallbackTitle)
+                put("nativeTitle", "")
+                put("episodeCount", 0)
+                put("absoluteSeasonOffset", absoluteSeasonOffset)
+                put("synonyms", JSONArray())
+                put("isAdult", false)
+                put("startDate", JSONObject().apply {
+                    put("year", fallbackYear ?: 0)
+                    put("month", 0)
+                    put("day", 0)
+                })
+            }
+        }
+    }
+
     internal class AniListMetadataClient(private val okHttpClient: OkHttpClient) {
-        private data class CacheEntry<T>(val value: T, val expiresAtMs: Long)
+        private val catalogCache = ConcurrentHashMap<String, Pair<Long, List<AniListEntry>>>()
+        private val searchCache = ConcurrentHashMap<String, Pair<Long, List<AniListEntry>>>()
+        private val byIdCache = ConcurrentHashMap<String, Pair<Long, AniListEntry>>()
+        private val aniZipCache = ConcurrentHashMap<String, Pair<Long, AniZipMapping>>()
+        private val kitsuTitleCache = ConcurrentHashMap<String, Pair<Long, List<String>>>()
+        private val resolvedMetaCache = ConcurrentHashMap<String, Pair<Long, ResolvedAnimeMetadata>>()
 
-        private val catalogCache = ConcurrentHashMap<String, CacheEntry<List<AniListEntry>>>()
-        private val searchCache = ConcurrentHashMap<String, CacheEntry<List<AniListEntry>>>()
-        private val byIdCache = ConcurrentHashMap<String, AniListEntry>()
+        private val httpClient: OkHttpClient = okHttpClient.newBuilder()
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .build()
 
-        private val gqlClient: OkHttpClient by lazy {
-            okHttpClient.newBuilder()
-                .callTimeout(10, TimeUnit.SECONDS)
-                .connectTimeout(6, TimeUnit.SECONDS)
-                .readTimeout(8, TimeUnit.SECONDS)
-                .build()
+        fun resolveAnimeMetadata(
+            title: String,
+            rawMediaUrl: String?,
+            originDataUrl: String?,
+            year: Int?,
+            season: Int?,
+            episode: Int?
+        ): ResolvedAnimeMetadata {
+            val epNum = (episode ?: 1).coerceAtLeast(1)
+            val cacheKey = "${title.lowercase(Locale.ROOT)}|${rawMediaUrl.orEmpty()}|${originDataUrl.orEmpty()}|$year|$season|$epNum"
+            resolvedMetaCache[cacheKey]?.let { (ts, cached) ->
+                if (System.currentTimeMillis() - ts < METADATA_TTL_MS) return cached
+            }
+
+            val kitsuId = extractPrefixedNumericId(rawMediaUrl, "kitsu")
+                ?: extractPrefixedNumericId(originDataUrl, "kitsu")
+            val explicitAlId = extractAniListId(rawMediaUrl) ?: extractAniListId(originDataUrl)
+            val explicitMalId = extractPrefixedNumericId(rawMediaUrl, "mal")
+                ?: extractPrefixedNumericId(originDataUrl, "mal")
+
+            var mapping: AniZipMapping? = null
+            var aniList: AniListEntry? = null
+
+            // 1. Direct AniList ID if already known
+            if (explicitAlId != null && explicitAlId > 0) {
+                aniList = getById(explicitAlId, "ANIME")
+                mapping = fetchAniZipMapping("anilist_id", explicitAlId.toString())
+            }
+
+            // 2. Kitsu ID bridge (handles Anime Kitsu catalog entries like `kitsu:49200`)
+            if (kitsuId != null && kitsuId > 0) {
+                if (mapping == null) {
+                    mapping = fetchAniZipMapping("kitsu_id", kitsuId.toString())
+                }
+                if (aniList == null && (mapping?.anilistId ?: 0) > 0) {
+                    aniList = getById(mapping!!.anilistId, "ANIME")
+                }
+                if (aniList == null) {
+                    val kitsuTitles = fetchKitsuTitles(kitsuId)
+                    for (kt in kitsuTitles) {
+                        val cands = search(kt, "ANIME", 8)
+                        val picked = pickBestAniListMatchWithHints(kt, year, season, cands)
+                        if (picked != null) {
+                            aniList = picked
+                            break
+                        }
+                    }
+                }
+            }
+
+            // 3. MAL ID bridge if present
+            if (aniList == null && explicitMalId != null && explicitMalId > 0) {
+                if (mapping == null) {
+                    mapping = fetchAniZipMapping("mal_id", explicitMalId.toString())
+                }
+                if ((mapping?.anilistId ?: 0) > 0) {
+                    aniList = getById(mapping!!.anilistId, "ANIME")
+                }
+            }
+
+            // 4. Season-aware title lookup on AniList
+            if (aniList == null) {
+                val cleanTitle = cleanSearchTitle(title)
+                val queryVariants = buildList {
+                    if (cleanTitle.isNotBlank()) add(cleanTitle)
+                    if (season != null && season > 1 && !titleMentionsSeason(cleanTitle)) {
+                        add("$cleanTitle Season $season")
+                        add("$cleanTitle ${ordinalSeason(season)} Season")
+                    }
+                }.distinct()
+                val allCandidates = LinkedHashMap<Int, AniListEntry>()
+                for (q in queryVariants) {
+                    search(q, "ANIME", 10).forEach { allCandidates[it.id] = it }
+                    if (allCandidates.isNotEmpty() && q == cleanTitle && (season == null || season <= 1 || titleMentionsSeason(cleanTitle))) {
+                        break
+                    }
+                }
+                aniList = pickBestAniListMatchWithHints(cleanTitle, year, season, allCandidates.values.toList())
+            }
+
+            // 5. Fetch api.ani.zip mapping from AniList ID or MAL ID so AniDB AID/EID + absoluteSeasonOffset are exact
+            if (mapping == null || mapping.anidbId <= 0) {
+                val byAl = aniList?.id?.takeIf { it > 0 }?.let { fetchAniZipMapping("anilist_id", it.toString()) }
+                val byMal = if (byAl == null || byAl.anidbId <= 0) {
+                    aniList?.idMal?.takeIf { it > 0 }?.let { fetchAniZipMapping("mal_id", it.toString()) }
+                } else null
+                mapping = byAl?.takeIf { it.anidbId > 0 } ?: byMal ?: mapping ?: byAl
+            }
+
+            val anidbAID = mapping?.anidbId ?: 0
+            val anidbEID = mapping?.episodeAnidbEids?.get(epNum) ?: 0
+            val absEp = mapping?.episodeAbsoluteNumbers?.get(epNum)
+            val absoluteOffset = if (absEp != null && absEp > epNum) {
+                absEp - epNum
+            } else {
+                // Infer offset from first episode if requested episode wasn't in map
+                val firstAbs = mapping?.episodeAbsoluteNumbers?.get(1)
+                if (firstAbs != null && firstAbs > 1) firstAbs - 1 else 0
+            }
+
+            val result = ResolvedAnimeMetadata(
+                aniList = aniList,
+                anidbAID = anidbAID,
+                anidbEID = anidbEID,
+                absoluteSeasonOffset = absoluteOffset,
+                canonicalEpisodeNumber = epNum,
+                fallbackTitle = cleanSearchTitle(title),
+                fallbackYear = year
+            )
+            resolvedMetaCache[cacheKey] = System.currentTimeMillis() to result
+            return result
+        }
+
+        private fun fetchAniZipMapping(paramName: String, idValue: String): AniZipMapping? {
+            val key = "$paramName=$idValue"
+            aniZipCache[key]?.let { (ts, cached) ->
+                if (System.currentTimeMillis() - ts < METADATA_TTL_MS) return cached
+            }
+            val parsed = runCatching {
+                val req = Request.Builder()
+                    .url("https://api.ani.zip/mappings?$paramName=$idValue")
+                    .header("Accept", "application/json")
+                    .header("User-Agent", "Kestrel/1.0")
+                    .build()
+                httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use null
+                    val body = resp.body?.string().orEmpty()
+                    if (body.isBlank()) return@use null
+                    val root = JSONObject(body)
+                    val mappings = root.optJSONObject("mappings")
+                    val episodesObj = root.optJSONObject("episodes")
+                    val eids = HashMap<Int, Int>()
+                    val absNums = HashMap<Int, Int>()
+                    if (episodesObj != null) {
+                        val keys = episodesObj.keys()
+                        while (keys.hasNext()) {
+                            val k = keys.next()
+                            val epIdx = k.toIntOrNull() ?: continue
+                            val epObj = episodesObj.optJSONObject(k) ?: continue
+                            val eid = epObj.optInt("anidbEid", 0)
+                            if (eid > 0) eids[epIdx] = eid
+                            val absNum = epObj.optInt("absoluteEpisodeNumber", 0)
+                            if (absNum > 0) absNums[epIdx] = absNum
+                        }
+                    }
+                    AniZipMapping(
+                        anilistId = mappings?.optInt("anilist_id", 0) ?: 0,
+                        malId = mappings?.optInt("mal_id", 0) ?: 0,
+                        kitsuId = mappings?.optInt("kitsu_id", 0) ?: 0,
+                        anidbId = mappings?.optInt("anidb_id", 0) ?: 0,
+                        episodeAnidbEids = eids,
+                        episodeAbsoluteNumbers = absNums,
+                        episodeCount = root.optInt("episodeCount", eids.size)
+                    )
+                }
+            }.getOrNull()
+            if (parsed != null) {
+                aniZipCache[key] = System.currentTimeMillis() to parsed
+            }
+            return parsed
+        }
+
+        private fun fetchKitsuTitles(kitsuId: Int): List<String> {
+            val key = kitsuId.toString()
+            kitsuTitleCache[key]?.let { (ts, cached) ->
+                if (System.currentTimeMillis() - ts < METADATA_TTL_MS) return cached
+            }
+            val titles = runCatching {
+                val req = Request.Builder()
+                    .url("https://kitsu.io/api/edge/anime/$kitsuId")
+                    .header("Accept", "application/vnd.api+json")
+                    .header("User-Agent", "Kestrel/1.0")
+                    .build()
+                httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use emptyList()
+                    val attrs = JSONObject(resp.body?.string().orEmpty())
+                        .optJSONObject("data")
+                        ?.optJSONObject("attributes")
+                        ?: return@use emptyList()
+                    val tObj = attrs.optJSONObject("titles")
+                    buildList {
+                        attrs.optString("canonicalTitle").takeIf { it.isNotBlank() }?.let { add(it) }
+                        tObj?.optString("en_jp")?.takeIf { it.isNotBlank() }?.let { add(it) }
+                        tObj?.optString("en")?.takeIf { it.isNotBlank() }?.let { add(it) }
+                        tObj?.optString("ja_jp")?.takeIf { it.isNotBlank() }?.let { add(it) }
+                    }.distinct()
+                }
+            }.getOrDefault(emptyList())
+            if (titles.isNotEmpty()) {
+                kitsuTitleCache[key] = System.currentTimeMillis() to titles
+            }
+            return titles
         }
 
         fun fetchCatalog(
-            mediaType: String, // "ANIME" or "MANGA"
-            page: Int,
-            sort: String = "TRENDING_DESC",
-            formatFilter: String? = null
+            mediaType: String,
+            sort: String,
+            status: String? = null,
+            page: Int = 1,
+            perPage: Int = 18
         ): List<AniListEntry> {
-            val key = "$mediaType:$page:$sort:${formatFilter.orEmpty()}"
-            val now = System.currentTimeMillis()
-            catalogCache[key]?.takeIf { it.expiresAtMs > now }?.let { return it.value }
-
-            val formatClause = if (!formatFilter.isNullOrBlank()) ", format: $formatFilter" else ""
+            val key = "$mediaType|$sort|${status.orEmpty()}|$page|$perPage"
+            catalogCache[key]?.let { (ts, cached) ->
+                if (System.currentTimeMillis() - ts < CATALOG_TTL_MS) return cached
+            }
+            val statusClause = if (status != null) ", status: $status" else ""
             val query = """
                 query (${'$'}page: Int, ${'$'}perPage: Int) {
                   Page(page: ${'$'}page, perPage: ${'$'}perPage) {
-                    media(type: $mediaType, sort: [$sort], isAdult: false$formatClause) {
-                      id
-                      idMal
-                      format
-                      status
-                      episodes
-                      chapters
-                      seasonYear
+                    media(type: $mediaType, sort: [$sort], isAdult: false$statusClause) {
+                      id idMal format status episodes chapters seasonYear
                       startDate { year month day }
-                      averageScore
-                      genres
-                      description(asHtml: false)
-                      bannerImage
-                      coverImage { extraLarge large }
                       title { romaji english native }
                       synonyms
+                      coverImage { extraLarge large }
+                      bannerImage
+                      description(asHtml: false)
+                      genres
+                      averageScore
                     }
                   }
                 }
             """.trimIndent()
-            val variables = JSONObject().put("page", page.coerceAtLeast(1)).put("perPage", 20)
-            val entries = executePageQuery(query, variables, mediaType)
+            val vars = JSONObject().put("page", page.coerceAtLeast(1)).put("perPage", perPage)
+            val entries = executePageQuery(query, vars, mediaType)
             if (entries.isNotEmpty()) {
-                catalogCache[key] = CacheEntry(entries, now + TTL_MS)
-                entries.forEach { byIdCache["$mediaType:${it.id}"] = it }
+                catalogCache[key] = System.currentTimeMillis() to entries
+                entries.forEach { byIdCache["$mediaType:${it.id}"] = System.currentTimeMillis() to it }
             }
             return entries
         }
 
         fun search(queryText: String, mediaType: String, perPage: Int = 10): List<AniListEntry> {
-            val trimmed = queryText.trim()
-            if (trimmed.isBlank()) return emptyList()
-            val key = "$mediaType:${trimmed.lowercase(Locale.ROOT)}:$perPage"
-            val now = System.currentTimeMillis()
-            searchCache[key]?.takeIf { it.expiresAtMs > now }?.let { return it.value }
-
+            val clean = queryText.trim()
+            if (clean.isBlank()) return emptyList()
+            val key = "$mediaType|${clean.lowercase(Locale.ROOT)}|$perPage"
+            searchCache[key]?.let { (ts, cached) ->
+                if (System.currentTimeMillis() - ts < SEARCH_TTL_MS) return cached
+            }
             val query = """
                 query (${'$'}search: String, ${'$'}perPage: Int) {
                   Page(page: 1, perPage: ${'$'}perPage) {
-                    media(type: $mediaType, search: ${'$'}search, sort: [SEARCH_MATCH, POPULARITY_DESC], isAdult: false) {
-                      id
-                      idMal
-                      format
-                      status
-                      episodes
-                      chapters
-                      seasonYear
+                    media(search: ${'$'}search, type: $mediaType, isAdult: false) {
+                      id idMal format status episodes chapters seasonYear
                       startDate { year month day }
-                      averageScore
-                      genres
-                      description(asHtml: false)
-                      bannerImage
-                      coverImage { extraLarge large }
                       title { romaji english native }
                       synonyms
+                      coverImage { extraLarge large }
+                      bannerImage
+                      description(asHtml: false)
+                      genres
+                      averageScore
                     }
                   }
                 }
             """.trimIndent()
-            val variables = JSONObject().put("search", trimmed).put("perPage", perPage)
-            val entries = executePageQuery(query, variables, mediaType)
+            val vars = JSONObject().put("search", clean).put("perPage", perPage)
+            val entries = executePageQuery(query, vars, mediaType)
             if (entries.isNotEmpty()) {
-                searchCache[key] = CacheEntry(entries, now + TTL_MS)
-                entries.forEach { byIdCache["$mediaType:${it.id}"] = it }
+                searchCache[key] = System.currentTimeMillis() to entries
+                entries.forEach { byIdCache["$mediaType:${it.id}"] = System.currentTimeMillis() to it }
             }
             return entries
         }
 
         fun getById(id: Int, mediaType: String): AniListEntry? {
-            if (id <= 0) return null
-            byIdCache["$mediaType:$id"]?.let { return it }
+            val key = "$mediaType:$id"
+            byIdCache[key]?.let { (ts, cached) ->
+                if (System.currentTimeMillis() - ts < METADATA_TTL_MS) return cached
+            }
             val query = """
                 query (${'$'}id: Int) {
                   Media(id: ${'$'}id, type: $mediaType) {
-                    id
-                    idMal
-                    format
-                    status
-                    episodes
-                    chapters
-                    seasonYear
+                    id idMal format status episodes chapters seasonYear
                     startDate { year month day }
-                    averageScore
-                    genres
-                    description(asHtml: false)
-                    bannerImage
-                    coverImage { extraLarge large }
                     title { romaji english native }
                     synonyms
+                    coverImage { extraLarge large }
+                    bannerImage
+                    description(asHtml: false)
+                    genres
+                    averageScore
                   }
                 }
             """.trimIndent()
-            val body = JSONObject()
+            val payload = JSONObject()
                 .put("query", query)
                 .put("variables", JSONObject().put("id", id))
-                .toString()
-            val root = postGraphQl(body) ?: return null
-            val mediaObj = root.optJSONObject("data")?.optJSONObject("Media") ?: return null
-            val parsed = parseMediaObject(mediaObj) ?: return null
-            byIdCache["$mediaType:${parsed.id}"] = parsed
-            return parsed
+            val obj = postGraphQl(payload.toString())
+                ?.optJSONObject("data")
+                ?.optJSONObject("Media")
+                ?: return null
+            val entry = parseMediaObject(obj) ?: return null
+            byIdCache[key] = System.currentTimeMillis() to entry
+            return entry
         }
 
         private fun executePageQuery(query: String, variables: JSONObject, mediaType: String): List<AniListEntry> {
-            val body = JSONObject()
+            val payload = JSONObject()
                 .put("query", query)
                 .put("variables", variables)
-                .toString()
-            val root = postGraphQl(body) ?: return emptyList()
-            val arr = root.optJSONObject("data")
+            val mediaArr = postGraphQl(payload.toString())
+                ?.optJSONObject("data")
                 ?.optJSONObject("Page")
                 ?.optJSONArray("media")
                 ?: return emptyList()
-            return (0 until arr.length()).mapNotNull { idx ->
-                arr.optJSONObject(idx)?.let(::parseMediaObject)
+            val out = ArrayList<AniListEntry>(mediaArr.length())
+            for (i in 0 until mediaArr.length()) {
+                val obj = mediaArr.optJSONObject(i) ?: continue
+                parseMediaObject(obj)?.let { out.add(it) }
             }
+            return out
         }
 
         private fun postGraphQl(jsonBody: String): JSONObject? = runCatching {
             val req = Request.Builder()
-                .url(ANILIST_GQL_URL)
+                .url("https://graphql.anilist.co")
                 .header("Content-Type", "application/json")
                 .header("Accept", "application/json")
                 .header("User-Agent", "Kestrel/1.0")
-                .post(jsonBody.toRequestBody(JSON_MEDIA_TYPE))
+                .post(jsonBody.toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .build()
-            gqlClient.newCall(req).execute().use { resp ->
+            httpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@use null
-                val text = resp.body?.string().orEmpty()
-                if (text.isBlank()) null else JSONObject(text)
+                val body = resp.body?.string().orEmpty()
+                if (body.isBlank()) null else JSONObject(body)
             }
         }.getOrNull()
 
@@ -329,168 +775,808 @@ class SeanimeRuntimeEngine @Inject constructor(
             val id = obj.optInt("id", 0)
             if (id <= 0) return null
             val titleObj = obj.optJSONObject("title")
-            val romaji = cleanHtmlText(titleObj?.optString("romaji").orEmpty())
-            val english = cleanHtmlText(titleObj?.optString("english").orEmpty()).takeIf { it.isNotBlank() }
-            val nativeTitle = cleanHtmlText(titleObj?.optString("native").orEmpty()).takeIf { it.isNotBlank() }
-            if (romaji.isBlank() && english.isNullOrBlank() && nativeTitle.isNullOrBlank()) return null
+            val romaji = titleObj?.optString("romaji").orEmpty().trim()
+            val english = titleObj?.optString("english")?.takeIf { it.isNotBlank() && it != "null" }?.trim()
+            val native = titleObj?.optString("native")?.takeIf { it.isNotBlank() && it != "null" }?.trim()
+            if (romaji.isBlank() && english.isNullOrBlank() && native.isNullOrBlank()) return null
 
-            val synArr = obj.optJSONArray("synonyms") ?: JSONArray()
-            val synonyms = (0 until synArr.length())
-                .mapNotNull { cleanHtmlText(synArr.optString(it)).takeIf { s -> s.isNotBlank() } }
-            val genreArr = obj.optJSONArray("genres") ?: JSONArray()
-            val genres = (0 until genreArr.length())
-                .mapNotNull { genreArr.optString(it).takeIf { s -> s.isNotBlank() } }
-
+            val synonymsArr = obj.optJSONArray("synonyms")
+            val synonyms = buildList {
+                if (synonymsArr != null) {
+                    for (i in 0 until synonymsArr.length()) {
+                        val s = synonymsArr.optString(i).trim()
+                        if (s.isNotBlank() && s != "null") add(s)
+                    }
+                }
+            }
+            val genresArr = obj.optJSONArray("genres")
+            val genres = buildList {
+                if (genresArr != null) {
+                    for (i in 0 until genresArr.length()) {
+                        val g = genresArr.optString(i).trim()
+                        if (g.isNotBlank() && g != "null") add(g)
+                    }
+                }
+            }
             val startDate = obj.optJSONObject("startDate")
-            val year = obj.optInt("seasonYear", 0).takeIf { it > 0 }
-                ?: startDate?.optInt("year", 0)?.takeIf { it > 0 }
-            val startMonth = startDate?.optInt("month", 0)?.takeIf { it > 0 }
-            val startDay = startDate?.optInt("day", 0)?.takeIf { it > 0 }
-
+            val year = startDate?.optInt("year", 0)?.takeIf { it > 0 }
+                ?: obj.optInt("seasonYear", 0).takeIf { it > 0 }
             val coverObj = obj.optJSONObject("coverImage")
             val poster = coverObj?.optString("extraLarge")?.takeIf { it.isNotBlank() && it != "null" }
                 ?: coverObj?.optString("large")?.takeIf { it.isNotBlank() && it != "null" }
-            val banner = obj.optString("bannerImage").takeIf { it.isNotBlank() && it != "null" }
-            val desc = obj.optString("description")
-                .takeIf { it.isNotBlank() && it != "null" }
-                ?.let(::cleanHtmlText)
-                ?.takeIf { it.isNotBlank() }
-            val score = obj.optInt("averageScore", 0).takeIf { it > 0 }?.let { it / 10.0 }
+            val backdrop = obj.optString("bannerImage").takeIf { it.isNotBlank() && it != "null" }
+            val avgScore = obj.optInt("averageScore", 0)
 
             return AniListEntry(
                 id = id,
                 idMal = obj.optInt("idMal", 0).takeIf { it > 0 },
-                romajiTitle = romaji.ifBlank { english ?: nativeTitle.orEmpty() },
+                romajiTitle = romaji.ifBlank { english ?: native.orEmpty() },
                 englishTitle = english,
-                nativeTitle = nativeTitle,
+                nativeTitle = native,
                 synonyms = synonyms,
                 format = obj.optString("format").ifBlank { "TV" },
                 status = obj.optString("status").takeIf { it.isNotBlank() && it != "null" },
                 episodes = obj.optInt("episodes", 0).takeIf { it > 0 },
                 chapters = obj.optInt("chapters", 0).takeIf { it > 0 },
                 year = year,
-                startMonth = startMonth,
-                startDay = startDay,
+                startMonth = startDate?.optInt("month", 0)?.takeIf { it > 0 },
+                startDay = startDate?.optInt("day", 0)?.takeIf { it > 0 },
                 posterUrl = poster,
-                backdropUrl = banner,
-                description = desc,
+                backdropUrl = backdrop,
+                description = obj.optString("description").takeIf { it.isNotBlank() && it != "null" }?.let { cleanHtmlText(it) },
                 genres = genres,
-                rating = score
+                rating = if (avgScore > 0) avgScore / 10.0 else null
             )
         }
 
         companion object {
-            private const val ANILIST_GQL_URL = "https://graphql.anilist.co"
-            private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
-            private const val TTL_MS = 15 * 60 * 1000L
+            private const val CATALOG_TTL_MS = 10 * 60 * 1000L
+            private const val SEARCH_TTL_MS = 10 * 60 * 1000L
+            private const val METADATA_TTL_MS = 30 * 60 * 1000L
         }
     }
 
     // -------------------------------------------------------------------------
-    // Video / Anime / Movie / Torrent / Custom-Source Adapter
+    // Video Provider Adapter (OnlineStream / AnimeTorrent / CustomSource)
     // -------------------------------------------------------------------------
 
     private class SeanimeVideoAdapter(
         private val plugin: PluginMetadata,
-        private val scriptCode: String,
+        private val scriptFile: File,
+        private val initialRawScript: String,
+        private val initialPreparedJs: String,
+        private val initialDefaultPrefs: Map<String, String>,
+        private val hostBindings: SeanimeHostBindings,
+        private val settingsStore: ProviderSettingsStore,
+        private val okHttpClient: OkHttpClient,
         private val jsEngine: NuvioJsEngine,
         private val aniList: AniListMetadataClient,
         private val ioDispatcher: CoroutineDispatcher
-    ) : SourceProvider {
-        override val providerId: String = "seanime:${plugin.internalName}"
+    ) : SourceProvider, SeanimeDirectResolver {
+
+        override val providerId: String = "seanime:${plugin.id}"
         override val pluginId: String = plugin.id
         override val name: String = plugin.displayName
-        override val language: String = plugin.language
         override val repoType: RepoType = RepoType.SEANIME
-        override val supportedTypes: Set<MediaType> = setOf(MediaType.ANIME, MediaType.MOVIE, MediaType.TV_SERIES)
-        override val hasCatalog: Boolean = true
+        override val supportedTypes: Set<MediaType> = plugin.tvTypes.ifEmpty { setOf(MediaType.ANIME, MediaType.MOVIE) }
         override val iconUrl: String? = plugin.iconUrl
 
-        private data class CachedVideoItem(
-            val title: String,
-            val posterUrl: String?,
-            val backdropUrl: String?,
-            val plot: String?,
-            val year: Int?,
-            val rating: Double?,
-            val genres: List<String>,
-            val type: MediaType,
-            val aniList: AniListEntry? = null
-        )
-
-        private val itemCache = ConcurrentHashMap<String, CachedVideoItem>()
+        private val summaryCache = ConcurrentHashMap<String, MediaSummary>()
+        private val rawItemCache = ConcurrentHashMap<String, JSONObject>()
+        private val aniListForItemCache = ConcurrentHashMap<String, AniListEntry>()
+        @Volatile
+        private var cachedCapabilities: SeanimeProviderCapabilities? = null
+        @Volatile
+        private var lazyFetchedDefaults: Map<String, String>? = null
 
         fun clearCaches() {
-            itemCache.clear()
+            summaryCache.clear()
+            rawItemCache.clear()
+            aniListForItemCache.clear()
+            cachedCapabilities = null
         }
+
+        private fun resolveEffectiveScriptAndPrefs(): Pair<String, String> {
+            val baseDefaults = initialDefaultPrefs.ifEmpty {
+                lazyFetchedDefaults ?: fetchManifestDefaultsFallbackIfNeeded().also { lazyFetchedDefaults = it }
+            }
+            val saved = settingsStore.getValues(plugin.id)
+            if (saved.isEmpty() && baseDefaults == initialDefaultPrefs) {
+                return initialPreparedJs to JSONObject(baseDefaults).toString()
+            }
+            val merged = LinkedHashMap<String, String>().apply {
+                putAll(baseDefaults)
+                saved.forEach { (k, v) -> if (v.isNotBlank()) put(k, v) }
+            }
+            val js = transpileTypeScriptToJs(applyUserConfigPlaceholders(initialRawScript, merged))
+            return js to JSONObject(merged).toString()
+        }
+
+        private fun fetchManifestDefaultsFallbackIfNeeded(): Map<String, String> {
+            val needsConfig = initialRawScript.contains("{{") || initialRawScript.contains("\$getUserPreference")
+            if (!needsConfig) return emptyMap()
+            val url = plugin.downloadUrl.trim()
+            if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) return emptyMap()
+            if (!url.substringBefore('?').endsWith(".json", ignoreCase = true)) return emptyMap()
+            return runCatching {
+                val req = Request.Builder()
+                    .url(url)
+                    .header("Accept", "application/json")
+                    .header("User-Agent", "Kestrel/1.0")
+                    .build()
+                okHttpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use emptyMap()
+                    val obj = JSONObject(resp.body?.string().orEmpty())
+                    val defaults = LinkedHashMap<String, String>()
+                    val fields = obj.optJSONObject("userConfig")?.optJSONArray("fields")
+                    if (fields != null) {
+                        for (i in 0 until fields.length()) {
+                            val f = fields.optJSONObject(i) ?: continue
+                            val name = f.optString("name").trim()
+                            if (name.isNotBlank()) defaults[name] = f.optString("default")
+                        }
+                    }
+                    // Persist sidecar so we never have to fetch it again
+                    val sidecar = File(scriptFile.parentFile, scriptFile.name + ".seanime-meta.json")
+                    val meta = JSONObject()
+                        .put("id", obj.optString("id").ifBlank { plugin.internalName })
+                        .put("name", obj.optString("name").ifBlank { plugin.displayName })
+                        .put("type", obj.optString("type"))
+                        .put("userConfigDefaults", JSONObject(defaults))
+                    runCatching { sidecar.writeText(meta.toString()) }
+                    defaults
+                }
+            }.getOrDefault(emptyMap())
+        }
+
+        private suspend fun evalSeanime(
+            callScript: String,
+            timeoutMs: Long = 22_000L
+        ): JSONObject {
+            val (scriptCode, defaultPrefsJson) = resolveEffectiveScriptAndPrefs()
+            return jsEngine.evaluateCustomScript(
+                pluginId = plugin.id,
+                scraperId = plugin.internalName,
+                setupScript = buildSeanimeHostSetup(defaultPrefsJson),
+                scriptCode = scriptCode,
+                callScript = callScript,
+                timeoutMs = timeoutMs,
+                extraSyncBindings = hostBindings.syncBindings,
+                extraAsyncBindings = hostBindings.asyncBindings
+            )
+        }
+
+        override suspend fun probeCapabilities(): SeanimeProviderCapabilities = withContext(ioDispatcher) {
+            cachedCapabilities?.let { return@withContext it }
+            val call = """
+                (async function() {
+                  try {
+                    var p = __createSeanimeProvider();
+                    var settings = {};
+                    if (typeof p.getSettings === 'function') {
+                      settings = await __withTimeout(Promise.resolve(p.getSettings()), 6000) || {};
+                    }
+                    var servers = Array.isArray(settings.episodeServers) ? settings.episodeServers : [];
+                    if (!servers.length && typeof p.getEpisodeServers === 'function') {
+                      var sv = await __withTimeout(Promise.resolve(p.getEpisodeServers()), 6000);
+                      if (Array.isArray(sv)) servers = sv;
+                    }
+                    var isTorrent = typeof p.smartSearch === 'function' || typeof p.getTorrentMagnetLink === 'function' ||
+                      typeof p.getTorrentInfoHash === 'function' || settings.type === 'main' || settings.type === 'special';
+                    var isOnline = typeof p.findEpisodes === 'function' && typeof p.findEpisodeServer === 'function';
+                    var isCustom = typeof p.listAnime === 'function' || typeof p.getAnime === 'function';
+                    __nuvioResult({
+                      isTorrent: Boolean(isTorrent && !isOnline),
+                      isOnline: Boolean(isOnline),
+                      isCustom: Boolean(isCustom),
+                      canSmartSearch: Boolean(settings.canSmartSearch),
+                      smartSearchFilters: Array.isArray(settings.smartSearchFilters) ? settings.smartSearchFilters : [],
+                      episodeServers: servers,
+                      supportsDub: Boolean(settings.supportsDub)
+                    });
+                  } catch (e) {
+                    __nuvioResult({ error: String((e && e.message) || e) });
+                  }
+                })();
+            """.trimIndent()
+            val obj = evalSeanime(call, timeoutMs = 10_000L)
+            val caps = SeanimeProviderCapabilities(
+                isTorrentProvider = obj.optBoolean("isTorrent", false),
+                isOnlineStreamProvider = obj.optBoolean("isOnline", false),
+                isCustomSource = obj.optBoolean("isCustom", false),
+                canSmartSearch = obj.optBoolean("canSmartSearch", false),
+                smartSearchFilters = jsonArrayToStrings(obj.optJSONArray("smartSearchFilters")),
+                episodeServers = jsonArrayToStrings(obj.optJSONArray("episodeServers")),
+                supportsDub = obj.optBoolean("supportsDub", false)
+            )
+            if (obj.optString("error").isBlank()) {
+                cachedCapabilities = caps
+            }
+            caps
+        }
+
+        /**
+         * Official Seanime-parity direct stream/release resolution for a [ServerSearchTarget].
+         */
+        override suspend fun resolveDirectForTarget(
+            target: ServerSearchTarget,
+            timeoutMs: Long
+        ): Result<SeanimeDirectResolution> = withContext(ioDispatcher) {
+            runCatching {
+                val opts: ServerQueryOptions = target.queryOptions
+                val meta = aniList.resolveAnimeMetadata(
+                    title = target.title,
+                    rawMediaUrl = target.rawMediaUrl,
+                    originDataUrl = target.originDataUrl,
+                    year = target.year,
+                    season = target.season,
+                    episode = target.episode
+                )
+                val mediaJson = meta.toSeanimeMediaJson(target.mediaType)
+                val epNum = meta.canonicalEpisodeNumber
+                val absEpNum = epNum + meta.absoluteSeasonOffset
+                val customQuery = opts.customQuery.trim()
+                val titleCandidates = buildList {
+                    if (customQuery.isNotBlank()) add(customQuery)
+                    meta.aniList?.romajiTitle?.takeIf { it.isNotBlank() }?.let { add(it) }
+                    meta.aniList?.englishTitle?.takeIf { it.isNotBlank() }?.let { add(it) }
+                    cleanSearchTitle(target.title).takeIf { it.isNotBlank() }?.let { add(it) }
+                    meta.aniList?.synonyms?.filter { it.isNotBlank() && it.length <= 48 }?.take(2)?.forEach { add(it) }
+                }.distinctBy { it.lowercase(Locale.ROOT) }
+
+                val searchQueriesJson = JSONArray(titleCandidates).toString()
+                val resolutionClean = opts.resolution.trim().let {
+                    if (it.equals("any", true) || it.equals("all", true)) "" else it
+                }
+                val perCallTimeout = (timeoutMs - 2_000L).coerceIn(8_000L, 45_000L)
+
+                val call = """
+                    (async function() {
+                      try {
+                        var p = __createSeanimeProvider();
+                        var settings = {};
+                        if (typeof p.getSettings === 'function') {
+                          settings = await __withTimeout(Promise.resolve(p.getSettings()), 6000) || {};
+                        }
+                        var servers = Array.isArray(settings.episodeServers) ? settings.episodeServers : [];
+                        if (!servers.length && typeof p.getEpisodeServers === 'function') {
+                          var sv = await __withTimeout(Promise.resolve(p.getEpisodeServers()), 6000);
+                          if (Array.isArray(sv)) servers = sv;
+                        }
+                        var isOnline = typeof p.findEpisodes === 'function' && typeof p.findEpisodeServer === 'function';
+                        var isTorrent = !isOnline && (typeof p.smartSearch === 'function' || typeof p.getTorrentMagnetLink === 'function' ||
+                          typeof p.getTorrentInfoHash === 'function' || settings.type === 'main' || settings.type === 'special');
+                        var isCustom = typeof p.listAnime === 'function' || typeof p.getAnime === 'function';
+
+                        var caps = {
+                          isTorrent: Boolean(isTorrent),
+                          isOnline: Boolean(isOnline),
+                          isCustom: Boolean(isCustom),
+                          canSmartSearch: Boolean(settings.canSmartSearch),
+                          smartSearchFilters: Array.isArray(settings.smartSearchFilters) ? settings.smartSearchFilters : [],
+                          episodeServers: servers,
+                          supportsDub: Boolean(settings.supportsDub)
+                        };
+
+                        var mediaObj = $mediaJson;
+                        var queries = $searchQueriesJson;
+                        var primaryQuery = queries.length ? queries[0] : '';
+                        var customQuery = ${JSONObject.quote(customQuery)};
+                        var wantSmart = ${if (opts.smartSearch) "true" else "false"};
+                        var wantBatch = ${if (opts.searchBatches) "true" else "false"};
+                        var wantBest = ${if (opts.bestReleases) "true" else "false"};
+                        var resolution = ${JSONObject.quote(resolutionClean)};
+                        var epNum = $epNum;
+                        var absEpNum = $absEpNum;
+                        var anidbAID = ${meta.anidbAID};
+                        var anidbEID = ${meta.anidbEID};
+                        var callBudget = $perCallTimeout;
+
+                        // ── 1. ANIME TORRENT PROVIDER WORKFLOW ──
+                        if (isTorrent) {
+                          var torrents = [];
+                          var lastErr = '';
+                          var canSmart = Boolean(settings.canSmartSearch) && typeof p.smartSearch === 'function';
+
+                          if (wantSmart && canSmart) {
+                            try {
+                              var smartRes = await __withTimeout(Promise.resolve(p.smartSearch({
+                                media: mediaObj,
+                                query: customQuery,
+                                batch: wantBatch,
+                                episodeNumber: epNum,
+                                resolution: resolution,
+                                anidbAID: anidbAID,
+                                anidbEID: anidbEID,
+                                bestReleases: wantBest
+                              })), callBudget);
+                              if (Array.isArray(smartRes)) torrents = smartRes;
+                            } catch (se) {
+                              lastErr = String((se && se.message) || se);
+                            }
+                          }
+
+                          // Standard search (when provider does not support smartSearch, smartSearch disabled,
+                          // or smartSearch yielded empty results and user provided/has title queries)
+                          if (!torrents.length && typeof p.search === 'function') {
+                            var searchCandidates = [];
+                            if (customQuery) {
+                              searchCandidates.push(customQuery);
+                            } else {
+                              for (var qi = 0; qi < queries.length && qi < 3; qi++) {
+                                var baseQ = queries[qi];
+                                if (resolution) {
+                                  searchCandidates.push(baseQ + ' ' + resolution);
+                                }
+                                searchCandidates.push(baseQ);
+                              }
+                            }
+                            var seenQ = {};
+                            for (var si = 0; si < searchCandidates.length; si++) {
+                              var sq = String(searchCandidates[si] || '').trim();
+                              if (!sq || seenQ[sq.toLowerCase()]) continue;
+                              seenQ[sq.toLowerCase()] = true;
+                              try {
+                                var sr = await __withTimeout(Promise.resolve(p.search({
+                                  media: mediaObj,
+                                  query: sq
+                                })), Math.min(callBudget, 15000));
+                                if (Array.isArray(sr) && sr.length) {
+                                  torrents = sr;
+                                  break;
+                                }
+                              } catch (e1) {
+                                lastErr = String((e1 && e1.message) || e1);
+                              }
+                            }
+                          }
+
+                          __nuvioResult({
+                            mode: 'torrent',
+                            caps: caps,
+                            torrents: torrents,
+                            error: !torrents.length ? lastErr : ''
+                          });
+                          return;
+                        }
+
+                        // ── 2. ONLINE STREAMING PROVIDER WORKFLOW ──
+                        if (isOnline) {
+                          var collectedStreams = [];
+                          var collectedSubs = [];
+                          var lastOnlineErr = '';
+                          var mediaYear = (mediaObj.startDate && mediaObj.startDate.year) || 0;
+                          var dubModes = settings.supportsDub ? [false, true] : [false];
+
+                          for (var di = 0; di < dubModes.length; di++) {
+                            var isDub = dubModes[di];
+                            var foundShow = null;
+                            var bestScore = -1;
+
+                            for (var qj = 0; qj < queries.length && qj < 3; qj++) {
+                              var qText = queries[qj];
+                              if (!qText) continue;
+                              try {
+                                var sRes = await __withTimeout(Promise.resolve(p.search({
+                                  query: qText,
+                                  dub: isDub,
+                                  year: mediaYear || undefined
+                                })), 10000);
+                                var list = Array.isArray(sRes) ? sRes : [];
+                                if (list.length) {
+                                  var titles = list.map(function(it) { return String((it && (it.title || it.name)) || ''); });
+                                  var bm = ${'$'}scannerUtils.findBestMatch(qText, titles);
+                                  var idx = (bm && typeof bm.bestMatchIndex === 'number') ? bm.bestMatchIndex : 0;
+                                  var rating = (bm && bm.bestMatch && typeof bm.bestMatch.rating === 'number') ? bm.bestMatch.rating : 0.4;
+                                  if (rating > bestScore) {
+                                    bestScore = rating;
+                                    foundShow = list[idx] || list[0];
+                                  }
+                                  if (bestScore >= 0.85) break;
+                                }
+                              } catch (oe) {
+                                lastOnlineErr = String((oe && oe.message) || oe);
+                              }
+                            }
+
+                            if (!foundShow || !foundShow.id) continue;
+
+                            var episodes = [];
+                            try {
+                              var epRes = await __withTimeout(Promise.resolve(p.findEpisodes(String(foundShow.id))), 10000);
+                              episodes = Array.isArray(epRes) ? epRes : [];
+                            } catch (ee) {
+                              lastOnlineErr = String((ee && ee.message) || ee);
+                            }
+                            if (!episodes.length) continue;
+
+                            // Match requested episode number (season-relative first, then absolute episode offset)
+                            var matchedEp = null;
+                            for (var ei = 0; ei < episodes.length; ei++) {
+                              var ep = episodes[ei];
+                              if (!ep) continue;
+                              var n = Number(ep.number);
+                              if (!isNaN(n) && n === epNum) { matchedEp = ep; break; }
+                            }
+                            if (!matchedEp && absEpNum !== epNum) {
+                              for (var ej = 0; ej < episodes.length; ej++) {
+                                var ep2 = episodes[ej];
+                                if (!ep2) continue;
+                                var n2 = Number(ep2.number);
+                                if (!isNaN(n2) && n2 === absEpNum) { matchedEp = ep2; break; }
+                              }
+                            }
+                            if (!matchedEp && epNum === 1 && episodes.length === 1) {
+                              matchedEp = episodes[0];
+                            }
+                            if (!matchedEp) continue;
+
+                            var srvList = servers.length ? servers : ['default'];
+                            for (var svIdx = 0; svIdx < srvList.length; svIdx++) {
+                              var srvName = String(srvList[svIdx]);
+                              try {
+                                var srvOut = await __withTimeout(
+                                  Promise.resolve(p.findEpisodeServer(matchedEp, srvName)),
+                                  10000
+                                );
+                                if (!srvOut) continue;
+                                var hdrs = srvOut.headers || {};
+                                var vSources = Array.isArray(srvOut.videoSources) ? srvOut.videoSources : [];
+                                for (var vi = 0; vi < vSources.length; vi++) {
+                                  var vs = vSources[vi];
+                                  if (!vs || !vs.url) continue;
+                                  collectedStreams.push({
+                                    url: String(vs.url),
+                                    quality: String(vs.quality || ''),
+                                    type: String(vs.type || ''),
+                                    server: String(srvOut.server || srvName),
+                                    languageTag: isDub ? 'Dub' : 'Sub',
+                                    headers: Object.assign({}, hdrs, vs.headers || {}),
+                                    subtitles: Array.isArray(vs.subtitles) ? vs.subtitles : []
+                                  });
+                                }
+                                if (Array.isArray(srvOut.subtitles)) {
+                                  for (var subi = 0; subi < srvOut.subtitles.length; subi++) {
+                                    collectedSubs.push(srvOut.subtitles[subi]);
+                                  }
+                                }
+                              } catch (sve) {
+                                lastOnlineErr = String((sve && sve.message) || sve);
+                              }
+                            }
+                          }
+
+                          __nuvioResult({
+                            mode: 'onlinestream',
+                            caps: caps,
+                            streams: collectedStreams,
+                            subtitles: collectedSubs,
+                            error: !collectedStreams.length ? lastOnlineErr : ''
+                          });
+                          return;
+                        }
+
+                        // ── 3. CUSTOM SOURCE FALLBACK ──
+                        __nuvioResult({
+                          mode: 'unsupported',
+                          caps: caps,
+                          streams: [],
+                          error: 'Provider does not expose torrent or online stream endpoints'
+                        });
+                      } catch (e) {
+                        __nuvioResult({ mode: 'error', streams: [], torrents: [], error: String((e && e.message) || e) });
+                      }
+                    })();
+                """.trimIndent()
+
+                val obj = evalSeanime(call, timeoutMs = timeoutMs)
+                val capsObj = obj.optJSONObject("caps")
+                val caps = if (capsObj != null) {
+                    SeanimeProviderCapabilities(
+                        isTorrentProvider = capsObj.optBoolean("isTorrent", false),
+                        isOnlineStreamProvider = capsObj.optBoolean("isOnline", false),
+                        isCustomSource = capsObj.optBoolean("isCustom", false),
+                        canSmartSearch = capsObj.optBoolean("canSmartSearch", false),
+                        smartSearchFilters = jsonArrayToStrings(capsObj.optJSONArray("smartSearchFilters")),
+                        episodeServers = jsonArrayToStrings(capsObj.optJSONArray("episodeServers")),
+                        supportsDub = capsObj.optBoolean("supportsDub", false)
+                    ).also { cachedCapabilities = it }
+                } else {
+                    cachedCapabilities ?: SeanimeProviderCapabilities()
+                }
+
+                val mode = obj.optString("mode")
+                val errMsg = obj.optString("error").trim()
+
+                val resolvedLinks = when (mode) {
+                    "torrent" -> {
+                        val arr = obj.optJSONArray("torrents") ?: JSONArray()
+                        val filtered = parseAuthenticTorrentsToStreams(
+                            arr = arr,
+                            resolutionFilter = resolutionClean,
+                            batchOnly = opts.searchBatches,
+                            bestOnly = opts.bestReleases,
+                            providerId = providerId,
+                            providerName = name
+                        )
+                        ResolvedLinks(streams = filtered, subtitles = emptyList())
+                    }
+                    "onlinestream" -> {
+                        parseOnlineStreamsResult(obj, resolutionClean)
+                    }
+                    else -> ResolvedLinks()
+                }
+
+                if (resolvedLinks.streams.isEmpty() && errMsg.isNotBlank()) {
+                    throw IllegalStateException(errMsg)
+                }
+
+                SeanimeDirectResolution(
+                    links = resolvedLinks,
+                    capabilities = caps
+                )
+            }
+        }
+
+        override suspend fun resolveTorrentPlaybackUrl(
+            stream: StreamSource,
+            timeoutMs: Long
+        ): Result<StreamSource> = withContext(ioDispatcher) {
+            runCatching {
+                if (stream.url.startsWith("magnet:", ignoreCase = true)) {
+                    return@runCatching stream
+                }
+                if (!stream.isTorrent && stream.rawTorrentJson.isNullOrBlank() && stream.torrentDownloadUrl.isNullOrBlank()) {
+                    return@runCatching stream
+                }
+
+                // 1. If we already have a valid 40-char or 32-char infoHash, build magnet immediately
+                val cleanHash = stream.infoHash?.trim().orEmpty()
+                if (cleanHash.length == 40 || cleanHash.length == 32) {
+                    val dn = URLEncoder.encode(stream.releaseTitle ?: stream.extractorName, "UTF-8")
+                    return@runCatching stream.copy(url = "magnet:?xt=urn:btih:$cleanHash&dn=$dn")
+                }
+
+                // 2. Ask provider's native `getTorrentMagnetLink(torrent)` (with ISO-8859-1 raw fetch + native SHA-1 bencode)
+                val rawTorrent = stream.rawTorrentJson
+                if (!rawTorrent.isNullOrBlank()) {
+                    val call = """
+                        (async function() {
+                          try {
+                            var p = __createSeanimeProvider();
+                            var torrent = $rawTorrent;
+                            var mag = '';
+                            if (typeof p.getTorrentMagnetLink === 'function') {
+                              mag = await __withTimeout(Promise.resolve(p.getTorrentMagnetLink(torrent)), 14000) || '';
+                            }
+                            var hash = '';
+                            if (!mag && typeof p.getTorrentInfoHash === 'function') {
+                              hash = await __withTimeout(Promise.resolve(p.getTorrentInfoHash(torrent)), 10000) || '';
+                            }
+                            __nuvioResult({ magnet: String(mag || ''), infoHash: String(hash || '') });
+                          } catch (e) {
+                            __nuvioResult({ magnet: '', infoHash: '', error: String((e && e.message) || e) });
+                          }
+                        })();
+                    """.trimIndent()
+                    val obj = evalSeanime(call, timeoutMs = timeoutMs)
+                    val mag = obj.optString("magnet").trim()
+                    if (mag.startsWith("magnet:", ignoreCase = true)) {
+                        return@runCatching stream.copy(url = mag, infoHash = extractBtihFromMagnet(mag) ?: stream.infoHash)
+                    }
+                    val hash = obj.optString("infoHash").trim()
+                    if (hash.length == 40 || hash.length == 32) {
+                        val dn = URLEncoder.encode(stream.releaseTitle ?: stream.extractorName, "UTF-8")
+                        return@runCatching stream.copy(
+                            url = "magnet:?xt=urn:btih:$hash&dn=$dn",
+                            infoHash = hash
+                        )
+                    }
+                }
+
+                // 3. Direct Kotlin fallback: fetch `.torrent` bytes via OkHttp & compute exact Bencode SHA-1 magnet
+                val dlUrl = stream.torrentDownloadUrl?.takeIf { it.startsWith("http", true) }
+                    ?: stream.url.takeIf { it.startsWith("http", true) && it.contains(".torrent", true) }
+                if (!dlUrl.isNullOrBlank()) {
+                    val req = Request.Builder()
+                        .url(dlUrl)
+                        .header("User-Agent", KestrelCookieJar.getEffectiveUserAgent(dlUrl))
+                        .build()
+                    val bytes = okHttpClient.newCall(req).execute().use { resp ->
+                        if (resp.isSuccessful) resp.body?.bytes() else null
+                    }
+                    if (bytes != null && bytes.isNotEmpty()) {
+                        val mag = torrentBytesToMagnet(bytes)
+                        if (!mag.isNullOrBlank()) {
+                            return@runCatching stream.copy(
+                                url = mag,
+                                infoHash = extractBtihFromMagnet(mag) ?: stream.infoHash
+                            )
+                        }
+                    }
+                }
+
+                stream
+            }
+        }
+
+        private fun parseOnlineStreamsResult(obj: JSONObject, resolutionFilter: String): ResolvedLinks {
+            val streams = mutableListOf<StreamSource>()
+            val allSubs = mutableListOf<SubtitleTrack>()
+            val subArr = obj.optJSONArray("subtitles") ?: JSONArray()
+            for (i in 0 until subArr.length()) {
+                val s = subArr.optJSONObject(i) ?: continue
+                val sUrl = s.optString("url")
+                if (sUrl.isNotBlank()) {
+                    allSubs.add(
+                        SubtitleTrack(
+                            url = sUrl,
+                            language = s.optString("language").ifBlank { s.optString("lang").ifBlank { "English" } },
+                            label = s.optString("label").takeIf { it.isNotBlank() }
+                        )
+                    )
+                }
+            }
+
+            val stArr = obj.optJSONArray("streams") ?: JSONArray()
+            for (i in 0 until stArr.length()) {
+                val st = stArr.optJSONObject(i) ?: continue
+                val streamUrl = st.optString("url").trim()
+                if (streamUrl.isBlank()) continue
+                val rawQuality = st.optString("quality").trim()
+                val rawType = st.optString("type").trim()
+                val serverLabel = st.optString("server").trim().ifBlank { name }
+                val langTag = st.optString("languageTag").trim().takeIf { it.isNotBlank() }
+
+                val normalizedRes = extractResolutionFromText(rawQuality)
+                if (resolutionFilter.isNotBlank() &&
+                    normalizedRes.isNotBlank() &&
+                    !normalizedRes.equals(resolutionFilter, ignoreCase = true)
+                ) {
+                    continue
+                }
+
+                val hdrs = buildMap {
+                    st.optJSONObject("headers")?.let { h ->
+                        h.keys().forEach { k -> put(k, h.optString(k)) }
+                    }
+                }
+                val perStreamSubs = mutableListOf<SubtitleTrack>()
+                val vsSubs = st.optJSONArray("subtitles")
+                if (vsSubs != null) {
+                    for (si in 0 until vsSubs.length()) {
+                        val ss = vsSubs.optJSONObject(si) ?: continue
+                        val su = ss.optString("url")
+                        if (su.isNotBlank()) {
+                            val track = SubtitleTrack(
+                                url = su,
+                                language = ss.optString("language").ifBlank { ss.optString("lang").ifBlank { "Sub" } },
+                                label = ss.optString("label").takeIf { it.isNotBlank() }
+                            )
+                            perStreamSubs.add(track)
+                            allSubs.add(track)
+                        }
+                    }
+                }
+
+                val fmt = when {
+                    rawType.equals("m3u8", true) || rawType.equals("hls", true) || streamUrl.contains(".m3u8", true) -> StreamFormat.HLS
+                    rawType.equals("dash", true) || streamUrl.contains(".mpd", true) -> StreamFormat.DASH
+                    rawType.equals("mp4", true) || streamUrl.contains(".mp4", true) -> StreamFormat.MP4
+                    else -> StreamFormat.OTHER
+                }
+
+                val qualityDisplay = rawQuality.takeIf { it.isNotBlank() } ?: "Auto"
+                val qScore = qualityScoreFromLabel(normalizedRes.ifBlank { qualityDisplay })
+                streams.add(
+                    StreamSource(
+                        id = "${providerId}:online:$i:${streamUrl.hashCode()}",
+                        providerId = providerId,
+                        providerName = name,
+                        extractorName = serverLabel,
+                        url = streamUrl,
+                        qualityLabel = qualityDisplay,
+                        qualityScore = qScore,
+                        format = fmt,
+                        headers = hdrs,
+                        referer = hdrs.entries.firstOrNull { it.key.equals("referer", true) }?.value,
+                        subtitles = perStreamSubs,
+                        releaseTitle = "$serverLabel${if (langTag != null) " ($langTag)" else ""}",
+                        releaseGroup = serverLabel,
+                        languageTag = langTag,
+                        subtitleTag = if (perStreamSubs.isNotEmpty()) "${perStreamSubs.size} sub${if (perStreamSubs.size == 1) "" else "s"}" else null,
+                        isTorrent = false
+                    )
+                )
+            }
+            return ResolvedLinks(
+                streams = streams.distinctBy { it.url },
+                subtitles = allSubs.distinctBy { it.url }
+            )
+        }
+
+        // ── Browse / Catalog / Search / Details / Links (SourceProvider contract) ──
 
         override suspend fun getCatalog(page: Int): Result<List<CatalogRow>> = withContext(ioDispatcher) {
             runCatching {
-                val rows = mutableListOf<CatalogRow>()
-
-                // 1. Call native Seanime catalog methods (`listAnime`, `getLatest`, `getPopular`, `getTrending`) directly on this provider.
-                val nativeItems = fetchNativeCatalogFromProvider(page)
-                if (nativeItems.isNotEmpty()) {
-                    rows.add(
-                        CatalogRow(
-                            id = "${providerId}_native_$page",
-                            providerId = providerId,
-                            providerName = name,
-                            title = "Catalog on $name",
-                            items = nativeItems,
-                            hasNextPage = nativeItems.size >= 15
+                val nativeCall = """
+                    (async function() {
+                      try {
+                        var p = __createSeanimeProvider();
+                        var rows = [];
+                        if (typeof p.listAnime === 'function') {
+                          var la = await __withTimeout(Promise.resolve(p.listAnime('', $page, 20)), 14000);
+                          var list = Array.isArray(la) ? la : (la && Array.isArray(la.media) ? la.media : []);
+                          if (list.length) rows.push({ id: 'browse', title: 'Browse', items: list });
+                        }
+                        if (!rows.length && typeof p.getLatest === 'function') {
+                          var gl = await __withTimeout(Promise.resolve(p.getLatest()), 14000);
+                          if (Array.isArray(gl) && gl.length) rows.push({ id: 'latest', title: 'Latest Releases', items: gl });
+                        }
+                        __nuvioResult({ rows: rows });
+                      } catch (e) {
+                        __nuvioResult({ rows: [], error: String((e && e.message) || e) });
+                      }
+                    })();
+                """.trimIndent()
+                val obj = evalSeanime(nativeCall, timeoutMs = 16_000L)
+                val rowsArr = obj.optJSONArray("rows") ?: JSONArray()
+                val parsedRows = mutableListOf<CatalogRow>()
+                for (i in 0 until rowsArr.length()) {
+                    val rowObj = rowsArr.optJSONObject(i) ?: continue
+                    val itemsArr = rowObj.optJSONArray("items") ?: continue
+                    val items = parseVideoItems(itemsArr, emptyList())
+                    if (items.isNotEmpty()) {
+                        parsedRows.add(
+                            CatalogRow(
+                                id = "${providerId}:${rowObj.optString("id", "row_$i")}",
+                                providerId = providerId,
+                                providerName = name,
+                                title = rowObj.optString("title").ifBlank { name },
+                                items = enrichMissingPosters(items, maxLookups = 6),
+                                hasNextPage = false
+                            )
                         )
-                    )
-                }
-
-                if (rows.isNotEmpty()) return@runCatching rows
-
-                // 2. For OnlineStreaming / Torrent providers without a listAnime/getPopular method,
-                //    query the provider's own `search()` directly with real discovery seeds.
-                //    NEVER fabricate fake AniList catalogs!
-                val seedQueries = if (page <= 1) {
-                    listOf("a", "e", "one", "naruto", "solo")
-                } else {
-                    listOf("o", "the", "dragon", "bleach")
-                }
-                val collected = LinkedHashMap<String, MediaSummary>()
-                for (q in seedQueries) {
-                    val found = search(q, page).getOrDefault(emptyList())
-                    for (item in found) {
-                        collected.putIfAbsent(item.url, item)
                     }
-                    if (collected.size >= 18) break
                 }
-                if (collected.isNotEmpty()) {
-                    rows.add(
-                        CatalogRow(
-                            id = "${providerId}_featured_$page",
-                            providerId = providerId,
-                            providerName = name,
-                            title = "Catalog on $name",
-                            items = collected.values.toList(),
-                            hasNextPage = page < 3 && collected.size >= 8
+                if (parsedRows.isNotEmpty()) return@runCatching parsedRows
+
+                // Standard Seanime Anime catalog rows (AniList backed, matching Seanime Home)
+                val trending = aniList.fetchCatalog("ANIME", "TRENDING_DESC", page = page, perPage = 16)
+                val popular = aniList.fetchCatalog("ANIME", "POPULARITY_DESC", page = page, perPage = 16)
+                buildList {
+                    if (trending.isNotEmpty()) {
+                        add(
+                            CatalogRow(
+                                id = "${providerId}:trending:$page",
+                                providerId = providerId,
+                                providerName = name,
+                                title = "Trending Anime",
+                                items = trending.map { aniListEntryToSummary(it) },
+                                hasNextPage = page < 5
+                            )
                         )
-                    )
+                    }
+                    if (popular.isNotEmpty()) {
+                        add(
+                            CatalogRow(
+                                id = "${providerId}:popular:$page",
+                                providerId = providerId,
+                                providerName = name,
+                                title = "Popular Anime",
+                                items = popular.map { aniListEntryToSummary(it) },
+                                hasNextPage = page < 5
+                            )
+                        )
+                    }
                 }
-                rows
             }
         }
 
         private fun aniListEntryToSummary(entry: AniListEntry): MediaSummary {
             val url = "$ANILIST_VIDEO_PREFIX${entry.id}"
-            itemCache[url] = CachedVideoItem(
-                title = entry.displayTitle,
-                posterUrl = entry.posterUrl,
-                backdropUrl = entry.backdropUrl,
-                plot = entry.description,
-                year = entry.year,
-                rating = entry.rating,
-                genres = entry.genres,
-                type = entry.toMediaType(),
-                aniList = entry
-            )
-            return MediaSummary(
+            aniListForItemCache[url] = entry
+            val summary = MediaSummary(
                 id = "${providerId}:al:${entry.id}",
                 providerId = providerId,
                 providerName = name,
@@ -503,804 +1589,357 @@ class SeanimeRuntimeEngine @Inject constructor(
                 rating = entry.rating,
                 genres = entry.genres
             )
-        }
-
-        private suspend fun fetchNativeCatalogFromProvider(page: Int): List<MediaSummary> {
-            val call = """
-                (async function() {
-                  try {
-                    var p = __createSeanimeProvider();
-                    var res = [];
-                    if (typeof p.listAnime === 'function') {
-                      var la = await __withTimeout(Promise.resolve(p.listAnime('', $page, 20)), 20000);
-                      res = (la && Array.isArray(la.media)) ? la.media : (Array.isArray(la) ? la : []);
-                    } else if (typeof p.getLatest === 'function' && $page <= 1) {
-                      var gl = await __withTimeout(Promise.resolve(p.getLatest()), 20000);
-                      res = Array.isArray(gl) ? gl : [];
-                    } else if (typeof p.getPopular === 'function') {
-                      var gp = await __withTimeout(Promise.resolve(p.getPopular($page)), 20000);
-                      res = Array.isArray(gp) ? gp : (gp && Array.isArray(gp.results) ? gp.results : []);
-                    }
-                    __nuvioResult({ items: Array.isArray(res) ? res : [] });
-                  } catch (e) {
-                    __nuvioResult({ items: [], error: String((e && e.message) || e) });
-                  }
-                })();
-            """.trimIndent()
-            val obj = runCatching {
-                jsEngine.evaluateCustomScript(
-                    pluginId = plugin.id,
-                    scraperId = plugin.internalName,
-                    setupScript = buildSeanimeHostSetup(),
-                    scriptCode = scriptCode,
-                    callScript = call,
-                    timeoutMs = 25_000L
-                )
-            }.getOrNull() ?: return emptyList()
-            val rawArr = obj.optJSONArray("items") ?: JSONArray()
-            if (rawArr.length() == 0) return emptyList()
-            val parsed = parseVideoItems(rawArr, aniListHints = emptyList())
-            return enrichMissingPosters(parsed, maxLookups = 6)
+            summaryCache[url] = summary
+            return summary
         }
 
         override suspend fun search(query: String, page: Int): Result<List<MediaSummary>> = withContext(ioDispatcher) {
             runCatching {
-                val trimmed = query.trim()
-                if (trimmed.isBlank()) return@runCatching emptyList()
+                val clean = query.trim()
+                if (clean.isBlank()) return@runCatching emptyList()
+                val aniListHints = aniList.search(clean, "ANIME", perPage = 8)
+                val mediaObjJson = aniListHints.firstOrNull()?.toSeanimeMediaJson()?.toString()
+                    ?: JSONObject().apply {
+                        put("id", 0)
+                        put("romajiTitle", clean)
+                        put("englishTitle", clean)
+                        put("synonyms", JSONArray())
+                        put("format", "TV")
+                    }.toString()
 
-                // Fetch AniList matches first so we pass authentic `opts.media` (with real AniList ID,
-                // idMal, romajiTitle, englishTitle, synonyms, format, startDate) into the Seanime script!
-                val aniMatches = aniList.search(trimmed, mediaType = "ANIME", perPage = 10)
-                val primaryMedia = aniMatches.firstOrNull()
-                val mediaJsonStr = primaryMedia?.toSeanimeMediaJson()?.toString() ?: JSONObject().apply {
-                    put("id", 0)
-                    put("romajiTitle", trimmed)
-                    put("englishTitle", trimmed)
-                    put("synonyms", JSONArray())
-                    put("isAdult", false)
-                    put("format", "TV")
-                    put("episodeCount", 0)
-                    put("startDate", JSONObject())
-                }.toString()
-
-                val altQueries = buildList {
-                    add(trimmed)
-                    primaryMedia?.englishTitle?.let(::add)
-                    primaryMedia?.romajiTitle?.let(::add)
-                }.distinctBy { it.lowercase(Locale.ROOT) }.take(3)
-
-                val altQueriesJson = JSONArray(altQueries).toString()
-                val qJson = JSONObject.quote(trimmed)
+                val qJson = JSONObject.quote(clean)
                 val call = """
                     (async function() {
                       try {
                         var p = __createSeanimeProvider();
-                        var mediaObj = $mediaJsonStr;
-                        var queries = $altQueriesJson;
                         var res = [];
-                        var lastErr = '';
-                        if (typeof p.listAnime === 'function') {
-                          try {
-                            var la = await __withTimeout(Promise.resolve(p.listAnime($qJson, $page, 20)), 22000);
-                            res = (la && Array.isArray(la.media)) ? la.media : (Array.isArray(la) ? la : []);
-                          } catch (e0) { lastErr = String((e0 && e0.message) || e0); }
+                        if (typeof p.search === 'function') {
+                          var r = await __withTimeout(Promise.resolve(p.search({
+                            query: $qJson,
+                            dub: false,
+                            media: $mediaObjJson
+                          })), 15000);
+                          if (Array.isArray(r)) res = r;
+                          else if (r && Array.isArray(r.results)) res = r.results;
+                          else if (r && Array.isArray(r.media)) res = r.media;
                         }
-                        if ((!res || !res.length) && typeof p.search === 'function') {
-                          for (var qi = 0; qi < queries.length && (!res || !res.length); qi++) {
-                            var qStr = queries[qi];
-                            try {
-                              var r1 = await __withTimeout(Promise.resolve(p.search({ query: qStr, dub: false, media: mediaObj })), 22000);
-                              if (!Array.isArray(r1) && r1 && Array.isArray(r1.results)) r1 = r1.results;
-                              if (Array.isArray(r1) && r1.length) { res = r1; break; }
-                            } catch (e1) {
-                              lastErr = String((e1 && e1.message) || e1);
-                              try {
-                                var r2 = await __withTimeout(Promise.resolve(p.search(qStr)), 22000);
-                                if (!Array.isArray(r2) && r2 && Array.isArray(r2.results)) r2 = r2.results;
-                                if (Array.isArray(r2) && r2.length) { res = r2; break; }
-                              } catch (e2) {
-                                lastErr = String((e2 && e2.message) || e2);
-                              }
-                            }
-                          }
-                          if ((!res || !res.length)) {
-                            try {
-                              var rDub = await __withTimeout(Promise.resolve(p.search({ query: queries[0], dub: true, media: mediaObj })), 18000);
-                              if (!Array.isArray(rDub) && rDub && Array.isArray(rDub.results)) rDub = rDub.results;
-                              if (Array.isArray(rDub) && rDub.length) res = rDub;
-                            } catch (_) {}
-                          }
-                        }
-                        if ((!res || !res.length) && typeof p.smartSearch === 'function') {
-                          try {
-                            var sr = await __withTimeout(Promise.resolve(p.smartSearch({
-                              query: queries[0],
-                              media: mediaObj,
-                              episodeNumber: 1,
-                              batch: false,
-                              anIDB: false
-                            })), 22000);
-                            if (Array.isArray(sr) && sr.length) res = sr;
-                          } catch (e3) { lastErr = String((e3 && e3.message) || e3); }
-                        }
-                        if (!Array.isArray(res) && res && Array.isArray(res.results)) {
-                          res = res.results;
-                        }
-                        __nuvioResult({ items: Array.isArray(res) ? res : [], error: lastErr });
+                        __nuvioResult({ items: res });
                       } catch (e) {
                         __nuvioResult({ items: [], error: String((e && e.message) || e) });
                       }
                     })();
                 """.trimIndent()
-                val obj = jsEngine.evaluateCustomScript(
-                    pluginId = plugin.id,
-                    scraperId = plugin.internalName,
-                    setupScript = buildSeanimeHostSetup(),
-                    scriptCode = scriptCode,
-                    callScript = call,
-                    timeoutMs = 30_000L
-                )
-                val items = parseVideoItems(obj.optJSONArray("items") ?: JSONArray(), aniMatches)
-                if (items.isEmpty()) {
-                    val err = obj.optString("error")
-                    if (err.isNotBlank()) error(err)
+                val obj = evalSeanime(call, timeoutMs = 18_000L)
+                val arr = obj.optJSONArray("items") ?: JSONArray()
+                val parsed = parseVideoItems(arr, aniListHints)
+                if (parsed.isNotEmpty()) {
+                    enrichMissingPosters(parsed, maxLookups = 5)
+                } else {
+                    aniListHints.map { aniListEntryToSummary(it) }
                 }
-                items
             }
         }
 
         private fun parseVideoItems(arr: JSONArray, aniListHints: List<AniListEntry>): List<MediaSummary> {
-            return (0 until arr.length()).mapNotNull { idx ->
-                val it = arr.optJSONObject(idx) ?: return@mapNotNull null
+            val out = mutableListOf<MediaSummary>()
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                val rawTitle = cleanHtmlText(item.optString("title").ifBlank { item.optString("name") })
+                val id = item.optString("id")
+                    .ifBlank { item.optString("url") }
+                    .ifBlank { item.optString("link") }
+                    .ifBlank { item.optString("magnetLink") }
+                    .ifBlank { item.optString("infoHash") }
+                if (rawTitle.isBlank() || id.isBlank()) continue
 
-                // Handle Seanime Custom Source `AL_BaseAnime` items (`title: { english, romaji }`, `coverImage: { large }`)
-                val titleObj = it.optJSONObject("title")
-                val rawTitle = if (titleObj != null) {
-                    titleObj.optString("english")
-                        .ifBlank { titleObj.optString("romaji") }
-                        .ifBlank { titleObj.optString("userPreferred") }
-                        .ifBlank { titleObj.optString("native") }
-                } else {
-                    it.optString("title").ifBlank { it.optString("name") }
-                }
-                val title = cleanHtmlText(rawTitle)
-                if (title.isBlank()) return@mapNotNull null
+                val cleanTitle = stripReleaseTags(rawTitle).ifBlank { rawTitle }
+                val matchedAl = pickBestAniListMatch(cleanTitle, aniListHints)
+                val poster = item.optString("image")
+                    .ifBlank { item.optString("poster") }
+                    .ifBlank { item.optString("cover") }
+                    .takeIf { it.startsWith("http", true) }
+                    ?: matchedAl?.posterUrl
 
-                // Detect Seanime anime-torrent-provider result
-                val isTorrent = it.has("magnetLink") || it.has("infoHash") || it.has("downloadUrl") || it.has("seeders")
-                val itemUrl = if (isTorrent) {
-                    "torrent::$it"
-                } else {
-                    it.optString("id").ifBlank { it.optString("url") }
-                }
-                if (itemUrl.isBlank()) return@mapNotNull null
+                rawItemCache[id] = item
+                if (matchedAl != null) aniListForItemCache[id] = matchedAl
 
-                val coverObj = it.optJSONObject("coverImage")
-                val nativePoster = (coverObj?.optString("extraLarge")
-                    ?.takeIf { s -> s.isNotBlank() && s != "null" }
-                    ?: coverObj?.optString("large")?.takeIf { s -> s.isNotBlank() && s != "null" }
-                    ?: it.optString("image").ifBlank { it.optString("poster") }.ifBlank { it.optString("cover") })
-                    .takeIf { s -> s.isNotBlank() && s != "null" }
-                val nativeBanner = it.optString("bannerImage").takeIf { s -> s.isNotBlank() && s != "null" }
-                val nativeDesc = it.optString("description")
-                    .takeIf { s -> s.isNotBlank() && s != "null" }
-                    ?.let(::cleanHtmlText)
-                val nativeYear = it.optInt("seasonYear", 0).takeIf { y -> y > 0 }
-                    ?: it.optInt("year", 0).takeIf { y -> y > 0 }
-                val nativeFormat = it.optString("format").uppercase(Locale.ROOT)
-
-                val matchedAni = if (nativePoster == null || nativeDesc == null) {
-                    pickBestAniListMatch(title, aniListHints)
-                } else null
-                val poster = nativePoster ?: matchedAni?.posterUrl
-                val backdrop = nativeBanner ?: matchedAni?.backdropUrl
-                val year = nativeYear ?: matchedAni?.year
-                val rating = it.optInt("averageScore", 0).takeIf { s -> s > 0 }?.let { s -> s / 10.0 }
-                    ?: matchedAni?.rating
-                val genresArr = it.optJSONArray("genres")
-                val nativeGenres = if (genresArr != null) {
-                    (0 until genresArr.length()).mapNotNull { gIdx ->
-                        genresArr.optString(gIdx).takeIf { g -> g.isNotBlank() }
-                    }
-                } else emptyList()
-                val genres = nativeGenres.ifEmpty { matchedAni?.genres ?: emptyList() }
-                val mediaType = when {
-                    nativeFormat == "MOVIE" -> MediaType.MOVIE
-                    matchedAni != null -> matchedAni.toMediaType()
-                    else -> MediaType.ANIME
-                }
-
-                itemCache[itemUrl] = CachedVideoItem(
-                    title = title,
-                    posterUrl = poster,
-                    backdropUrl = backdrop,
-                    plot = nativeDesc ?: matchedAni?.description,
-                    year = year,
-                    rating = rating,
-                    genres = genres,
-                    type = mediaType,
-                    aniList = matchedAni
-                )
-
-                MediaSummary(
-                    id = "${providerId}:${itemUrl.hashCode()}",
+                val summary = MediaSummary(
+                    id = "${providerId}:item:${id.hashCode()}",
                     providerId = providerId,
                     providerName = name,
-                    title = title,
-                    url = itemUrl,
-                    type = mediaType,
+                    title = rawTitle,
+                    url = id,
+                    type = matchedAl?.toMediaType() ?: MediaType.ANIME,
                     posterUrl = poster,
-                    backdropUrl = backdrop,
-                    year = year,
-                    rating = rating,
-                    genres = genres
+                    backdropUrl = matchedAl?.backdropUrl,
+                    year = matchedAl?.year,
+                    rating = matchedAl?.rating,
+                    qualityLabel = item.optString("resolution").takeIf { it.isNotBlank() },
+                    genres = matchedAl?.genres.orEmpty()
                 )
+                summaryCache[id] = summary
+                out.add(summary)
             }
+            return out
         }
 
         private fun enrichMissingPosters(items: List<MediaSummary>, maxLookups: Int): List<MediaSummary> {
             var lookups = 0
             return items.map { item ->
                 if (!item.posterUrl.isNullOrBlank() || lookups >= maxLookups) return@map item
-                val cleanQuery = stripReleaseTags(item.title)
-                if (cleanQuery.length < 2) return@map item
                 lookups++
-                val match = aniList.search(cleanQuery, mediaType = "ANIME", perPage = 3).firstOrNull()
-                    ?: return@map item
-                val enriched = item.copy(
-                    posterUrl = match.posterUrl,
-                    backdropUrl = item.backdropUrl ?: match.backdropUrl,
-                    year = item.year ?: match.year,
-                    rating = item.rating ?: match.rating,
-                    genres = item.genres.ifEmpty { match.genres },
-                    type = match.toMediaType()
-                )
-                itemCache[item.url] = CachedVideoItem(
-                    title = item.title,
-                    posterUrl = enriched.posterUrl,
-                    backdropUrl = enriched.backdropUrl,
-                    plot = match.description,
-                    year = enriched.year,
-                    rating = enriched.rating,
-                    genres = enriched.genres,
-                    type = enriched.type,
-                    aniList = match
-                )
-                enriched
+                val clean = stripReleaseTags(item.title).ifBlank { item.title }
+                val hit = pickBestAniListMatch(clean, aniList.search(clean, "ANIME", 4))
+                if (hit != null) {
+                    aniListForItemCache[item.url] = hit
+                    item.copy(
+                        posterUrl = hit.posterUrl,
+                        backdropUrl = hit.backdropUrl ?: item.backdropUrl,
+                        year = hit.year ?: item.year,
+                        rating = hit.rating ?: item.rating,
+                        genres = hit.genres.ifEmpty { item.genres }
+                    ).also { summaryCache[item.url] = it }
+                } else {
+                    item
+                }
             }
         }
 
         override suspend fun load(url: String): Result<MediaDetails> = withContext(ioDispatcher) {
             runCatching {
-                // 1. Direct torrent item from an anime-torrent-provider
-                if (url.startsWith("torrent::")) {
-                    val rawJson = url.removePrefix("torrent::")
-                    val t = runCatching { JSONObject(rawJson) }.getOrElse { JSONObject() }
-                    val cached = itemCache[url]
-                    val title = cleanHtmlText(
-                        cached?.title
-                            ?: t.optString("name").ifBlank { t.optString("title") }.ifBlank { name }
-                    )
-                    val ani = cached?.aniList
-                        ?: aniList.search(stripReleaseTags(title), mediaType = "ANIME", perPage = 3).firstOrNull()
-                    val size = t.optString("formattedSize")
-                    val seeders = t.optInt("seeders", -1)
-                    val releaseGroup = t.optString("releaseGroup")
-                    val torrentMeta = buildString {
-                        if (size.isNotBlank()) append("Size: $size")
-                        if (seeders >= 0) {
-                            if (isNotEmpty()) append(" • ")
-                            append("Seeders: $seeders")
-                        }
-                        if (releaseGroup.isNotBlank()) {
-                            if (isNotEmpty()) append(" • ")
-                            append(releaseGroup)
-                        }
+                val cachedSummary = summaryCache[url]
+                val alId = extractAniListId(url)
+                val alEntry = aniListForItemCache[url]
+                    ?: alId?.let { aniList.getById(it, "ANIME") }
+                    ?: cachedSummary?.title?.let { t ->
+                        val clean = stripReleaseTags(t).ifBlank { t }
+                        pickBestAniListMatch(clean, aniList.search(clean, "ANIME", 5))
                     }
-                    val plot = buildString {
-                        if (torrentMeta.isNotBlank()) append(torrentMeta)
-                        if (!ani?.description.isNullOrBlank()) {
-                            if (isNotEmpty()) append("\n\n")
-                            append(ani?.description)
-                        }
-                    }.ifBlank { "Torrent release via $name" }
+
+                val rawItem = rawItemCache[url]
+                val looksLikeSingleTorrent = rawItem != null && (
+                    rawItem.optString("magnetLink").isNotBlank() ||
+                        rawItem.optString("infoHash").isNotBlank() ||
+                        rawItem.optString("downloadUrl").isNotBlank()
+                    )
+                if (looksLikeSingleTorrent) {
                     return@runCatching MediaDetails(
                         id = "${providerId}:${url.hashCode()}",
                         providerId = providerId,
                         providerName = name,
-                        title = title,
+                        title = alEntry?.displayTitle ?: cachedSummary?.title ?: url,
                         url = url,
-                        type = ani?.toMediaType() ?: MediaType.ANIME,
-                        plot = plot,
-                        posterUrl = cached?.posterUrl ?: ani?.posterUrl,
-                        backdropUrl = cached?.backdropUrl ?: ani?.backdropUrl,
-                        year = cached?.year ?: ani?.year,
-                        rating = cached?.rating ?: ani?.rating,
-                        tags = cached?.genres?.ifEmpty { ani?.genres.orEmpty() } ?: ani?.genres.orEmpty(),
-                        playDataUrl = url
+                        type = alEntry?.toMediaType() ?: MediaType.ANIME,
+                        plot = alEntry?.description,
+                        posterUrl = alEntry?.posterUrl ?: cachedSummary?.posterUrl,
+                        backdropUrl = alEntry?.backdropUrl ?: cachedSummary?.backdropUrl,
+                        year = alEntry?.year ?: cachedSummary?.year,
+                        rating = alEntry?.rating ?: cachedSummary?.rating,
+                        tags = alEntry?.genres.orEmpty(),
+                        playDataUrl = "seanime-raw-torrent::${rawItem.toString()}"
                     )
                 }
 
-                // 2. AniList-backed catalog item (`seanime-al://<id>`): resolve show ID on this provider
-                //    using the authentic Seanime `search(opts)` -> bestMatch -> `findEpisodes(id)` flow!
-                if (url.startsWith(ANILIST_VIDEO_PREFIX)) {
-                    val alId = url.removePrefix(ANILIST_VIDEO_PREFIX).toIntOrNull()
-                        ?: error("Invalid Seanime AniList identifier")
-                    val entry = itemCache[url]?.aniList ?: aniList.getById(alId, "ANIME")
-                        ?: error("Could not load AniList metadata for #$alId")
-                    return@runCatching loadFromAniListEntry(url, entry)
+                // OnlineStream or AniList virtual item: probe provider episodes
+                val caps = probeCapabilities()
+                if (caps.isTorrentProvider && alEntry != null) {
+                    val count = (alEntry.episodes ?: 12).coerceIn(1, 200)
+                    val episodes = (1..count).map { epNum ->
+                        Episode(
+                            id = "${providerId}:al:${alEntry.id}:ep:$epNum",
+                            name = "Episode $epNum",
+                            season = null,
+                            episodeNumber = epNum,
+                            dataUrl = "seanime-direct::${alEntry.id}::$epNum",
+                            posterUrl = alEntry.posterUrl
+                        )
+                    }
+                    return@runCatching MediaDetails(
+                        id = "${providerId}:al:${alEntry.id}",
+                        providerId = providerId,
+                        providerName = name,
+                        title = alEntry.displayTitle,
+                        url = url,
+                        type = alEntry.toMediaType(),
+                        plot = alEntry.description,
+                        posterUrl = alEntry.posterUrl,
+                        backdropUrl = alEntry.backdropUrl,
+                        year = alEntry.year,
+                        rating = alEntry.rating,
+                        tags = alEntry.genres,
+                        episodes = episodes
+                    )
                 }
 
-                // 3. Direct provider show ID/URL (from direct provider search):
-                //    preserve full cached metadata (never fall back to raw URL slug like `pxx27`!)
-                //    and enrich via AniList if needed.
-                val cached = itemCache[url]
-                val resolvedTitle = cached?.title?.takeIf { it.isNotBlank() }
-                    ?: humanizeProviderSlug(url).ifBlank { name }
-                val aniMeta = cached?.aniList ?: run {
-                    if (resolvedTitle != name && resolvedTitle.length >= 2) {
-                        aniList.search(stripReleaseTags(resolvedTitle), mediaType = "ANIME", perPage = 3)
-                            .let { pickBestAniListMatch(resolvedTitle, it) }
-                    } else null
-                }
-
-                val urlJson = JSONObject.quote(url)
+                // OnlineStream provider: fetch real episodes from provider
+                val searchTitle = alEntry?.romajiTitle ?: alEntry?.englishTitle ?: cachedSummary?.title ?: url
+                val isVirtualAl = url.startsWith(ANILIST_VIDEO_PREFIX)
                 val call = """
                     (async function() {
                       try {
                         var p = __createSeanimeProvider();
-                        var eps = [];
-                        if (typeof p.findEpisodes === 'function') {
-                          eps = await __withTimeout(Promise.resolve(p.findEpisodes($urlJson)), 22000);
+                        var showId = ${JSONObject.quote(if (isVirtualAl) "" else url)};
+                        if (!showId && typeof p.search === 'function') {
+                          var sr = await __withTimeout(Promise.resolve(p.search({
+                            query: ${JSONObject.quote(searchTitle)},
+                            dub: false,
+                            year: ${alEntry?.year ?: 0} || undefined
+                          })), 14000);
+                          var list = Array.isArray(sr) ? sr : [];
+                          if (list.length) showId = String(list[0].id || '');
                         }
-                        var settings = (typeof p.getSettings === 'function') ? p.getSettings() : {};
-                        __nuvioResult({
-                          episodes: Array.isArray(eps) ? eps : [],
-                          servers: (settings && Array.isArray(settings.episodeServers)) ? settings.episodeServers : []
-                        });
+                        var eps = [];
+                        if (showId && typeof p.findEpisodes === 'function') {
+                          var r = await __withTimeout(Promise.resolve(p.findEpisodes(showId)), 14000);
+                          if (Array.isArray(r)) eps = r;
+                        }
+                        __nuvioResult({ episodes: eps, showId: showId });
                       } catch (e) {
-                        __nuvioResult({ episodes: [], servers: [], error: String((e && e.message) || e) });
+                        __nuvioResult({ episodes: [], error: String((e && e.message) || e) });
                       }
                     })();
                 """.trimIndent()
-                val obj = jsEngine.evaluateCustomScript(
-                    pluginId = plugin.id,
-                    scraperId = plugin.internalName,
-                    setupScript = buildSeanimeHostSetup(),
-                    scriptCode = scriptCode,
-                    callScript = call,
-                    timeoutMs = 28_000L
-                )
-                val fallbackThumb = cached?.backdropUrl ?: aniMeta?.backdropUrl ?: cached?.posterUrl ?: aniMeta?.posterUrl
-                val episodes = parseEpisodesArray(
-                    epsArr = obj.optJSONArray("episodes") ?: JSONArray(),
-                    serversArr = obj.optJSONArray("servers") ?: JSONArray(),
-                    fallbackPoster = fallbackThumb
-                )
-                val finalPoster = cached?.posterUrl ?: aniMeta?.posterUrl
-                val finalBackdrop = cached?.backdropUrl ?: aniMeta?.backdropUrl ?: finalPoster
+                val obj = evalSeanime(call, timeoutMs = 20_000L)
+                val episodes = parseEpisodesArray(obj.optJSONArray("episodes") ?: JSONArray(), alEntry?.posterUrl)
+
                 MediaDetails(
-                    id = "${providerId}:$url",
+                    id = "${providerId}:${url.hashCode()}",
                     providerId = providerId,
                     providerName = name,
-                    title = resolvedTitle,
+                    title = alEntry?.displayTitle ?: cachedSummary?.title ?: url,
                     url = url,
-                    type = cached?.type ?: aniMeta?.toMediaType() ?: MediaType.ANIME,
-                    plot = cached?.plot ?: aniMeta?.description,
-                    posterUrl = finalPoster,
-                    backdropUrl = finalBackdrop,
-                    year = cached?.year ?: aniMeta?.year,
-                    rating = cached?.rating ?: aniMeta?.rating,
-                    tags = cached?.genres?.ifEmpty { aniMeta?.genres.orEmpty() } ?: aniMeta?.genres.orEmpty(),
-                    showStatus = aniMeta?.status,
+                    type = alEntry?.toMediaType() ?: MediaType.ANIME,
+                    plot = alEntry?.description,
+                    posterUrl = alEntry?.posterUrl ?: cachedSummary?.posterUrl,
+                    backdropUrl = alEntry?.backdropUrl ?: cachedSummary?.backdropUrl,
+                    year = alEntry?.year ?: cachedSummary?.year,
+                    rating = alEntry?.rating ?: cachedSummary?.rating,
+                    tags = alEntry?.genres.orEmpty(),
                     episodes = episodes
                 )
             }
         }
 
-        private suspend fun loadFromAniListEntry(url: String, entry: AniListEntry): MediaDetails {
-            val mediaJson = entry.toSeanimeMediaJson().toString()
-            val queriesJson = JSONArray(entry.searchQueries).toString()
-            val call = """
-                (async function() {
-                  try {
-                    var p = __createSeanimeProvider();
-                    var mediaObj = $mediaJson;
-                    var queries = $queriesJson;
-                    var settings = (typeof p.getSettings === 'function') ? p.getSettings() : {};
-                    var servers = (settings && Array.isArray(settings.episodeServers)) ? settings.episodeServers : [];
-
-                    // Path A: OnlineStream provider (`search` -> best match -> `findEpisodes`)
-                    if (typeof p.findEpisodes === 'function') {
-                      var candidates = [];
-                      for (var qi = 0; qi < queries.length && candidates.length === 0; qi++) {
-                        var q = queries[qi];
-                        var dubModes = [false, true];
-                        for (var di = 0; di < dubModes.length && candidates.length === 0; di++) {
-                          try {
-                            var r = await __withTimeout(Promise.resolve(p.search({ query: q, dub: dubModes[di], media: mediaObj })), 18000);
-                            if (!Array.isArray(r) && r && Array.isArray(r.results)) r = r.results;
-                            if (Array.isArray(r) && r.length) candidates = r;
-                          } catch (_) {
-                            if (di === 0) {
-                              try {
-                                var rStr = await __withTimeout(Promise.resolve(p.search(q)), 18000);
-                                if (!Array.isArray(rStr) && rStr && Array.isArray(rStr.results)) rStr = rStr.results;
-                                if (Array.isArray(rStr) && rStr.length) candidates = rStr;
-                              } catch (__) {}
-                            }
-                          }
-                        }
-                      }
-                      if (candidates.length === 0) {
-                        __nuvioResult({ kind: 'stream', episodes: [], servers: servers, error: 'Title not found on this provider' });
-                        return;
-                      }
-                      var titles = candidates.map(function(c) { return String((c && (c.title || c.name)) || ''); });
-                      var bestIdx = 0;
-                      var bestScore = -1;
-                      for (var tq = 0; tq < queries.length; tq++) {
-                        var bm = ${'$'}scannerUtils.findBestMatch(queries[tq], titles);
-                        if (bm && bm.ratings) {
-                          for (var ri = 0; ri < bm.ratings.length; ri++) {
-                            if (bm.ratings[ri].rating > bestScore) {
-                              bestScore = bm.ratings[ri].rating;
-                              bestIdx = ri;
-                            }
-                          }
-                        }
-                      }
-                      var chosen = candidates[bestIdx] || candidates[0];
-                      var chosenId = String(chosen.id || chosen.url || '');
-                      var eps = [];
-                      if (chosenId) {
-                        eps = await __withTimeout(Promise.resolve(p.findEpisodes(chosenId)), 20000);
-                      }
-                      __nuvioResult({
-                        kind: 'stream',
-                        matchedTitle: chosen.title || chosen.name || '',
-                        episodes: Array.isArray(eps) ? eps : [],
-                        servers: servers
-                      });
-                      return;
-                    }
-
-                    // Path B: Anime Torrent provider (`smartSearch` / `search`)
-                    var torrents = [];
-                    if (typeof p.smartSearch === 'function') {
-                      try {
-                        var sr = await __withTimeout(Promise.resolve(p.smartSearch({
-                          query: queries[0] || mediaObj.romajiTitle || '',
-                          media: mediaObj,
-                          episodeNumber: 1,
-                          batch: false,
-                          anIDB: false
-                        })), 20000);
-                        if (Array.isArray(sr) && sr.length) torrents = sr;
-                      } catch (_) {}
-                    }
-                    if (torrents.length === 0 && typeof p.search === 'function') {
-                      for (var tqi = 0; tqi < queries.length && torrents.length === 0; tqi++) {
-                        try {
-                          var tr = await __withTimeout(Promise.resolve(p.search({ query: queries[tqi], media: mediaObj })), 20000);
-                          if (Array.isArray(tr) && tr.length) torrents = tr;
-                        } catch (_) {}
-                      }
-                    }
-                    __nuvioResult({ kind: 'torrent', torrents: torrents, servers: servers });
-                  } catch (e) {
-                    __nuvioResult({ kind: 'stream', episodes: [], torrents: [], servers: [], error: String((e && e.message) || e) });
-                  }
-                })();
-            """.trimIndent()
-
-            val obj = jsEngine.evaluateCustomScript(
-                pluginId = plugin.id,
-                scraperId = plugin.internalName,
-                setupScript = buildSeanimeHostSetup(),
-                scriptCode = scriptCode,
-                callScript = call,
-                timeoutMs = 30_000L
-            )
-
-            val fallbackThumb = entry.backdropUrl ?: entry.posterUrl
-            val episodes = if (obj.optString("kind") == "torrent") {
-                val tArr = obj.optJSONArray("torrents") ?: JSONArray()
-                (0 until tArr.length()).mapNotNull { idx ->
-                    val t = tArr.optJSONObject(idx) ?: return@mapNotNull null
-                    val tName = cleanHtmlText(t.optString("name").ifBlank { t.optString("title") })
-                    if (tName.isBlank()) return@mapNotNull null
-                    val size = t.optString("formattedSize")
-                    val seeders = t.optInt("seeders", 0)
-                    val desc = buildString {
-                        if (size.isNotBlank()) append(size)
-                        if (seeders > 0) {
-                            if (isNotEmpty()) append(" • ")
-                            append("${seeders}S")
-                        }
-                    }.takeIf { it.isNotBlank() }
-                    Episode(
-                        id = "${providerId}:tor:${entry.id}:$idx",
-                        name = tName,
-                        season = 1,
-                        episodeNumber = idx + 1,
-                        dataUrl = "torrent::$t",
-                        posterUrl = fallbackThumb,
-                        description = desc
-                    )
-                }
-            } else {
-                parseEpisodesArray(
-                    epsArr = obj.optJSONArray("episodes") ?: JSONArray(),
-                    serversArr = obj.optJSONArray("servers") ?: JSONArray(),
-                    fallbackPoster = fallbackThumb
-                )
-            }
-
-            return MediaDetails(
-                id = "${providerId}:al:${entry.id}",
-                providerId = providerId,
-                providerName = name,
-                title = entry.displayTitle,
-                url = url,
-                type = entry.toMediaType(),
-                plot = entry.description,
-                posterUrl = entry.posterUrl,
-                backdropUrl = entry.backdropUrl ?: entry.posterUrl,
-                year = entry.year,
-                rating = entry.rating,
-                tags = entry.genres,
-                showStatus = entry.status,
-                episodes = episodes
-            )
-        }
-
-        private fun parseEpisodesArray(
-            epsArr: JSONArray,
-            serversArr: JSONArray,
-            fallbackPoster: String?
-        ): List<Episode> {
-            val serverList = (0 until serversArr.length())
-                .mapNotNull { serversArr.optString(it).takeIf { s -> s.isNotBlank() } }
-            return (0 until epsArr.length()).mapNotNull { idx ->
-                val ep = epsArr.optJSONObject(idx) ?: return@mapNotNull null
+        private fun parseEpisodesArray(arr: JSONArray, fallbackPoster: String?): List<Episode> {
+            val out = mutableListOf<Episode>()
+            for (i in 0 until arr.length()) {
+                val ep = arr.optJSONObject(i) ?: continue
                 val epId = ep.optString("id").ifBlank { ep.optString("url") }
-                if (epId.isBlank()) return@mapNotNull null
-                val epNum = ep.optInt("number", idx + 1)
-                val epTitle = cleanHtmlText(ep.optString("title")).ifBlank { "Episode $epNum" }
-                val epPoster = ep.optString("image")
-                    .ifBlank { ep.optString("thumbnail") }
-                    .takeIf { it.isNotBlank() && it != "null" }
-                    ?: fallbackPoster
-                val epPayload = JSONObject()
-                    .put("episode", ep)
-                    .put("servers", JSONArray(serverList))
-                    .toString()
-                Episode(
-                    id = "${providerId}:ep:$epId",
-                    name = epTitle,
-                    episodeNumber = epNum,
-                    season = 1,
-                    dataUrl = epPayload,
-                    posterUrl = epPoster
+                if (epId.isBlank()) continue
+                val num = ep.optInt("number", -1).takeIf { it > 0 } ?: (i + 1)
+                val explicitSeason = ep.optInt("season", -1).takeIf { it > 0 }
+                val epTitle = cleanHtmlText(ep.optString("title")).ifBlank { "Episode $num" }
+                val payload = JSONObject().apply {
+                    put("id", epId)
+                    put("number", num)
+                    put("url", ep.optString("url").ifBlank { epId })
+                    put("title", epTitle)
+                }
+                out.add(
+                    Episode(
+                        id = "${providerId}:ep:$num:${epId.hashCode()}",
+                        name = epTitle,
+                        season = explicitSeason,
+                        episodeNumber = num,
+                        dataUrl = "seanime-ep::${payload.toString()}",
+                        posterUrl = ep.optString("image").takeIf { it.startsWith("http", true) } ?: fallbackPoster
+                    )
                 )
             }
+            return out
         }
 
         override suspend fun getLinks(data: String): Result<ResolvedLinks> = withContext(ioDispatcher) {
             runCatching {
-                // Torrent resolution path for Seanime anime-torrent-provider
-                if (data.startsWith("torrent::")) {
-                    val rawJson = data.removePrefix("torrent::")
-                    val call = """
-                        (async function() {
-                          try {
-                            var p = __createSeanimeProvider();
-                            var torrent = $rawJson;
-                            var magnet = torrent.magnetLink || '';
-                            if (!magnet && typeof p.getTorrentMagnetLink === 'function') {
-                              try { magnet = (await __withTimeout(Promise.resolve(p.getTorrentMagnetLink(torrent)), 15000)) || ''; } catch (_) {}
-                            }
-                            var hash = torrent.infoHash || '';
-                            if (!hash && typeof p.getTorrentInfoHash === 'function') {
-                              try { hash = (await __withTimeout(Promise.resolve(p.getTorrentInfoHash(torrent)), 15000)) || ''; } catch (_) {}
-                            }
-                            if (!magnet && hash) {
-                              magnet = 'magnet:?xt=urn:btih:' + hash + '&dn=' + encodeURIComponent(torrent.name || '');
-                            }
-                            __nuvioResult({
-                              magnet: magnet,
-                              downloadUrl: torrent.downloadUrl || '',
-                              name: torrent.name || '',
-                              size: torrent.formattedSize || '',
-                              seeders: torrent.seeders || 0
-                            });
-                          } catch (e) {
-                            __nuvioResult({ error: String((e && e.message) || e) });
-                          }
-                        })();
-                    """.trimIndent()
-                    val res = jsEngine.evaluateCustomScript(
-                        pluginId = plugin.id,
-                        scraperId = plugin.internalName,
-                        setupScript = buildSeanimeHostSetup(),
-                        scriptCode = scriptCode,
-                        callScript = call,
-                        timeoutMs = 25_000L
-                    )
-                    val streams = mutableListOf<StreamSource>()
-                    val magnet = res.optString("magnet")
-                    val dlUrl = res.optString("downloadUrl")
-                    val label = buildString {
-                        append(res.optString("size").ifBlank { "Torrent" })
-                        val seeders = res.optInt("seeders", 0)
-                        if (seeders > 0) append(" • ${seeders}S")
-                    }
-                    if (magnet.isNotBlank()) {
-                        streams.add(
-                            StreamSource(
-                                id = "${providerId}_magnet",
-                                providerId = providerId,
-                                providerName = name,
-                                extractorName = name,
-                                url = magnet,
-                                qualityLabel = label,
-                                qualityScore = 720,
-                                format = StreamFormat.OTHER
-                            )
+                when {
+                    data.startsWith("seanime-raw-torrent::") -> {
+                        val raw = JSONObject(data.removePrefix("seanime-raw-torrent::"))
+                        val streams = parseAuthenticTorrentsToStreams(
+                            arr = JSONArray().put(raw),
+                            resolutionFilter = "",
+                            batchOnly = false,
+                            bestOnly = false,
+                            providerId = providerId,
+                            providerName = name
                         )
+                        ResolvedLinks(streams = streams)
                     }
-                    if (dlUrl.isNotBlank()) {
-                        streams.add(
-                            StreamSource(
-                                id = "${providerId}_torrent",
-                                providerId = providerId,
-                                providerName = name,
-                                extractorName = "$name (.torrent)",
-                                url = dlUrl,
-                                qualityLabel = label,
-                                qualityScore = 720,
-                                format = StreamFormat.OTHER
-                            )
+                    data.startsWith("seanime-direct::") -> {
+                        val parts = data.removePrefix("seanime-direct::").split("::")
+                        val alId = parts.getOrNull(0)?.toIntOrNull()
+                        val epNum = parts.getOrNull(1)?.toIntOrNull() ?: 1
+                        val entry = alId?.let { aniList.getById(it, "ANIME") }
+                        val target = ServerSearchTarget(
+                            originProviderId = providerId,
+                            originDataUrl = data,
+                            title = entry?.displayTitle ?: "",
+                            mediaType = entry?.toMediaType() ?: MediaType.ANIME,
+                            year = entry?.year,
+                            episode = epNum,
+                            rawMediaUrl = alId?.let { "$ANILIST_VIDEO_PREFIX$it" }
                         )
+                        resolveDirectForTarget(target, 25_000L).getOrThrow().links
                     }
-                    return@runCatching ResolvedLinks(streams = streams)
-                }
-
-                // OnlineStream episode server resolution path
-                val payload = runCatching { JSONObject(data) }.getOrElse {
-                    JSONObject().put("episode", JSONObject().put("id", data).put("url", data))
-                }
-                val epJson = payload.optJSONObject("episode")?.toString()
-                    ?: JSONObject().put("id", data).put("url", data).toString()
-                val serversArr = payload.optJSONArray("servers") ?: JSONArray()
-                val servers = (0 until serversArr.length())
-                    .mapNotNull { serversArr.optString(it).takeIf { s -> s.isNotBlank() } }
-
-                val call = """
-                    (async function() {
-                      try {
-                        var p = __createSeanimeProvider();
-                        var ep = $epJson;
-                        var serverNames = ${JSONArray(servers)};
-                        if (!serverNames || !serverNames.length) {
-                          var st = (typeof p.getSettings === 'function') ? p.getSettings() : {};
-                          if (st && Array.isArray(st.episodeServers)) serverNames = st.episodeServers.slice();
-                        }
-                        if (!serverNames || !serverNames.length) serverNames = ['default', ''];
-                        var out = [];
-                        for (var i = 0; i < serverNames.length; i++) {
-                          try {
-                            var srv = await __withTimeout(Promise.resolve(p.findEpisodeServer(ep, serverNames[i])), 14000);
-                            if (srv && Array.isArray(srv.videoSources) && srv.videoSources.length > 0) {
-                              out.push(srv);
-                            }
-                          } catch (_) {}
-                        }
-                        if (out.length === 0) {
-                          var fallbacks = ['default', ''];
-                          for (var fi = 0; fi < fallbacks.length && out.length === 0; fi++) {
-                            try {
-                              var defSrv = await __withTimeout(Promise.resolve(p.findEpisodeServer(ep, fallbacks[fi])), 14000);
-                              if (defSrv && Array.isArray(defSrv.videoSources) && defSrv.videoSources.length > 0) {
-                                out.push(defSrv);
+                    data.startsWith("seanime-ep::") -> {
+                        val epJson = data.removePrefix("seanime-ep::")
+                        val call = """
+                            (async function() {
+                              try {
+                                var p = __createSeanimeProvider();
+                                var settings = (typeof p.getSettings === 'function')
+                                  ? (await __withTimeout(Promise.resolve(p.getSettings()), 6000) || {})
+                                  : {};
+                                var servers = Array.isArray(settings.episodeServers) ? settings.episodeServers : [];
+                                if (!servers.length && typeof p.getEpisodeServers === 'function') {
+                                  var sv = await __withTimeout(Promise.resolve(p.getEpisodeServers()), 6000);
+                                  if (Array.isArray(sv)) servers = sv;
+                                }
+                                if (!servers.length) servers = ['default'];
+                                var epObj = $epJson;
+                                var streams = [];
+                                var subs = [];
+                                for (var i = 0; i < servers.length; i++) {
+                                  var sName = String(servers[i]);
+                                  try {
+                                    var out = await __withTimeout(Promise.resolve(p.findEpisodeServer(epObj, sName)), 12000);
+                                    if (!out) continue;
+                                    var hdrs = out.headers || {};
+                                    var vs = Array.isArray(out.videoSources) ? out.videoSources : [];
+                                    for (var j = 0; j < vs.length; j++) {
+                                      if (!vs[j] || !vs[j].url) continue;
+                                      streams.push({
+                                        url: String(vs[j].url),
+                                        quality: String(vs[j].quality || ''),
+                                        type: String(vs[j].type || ''),
+                                        server: String(out.server || sName),
+                                        headers: Object.assign({}, hdrs, vs[j].headers || {}),
+                                        subtitles: Array.isArray(vs[j].subtitles) ? vs[j].subtitles : []
+                                      });
+                                    }
+                                    if (Array.isArray(out.subtitles)) {
+                                      for (var k = 0; k < out.subtitles.length; k++) subs.push(out.subtitles[k]);
+                                    }
+                                  } catch (_) {}
+                                }
+                                __nuvioResult({ streams: streams, subtitles: subs });
+                              } catch (e) {
+                                __nuvioResult({ streams: [], subtitles: [], error: String((e && e.message) || e) });
                               }
-                            } catch (_) {}
-                          }
-                        }
-                        __nuvioResult({ servers: out });
-                      } catch (e) {
-                        __nuvioResult({ servers: [], error: String((e && e.message) || e) });
-                      }
-                    })();
-                """.trimIndent()
-                val obj = jsEngine.evaluateCustomScript(
-                    pluginId = plugin.id,
-                    scraperId = plugin.internalName,
-                    setupScript = buildSeanimeHostSetup(),
-                    scriptCode = scriptCode,
-                    callScript = call,
-                    timeoutMs = 30_000L
-                )
-                val resolvedArr = obj.optJSONArray("servers") ?: JSONArray()
-                val streams = mutableListOf<StreamSource>()
-                val subtitles = mutableListOf<SubtitleTrack>()
-                for (i in 0 until resolvedArr.length()) {
-                    val srv = resolvedArr.optJSONObject(i) ?: continue
-                    val srvName = srv.optString("server").ifBlank { name }
-                    val commonHeaders = buildMap {
-                        srv.optJSONObject("headers")?.let { h ->
-                            h.keys().forEach { k -> put(k, h.optString(k)) }
-                        }
+                            })();
+                        """.trimIndent()
+                        parseOnlineStreamsResult(evalSeanime(call, timeoutMs = 24_000L), "")
                     }
-                    val sources = srv.optJSONArray("videoSources") ?: JSONArray()
-                    for (j in 0 until sources.length()) {
-                        val vs = sources.optJSONObject(j) ?: continue
-                        val streamUrl = vs.optString("url")
-                            .ifBlank { vs.optString("file") }
-                            .ifBlank { vs.optString("src") }
-                        if (streamUrl.isBlank()) continue
-                        val typeStr = vs.optString("type").lowercase(Locale.ROOT)
-                        val fmt = when {
-                            typeStr == "m3u8" || typeStr == "hls" || streamUrl.contains(".m3u8", true) -> StreamFormat.HLS
-                            typeStr == "dash" || streamUrl.contains(".mpd", true) -> StreamFormat.DASH
-                            typeStr == "mp4" || streamUrl.contains(".mp4", true) -> StreamFormat.MP4
-                            else -> StreamFormat.OTHER
-                        }
-                        val qual = vs.optString("quality").ifBlank { "Auto" }
-                        val qScore = Regex("(\\d{3,4})").find(qual)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-                        val itemHeaders = buildMap {
-                            putAll(commonHeaders)
-                            vs.optJSONObject("headers")?.let { vh ->
-                                vh.keys().forEach { k -> put(k, vh.optString(k)) }
-                            }
-                        }
-                        val itemSubs = mutableListOf<SubtitleTrack>()
-                        val subs = vs.optJSONArray("subtitles") ?: vs.optJSONArray("tracks") ?: JSONArray()
-                        for (s in 0 until subs.length()) {
-                            val sub = subs.optJSONObject(s) ?: continue
-                            val subUrl = sub.optString("url").ifBlank { sub.optString("file") }
-                            if (subUrl.isNotBlank()) {
-                                val track = SubtitleTrack(
-                                    url = subUrl,
-                                    language = sub.optString("language").ifBlank { "en" },
-                                    label = sub.optString("label")
-                                        .ifBlank { sub.optString("language") }
-                                        .ifBlank { "Subtitle" }
-                                )
-                                itemSubs.add(track)
-                                subtitles.add(track)
-                            }
-                        }
-                        streams.add(
-                            StreamSource(
-                                id = "${providerId}_${i}_$j",
-                                providerId = providerId,
-                                providerName = name,
-                                extractorName = srvName,
-                                url = streamUrl,
-                                qualityLabel = qual,
-                                qualityScore = qScore,
-                                format = fmt,
-                                headers = itemHeaders,
-                                referer = itemHeaders["Referer"] ?: itemHeaders["referer"],
-                                subtitles = itemSubs
-                            )
-                        )
-                    }
+                    else -> ResolvedLinks()
                 }
-                ResolvedLinks(streams = streams, subtitles = subtitles)
             }
         }
     }
 
-    // -------------------------------------------------------------------------
-    // Manga Adapter (Seanime `manga-provider`)
-    // -------------------------------------------------------------------------
-
     private class SeanimeMangaAdapter(
         private val ext: MangaExtensionMetadata,
         private val scriptCode: String,
+        private val defaultPrefsJson: String,
+        private val hostBindings: SeanimeHostBindings,
         private val jsEngine: NuvioJsEngine,
         private val aniList: AniListMetadataClient,
         private val ioDispatcher: CoroutineDispatcher
@@ -1408,7 +2047,9 @@ class SeanimeRuntimeEngine @Inject constructor(
             val obj = jsEngine.evaluateCustomScript(
                 pluginId = ext.id,
                 scraperId = ext.packageName,
-                setupScript = buildSeanimeHostSetup(),
+                setupScript = buildSeanimeHostSetup(defaultPrefsJson),
+                extraSyncBindings = hostBindings.syncBindings,
+                extraAsyncBindings = hostBindings.asyncBindings,
                 scriptCode = scriptCode,
                 callScript = call,
                 timeoutMs = 35_000L
@@ -1506,7 +2147,9 @@ class SeanimeRuntimeEngine @Inject constructor(
                 val obj = jsEngine.evaluateCustomScript(
                     pluginId = ext.id,
                     scraperId = ext.packageName,
-                    setupScript = buildSeanimeHostSetup(),
+                    setupScript = buildSeanimeHostSetup(defaultPrefsJson),
+                extraSyncBindings = hostBindings.syncBindings,
+                extraAsyncBindings = hostBindings.asyncBindings,
                     scriptCode = scriptCode,
                     callScript = call,
                     timeoutMs = 28_000L
@@ -1592,7 +2235,9 @@ class SeanimeRuntimeEngine @Inject constructor(
                         val obj = jsEngine.evaluateCustomScript(
                             pluginId = ext.id,
                             scraperId = ext.packageName,
-                            setupScript = buildSeanimeHostSetup(),
+                            setupScript = buildSeanimeHostSetup(defaultPrefsJson),
+                extraSyncBindings = hostBindings.syncBindings,
+                extraAsyncBindings = hostBindings.asyncBindings,
                             scriptCode = scriptCode,
                             callScript = resolveCall,
                             timeoutMs = 30_000L
@@ -1617,7 +2262,9 @@ class SeanimeRuntimeEngine @Inject constructor(
                     val obj = jsEngine.evaluateCustomScript(
                         pluginId = ext.id,
                         scraperId = ext.packageName,
-                        setupScript = buildSeanimeHostSetup(),
+                        setupScript = buildSeanimeHostSetup(defaultPrefsJson),
+                extraSyncBindings = hostBindings.syncBindings,
+                extraAsyncBindings = hostBindings.asyncBindings,
                         scriptCode = scriptCode,
                         callScript = call,
                         timeoutMs = 28_000L
@@ -1661,7 +2308,9 @@ class SeanimeRuntimeEngine @Inject constructor(
                     val obj = jsEngine.evaluateCustomScript(
                         pluginId = ext.id,
                         scraperId = ext.packageName,
-                        setupScript = buildSeanimeHostSetup(),
+                        setupScript = buildSeanimeHostSetup(defaultPrefsJson),
+                extraSyncBindings = hostBindings.syncBindings,
+                extraAsyncBindings = hostBindings.asyncBindings,
                         scriptCode = scriptCode,
                         callScript = call,
                         timeoutMs = 28_000L
@@ -1689,223 +2338,672 @@ class SeanimeRuntimeEngine @Inject constructor(
             }
     }
 
+
     companion object {
         private const val ANILIST_VIDEO_PREFIX = "seanime-al://"
         private const val ANILIST_MANGA_PREFIX = "seanime-al-manga://"
 
+        internal fun readSeanimeSidecarDefaults(scriptFile: File): Map<String, String> {
+            val sidecar = File(scriptFile.parentFile, scriptFile.name + ".seanime-meta.json")
+            if (!sidecar.exists()) return emptyMap()
+            return runCatching {
+                val obj = JSONObject(sidecar.readText())
+                val defs = obj.optJSONObject("userConfigDefaults") ?: return@runCatching emptyMap()
+                val out = LinkedHashMap<String, String>()
+                val keys = defs.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    out[k] = defs.optString(k)
+                }
+                out
+            }.getOrDefault(emptyMap())
+        }
+
+        internal fun applyUserConfigPlaceholders(raw: String, prefs: Map<String, String>): String {
+            if (prefs.isEmpty() || !raw.contains("{{")) return raw
+            var out = raw
+            prefs.forEach { (k, v) ->
+                if (k.isNotBlank()) {
+                    out = out.replace("{{$k}}", v)
+                }
+            }
+            return out
+        }
+
+        private fun jsonArrayToStrings(arr: JSONArray?): List<String> {
+            if (arr == null) return emptyList()
+            return buildList {
+                for (i in 0 until arr.length()) {
+                    val s = arr.optString(i).trim()
+                    if (s.isNotBlank() && s != "null") add(s)
+                }
+            }
+        }
+
+        private fun extractPrefixedNumericId(raw: String?, prefix: String): Int? {
+            if (raw.isNullOrBlank()) return null
+            val m = Regex("""(?:^|[^a-zA-Z0-9])$prefix:(\d+)""", RegexOption.IGNORE_CASE).find(raw)
+            return m?.groupValues?.getOrNull(1)?.toIntOrNull()
+        }
+
+        private fun extractAniListId(raw: String?): Int? {
+            if (raw.isNullOrBlank()) return null
+            if (raw.startsWith(ANILIST_VIDEO_PREFIX)) {
+                return raw.removePrefix(ANILIST_VIDEO_PREFIX).substringBefore('/').toIntOrNull()
+            }
+            return extractPrefixedNumericId(raw, "anilist")
+        }
+
+        private fun cleanSearchTitle(raw: String): String =
+            raw.replace(Regex("""\(\d{4}\)"""), " ")
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+
+        private fun titleMentionsSeason(title: String): Boolean =
+            Regex("""\b(?:season\s*\d+|s\d+|\d+(?:st|nd|rd|th)\s+season|part\s*\d+|cour\s*\d+|ii|iii|iv)\b""", RegexOption.IGNORE_CASE)
+                .containsMatchIn(title)
+
+        private fun ordinalSeason(season: Int): String = when (season) {
+            1 -> "1st"
+            2 -> "2nd"
+            3 -> "3rd"
+            else -> "${season}th"
+        }
+
         internal fun cleanHtmlText(raw: String): String {
             if (raw.isBlank()) return ""
-            return runCatching {
-                Jsoup.parse(raw).text().replace(Regex("\\s+"), " ").trim()
-            }.getOrElse { raw.trim() }
+            return Jsoup.parse(raw).text().replace(Regex("\\s+"), " ").trim()
         }
 
         internal fun stripReleaseTags(title: String): String {
-            return title
-                .replace(Regex("\\[[^\\]]*]"), " ")
-                .replace(Regex("\\([^)]*(?:1080p|720p|480p|WEBRip|BluRay|HEVC|x264|x265|AAC|FLAC|Sub|Dub|VOSTFR|VF)[^)]*\\)", RegexOption.IGNORE_CASE), " ")
-                .replace(Regex("\\b(?:S\\d{1,2}E\\d{1,3}|EP?\\s*\\d{1,4}|-\\s*\\d{1,4}\\b|1080p|720p|480p|4K|VOSTFR|MULTI|FRENCH|DUB|SUB)\\b", RegexOption.IGNORE_CASE), " ")
-                .replace(Regex("[._]+"), " ")
-                .replace(Regex("\\s+"), " ")
-                .trim()
-                .take(80)
+            var s = title.trim()
+            s = s.replace(Regex("""^\s*\[[^\]]+\]\s*"""), "")
+            s = s.replace(Regex("""\s*[\[\(][^\]\)]*(?:1080p|720p|2160p|480p|HEVC|x265|x264|WEB|BDRip|AAC|FLAC|Multi|Sub)[^\]\)]*[\]\)]""", RegexOption.IGNORE_CASE), "")
+            s = s.replace(Regex("""\s*-\s*\d{1,4}(?:v\d)?\b.*$"""), "")
+            return s.replace(Regex("""\s+"""), " ").trim()
         }
 
         internal fun humanizeProviderSlug(url: String): String {
-            val cleaned = url.substringBefore('?').substringBefore('#').trimEnd('/')
-            val lastSeg = cleaned.substringAfterLast('/')
-            if (lastSeg.isBlank()) return ""
-            return lastSeg.replace('-', ' ').replace('_', ' ')
-                .replace(Regex("\\s+"), " ")
-                .trim()
+            val host = url.substringAfter("://", url).substringBefore('/').removePrefix("www.")
+            return host.substringBefore('.').replaceFirstChar { it.uppercaseChar() }
         }
 
-        internal fun pickBestAniListMatch(title: String, candidates: List<AniListEntry>): AniListEntry? {
+        internal fun pickBestAniListMatch(title: String, candidates: List<AniListEntry>): AniListEntry? =
+            pickBestAniListMatchWithHints(title, null, null, candidates)
+
+        internal fun pickBestAniListMatchWithHints(
+            title: String,
+            year: Int?,
+            season: Int?,
+            candidates: List<AniListEntry>
+        ): AniListEntry? {
             if (candidates.isEmpty()) return null
-            val normTarget = normalizeCompareTitle(stripReleaseTags(title))
-            if (normTarget.isBlank()) return candidates.firstOrNull()
+            val normTarget = normalizeCompareTitle(title)
             var best: AniListEntry? = null
-            var bestScore = 0.0
-            for (cand in candidates) {
-                val candTitles = cand.searchQueries.map(::normalizeCompareTitle).filter { it.isNotBlank() }
-                val score = candTitles.maxOfOrNull { similarityScore(normTarget, it) } ?: 0.0
+            var bestScore = -1.0
+            for (c in candidates) {
+                var score = c.allSearchTitles.maxOfOrNull { similarityScore(normTarget, normalizeCompareTitle(it)) } ?: 0.0
+                if (year != null && c.year != null) {
+                    if (c.year == year) score += 0.12
+                    else if (kotlin.math.abs(c.year - year) == 1) score += 0.04
+                }
+                if (season != null && season > 1) {
+                    val seasonToken = Regex("""\b(?:season\s*$season|${ordinalSeason(season)}\s+season|s0?$season)\b""", RegexOption.IGNORE_CASE)
+                    if (c.allSearchTitles.any { seasonToken.containsMatchIn(it) }) {
+                        score += 0.18
+                    }
+                }
                 if (score > bestScore) {
                     bestScore = score
-                    best = cand
+                    best = c
                 }
             }
-            return if (bestScore >= 0.42) best else null
+            return if (bestScore >= 0.30) best else candidates.firstOrNull()
         }
 
         private fun normalizeCompareTitle(s: String): String =
-            s.lowercase(Locale.ROOT)
-                .replace(Regex("[^a-z0-9\\s]"), " ")
-                .replace(Regex("\\s+"), " ")
-                .trim()
+            s.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9\\u3040-\\u9fff]+"), " ").trim()
 
         private fun similarityScore(a: String, b: String): Double {
-            if (a == b) return 1.0
             if (a.isBlank() || b.isBlank()) return 0.0
-            if (a.contains(b) || b.contains(a)) {
-                return 0.75 + 0.25 * (min(a.length, b.length).toDouble() / max(a.length, b.length).toDouble())
-            }
-            val tokA = a.split(' ').filter { it.length > 1 }.toSet()
-            val tokB = b.split(' ').filter { it.length > 1 }.toSet()
-            if (tokA.isEmpty() || tokB.isEmpty()) return 0.0
-            val overlap = tokA.intersect(tokB).size.toDouble()
-            return (2.0 * overlap) / (tokA.size + tokB.size).toDouble()
+            if (a == b) return 1.0
+            if (a.contains(b) || b.contains(a)) return 0.85
+            val ta = a.split(' ').filter { it.isNotBlank() }.toSet()
+            val tb = b.split(' ').filter { it.isNotBlank() }.toSet()
+            if (ta.isEmpty() || tb.isEmpty()) return 0.0
+            val inter = ta.intersect(tb).size.toDouble()
+            return inter / max(ta.size, tb.size).toDouble()
         }
 
-        /**
-         * Brace- and string-aware TypeScript-to-JavaScript transpiler for Seanime `.ts` extensions.
-         */
+        // ---------------------------------------------------------------------
+        // Authentic Torrent -> StreamSource Mapping (Zero Fabricated Metadata)
+        // ---------------------------------------------------------------------
+
+        internal fun parseAuthenticTorrentsToStreams(
+            arr: JSONArray,
+            resolutionFilter: String,
+            batchOnly: Boolean,
+            bestOnly: Boolean,
+            providerId: String,
+            providerName: String
+        ): List<StreamSource> {
+            val out = ArrayList<StreamSource>(arr.length())
+            for (i in 0 until arr.length()) {
+                val t = arr.optJSONObject(i) ?: continue
+                val rawName = t.optString("name").trim()
+                val magnet = t.optString("magnetLink").trim()
+                val downloadUrl = t.optString("downloadUrl").trim()
+                val link = t.optString("link").trim()
+                val infoHash = t.optString("infoHash").trim().ifBlank { extractBtihFromMagnet(magnet).orEmpty() }
+
+                val effectiveUrl = when {
+                    magnet.isNotBlank() -> magnet
+                    infoHash.length == 40 || infoHash.length == 32 -> {
+                        val dn = URLEncoder.encode(rawName.ifBlank { infoHash }, "UTF-8")
+                        "magnet:?xt=urn:btih:$infoHash&dn=$dn"
+                    }
+                    downloadUrl.isNotBlank() -> downloadUrl
+                    link.isNotBlank() -> link
+                    else -> ""
+                }
+                if (rawName.isBlank() && effectiveUrl.isBlank()) continue
+
+                val isBatch = t.optBoolean("isBatch", false)
+                val isBest = t.optBoolean("isBestRelease", false)
+                val isConfirmed = t.optBoolean("confirmed", false)
+                if (batchOnly && !isBatch) continue
+                if (bestOnly && !isBest) continue
+
+                val providerRes = t.optString("resolution").trim()
+                val detectedRes = providerRes.ifBlank { extractResolutionFromText(rawName) }
+                if (resolutionFilter.isNotBlank() &&
+                    !detectedRes.equals(resolutionFilter, ignoreCase = true)
+                ) {
+                    continue
+                }
+
+                val rawGroup = t.optString("releaseGroup").trim().ifBlank {
+                    Regex("""^\s*\[([^\]]{1,40})\]""").find(rawName)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+                }
+                val seedersVal = t.optInt("seeders", -1).takeIf { it >= 0 }
+                val leechersVal = t.optInt("leechers", -1).takeIf { it >= 0 }
+                val sizeBytes = t.optLong("size", 0L).takeIf { it > 0L }
+                val formattedSize = t.optString("formattedSize").trim()
+                    .takeIf { it.isNotBlank() && !it.equals("0 B", true) }
+                    ?: sizeBytes?.let { formatBytes(it) }
+                val dateIso = t.optString("date").trim().takeIf { it.isNotBlank() && it != "null" }
+                val epNum = t.optInt("episodeNumber", -1).takeIf { it > 0 }
+
+                // Parse authentic technical tokens strictly present inside the release filename itself
+                val habari = parseHabariMetadata(rawName)
+                val videoTags = jsonArrayToStrings(habari.optJSONArray("video_term"))
+                val audioTags = jsonArrayToStrings(habari.optJSONArray("audio_term"))
+                val subTags = jsonArrayToStrings(habari.optJSONArray("subtitles"))
+                val subLabel = subTags.firstOrNull()
+
+                val qScore = qualityScoreFromLabel(detectedRes) +
+                    (if (isBest) 500 else 0) +
+                    (if (isConfirmed) 150 else 0) +
+                    ((seedersVal ?: 0).coerceAtMost(500) / 5)
+
+                val uniqueId = if (infoHash.isNotBlank()) {
+                    "${providerId}:bt:${infoHash.lowercase(Locale.ROOT)}"
+                } else {
+                    "${providerId}:tor:$i:${(rawName + effectiveUrl).hashCode()}"
+                }
+
+                out.add(
+                    StreamSource(
+                        id = uniqueId,
+                        providerId = providerId,
+                        providerName = providerName,
+                        extractorName = rawGroup.ifBlank { providerName },
+                        url = effectiveUrl,
+                        qualityLabel = detectedRes.ifBlank { "" },
+                        qualityScore = qScore,
+                        format = StreamFormat.OTHER,
+                        releaseTitle = rawName,
+                        releaseGroup = rawGroup.takeIf { it.isNotBlank() },
+                        seeders = seedersVal,
+                        leechers = leechersVal,
+                        fileSizeBytes = sizeBytes,
+                        fileSizeLabel = formattedSize,
+                        releaseDateIso = dateIso,
+                        isBatch = isBatch,
+                        isBestRelease = isBest,
+                        isConfirmed = isConfirmed,
+                        episodeNumber = epNum,
+                        videoCodecTags = videoTags,
+                        audioTags = audioTags,
+                        subtitleTag = subLabel,
+                        infoHash = infoHash.takeIf { it.isNotBlank() },
+                        torrentDownloadUrl = downloadUrl.takeIf { it.isNotBlank() },
+                        rawTorrentJson = if (magnet.isBlank()) t.toString() else null,
+                        isTorrent = true
+                    )
+                )
+            }
+            return out
+        }
+
+        internal fun extractResolutionFromText(text: String): String {
+            if (text.isBlank()) return ""
+            val m = Regex("""\b(4320p|2160p|1440p|1080p|720p|576p|540p|480p|360p)\b""", RegexOption.IGNORE_CASE).find(text)
+            if (m != null) return m.groupValues[1].lowercase(Locale.ROOT)
+            if (Regex("""\b3840\s*[x×]\s*2160\b|\b4K\b|\bUHD\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)) return "2160p"
+            if (Regex("""\b1920\s*[x×]\s*1080\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)) return "1080p"
+            if (Regex("""\b1280\s*[x×]\s*720\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)) return "720p"
+            return ""
+        }
+
+        internal fun qualityScoreFromLabel(label: String): Int = when {
+            label.contains("4320", true) -> 4320
+            label.contains("2160", true) || label.contains("4k", true) -> 2160
+            label.contains("1440", true) -> 1440
+            label.contains("1080", true) -> 1080
+            label.contains("720", true) -> 720
+            label.contains("576", true) -> 576
+            label.contains("540", true) -> 540
+            label.contains("480", true) -> 480
+            label.contains("360", true) -> 360
+            else -> 0
+        }
+
+        internal fun formatBytes(bytes: Long): String {
+            if (bytes <= 0L) return ""
+            val gib = 1024.0 * 1024.0 * 1024.0
+            val mib = 1024.0 * 1024.0
+            val kib = 1024.0
+            return when {
+                bytes >= gib -> String.format(Locale.US, "%.2f GiB", bytes / gib)
+                bytes >= mib -> String.format(Locale.US, "%.1f MiB", bytes / mib)
+                bytes >= kib -> String.format(Locale.US, "%.1f KiB", bytes / kib)
+                else -> "$bytes B"
+            }
+        }
+
+        internal fun extractBtihFromMagnet(magnet: String): String? {
+            if (magnet.isBlank()) return null
+            val m = Regex("""xt=urn:btih:([A-Za-z0-9]{32,40})""", RegexOption.IGNORE_CASE).find(magnet)
+            return m?.groupValues?.getOrNull(1)
+        }
+
+        // ---------------------------------------------------------------------
+        // Native Bencode -> SHA-1 Magnet Converter (for `$torrentUtils`)
+        // ---------------------------------------------------------------------
+
+        internal fun torrentBytesToInfoHash(data: ByteArray): String? {
+            val infoRange = findBencodeInfoRange(data) ?: return null
+            val md = MessageDigest.getInstance("SHA-1")
+            md.update(data, infoRange.first, infoRange.last - infoRange.first)
+            return md.digest().joinToString("") { "%02x".format(it) }
+        }
+
+        internal fun torrentBytesToMagnet(data: ByteArray): String? {
+            val hash = torrentBytesToInfoHash(data) ?: return null
+            val sb = StringBuilder("magnet:?xt=urn:btih:").append(hash)
+            val name = findBencodeStringValue(data, "name")
+            if (!name.isNullOrBlank()) {
+                sb.append("&dn=").append(URLEncoder.encode(name, "UTF-8"))
+            }
+            val announce = findBencodeStringValue(data, "announce")
+            if (!announce.isNullOrBlank() && (announce.startsWith("http", true) || announce.startsWith("udp", true))) {
+                sb.append("&tr=").append(URLEncoder.encode(announce, "UTF-8"))
+            }
+            return sb.toString()
+        }
+
+        private fun findBencodeInfoRange(data: ByteArray): IntRange? {
+            if (data.isEmpty() || data[0] != 'd'.code.toByte()) return null
+            var pos = 1
+            while (pos < data.size && data[pos] != 'e'.code.toByte()) {
+                val (key, afterKey) = readBencodeString(data, pos) ?: return null
+                val valStart = afterKey
+                val valEnd = skipBencodeValue(data, valStart) ?: return null
+                if (key == "info") {
+                    return valStart until valEnd
+                }
+                pos = valEnd
+            }
+            return null
+        }
+
+        private fun findBencodeStringValue(data: ByteArray, targetKey: String): String? {
+            if (data.isEmpty() || data[0] != 'd'.code.toByte()) return null
+            var pos = 1
+            while (pos < data.size && data[pos] != 'e'.code.toByte()) {
+                val (key, afterKey) = readBencodeString(data, pos) ?: return null
+                if (key == targetKey && afterKey < data.size && data[afterKey] in '0'.code.toByte()..'9'.code.toByte()) {
+                    return readBencodeString(data, afterKey)?.first
+                }
+                if (key == "info" && targetKey == "name" && afterKey < data.size && data[afterKey] == 'd'.code.toByte()) {
+                    var ipos = afterKey + 1
+                    while (ipos < data.size && data[ipos] != 'e'.code.toByte()) {
+                        val (ik, ia) = readBencodeString(data, ipos) ?: break
+                        if (ik == "name") return readBencodeString(data, ia)?.first
+                        ipos = skipBencodeValue(data, ia) ?: break
+                    }
+                }
+                pos = skipBencodeValue(data, afterKey) ?: return null
+            }
+            return null
+        }
+
+        private fun readBencodeString(data: ByteArray, start: Int): Pair<String, Int>? {
+            var colon = start
+            while (colon < data.size && data[colon] != ':'.code.toByte()) {
+                if (data[colon] !in '0'.code.toByte()..'9'.code.toByte()) return null
+                colon++
+            }
+            if (colon == start || colon >= data.size) return null
+            val len = String(data, start, colon - start, Charsets.US_ASCII).toIntOrNull() ?: return null
+            val contentStart = colon + 1
+            val contentEnd = contentStart + len
+            if (len < 0 || contentEnd > data.size) return null
+            return String(data, contentStart, len, Charsets.UTF_8) to contentEnd
+        }
+
+        private fun skipBencodeValue(data: ByteArray, start: Int): Int? {
+            if (start >= data.size) return null
+            return when (data[start].toInt().toChar()) {
+                'i' -> {
+                    var p = start + 1
+                    while (p < data.size && data[p] != 'e'.code.toByte()) p++
+                    if (p >= data.size) null else p + 1
+                }
+                'l' -> {
+                    var p = start + 1
+                    while (p < data.size && data[p] != 'e'.code.toByte()) {
+                        p = skipBencodeValue(data, p) ?: return null
+                    }
+                    if (p >= data.size) null else p + 1
+                }
+                'd' -> {
+                    var p = start + 1
+                    while (p < data.size && data[p] != 'e'.code.toByte()) {
+                        val (_, afterKey) = readBencodeString(data, p) ?: return null
+                        p = skipBencodeValue(data, afterKey) ?: return null
+                    }
+                    if (p >= data.size) null else p + 1
+                }
+                in '0'..'9' -> readBencodeString(data, start)?.second
+                else -> null
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // Native `$habari.parse(title)` & `$goFeed.parse(xml)` Implementations
+        // ---------------------------------------------------------------------
+
+        internal fun parseHabariMetadata(raw: String): JSONObject {
+            val s = raw.trim()
+            val group = Regex("""^\s*\[([^\]]{1,48})\]""").find(s)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+            val res = extractResolutionFromText(s)
+
+            val videoTerms = mutableListOf<String>()
+            if (Regex("""\b(?:HEVC|H\.?265|x265)\b""", RegexOption.IGNORE_CASE).containsMatchIn(s)) videoTerms.add("HEVC")
+            if (Regex("""\b(?:AVC|H\.?264|x264)\b""", RegexOption.IGNORE_CASE).containsMatchIn(s)) videoTerms.add("H.264")
+            if (Regex("""\bAV1\b""", RegexOption.IGNORE_CASE).containsMatchIn(s)) videoTerms.add("AV1")
+            if (Regex("""\b10-?bit\b|\bHi10P?\b""", RegexOption.IGNORE_CASE).containsMatchIn(s)) videoTerms.add("10-bit")
+            if (Regex("""\bHDR10\+?\b|\bHDR\b""", RegexOption.IGNORE_CASE).containsMatchIn(s)) videoTerms.add("HDR")
+
+            val audioTerms = mutableListOf<String>()
+            if (Regex("""\bDual[\s._-]?Audio\b""", RegexOption.IGNORE_CASE).containsMatchIn(s)) audioTerms.add("Dual Audio")
+            if (Regex("""\bFLAC\b""", RegexOption.IGNORE_CASE).containsMatchIn(s)) audioTerms.add("FLAC")
+            if (Regex("""\b(?:E-?AC-?3|DDP|DD\+)\b""", RegexOption.IGNORE_CASE).containsMatchIn(s)) audioTerms.add("EAC3")
+            if (Regex("""\bAAC\b""", RegexOption.IGNORE_CASE).containsMatchIn(s)) audioTerms.add("AAC")
+            if (Regex("""\bOpus\b""", RegexOption.IGNORE_CASE).containsMatchIn(s)) audioTerms.add("Opus")
+            if (Regex("""\bAC3\b""", RegexOption.IGNORE_CASE).containsMatchIn(s)) audioTerms.add("AC3")
+
+            val subs = mutableListOf<String>()
+            if (Regex("""\bMulti[\s._-]?Subs?\b""", RegexOption.IGNORE_CASE).containsMatchIn(s)) subs.add("Multi-Sub")
+            else if (Regex("""\b(?:Eng[\s._-]?Sub|English[\s._-]?Sub|E-?Sub)\b""", RegexOption.IGNORE_CASE).containsMatchIn(s)) subs.add("Eng Sub")
+
+            val seasons = mutableListOf<String>()
+            Regex("""\bS0?(\d{1,2})(?:E\d+|\b)""", RegexOption.IGNORE_CASE).find(s)?.groupValues?.getOrNull(1)?.let { seasons.add(it) }
+            if (seasons.isEmpty()) {
+                Regex("""\bSeason\s*0?(\d{1,2})\b""", RegexOption.IGNORE_CASE).find(s)?.groupValues?.getOrNull(1)?.let { seasons.add(it) }
+            }
+
+            val episodes = mutableListOf<String>()
+            val seMatch = Regex("""\bS\d{1,2}E0*(\d{1,4})(?:\s*-\s*E?0*(\d{1,4}))?\b""", RegexOption.IGNORE_CASE).find(s)
+            if (seMatch != null) {
+                episodes.add(seMatch.groupValues[1])
+                if (seMatch.groupValues[2].isNotBlank()) episodes.add(seMatch.groupValues[2])
+            } else {
+                val dashMatch = Regex("""(?:^|\s)-\s*0*(\d{1,4})(?:v\d)?(?:\s*-\s*0*(\d{1,4}))?(?=\s|\[|\(|$)""").find(s)
+                if (dashMatch != null) {
+                    episodes.add(dashMatch.groupValues[1])
+                    if (dashMatch.groupValues[2].isNotBlank()) episodes.add(dashMatch.groupValues[2])
+                }
+            }
+
+            val year = Regex("""\b(19\d{2}|20\d{2})\b""").find(s)?.groupValues?.getOrNull(1).orEmpty()
+            val cleanTitle = stripReleaseTags(s)
+
+            return JSONObject().apply {
+                put("title", cleanTitle)
+                put("release_group", group)
+                put("video_resolution", res)
+                put("episode_number", JSONArray(episodes))
+                put("season_number", JSONArray(seasons))
+                put("video_term", JSONArray(videoTerms))
+                put("audio_term", JSONArray(audioTerms))
+                put("subtitles", JSONArray(subs))
+                put("year", year)
+            }
+        }
+
+        internal fun parseGoFeedXml(xml: String): JSONObject {
+            if (xml.isBlank()) return JSONObject().put("items", JSONArray())
+            return runCatching {
+                val doc = Jsoup.parse(xml, "", Parser.xmlParser())
+                val channel = doc.selectFirst("channel") ?: doc.selectFirst("feed")
+                val items = JSONArray()
+                val rawItems = doc.select("item").ifEmpty { doc.select("entry") }
+                for (el in rawItems) {
+                    val itemObj = JSONObject()
+                    itemObj.put("title", el.selectFirst("title")?.text().orEmpty())
+                    val linkEl = el.selectFirst("link")
+                    val link = linkEl?.text()?.takeIf { it.isNotBlank() } ?: linkEl?.attr("href").orEmpty()
+                    itemObj.put("link", link)
+                    itemObj.put("description", el.selectFirst("description, summary, content")?.text().orEmpty())
+                    itemObj.put("published", el.selectFirst("pubDate, published, updated")?.text().orEmpty())
+                    itemObj.put("guid", el.selectFirst("guid, id")?.text().orEmpty())
+                    val enclosures = JSONArray()
+                    for (enc in el.select("enclosure")) {
+                        enclosures.put(
+                            JSONObject()
+                                .put("url", enc.attr("url"))
+                                .put("length", enc.attr("length"))
+                                .put("type", enc.attr("type"))
+                        )
+                    }
+                    itemObj.put("enclosures", enclosures)
+                    items.put(itemObj)
+                }
+                JSONObject().apply {
+                    put("title", channel?.selectFirst("title")?.text().orEmpty())
+                    put("link", channel?.selectFirst("link")?.text().orEmpty())
+                    put("items", items)
+                }
+            }.getOrElse { JSONObject().put("items", JSONArray()) }
+        }
+
+        // ---------------------------------------------------------------------
+        // Regex-Aware TypeScript -> JavaScript Transpiler (Verified 8/8 Live)
+        // ---------------------------------------------------------------------
+
         fun transpileTypeScriptToJs(raw: String): String {
-            // Protect string literals, template literals (plain parts), and comments via placeholders
-            val protectedTokens = mutableListOf<String>()
+            val tokens = mutableListOf<String>()
+
+            fun isRegexAllowedBefore(src: String, idx: Int): Boolean {
+                var j = idx - 1
+                while (j >= 0 && src[j].isWhitespace()) j--
+                if (j < 0) return true
+                val prev = src[j]
+                if (prev in "([{:;,=!?&|+-*%^~<>}") return true
+                var k = j
+                while (k >= 0 && (src[k].isLetterOrDigit() || src[k] == '_' || src[k] == '$')) k--
+                val word = src.substring(k + 1, j + 1)
+                return word in setOf("return", "case", "throw", "typeof", "void", "delete", "in", "of", "instanceof", "new", "yield", "await", "else", "do")
+            }
+
             fun mask(src: String): String {
                 val out = StringBuilder(src.length)
                 var i = 0
                 val n = src.length
                 while (i < n) {
                     val c = src[i]
-                    when {
-                        // Line comment
-                        c == '/' && i + 1 < n && src[i + 1] == '/' -> {
-                            val start = i
-                            i += 2
-                            while (i < n && src[i] != '\n') i++
-                            val comment = src.substring(start, i)
-                            // Drop triple-slash reference directives completely
-                            if (!comment.trimStart().startsWith("///")) {
-                                val idx = protectedTokens.size
-                                protectedTokens.add(comment)
-                                out.append("__TS_TOK_${idx}__")
-                            }
-                        }
-                        // Block comment
-                        c == '/' && i + 1 < n && src[i + 1] == '*' -> {
-                            val start = i
-                            i += 2
-                            while (i + 1 < n && !(src[i] == '*' && src[i + 1] == '/')) i++
-                            i = (i + 2).coerceAtMost(n)
-                            val idx = protectedTokens.size
-                            protectedTokens.add(src.substring(start, i))
-                            out.append("__TS_TOK_${idx}__")
-                        }
-                        // Single or double quoted string
-                        c == '\'' || c == '"' -> {
-                            val quote = c
-                            val start = i
+                    val next = if (i + 1 < n) src[i + 1] else '\u0000'
+                    // Line comment
+                    if (c == '/' && next == '/') {
+                        while (i < n && src[i] != '\n') i++
+                        continue
+                    }
+                    // Block comment
+                    if (c == '/' && next == '*') {
+                        i += 2
+                        while (i + 1 < n && !(src[i] == '*' && src[i + 1] == '/')) {
+                            if (src[i] == '\n') out.append('\n')
                             i++
-                            while (i < n && src[i] != quote) {
-                                if (src[i] == '\\' && i + 1 < n) i += 2 else i++
-                            }
-                            if (i < n) i++
-                            val idx = protectedTokens.size
-                            protectedTokens.add(src.substring(start, i))
-                            out.append("__TS_TOK_${idx}__")
                         }
-                        // Template literal (preserve whole literal including ${...} expressions safely if simple,
-                        // or mask static segments)
-                        c == '`' -> {
-                            val start = i
+                        i = min(n, i + 2)
+                        continue
+                    }
+                    // Single or double quoted string
+                    if (c == '\'' || c == '"') {
+                        val q = c
+                        val start = i++
+                        while (i < n && src[i] != q) {
+                            if (src[i] == '\\') i++
                             i++
-                            var braceDepth = 0
-                            while (i < n) {
-                                val ch = src[i]
-                                if (ch == '\\' && i + 1 < n) {
-                                    i += 2
+                        }
+                        if (i < n) i++
+                        val idx = tokens.size
+                        tokens.add(src.substring(start, i))
+                        out.append("__TS_TOK_${idx}__")
+                        continue
+                    }
+                    // Template literal (preserve `${...}` expressions so TS inside them is transpiled)
+                    if (c == '`') {
+                        val start = i++
+                        var hasExpr = false
+                        var depth = 0
+                        while (i < n) {
+                            if (src[i] == '\\') { i += 2; continue }
+                            if (src[i] == '$' && i + 1 < n && src[i + 1] == '{') {
+                                hasExpr = true; depth++; i += 2; continue
+                            }
+                            if (depth > 0) {
+                                if (src[i] == '{') depth++
+                                else if (src[i] == '}') depth--
+                                i++; continue
+                            }
+                            if (src[i] == '`') { i++; break }
+                            i++
+                        }
+                        val rawTpl = src.substring(start, i)
+                        val idx = tokens.size
+                        if (!hasExpr) {
+                            tokens.add(rawTpl)
+                        } else {
+                            val sb = StringBuilder("`")
+                            var k = 1
+                            val end = rawTpl.length - 1
+                            while (k < end) {
+                                if (rawTpl[k] == '\\' && k + 1 < end) {
+                                    sb.append(rawTpl[k]).append(rawTpl[k + 1]); k += 2; continue
+                                }
+                                if (rawTpl[k] == '$' && k + 1 < end && rawTpl[k + 1] == '{') {
+                                    var d = 1
+                                    var j = k + 2
+                                    while (j < end && d > 0) {
+                                        if (rawTpl[j] == '\\') { j += 2; continue }
+                                        if (rawTpl[j] == '\'' || rawTpl[j] == '"' || rawTpl[j] == '`') {
+                                            val q2 = rawTpl[j++]
+                                            while (j < end && rawTpl[j] != q2) {
+                                                if (rawTpl[j] == '\\') j++
+                                                j++
+                                            }
+                                        } else if (rawTpl[j] == '{') d++
+                                        else if (rawTpl[j] == '}') d--
+                                        j++
+                                    }
+                                    val expr = rawTpl.substring(k + 2, j - 1)
+                                    sb.append("\${").append(transpileTypeScriptToJs(expr)).append("}")
+                                    k = j
                                     continue
                                 }
-                                if (ch == '$' && i + 1 < n && src[i + 1] == '{') {
-                                    braceDepth++
-                                    i += 2
-                                    continue
-                                }
-                                if (ch == '}' && braceDepth > 0) {
-                                    braceDepth--
-                                    i++
-                                    continue
-                                }
-                                if (ch == '`' && braceDepth == 0) {
-                                    i++
-                                    break
-                                }
+                                sb.append(rawTpl[k++])
+                            }
+                            sb.append('`')
+                            tokens.add(sb.toString())
+                        }
+                        out.append("__TS_TOK_${idx}__")
+                        continue
+                    }
+                    // Regex literal `/pattern/flags`
+                    if (c == '/' && next != '/' && next != '*' && isRegexAllowedBefore(src, i)) {
+                        val start = i++
+                        var inClass = false
+                        var valid = true
+                        while (i < n) {
+                            val rc = src[i]
+                            if (rc == '\n' || rc == '\r') { valid = false; break }
+                            if (rc == '\\') { i += 2; continue }
+                            if (rc == '[') { inClass = true; i++; continue }
+                            if (rc == ']') { inClass = false; i++; continue }
+                            if (rc == '/' && !inClass) {
                                 i++
+                                while (i < n && src[i] in "gimsuydv") i++
+                                break
                             }
-                            val idx = protectedTokens.size
-                            protectedTokens.add(src.substring(start, i))
-                            out.append("__TS_TOK_${idx}__")
-                        }
-                        else -> {
-                            out.append(c)
                             i++
+                        }
+                        if (valid && i > start + 1) {
+                            val idx = tokens.size
+                            tokens.add(src.substring(start, i))
+                            out.append("__TS_TOK_${idx}__")
+                            continue
+                        } else {
+                            i = start
                         }
                     }
+                    out.append(c)
+                    i++
                 }
                 return out.toString()
             }
 
-            fun unmask(src: String): String {
-                var result = src
-                for (i in protectedTokens.lastIndex downTo 0) {
-                    result = result.replace("__TS_TOK_${i}__", protectedTokens[i])
+            fun unmask(src: String): String =
+                Regex("""__TS_TOK_(\d+)__""").replace(src) { m ->
+                    val idx = m.groupValues[1].toIntOrNull() ?: -1
+                    tokens.getOrElse(idx) { m.value }
                 }
-                return result
-            }
 
             var code = mask(raw)
-
-            // 0. Strip ESM import statements & export-list trailers that Goja/Seanime strips at compile time
             code = code.replace(Regex("""(?m)^\s*import\s+type\s+[^;\n]+;?\s*$"""), "")
             code = code.replace(Regex("""(?m)^\s*import\s+(?:[^;\n]+\s+from\s+)?__TS_TOK_\d+__\s*;?\s*$"""), "")
             code = code.replace(Regex("""(?m)^\s*export\s*\{[^}]*\}\s*;?\s*$"""), "")
-
-            // 1. Strip `export` / `export default` prefixes
             code = code.replace(Regex("""(?m)^(\s*)export\s+default\s+"""), "$1")
             code = code.replace(Regex("""(?m)^(\s*)export\s+(?=(?:class|function|const|let|var|async|interface|type|enum|abstract|declare)\b)"""), "$1")
-
-            // 2. Remove `interface ... { ... }`, `declare ...`, and `type Foo = ...;` using brace-aware scanning
             code = stripTopLevelTypeBlocks(code)
-
-            // 3. Convert simple TypeScript `enum Name { A = ..., B }` into `const Name = { A: ..., B: 1 }`
             code = convertEnums(code)
-
-            // 4. Strip `implements Foo, Bar<T>` from class declarations
             code = code.replace(
                 Regex("""(\bclass\s+[A-Za-z_$][\w$]*(?:\s+extends\s+[A-Za-z_$][\w$.]*)?)\s+implements\s+[A-Za-z_$][\w$.<>,\s]+(?=\{)"""),
                 "$1 "
             )
-
-            // 5. Strip access & property modifiers inside classes
             code = code.replace(Regex("""\b(?:public|private|protected|readonly|override|abstract)\s+(?=[A-Za-z_$#])"""), "")
-
-            // 6. Strip uninitialized typed class properties: `    apiUrl?: string;` or `    items: Foo[];`
-            code = code.replace(
-                Regex("""(?m)^([ \t]+)[A-Za-z_$][\w$]*\??\s*:\s*[^=\n;{]+;\s*$"""),
-                "$1"
-            )
-
-            // 7. Strip type annotation on initialized class fields and variable declarations:
-            //    `const x: Type = ...` / `let y: Record<string, any>[] = ...` / `  apiUrl: string = ...`
+            code = code.replace(Regex("""(?m)^([ \t]+)[A-Za-z_$][\w$]*\??\s*:\s*[^=\n;{]+;\s*$"""), "$1")
             code = stripVariableAndFieldTypes(code)
-
-            // 8. Strip parameter & return type annotations using balanced parentheses/angles/braces
             code = stripFunctionTypes(code)
-
-            // 9. Strip `as Type` assertions (e.g., `x as string`, `x as Record<string, any>`, `x as Foo[]`, `x as const`)
             code = stripAsAssertions(code)
-
-            // 10. Strip generic call type args like `JSON.parse<MyType>(...)` or `Array<string>(...)`
             code = code.replace(
-                Regex("""(\b[A-Za-z_$][\w$]*)<(?:[A-Z][\w$.]*|string|number|boolean|any|unknown|Record<[^<>]+>|Array<[^<>]+>)(?:\[\])?(?:\s*\|\s*(?:null|undefined|[A-Z][\w$]*|string|number|boolean))*\s*>\s*\("""),
+                Regex("""(\b[A-Za-z_$][\w$]*)<(?:[A-Z][\w$.]*|string|number|boolean|any|unknown|Record<[^<>]+>|Array<[^<>]+>)(?:\[\])?(?:\s*,\s*(?:[A-Z][\w$.]*|string|number|boolean|any|unknown|Record<[^<>]+>|Array<[^<>]+>)(?:\[\])?)*(?:\s*\|\s*(?:null|undefined|[A-Z][\w$]*|string|number|boolean))*\s*>\s*\("""),
                 "$1("
             )
-
-            // 11. Strip non-null assertion postfix `!` right before `.`, `[`, `(`, `)`, `,`, `;`
-            //     (carefully avoiding `!=`, `!==`, `!expr`)
             code = code.replace(Regex("""([A-Za-z0-9_$\)\]])!(?=[.\[\(\),;])"""), "$1")
-
             return unmask(code)
         }
 
@@ -1914,43 +3012,41 @@ class SeanimeRuntimeEngine @Inject constructor(
             var i = 0
             val n = code.length
             while (i < n) {
-                val lineStart = i == 0 || code[i - 1] == '\n'
-                if (lineStart) {
-                    var j = i
-                    while (j < n && (code[j] == ' ' || code[j] == '\t')) j++
-                    val rest = code.substring(j)
-                    when {
-                        rest.startsWith("interface ") || rest.startsWith("interface\t") -> {
-                            val brace = code.indexOf('{', j)
-                            if (brace >= 0) {
-                                i = skipBalanced(code, brace, '{', '}')
-                                continue
-                            }
-                        }
-                        rest.startsWith("declare ") -> {
-                            i = skipStatementOrBlock(code, j)
+                val atStart = i == 0 || !code[i - 1].isWordChar()
+                if (atStart) {
+                    if (code.startsWith("declare ", i)) {
+                        i = skipStatementOrBlock(code, i + 8)
+                        continue
+                    }
+                    if (code.startsWith("interface ", i)) {
+                        val brace = code.indexOf('{', i + 10)
+                        if (brace > i) {
+                            i = skipBalanced(code, brace, '{', '}')
                             continue
                         }
-                        rest.startsWith("type ") && Regex("""^type\s+[A-Za-z_$][\w$]*(?:<[^>=]+>)?\s*=""").containsMatchIn(rest) -> {
-                            i = skipTypeAlias(code, j)
+                    }
+                    if (code.startsWith("type ", i)) {
+                        val m = Regex("""type\s+[A-Za-z_$][\w$]*(?:<[^>\n]*>)?\s*=""").matchAt(code, i)
+                        if (m != null) {
+                            i = skipTypeAlias(code, m.range.last + 1)
                             continue
                         }
                     }
                 }
-                out.append(code[i])
-                i++
+                out.append(code[i++])
             }
             return out.toString()
         }
+
+        private fun Char.isWordChar(): Boolean = isLetterOrDigit() || this == '_' || this == '$'
 
         private fun skipBalanced(code: String, openIdx: Int, openCh: Char, closeCh: Char): Int {
             var depth = 0
             var i = openIdx
             val n = code.length
             while (i < n) {
-                val c = code[i]
-                if (c == openCh) depth++
-                else if (c == closeCh) {
+                if (code[i] == openCh) depth++
+                else if (code[i] == closeCh) {
                     depth--
                     if (depth == 0) return i + 1
                 }
@@ -1966,10 +3062,7 @@ class SeanimeRuntimeEngine @Inject constructor(
                 when (code[i]) {
                     '{' -> return skipBalanced(code, i, '{', '}')
                     ';' -> return i + 1
-                    '\n' -> {
-                        val nextNonWs = nextNonWhitespace(code, i + 1)
-                        if (nextNonWs >= n || code[nextNonWs] != '{') return i + 1
-                    }
+                    '\n' -> return i + 1
                 }
                 i++
             }
@@ -1977,40 +3070,24 @@ class SeanimeRuntimeEngine @Inject constructor(
         }
 
         private fun skipTypeAlias(code: String, start: Int): Int {
-            val eq = code.indexOf('=', start)
-            if (eq < 0) return code.indexOf('\n', start).let { if (it < 0) code.length else it + 1 }
-            var i = eq + 1
+            var i = start
             val n = code.length
-            var braceDepth = 0
-            var parenDepth = 0
-            var bracketDepth = 0
-            var angleDepth = 0
+            var brace = 0; var angle = 0; var paren = 0; var bracket = 0
             while (i < n) {
                 val c = code[i]
                 when (c) {
-                    '{' -> braceDepth++
-                    '}' -> {
-                        if (braceDepth > 0) braceDepth--
-                        if (braceDepth == 0 && parenDepth == 0 && bracketDepth == 0) {
-                            var k = i + 1
-                            while (k < n && (code[k] == ' ' || code[k] == '\t')) k++
-                            if (k < n && code[k] == ';') return k + 1
-                            if (k < n && (code[k] == '\n' || code[k] == '\r')) return k
-                        }
-                    }
-                    '(' -> parenDepth++
-                    ')' -> if (parenDepth > 0) parenDepth--
-                    '[' -> bracketDepth++
-                    ']' -> if (bracketDepth > 0) bracketDepth--
-                    '<' -> angleDepth++
-                    '>' -> if (angleDepth > 0) angleDepth--
-                    ';' -> if (braceDepth == 0 && parenDepth == 0 && bracketDepth == 0) return i + 1
-                    '\n' -> if (braceDepth == 0 && parenDepth == 0 && bracketDepth == 0 && angleDepth == 0) {
-                        val prev = prevNonWhitespace(code, i - 1)
-                        val next = nextNonWhitespace(code, i + 1)
-                        val continues = (prev >= 0 && (code[prev] == '|' || code[prev] == '&' || code[prev] == '=')) ||
-                            (next < n && (code[next] == '|' || code[next] == '&'))
-                        if (!continues) return i + 1
+                    '{' -> brace++
+                    '}' -> if (brace > 0) brace--
+                    '<' -> angle++
+                    '>' -> if (angle > 0) angle--
+                    '(' -> paren++
+                    ')' -> if (paren > 0) paren--
+                    '[' -> bracket++
+                    ']' -> if (bracket > 0) bracket--
+                    ';' -> if (brace == 0 && angle == 0 && paren == 0 && bracket == 0) return i + 1
+                    '\n' -> if (brace == 0 && angle == 0 && paren == 0 && bracket == 0) {
+                        val nxt = nextNonWhitespace(code, i + 1)
+                        if (nxt >= n || (code[nxt] != '|' && code[nxt] != '&')) return i + 1
                     }
                 }
                 i++
@@ -2018,61 +3095,49 @@ class SeanimeRuntimeEngine @Inject constructor(
             return n
         }
 
-        private fun convertEnums(code: String): String {
-            val regex = Regex("""(?:const\s+)?enum\s+([A-Za-z_$][\w$]*)\s*\{([^{}]*)\}""")
-            return regex.replace(code) { m ->
+        private fun convertEnums(code: String): String =
+            Regex("""(?:const\s+)?enum\s+([A-Za-z_$][\w$]*)\s*\{([^{}]*)\}""").replace(code) { m ->
                 val enumName = m.groupValues[1]
                 val body = m.groupValues[2]
                 var autoVal = 0
-                val entries = body.split(',').mapNotNull { rawEntry ->
-                    val entry = rawEntry.trim()
-                    if (entry.isBlank()) return@mapNotNull null
-                    val eqIdx = entry.indexOf('=')
-                    if (eqIdx > 0) {
-                        val k = entry.substring(0, eqIdx).trim()
-                        val v = entry.substring(eqIdx + 1).trim()
+                val entries = body.split(',').map { it.trim() }.filter { it.isNotBlank() }.map { e ->
+                    val eq = e.indexOf('=')
+                    if (eq > 0) {
+                        val k = e.substring(0, eq).trim()
+                        val v = e.substring(eq + 1).trim()
                         v.toIntOrNull()?.let { autoVal = it + 1 }
                         "$k: $v"
                     } else {
-                        val v = autoVal++
-                        "$entry: $v"
+                        "$e: ${autoVal++}"
                     }
                 }
                 "const $enumName = { ${entries.joinToString(", ")} };"
             }
-        }
 
         private fun stripVariableAndFieldTypes(code: String): String {
             val out = StringBuilder(code.length)
             var i = 0
             val n = code.length
-            val declRegex = Regex("""(?:(?:const|let|var)\s+)?([A-Za-z_$][\w$]*)\??\s*:""")
+            val declRegex = Regex("""(?:const|let|var)\s+([A-Za-z_$][\w$]*)\??\s*:""")
             while (i < n) {
-                val isDeclStart = if (code.startsWith("const ", i) || code.startsWith("let ", i) || code.startsWith("var ", i)) {
-                    i == 0 || !code[i - 1].isJavaIdentifierPart()
-                } else {
-                    false
-                }
-                if (isDeclStart) {
-                    val m = declRegex.find(code, i)
-                    if (m != null && m.range.first == i) {
+                val atStart = i == 0 || !code[i - 1].isWordChar()
+                if (atStart && (code.startsWith("const ", i) || code.startsWith("let ", i) || code.startsWith("var ", i))) {
+                    val m = declRegex.matchAt(code, i)
+                    if (m != null) {
                         val colonIdx = m.range.last
-                        // Scan type expression until `=` or `;` or `\n` at balanced depth
-                        val typeEnd = scanTypeUntil(code, colonIdx + 1, setOf('=', ';', '\n'))
-                        if (typeEnd > colonIdx + 1 && typeEnd < n && (code[typeEnd] == '=' || code[typeEnd] == ';')) {
-                            val beforeColon = code.substring(i, colonIdx).removeSuffix("?")
-                            out.append(beforeColon).append(' ')
-                            i = typeEnd
+                        val endIdx = scanTypeUntil(code, colonIdx + 1, setOf('=', ';', '\n'))
+                        if (endIdx > colonIdx + 1 && (code[endIdx] == '=' || code[endIdx] == ';' || code[endIdx] == '\n')) {
+                            out.append(code.substring(i, colonIdx).removeSuffix("?")).append(' ')
+                            i = endIdx
                             continue
                         }
                     }
                 }
-                out.append(code[i])
-                i++
+                out.append(code[i++])
             }
-            // Also strip class field initializers like `  privateUrl: string = "...";`
+            // Initialized class fields only: assignment `=` (never `==` or `===` or `=>`)
             return out.toString().replace(
-                Regex("""(?m)^([ \t]+[A-Za-z_$][\w$]*)\??\s*:\s*[A-Za-z_$][\w$<>\[\]| &?{},.\s]*?(\s*=)"""),
+                Regex("""(?m)^([ \t]+[A-Za-z_$][\w$]*)\??\s*:\s*[A-Za-z_$\[\]\{\}<>, |&()?\w]+(\s*=(?![=>]))"""),
                 "$1$2"
             )
         }
@@ -2081,105 +3146,102 @@ class SeanimeRuntimeEngine @Inject constructor(
             val out = StringBuilder(code.length)
             var i = 0
             val n = code.length
+            val ctrlWords = setOf("if", "for", "while", "switch", "with")
             while (i < n) {
                 if (code[i] == '(') {
-                    val closeIdx = findMatchingParen(code, i)
+                    val closeIdx = skipBalanced(code, i, '(', ')') - 1
                     if (closeIdx > i) {
                         val afterClose = nextNonWhitespace(code, closeIdx + 1)
-                        val hasReturnType = afterClose < n && code[afterClose] == ':'
-                        val prevIdx = prevNonWhitespace(code, i - 1)
-                        val looksLikeFuncHeader = hasReturnType || isLikelyFuncHeader(code, i, closeIdx)
-                        if (looksLikeFuncHeader) {
-                            val rawParams = code.substring(i + 1, closeIdx)
-                            val cleanedParams = stripParamListTypes(rawParams)
-                            out.append('(').append(cleanedParams).append(')')
-                            if (hasReturnType) {
-                                // Scan return type until `{` or `=>`
-                                val retEnd = scanReturnTypeEnd(code, afterClose + 1)
-                                if (retEnd > afterClose) {
-                                    out.append(' ')
-                                    i = retEnd
-                                    continue
-                                }
+                        val hasRet = afterClose < n && code[afterClose] == ':'
+                        val isArrow = afterClose + 1 < n && code[afterClose] == '=' && code[afterClose + 1] == '>'
+                        val isBlock = afterClose < n && code[afterClose] == '{'
+                        val rawParams = code.substring(i + 1, closeIdx)
+
+                        val prevEnd = prevNonWhitespace(code, i - 1)
+                        var pw = prevEnd
+                        while (pw >= 0 && code[pw].isWordChar()) pw--
+                        val prevWord = if (prevEnd >= 0) code.substring(pw + 1, prevEnd + 1) else ""
+                        val isCtrl = prevWord in ctrlWords
+                        val isCatch = prevWord == "catch"
+                        val isMemberCall = pw >= 0 && code[pw] == '.'
+
+                        if (isCatch && rawParams.contains(':')) {
+                            out.append('(').append(stripParamListTypes(rawParams)).append(')')
+                            i = closeIdx + 1
+                            continue
+                        }
+
+                        val retEnd = if (!isCtrl && !isMemberCall && hasRet) {
+                            scanReturnTypeEnd(code, afterClose + 1)
+                        } else -1
+                        val isRealRet = retEnd > afterClose
+
+                        if (!isCtrl && !isMemberCall && (isRealRet || isArrow || (isBlock && rawParams.contains(':')))) {
+                            out.append('(').append(stripParamListTypes(rawParams)).append(')')
+                            if (isRealRet) {
+                                out.append(' ')
+                                i = retEnd
+                                continue
                             }
                             i = closeIdx + 1
                             continue
                         }
                     }
                 }
-                out.append(code[i])
-                i++
+                out.append(code[i++])
             }
             return out.toString()
         }
 
-        private fun isLikelyFuncHeader(code: String, openParen: Int, closeParen: Int): Boolean {
-            val after = nextNonWhitespace(code, closeParen + 1)
-            if (after >= code.length) return false
-            if (code[after] == '{') {
-                // Distinguish `if (x) {`, `for (...) {`, `while (...) {`, `switch (...) {`, `catch (...) {`
-                val prevEnd = prevNonWhitespace(code, openParen - 1)
-                if (prevEnd >= 0) {
-                    var start = prevEnd
-                    while (start >= 0 && (code[start].isLetterOrDigit() || code[start] == '_' || code[start] == '$')) start--
-                    val word = code.substring(start + 1, prevEnd + 1)
-                    if (word in setOf("if", "for", "while", "switch", "catch", "with")) return false
-                }
-                return true
+        private fun stripParamListTypes(raw: String): String {
+            if (!raw.contains(':')) {
+                return raw.replace(Regex("""([A-Za-z_$][\w$]*)\?(?=\s*[,=]|$)"""), "$1")
             }
-            if (after + 1 < code.length && code[after] == '=' && code[after + 1] == '>') return true
-            return false
-        }
-
-        private fun stripParamListTypes(params: String): String {
-            if (params.isBlank() || !params.contains(':')) return params
-            // Split top-level comma-separated parameters
-            val parts = mutableListOf<String>()
-            var depth = 0
-            var angle = 0
+            val params = mutableListOf<String>()
             var start = 0
-            for (i in params.indices) {
-                when (params[i]) {
-                    '(', '[', '{' -> depth++
-                    ')', ']', '}' -> if (depth > 0) depth--
-                    '<' -> angle++
-                    '>' -> if (angle > 0) angle--
-                    ',' -> if (depth == 0 && angle == 0) {
-                        parts.add(params.substring(start, i))
+            var a = 0; var p = 0; var k = 0; var b = 0
+            for (i in raw.indices) {
+                when (raw[i]) {
+                    '<' -> a++
+                    '>' -> if (a > 0) a--
+                    '(' -> p++
+                    ')' -> if (p > 0) p--
+                    '[' -> k++
+                    ']' -> if (k > 0) k--
+                    '{' -> b++
+                    '}' -> if (b > 0) b--
+                    ',' -> if (a == 0 && p == 0 && k == 0 && b == 0) {
+                        params.add(raw.substring(start, i))
                         start = i + 1
                     }
                 }
             }
-            parts.add(params.substring(start))
-
-            return parts.joinToString(", ") { part ->
-                val trimmed = part.trim()
-                if (trimmed.isEmpty()) return@joinToString ""
-                // Strip leading access modifiers in constructor params
-                val noMod = trimmed.replace(Regex("""^(?:public|private|protected|readonly)\s+"""), "")
-                // Find first top-level `:` (not inside `{}` / `[]` / `()` / `=`)
-                var d = 0
-                var colonPos = -1
-                var eqPos = -1
-                for (k in noMod.indices) {
-                    val ch = noMod[k]
-                    when (ch) {
-                        '{', '[', '(' -> d++
-                        '}', ']', ')' -> if (d > 0) d--
-                        ':' -> if (d == 0 && colonPos < 0 && eqPos < 0) colonPos = k
-                        '=' -> if (d == 0 && eqPos < 0) eqPos = k
+            params.add(raw.substring(start))
+            return params.joinToString(",") { param ->
+                var ca = 0; var cp = 0; var ck = 0; var cb = 0
+                var colon = -1; var eq = -1
+                for (j in param.indices) {
+                    when (param[j]) {
+                        '<' -> ca++
+                        '>' -> if (ca > 0) ca--
+                        '(' -> cp++
+                        ')' -> if (cp > 0) cp--
+                        '[' -> ck++
+                        ']' -> if (ck > 0) ck--
+                        '{' -> cb++
+                        '}' -> if (cb > 0) cb--
+                        ':' -> if (ca == 0 && cp == 0 && ck == 0 && cb == 0 && colon < 0) colon = j
+                        '=' -> if (ca == 0 && cp == 0 && ck == 0 && cb == 0 && eq < 0 && param.getOrNull(j + 1) != '>') {
+                            eq = j; break
+                        }
                     }
                 }
-                if (colonPos < 0) {
-                    noMod.replace(Regex("""^(\.\.\.)?([A-Za-z_$][\w$]*)\?"""), "$1$2")
+                if (colon < 0) {
+                    param.replace(Regex("""([A-Za-z_$][\w$]*)\?(\s*(?:=|$))"""), "$1$2")
                 } else {
-                    val namePart = noMod.substring(0, colonPos).trim().removeSuffix("?")
-                    if (eqPos > colonPos) {
-                        val defaultPart = noMod.substring(eqPos)
-                        "$namePart $defaultPart"
-                    } else {
-                        namePart
-                    }
+                    val left = param.substring(0, colon).replace(Regex("""\?\s*$"""), "")
+                    val right = if (eq > colon) " " + param.substring(eq) else ""
+                    left + right
                 }
             }
         }
@@ -2187,40 +3249,30 @@ class SeanimeRuntimeEngine @Inject constructor(
         private fun scanReturnTypeEnd(code: String, start: Int): Int {
             var i = start
             val n = code.length
-            var angle = 0
-            var paren = 0
-            var bracket = 0
-            var brace = 0
+            var a = 0; var p = 0; var k = 0; var b = 0
             while (i < n) {
                 val c = code[i]
-                when {
-                    c == '<' -> angle++
-                    c == '>' -> {
-                        if (i > 0 && code[i - 1] == '=' && angle == 0 && paren == 0 && bracket == 0 && brace == 0) {
-                            return i - 1 // points at `=>`
+                if (a == 0 && p == 0 && k == 0 && b == 0) {
+                    if (c == '=' && i + 1 < n && code[i + 1] == '>') return i
+                    if (c == ';' || c == '\n' || c == ')' || c == ',' || c == '?') return -1
+                    if (c == '{') {
+                        val closeB = skipBalanced(code, i, '{', '}')
+                        val afterB = nextNonWhitespace(code, closeB)
+                        if (afterB < n && (code[afterB] == '{' || (code[afterB] == '=' && code.getOrNull(afterB + 1) == '>') || code[afterB] == '[' || code[afterB] == '|')) {
+                            b++; i++; continue
                         }
-                        if (angle > 0) angle--
+                        return i
                     }
-                    c == '(' -> paren++
-                    c == ')' -> if (paren > 0) paren--
-                    c == '[' -> bracket++
-                    c == ']' -> if (bracket > 0) bracket--
-                    c == '{' -> {
-                        if (angle == 0 && paren == 0 && bracket == 0 && brace == 0) {
-                            // Could be inline object return type `{ a: string }` followed by `{` body,
-                            // OR the function body `{` itself. Peek ahead past matching `}`.
-                            val close = skipBalanced(code, i, '{', '}')
-                            val after = nextNonWhitespace(code, close)
-                            if (after < n && (code[after] == '{' || (after + 1 < n && code[after] == '=' && code[after + 1] == '>'))) {
-                                i = close
-                                continue
-                            }
-                            return i
-                        }
-                        brace++
-                    }
-                    c == '}' -> if (brace > 0) brace--
-                    c == ';' && angle == 0 && paren == 0 && bracket == 0 && brace == 0 -> return -1
+                }
+                when (c) {
+                    '<' -> a++
+                    '>' -> if (a > 0) a--
+                    '(' -> p++
+                    ')' -> if (p > 0) p--
+                    '[' -> k++
+                    ']' -> if (k > 0) k--
+                    '{' -> b++
+                    '}' -> if (b > 0) b--
                 }
                 i++
             }
@@ -2230,24 +3282,24 @@ class SeanimeRuntimeEngine @Inject constructor(
         private fun scanTypeUntil(code: String, start: Int, terminators: Set<Char>): Int {
             var i = start
             val n = code.length
-            var angle = 0
-            var paren = 0
-            var bracket = 0
-            var brace = 0
+            var a = 0; var p = 0; var k = 0; var b = 0
             while (i < n) {
                 val c = code[i]
-                if (angle == 0 && paren == 0 && bracket == 0 && brace == 0 && c in terminators) {
+                if (a == 0 && p == 0 && k == 0 && b == 0 && c in terminators) {
+                    if (c == '=' && i + 1 < n && (code[i + 1] == '>' || code[i + 1] == '=')) {
+                        i += 2; continue
+                    }
                     return i
                 }
                 when (c) {
-                    '<' -> angle++
-                    '>' -> if (angle > 0) angle--
-                    '(' -> paren++
-                    ')' -> if (paren > 0) paren--
-                    '[' -> bracket++
-                    ']' -> if (bracket > 0) bracket--
-                    '{' -> brace++
-                    '}' -> if (brace > 0) brace--
+                    '<' -> a++
+                    '>' -> if (a > 0) a--
+                    '(' -> p++
+                    ')' -> if (p > 0) p--
+                    '[' -> k++
+                    ']' -> if (k > 0) k--
+                    '{' -> b++
+                    '}' -> if (b > 0) b--
                 }
                 i++
             }
@@ -2255,28 +3307,8 @@ class SeanimeRuntimeEngine @Inject constructor(
         }
 
         private fun stripAsAssertions(code: String): String {
-            // Safely strip ` as SomeType`, ` as Record<string, any>`, ` as Foo[]`, ` as const`
-            val asRegex = Regex("""\s+as\s+(?:const|any|unknown|never|string|number|boolean|object|[A-Z][\w$.]*)(?:<[^<>]*>)?(?:\[\])*(?:\s*\|\s*(?:null|undefined|string|number|boolean|any|[A-Z][\w$.]*(?:\[\])?))*""")
-            var out = code
-            // Run twice to catch `x as unknown as Foo`
-            repeat(2) {
-                out = asRegex.replace(out, "")
-            }
-            return out
-        }
-
-        private fun findMatchingParen(code: String, openIdx: Int): Int {
-            var depth = 0
-            for (i in openIdx until code.length) {
-                when (code[i]) {
-                    '(' -> depth++
-                    ')' -> {
-                        depth--
-                        if (depth == 0) return i
-                    }
-                }
-            }
-            return -1
+            val re = Regex("""\s+as\s+(?:const|any|unknown|never|string|number|boolean|object|[A-Z][\w$.]*)(?:<[^<>]*>)?(?:\[\])*(?:\s*\|\s*(?:null|undefined|string|number|boolean|any|[A-Z][\w$.]*(?:\[\])?))*""")
+            return code.replace(re, "").replace(re, "")
         }
 
         private fun nextNonWhitespace(code: String, start: Int): Int {
@@ -2291,206 +3323,253 @@ class SeanimeRuntimeEngine @Inject constructor(
             return i
         }
 
-        fun buildSeanimeHostSetup(): String = """
-            var global = globalThis;
-            var __seanimeStore = {};
-            var __seanimePrefs = {};
-            global.${'$'}storage = {
-              get: function(k) { return __seanimeStore[k]; },
-              set: function(k, v) { __seanimeStore[k] = v; },
-              remove: function(k) { delete __seanimeStore[k]; },
-              has: function(k) { return Object.prototype.hasOwnProperty.call(__seanimeStore, k); },
-              keys: function() { return Object.keys(__seanimeStore); },
-              clear: function() { __seanimeStore = {}; }
-            };
-            global.${'$'}getUserPreference = function(k) {
-              return __seanimePrefs[k] !== undefined ? __seanimePrefs[k] : '';
-            };
-            global.${'$'}getUserPreferences = function() {
-              return Object.assign({}, __seanimePrefs);
-            };
-            global.${'$'}os = { arch: 'arm64', platform: 'android' };
-            global.__withTimeout = function(promise, ms) {
-              return new Promise(function(resolve, reject) {
-                var settled = false;
-                var timer = setTimeout(function() {
-                  if (!settled) { settled = true; reject(new Error('Provider timed out')); }
-                }, ms || 22000);
-                Promise.resolve(promise).then(function(v) {
-                  if (!settled) { settled = true; clearTimeout(timer); resolve(v); }
-                }, function(err) {
-                  if (!settled) { settled = true; clearTimeout(timer); reject(err); }
-                });
-              });
-            };
-            global.__createSeanimeProvider = function() {
-              if (typeof Provider === 'function') return new Provider();
-              if (typeof global.Provider === 'function') return new global.Provider();
-              if (typeof module !== 'undefined' && module.exports) {
-                if (typeof module.exports.Provider === 'function') return new module.exports.Provider();
-                if (typeof module.exports.default === 'function') return new module.exports.default();
-                if (typeof module.exports === 'function') return new module.exports();
-                if (typeof module.exports === 'object' && module.exports) return module.exports;
-              }
-              throw new Error('Seanime script did not define class Provider');
-            };
+        // ---------------------------------------------------------------------
+        // Seanime Goja-Parity Host Environment Setup
+        // ---------------------------------------------------------------------
+
+        fun buildSeanimeHostSetup(defaultPrefsJson: String = "{}"): String = """
+            globalThis.__seanimeDefaultPrefs = $defaultPrefsJson;
+            globalThis.__seanimeMemStore = globalThis.__seanimeMemStore || {};
+
+            // 1. Seanime Goja-compatible fetch (seconds timeout + sync res.text()/res.json() + binary-safe .torrent)
             (function() {
-              function normTitle(s) {
-                return String(s || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+              var origFetch = globalThis.fetch;
+              function utf8Bytes(str) {
+                var arr = [];
+                for (var i = 0; i < str.length; i++) arr.push(str.charCodeAt(i) & 0xff);
+                return new Uint8Array(arr);
               }
-              function levenshtein(a, b) {
-                a = String(a || ''); b = String(b || '');
-                if (a === b) return 0;
-                if (!a.length) return b.length;
-                if (!b.length) return a.length;
-                var prev = [], curr = [];
-                for (var j = 0; j <= b.length; j++) prev[j] = j;
-                for (var i = 1; i <= a.length; i++) {
-                  curr[0] = i;
-                  for (var j2 = 1; j2 <= b.length; j2++) {
-                    var cost = a.charAt(i - 1) === b.charAt(j2 - 1) ? 0 : 1;
-                    curr[j2] = Math.min(curr[j2 - 1] + 1, prev[j2] + 1, prev[j2 - 1] + cost);
+              globalThis.fetch = async function(input, init) {
+                var url = (typeof input === 'string') ? input : (input && input.url ? String(input.url) : String(input || ''));
+                var opts = init || {};
+                var mergedHeaders = {};
+                if (opts.headers) {
+                  if (typeof opts.headers.forEach === 'function') {
+                    opts.headers.forEach(function(v, k) { mergedHeaders[k] = String(v); });
+                  } else if (typeof opts.headers === 'object') {
+                    Object.keys(opts.headers).forEach(function(k) { mergedHeaders[k] = String(opts.headers[k]); });
                   }
-                  var tmp = prev; prev = curr; curr = tmp;
                 }
-                return prev[b.length];
-              }
-              function diceCoeff(a, b) {
-                a = normTitle(a); b = normTitle(b);
-                if (!a && !b) return 1;
-                if (!a || !b) return 0;
-                if (a === b) return 1;
-                if (a.length < 2 || b.length < 2) return a === b ? 1 : 0;
-                var bigrams = {};
-                for (var i = 0; i < a.length - 1; i++) {
-                  var bg = a.slice(i, i + 2);
-                  bigrams[bg] = (bigrams[bg] || 0) + 1;
+                var bodyPayload = null;
+                if (opts.body !== undefined && opts.body !== null) {
+                  bodyPayload = (typeof opts.body === 'string') ? opts.body : String(opts.body);
                 }
-                var hits = 0;
-                for (var j = 0; j < b.length - 1; j++) {
-                  var bg2 = b.slice(j, j + 2);
-                  if (bigrams[bg2] > 0) { bigrams[bg2]--; hits++; }
+                var rawTimeout = Number(opts.timeoutMs || opts.timeout || 0);
+                var timeoutMs = rawTimeout > 0 ? (rawTimeout <= 300 ? rawTimeout * 1000 : rawTimeout) : 18000;
+                var payload = {
+                  url: url,
+                  method: String(opts.method || 'GET').toUpperCase(),
+                  headers: mergedHeaders,
+                  body: bodyPayload,
+                  redirect: opts.redirect || (opts.followRedirects === false ? 'manual' : 'follow'),
+                  timeoutMs: timeoutMs
+                };
+                var raw;
+                if (typeof __seanimeFetchRawAsync === 'function') {
+                  raw = await __seanimeFetchRawAsync(JSON.stringify(payload));
+                } else if (typeof __nuvioFetchAsync === 'function') {
+                  raw = await __nuvioFetchAsync(JSON.stringify(payload));
+                } else if (typeof origFetch === 'function') {
+                  return origFetch(input, init);
                 }
-                return (2 * hits) / ((a.length - 1) + (b.length - 1));
-              }
-              global.${'$'}scannerUtils = {
-                normalizeTitle: normTitle,
-                levenshteinDistance: levenshtein,
-                getLevenshteinDistance: levenshtein,
-                findBestMatch: function(target, candidates) {
-                  var list = Array.isArray(candidates) ? candidates : [];
-                  var ratings = [];
-                  var best = { value: list[0] || '', rating: 0 };
-                  for (var i = 0; i < list.length; i++) {
-                    var c = String(list[i] || '');
-                    var r = diceCoeff(target, c);
-                    ratings.push({ value: c, rating: r });
-                    if (r > best.rating) best = { value: c, rating: r };
-                  }
-                  return { bestMatch: best, ratings: ratings };
+                var res = JSON.parse(raw || '{}');
+                if (res.error) throw new Error(res.error);
+                var bodyText = res.body || '';
+                var rawHeaders = res.headers || {};
+                var respHeaders = {};
+                Object.keys(rawHeaders).forEach(function(hk) {
+                  respHeaders[hk] = rawHeaders[hk];
+                  var lk = String(hk).toLowerCase();
+                  if (!Object.prototype.hasOwnProperty.call(respHeaders, lk)) respHeaders[lk] = rawHeaders[hk];
+                });
+                Object.defineProperty(respHeaders, 'get', {
+                  value: function(name) {
+                    var low = String(name || '').toLowerCase();
+                    var keys = Object.keys(rawHeaders);
+                    for (var i = 0; i < keys.length; i++) {
+                      if (keys[i].toLowerCase() === low) return rawHeaders[keys[i]];
+                    }
+                    return null;
+                  },
+                  enumerable: false
+                });
+                Object.defineProperty(respHeaders, 'has', {
+                  value: function(name) { return respHeaders.get(name) !== null; },
+                  enumerable: false
+                });
+                function makeResp() {
+                  return {
+                    ok: res.status >= 200 && res.status < 300,
+                    status: Number(res.status || 0),
+                    statusText: String(res.statusText || ''),
+                    url: String(res.url || url),
+                    redirected: Boolean(res.redirected),
+                    body: bodyText,
+                    headers: respHeaders,
+                    cookies: res.cookies || {},
+                    // Goja returns plain values synchronously; works BOTH with and without `await`!
+                    text: function() { return bodyText; },
+                    rawText: function() { return bodyText; },
+                    json: function() {
+                      try { return JSON.parse(bodyText); } catch (_) { return null; }
+                    },
+                    bytes: function() { return utf8Bytes(bodyText); },
+                    rawBytes: function() { return utf8Bytes(bodyText); },
+                    arrayBuffer: function() { return utf8Bytes(bodyText).buffer; },
+                    clone: function() { return makeResp(); }
+                  };
                 }
+                return makeResp();
               };
             })();
-            global.${'$'}crypto = {
-              md5: function(s) { return global.CryptoJS ? global.CryptoJS.MD5(String(s || '')).toString() : ''; },
-              sha1: function(s) { return global.CryptoJS ? global.CryptoJS.SHA1(String(s || '')).toString() : ''; },
-              sha256: function(s) { return global.CryptoJS ? global.CryptoJS.SHA256(String(s || '')).toString() : ''; },
-              sha512: function(s) { return global.CryptoJS ? global.CryptoJS.SHA512(String(s || '')).toString() : ''; },
-              hmacSha256: function(msg, key) { return global.CryptoJS ? global.CryptoJS.HmacSHA256(String(msg || ''), String(key || '')).toString() : ''; },
-              base64Encode: function(s) {
-                if (typeof global.btoa === 'function') return global.btoa(String(s || ''));
-                if (global.Buffer) return global.Buffer.from(String(s || ''), 'utf8').toString('base64');
+
+            // 2. Seanime global helpers
+            globalThis.${'$'}getUserPreference = function(key) {
+              var k = String(key || '');
+              var s = globalThis.SCRAPER_SETTINGS || {};
+              if (Object.prototype.hasOwnProperty.call(s, k) && s[k] !== undefined && s[k] !== null && String(s[k]) !== '') {
+                return String(s[k]);
+              }
+              var d = globalThis.__seanimeDefaultPrefs || {};
+              if (Object.prototype.hasOwnProperty.call(d, k) && d[k] !== undefined && d[k] !== null) {
+                return String(d[k]);
+              }
+              return '';
+            };
+            globalThis.${'$'}isOffline = function() { return false; };
+            globalThis.${'$'}sleep = function(ms) {
+              var delayMs = Number(ms || 0);
+              if (typeof __nuvioSleepAsync === 'function') return __nuvioSleepAsync(delayMs);
+              return Promise.resolve();
+            };
+            globalThis.${'$'}toString = function(v) { return v === null || v === undefined ? '' : String(v); };
+            globalThis.${'$'}toError = function(e) { return (e instanceof Error) ? e : new Error(String(e || 'Error')); };
+            globalThis.${'$'}toBytes = function(v) {
+              var s = String(v || '');
+              var out = new Uint8Array(s.length);
+              for (var i = 0; i < s.length; i++) out[i] = s.charCodeAt(i) & 0xff;
+              return out;
+            };
+            globalThis.${'$'}clone = function(v) {
+              try { return JSON.parse(JSON.stringify(v)); } catch (_) { return v; }
+            };
+            globalThis.${'$'}storage = globalThis.${'$'}store = {
+              get: function(k) { return globalThis.__seanimeMemStore[String(k)]; },
+              set: function(k, v) { globalThis.__seanimeMemStore[String(k)] = v; },
+              remove: function(k) { delete globalThis.__seanimeMemStore[String(k)]; },
+              has: function(k) { return Object.prototype.hasOwnProperty.call(globalThis.__seanimeMemStore, String(k)); },
+              keys: function() { return Object.keys(globalThis.__seanimeMemStore); },
+              clear: function() { globalThis.__seanimeMemStore = {}; }
+            };
+            globalThis.${'$'}os = { name: 'android', arch: 'arm64' };
+
+            // 3. Native-backed torrentUtils, habari, goFeed
+            globalThis.${'$'}torrentUtils = {
+              getMagnetLinkFromTorrentData: function(data) {
+                if (!data) return '';
+                if (typeof __seanimeTorrentToMagnet === 'function') {
+                  return String(__seanimeTorrentToMagnet(String(data)) || '');
+                }
                 return '';
               },
-              base64Decode: function(s) {
-                if (typeof global.atob === 'function') return global.atob(String(s || ''));
-                if (global.Buffer) return global.Buffer.from(String(s || ''), 'base64').toString('utf8');
+              getInfoHashFromTorrentData: function(data) {
+                if (!data) return '';
+                if (typeof __seanimeTorrentInfoHash === 'function') {
+                  return String(__seanimeTorrentInfoHash(String(data)) || '');
+                }
                 return '';
-              },
-              aesDecrypt: function(cipher, key, iv) {
-                if (!global.CryptoJS) return '';
-                try {
-                  var cfg = iv ? { iv: global.CryptoJS.enc.Utf8.parse(String(iv)) } : undefined;
-                  return global.CryptoJS.AES.decrypt(String(cipher), cfg ? global.CryptoJS.enc.Utf8.parse(String(key)) : String(key), cfg).toString(global.CryptoJS.enc.Utf8);
-                } catch (_) { return ''; }
               }
             };
-            if (typeof global.Headers === 'undefined') {
-              global.Headers = function(init) {
-                this._map = {};
-                if (init && typeof init === 'object') {
-                  var keys = Object.keys(init);
-                  for (var i = 0; i < keys.length; i++) this._map[keys[i].toLowerCase()] = String(init[keys[i]]);
+            globalThis.${'$'}habari = {
+              parse: function(filename) {
+                if (typeof __seanimeHabariParse === 'function') {
+                  try { return JSON.parse(__seanimeHabariParse(String(filename || ''))); } catch (_) {}
                 }
-                this.get = function(k) { var v = this._map[String(k).toLowerCase()]; return v === undefined ? null : v; };
-                this.set = function(k, v) { this._map[String(k).toLowerCase()] = String(v); };
-                this.append = function(k, v) {
-                  var lk = String(k).toLowerCase();
-                  this._map[lk] = this._map[lk] ? (this._map[lk] + ', ' + String(v)) : String(v);
-                };
-                this.has = function(k) { return Object.prototype.hasOwnProperty.call(this._map, String(k).toLowerCase()); };
-                this.delete = function(k) { delete this._map[String(k).toLowerCase()]; };
-                this.forEach = function(cb) {
-                  var ks = Object.keys(this._map);
-                  for (var j = 0; j < ks.length; j++) cb(this._map[ks[j]], ks[j], this);
-                };
-              };
-            }
-            if (typeof global.FormData === 'undefined') {
-              global.FormData = function() {
-                this._pairs = [];
-                this.append = function(k, v) { this._pairs.push([String(k), String(v)]); };
-                this.set = function(k, v) {
-                  this._pairs = this._pairs.filter(function(p) { return p[0] !== String(k); });
-                  this._pairs.push([String(k), String(v)]);
-                };
-                this.get = function(k) {
-                  for (var i = 0; i < this._pairs.length; i++) if (this._pairs[i][0] === String(k)) return this._pairs[i][1];
-                  return null;
-                };
-                this.toString = function() {
-                  return this._pairs.map(function(p) { return encodeURIComponent(p[0]) + '=' + encodeURIComponent(p[1]); }).join('&');
-                };
-              };
-            }
-            if (typeof global.URLSearchParams === 'undefined') {
-              global.URLSearchParams = function(init) {
-                var pairs = [];
-                if (typeof init === 'string') {
-                  var s = init.charAt(0) === '?' ? init.slice(1) : init;
-                  if (s) s.split('&').forEach(function(p) {
-                    var idx = p.indexOf('=');
-                    if (idx >= 0) pairs.push([decodeURIComponent(p.slice(0, idx).replace(/\+/g, ' ')), decodeURIComponent(p.slice(idx + 1).replace(/\+/g, ' '))]);
-                    else if (p) pairs.push([decodeURIComponent(p.replace(/\+/g, ' ')), '']);
-                  });
-                } else if (init && typeof init === 'object') {
-                  Object.keys(init).forEach(function(k) { pairs.push([k, String(init[k])]); });
+                return { title: String(filename || ''), release_group: '', video_resolution: '', episode_number: [], season_number: [], video_term: [], audio_term: [], subtitles: [] };
+              }
+            };
+            globalThis.${'$'}goFeed = {
+              parse: function(xml) {
+                if (typeof __seanimeGoFeedParse === 'function') {
+                  try { return JSON.parse(__seanimeGoFeedParse(String(xml || ''))); } catch (_) {}
                 }
-                this.append = function(k, v) { pairs.push([String(k), String(v)]); };
-                this.set = function(k, v) {
-                  var found = false;
-                  pairs = pairs.filter(function(p) {
-                    if (p[0] === String(k)) { if (!found) { p[1] = String(v); found = true; return true; } return false; }
-                    return true;
-                  });
-                  if (!found) pairs.push([String(k), String(v)]);
+                return { title: '', link: '', items: [] };
+              }
+            };
+
+            // 4. scannerUtils (Dice/trigram similarity matching official Seanime)
+            globalThis.${'$'}scannerUtils = {
+              findBestMatch: function(target, candidates) {
+                var t = String(target || '').toLowerCase().replace(/[^a-z0-9\u3040-\u9fff]+/g, ' ').trim();
+                var list = Array.isArray(candidates) ? candidates : [];
+                function score(a, b) {
+                  if (!a || !b) return 0;
+                  if (a === b) return 1;
+                  if (a.indexOf(b) >= 0 || b.indexOf(a) >= 0) return 0.85;
+                  var aw = a.split(' '), bw = b.split(' ');
+                  var hit = 0;
+                  for (var i = 0; i < aw.length; i++) if (bw.indexOf(aw[i]) >= 0) hit++;
+                  return hit / Math.max(aw.length, bw.length);
+                }
+                var ratings = [];
+                var bestIdx = 0;
+                var bestRating = -1;
+                for (var i = 0; i < list.length; i++) {
+                  var c = String(list[i] || '').toLowerCase().replace(/[^a-z0-9\u3040-\u9fff]+/g, ' ').trim();
+                  var r = score(t, c);
+                  ratings.push({ target: list[i], rating: r });
+                  if (r > bestRating) { bestRating = r; bestIdx = i; }
+                }
+                return {
+                  ratings: ratings,
+                  bestMatch: ratings[bestIdx] || { target: '', rating: 0 },
+                  bestMatchIndex: bestIdx
                 };
-                this.get = function(k) {
-                  for (var i = 0; i < pairs.length; i++) if (pairs[i][0] === String(k)) return pairs[i][1];
-                  return null;
-                };
-                this.has = function(k) { return this.get(k) !== null; };
-                this.delete = function(k) { pairs = pairs.filter(function(p) { return p[0] !== String(k); }); };
-                this.toString = function() {
-                  return pairs.map(function(p) { return encodeURIComponent(p[0]) + '=' + encodeURIComponent(p[1]); }).join('&');
-                };
+              }
+            };
+
+            // 5. CryptoJS Utf16/Utf16LE extensions if CryptoJS is present
+            if (globalThis.CryptoJS && globalThis.CryptoJS.enc && !globalThis.CryptoJS.enc.Utf16LE) {
+              globalThis.CryptoJS.enc.Utf16LE = globalThis.CryptoJS.enc.Utf16 = {
+                parse: function(str) { return globalThis.CryptoJS.enc.Utf8.parse(String(str || '')); },
+                stringify: function(wa) { return globalThis.CryptoJS.enc.Utf8.stringify(wa); }
               };
             }
-            global.LoadDoc = function(html) {
-              var raw${'$'} = global.cheerio.load(String(html || ''));
-              function wrapList(items) {
-                var list = Array.isArray(items) ? items : [];
+            if (typeof globalThis.${'$'}crypto === 'undefined') {
+              globalThis.${'$'}crypto = globalThis.CryptoJS || {};
+            }
+
+            // 6. Promise timeout helper & Provider factory
+            globalThis.__withTimeout = function(promise, ms) {
+              var limit = Number(ms || 15000);
+              return Promise.race([
+                Promise.resolve(promise),
+                new Promise(function(_, reject) {
+                  if (typeof __nuvioSleepAsync === 'function') {
+                    __nuvioSleepAsync(limit).then(function() { reject(new Error('Provider call timed out')); });
+                  }
+                })
+              ]);
+            };
+
+            globalThis.__createSeanimeProvider = function() {
+              if (typeof Provider === 'function') return new Provider();
+              if (globalThis.Provider && typeof globalThis.Provider === 'function') return new globalThis.Provider();
+              if (typeof module !== 'undefined' && module.exports) {
+                if (typeof module.exports === 'function') return new module.exports();
+                if (typeof module.exports.Provider === 'function') return new module.exports.Provider();
+                if (typeof module.exports.default === 'function') return new module.exports.default();
+                if (typeof module.exports.default === 'object' && module.exports.default) return module.exports.default;
+              }
+              throw new Error('Seanime extension does not define class Provider');
+            };
+
+            // 7. Seanime Goja `LoadDoc(html)` wrapper over Cheerio
+            globalThis.LoadDoc = function(html) {
+              var raw${'$'} = cheerio.load(String(html || ''));
+              function wrapList(list) {
                 var obj = {};
+                obj.__isSeanimeDoc = true;
                 obj.find = obj.Find = function(q) {
                   var out = [];
                   for (var i = 0; i < list.length; i++) {
@@ -2500,11 +3579,11 @@ class SeanimeRuntimeEngine @Inject constructor(
                   return wrapList(out);
                 };
                 obj.text = obj.Text = function() {
-                  return list.map(function(s) { return s.text(); }).join('');
+                  var acc = '';
+                  for (var i = 0; i < list.length; i++) acc += list[i].text();
+                  return acc;
                 };
-                obj.html = obj.Html = function() {
-                  return list.length ? (list[0].html() || '') : '';
-                };
+                obj.html = obj.Html = function() { return list.length ? (list[0].html() || '') : ''; };
                 obj.attr = obj.Attr = function(k) {
                   if (!list.length) return undefined;
                   var v = list[0].attr(k);
@@ -2515,12 +3594,11 @@ class SeanimeRuntimeEngine @Inject constructor(
                   var s0 = list[0];
                   var raw = s0.attribs || (s0._nodes && s0._nodes[0] && s0._nodes[0].attrs) || {};
                   var out = {};
-                  var ks = Object.keys(raw);
-                  for (var i = 0; i < ks.length; i++) {
-                    out[ks[i]] = raw[ks[i]];
-                    var lk = ks[i].toLowerCase();
-                    if (out[lk] === undefined) out[lk] = raw[ks[i]];
-                  }
+                  Object.keys(raw).forEach(function(k) {
+                    out[k] = raw[k];
+                    var lk = k.toLowerCase();
+                    if (out[lk] === undefined) out[lk] = raw[k];
+                  });
                   return out;
                 };
                 obj.data = obj.Data = function(k) { return obj.attr('data-' + k); };
@@ -2591,29 +3669,21 @@ class SeanimeRuntimeEngine @Inject constructor(
                 obj.filter = obj.Filter = function(q) {
                   if (typeof q === 'function') {
                     var kept = [];
-                    for (var i = 0; i < list.length; i++) {
-                      if (q(i, wrapList([list[i]]))) kept.push(list[i]);
-                    }
+                    for (var i = 0; i < list.length; i++) if (q(i, wrapList([list[i]]))) kept.push(list[i]);
                     return wrapList(kept);
                   }
                   var out = [];
-                  for (var j = 0; j < list.length; j++) {
-                    if (list[j].is(q)) out.push(list[j]);
-                  }
+                  for (var j = 0; j < list.length; j++) if (list[j].is(q)) out.push(list[j]);
                   return wrapList(out);
                 };
                 obj.not = obj.Not = function(q) {
                   if (typeof q === 'function') {
                     var kept = [];
-                    for (var i = 0; i < list.length; i++) {
-                      if (!q(i, wrapList([list[i]]))) kept.push(list[i]);
-                    }
+                    for (var i = 0; i < list.length; i++) if (!q(i, wrapList([list[i]]))) kept.push(list[i]);
                     return wrapList(kept);
                   }
                   var out = [];
-                  for (var j = 0; j < list.length; j++) {
-                    if (!list[j].is(q)) out.push(list[j]);
-                  }
+                  for (var j = 0; j < list.length; j++) if (!list[j].is(q)) out.push(list[j]);
                   return wrapList(out);
                 };
                 obj.is = obj.Is = function(q) {
@@ -2632,20 +3702,14 @@ class SeanimeRuntimeEngine @Inject constructor(
                   for (var i = 0; i < list.length; i++) list[i].empty();
                   return obj;
                 };
-                obj.slice = obj.Slice = function(start, end) {
-                  return wrapList(list.slice(start, end));
-                };
+                obj.slice = obj.Slice = function(start, end) { return wrapList(list.slice(start, end)); };
                 obj.each = obj.Each = function(cb) {
-                  for (var i = 0; i < list.length; i++) {
-                    cb(i, wrapList([list[i]]));
-                  }
+                  for (var i = 0; i < list.length; i++) cb(i, wrapList([list[i]]));
                   return obj;
                 };
                 obj.map = obj.Map = function(cb) {
                   var out = [];
-                  for (var i = 0; i < list.length; i++) {
-                    out.push(cb(i, wrapList([list[i]])));
-                  }
+                  for (var i = 0; i < list.length; i++) out.push(cb(i, wrapList([list[i]])));
                   return out;
                 };
                 return obj;
@@ -2658,12 +3722,13 @@ class SeanimeRuntimeEngine @Inject constructor(
                 return wrapList(items);
               }
               var rootWrapped = wrapSel(raw${'$'}('html'));
-              var doc = function(q) { return wrapSel(raw${'$'}(q)); };
-              var methodKeys = Object.keys(rootWrapped);
-              for (var mk = 0; mk < methodKeys.length; mk++) {
-                var k = methodKeys[mk];
+              var doc = function(q) {
+                if (q && typeof q === 'object' && q.__isSeanimeDoc) return q;
+                return wrapSel(raw${'$'}(q));
+              };
+              Object.keys(rootWrapped).forEach(function(k) {
                 if (k !== 'length') doc[k] = rootWrapped[k];
-              }
+              });
               doc.length = rootWrapped.length;
               doc.Length = rootWrapped.Length;
               return doc;

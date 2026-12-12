@@ -122,7 +122,26 @@ data class StreamSource(
     val format: StreamFormat = StreamFormat.OTHER,
     val headers: Map<String, String> = emptyMap(),
     val referer: String? = null,
-    val subtitles: List<SubtitleTrack> = emptyList()
+    val subtitles: List<SubtitleTrack> = emptyList(),
+    val releaseTitle: String? = null,
+    val releaseGroup: String? = null,
+    val seeders: Int? = null,
+    val leechers: Int? = null,
+    val fileSizeBytes: Long? = null,
+    val fileSizeLabel: String? = null,
+    val releaseDateIso: String? = null,
+    val isBatch: Boolean = false,
+    val isBestRelease: Boolean = false,
+    val isConfirmed: Boolean = false,
+    val episodeNumber: Int? = null,
+    val videoCodecTags: List<String> = emptyList(),
+    val audioTags: List<String> = emptyList(),
+    val languageTag: String? = null,
+    val subtitleTag: String? = null,
+    val infoHash: String? = null,
+    val torrentDownloadUrl: String? = null,
+    val rawTorrentJson: String? = null,
+    val isTorrent: Boolean = false
 )
 
 @Serializable
