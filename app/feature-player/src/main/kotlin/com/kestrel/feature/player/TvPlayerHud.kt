@@ -80,7 +80,8 @@ enum class TvPlayerPopup {
     LANGUAGE,
     AUDIO,
     SUBTITLES,
-    EPISODES
+    EPISODES,
+    VIDEO_QUALITY
 }
 
 private enum class TvLanguageTab { AUDIO, SUBTITLE }

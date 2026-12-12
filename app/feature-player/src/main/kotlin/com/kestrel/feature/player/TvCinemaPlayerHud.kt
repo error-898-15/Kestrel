@@ -29,19 +29,21 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.ClosedCaption
-import androidx.compose.material.icons.outlined.Cloud
-import androidx.compose.material.icons.outlined.Pause
-import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.outlined.Audiotrack
+import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.FastForward
+import androidx.compose.material.icons.outlined.HighQuality
+import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.Subtitles
 import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material.icons.outlined.SkipPrevious
-import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material.icons.outlined.VideoLibrary
-import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -73,6 +75,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
+import com.kestrel.core.designsystem.AuthenticServerMetadataParser
 import com.kestrel.core.designsystem.TvModalFocusScope
 import com.kestrel.core.designsystem.tvFocusable
 import com.kestrel.domain.model.Episode
@@ -88,7 +91,7 @@ import kotlin.math.roundToInt
  * - Top-right live clock & dynamically calculated "Ends at HH:mm"
  * - Bottom-left bold Title + year/episode subtitle
  * - Full-width sleek white seekbar
- * - Row of 6 circular white-focus icon buttons (Play/Pause, CC, Audio, Cloud Sources, Tune, Next)
+ * - Row of circular white-focus icon buttons (Play/Pause, Subtitles, Audio, Quality, Sources, Display & Speed, Next)
  * - Right-aligned elapsed / total runtime
  * - Full-screen dark frosted overlays (especially Audio overlay with PCM amplification & speed)
  */
@@ -114,6 +117,8 @@ fun TvCinemaPlayerHudOverlay(
     subtitleTracks: List<TrackOption>,
     disableSubtitles: Boolean,
     hasCustomAudioOverride: Boolean,
+    videoQualityTracks: List<TrackOption> = emptyList(),
+    hasCustomVideoQuality: Boolean = false,
     activePopup: TvPlayerPopup,
     onChangePopup: (TvPlayerPopup) -> Unit,
     onTogglePlayPause: () -> Unit,
@@ -126,6 +131,8 @@ fun TvCinemaPlayerHudOverlay(
     onChangeAudioGainDb: (Int) -> Unit,
     onSelectAudio: (TrackOption) -> Unit,
     onResetAudioDefault: () -> Unit,
+    onSelectVideoQuality: (TrackOption) -> Unit = {},
+    onAutoVideoQuality: () -> Unit = {},
     onSelectSubtitle: (TrackOption) -> Unit,
     onDisableSubtitles: () -> Unit,
     formatTimeFn: (Long) -> String,
@@ -358,7 +365,7 @@ fun TvCinemaPlayerHudOverlay(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             TvCinemaDockIconButton(
-                                icon = if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                                icon = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                                 contentDescription = if (isPlaying) "Pause" else "Play",
                                 scale = scale,
                                 focusRequester = playPauseFocus,
@@ -366,28 +373,35 @@ fun TvCinemaPlayerHudOverlay(
                                 onClick = onTogglePlayPause
                             )
                             TvCinemaDockIconButton(
-                                icon = Icons.Outlined.ClosedCaption,
+                                icon = Icons.Outlined.Subtitles,
                                 contentDescription = "Subtitles",
                                 scale = scale,
                                 onFocused = onUserInteraction,
                                 onClick = { onChangePopup(TvPlayerPopup.SUBTITLES) }
                             )
                             TvCinemaDockIconButton(
-                                icon = Icons.Outlined.VolumeUp,
+                                icon = Icons.Outlined.Audiotrack,
                                 contentDescription = "Audio",
                                 scale = scale,
                                 onFocused = onUserInteraction,
                                 onClick = { onChangePopup(TvPlayerPopup.AUDIO) }
                             )
                             TvCinemaDockIconButton(
-                                icon = Icons.Outlined.Cloud,
+                                icon = Icons.Outlined.HighQuality,
+                                contentDescription = "Video Quality",
+                                scale = scale,
+                                onFocused = onUserInteraction,
+                                onClick = { onChangePopup(TvPlayerPopup.VIDEO_QUALITY) }
+                            )
+                            TvCinemaDockIconButton(
+                                icon = Icons.Outlined.Dns,
                                 contentDescription = "Sources",
                                 scale = scale,
                                 onFocused = onUserInteraction,
                                 onClick = { onChangePopup(TvPlayerPopup.QUALITY) }
                             )
                             TvCinemaDockIconButton(
-                                icon = Icons.Outlined.Tune,
+                                icon = Icons.Outlined.Speed,
                                 contentDescription = "Display & Speed",
                                 scale = scale,
                                 onFocused = onUserInteraction,
@@ -402,7 +416,7 @@ fun TvCinemaPlayerHudOverlay(
                                 )
                             }
                             TvCinemaDockIconButton(
-                                icon = if (nextEpisode != null) Icons.Outlined.SkipNext else Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                                icon = if (nextEpisode != null) Icons.Filled.SkipNext else Icons.Outlined.FastForward,
                                 contentDescription = if (nextEpisode != null) "Next Episode" else "Skip Forward 30s",
                                 scale = scale,
                                 onFocused = onUserInteraction,
@@ -477,6 +491,26 @@ fun TvCinemaPlayerHudOverlay(
                                 },
                                 onSelectSubtitle = {
                                     onSelectSubtitle(it)
+                                    onChangePopup(TvPlayerPopup.NONE)
+                                },
+                                onClose = { onChangePopup(TvPlayerPopup.NONE) }
+                            )
+                        }
+
+                        TvPlayerPopup.VIDEO_QUALITY -> {
+                            TvCinemaQualityOverlay(
+                                videoTracks = videoQualityTracks,
+                                hasCustomVideoQuality = hasCustomVideoQuality,
+                                scale = scale,
+                                initialFocus = overlayInitialFocus,
+                                onSelectQuality = {
+                                    onSelectVideoQuality(it)
+                                    onUserInteraction()
+                                    onChangePopup(TvPlayerPopup.NONE)
+                                },
+                                onAutoQuality = {
+                                    onAutoVideoQuality()
+                                    onUserInteraction()
                                     onChangePopup(TvPlayerPopup.NONE)
                                 },
                                 onClose = { onChangePopup(TvPlayerPopup.NONE) }
@@ -698,6 +732,155 @@ private fun TvCinemaAudioOverlay(
                 ) {
                     Text(
                         text = "Reset Audio Defaults",
+                        fontSize = (13f * scale).sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (resetFocused) Color.Black else Color.White
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvCinemaQualityOverlay(
+    videoTracks: List<TrackOption>,
+    hasCustomVideoQuality: Boolean,
+    scale: Float = 1.0f,
+    initialFocus: FocusRequester,
+    onSelectQuality: (TrackOption) -> Unit,
+    onAutoQuality: () -> Unit,
+    onClose: () -> Unit
+) {
+    val playingTrack = videoTracks.firstOrNull { it.isSelected }
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(20.dp * scale.coerceAtMost(1.25f))
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Quality",
+                fontSize = (24f * scale).sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White
+            )
+            TvCinemaBackPill(scale = scale, onClick = onClose)
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(36.dp * scale.coerceAtMost(1.25f))
+        ) {
+            // Left Column: Auto + every available video quality
+            LazyColumn(
+                modifier = Modifier
+                    .weight(0.54f)
+                    .fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(10.dp * scale),
+                contentPadding = PaddingValues(bottom = 16.dp * scale)
+            ) {
+                item(key = "cinema_quality_auto") {
+                    TvCinemaTrackCard(
+                        title = "Auto (Adaptive)",
+                        subtitle = "Best quality for your connection",
+                        selected = !hasCustomVideoQuality,
+                        scale = scale,
+                        focusRequester = initialFocus,
+                        onClick = onAutoQuality
+                    )
+                }
+                itemsIndexed(videoTracks, key = { idx, t -> "vq_${t.id}_$idx" }) { _, track ->
+                    val meta = listOfNotNull(
+                        track.subLabel?.takeIf { it.isNotBlank() },
+                        track.channelTag?.takeIf { it.isNotBlank() }
+                    ).joinToString(" | ")
+                    TvCinemaTrackCard(
+                        title = track.label,
+                        subtitle = meta.ifBlank { "Video Stream" },
+                        selected = hasCustomVideoQuality && track.isSelected,
+                        scale = scale,
+                        onClick = { onSelectQuality(track) }
+                    )
+                }
+            }
+
+            // Right Column: current quality info + reset
+            Column(
+                modifier = Modifier
+                    .weight(0.46f)
+                    .fillMaxHeight()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(20.dp * scale)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp * scale)) {
+                    Text(
+                        text = "Now Playing",
+                        fontSize = (14f * scale).sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White.copy(alpha = 0.90f)
+                    )
+                    Text(
+                        text = playingTrack?.label ?: "Auto",
+                        fontSize = (16f * scale).sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                    Text(
+                        text = playingTrack?.channelTag ?: "Resolution is chosen automatically",
+                        fontSize = (11f * scale).sp,
+                        color = Color.White.copy(alpha = 0.56f)
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp * scale)) {
+                    Text(
+                        text = "Available Qualities",
+                        fontSize = (14f * scale).sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White.copy(alpha = 0.90f)
+                    )
+                    Text(
+                        text = "${videoTracks.size}",
+                        fontSize = (16f * scale).sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                    Text(
+                        text = if (videoTracks.size > 1) {
+                            "Pick one, or keep Auto to adapt to your network"
+                        } else {
+                            "This stream has a single quality. Use Sources to switch links."
+                        },
+                        fontSize = (11f * scale).sp,
+                        color = Color.White.copy(alpha = 0.56f)
+                    )
+                }
+
+                var resetFocused by remember { mutableStateOf(false) }
+                Row(
+                    modifier = Modifier
+                        .onFocusChanged { resetFocused = it.isFocused || it.hasFocus }
+                        .tvFocusable(
+                            shape = RoundedCornerShape(12.dp * scale),
+                            focusedScale = 1.03f,
+                            focusedBorderColor = Color.White,
+                            unfocusedBorderColor = Color.White.copy(alpha = 0.16f),
+                            focusedBackground = Color.White,
+                            unfocusedBackground = Color.White.copy(alpha = 0.08f),
+                            onClick = onAutoQuality
+                        )
+                        .padding(horizontal = 18.dp * scale, vertical = 12.dp * scale),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp * scale)
+                ) {
+                    Text(
+                        text = "Reset Quality to Auto",
                         fontSize = (13f * scale).sp,
                         fontWeight = FontWeight.SemiBold,
                         color = if (resetFocused) Color.Black else Color.White
@@ -942,13 +1125,19 @@ private fun TvCinemaSourcesOverlay(
             itemsIndexed(sourcesList, key = { idx, src -> "${src.id}_$idx" }) { idx, src ->
                 val selected = src.id == currentSource.id
                 val targetFirst = selected || (idx == 0 && sourcesList.none { it.id == currentSource.id })
+                val meta = remember(src) { AuthenticServerMetadataParser.parse(src) }
                 val srcTitle = buildList {
-                    if (showSizeBadges && src.qualityLabel.isNotBlank()) add(src.qualityLabel)
-                    add(src.extractorName.ifBlank { src.providerName })
+                    if (showSizeBadges && !meta.resolutionBadge.isNullOrBlank()) add(meta.resolutionBadge!!)
+                    add(meta.releaseTitle)
                 }.joinToString(" • ")
                 val srcSubtitle = buildList {
-                    if (showAddonLogos && src.providerName.isNotBlank()) add(src.providerName)
-                    add(src.format.name)
+                    if (showAddonLogos && meta.providerName.isNotBlank()) add(meta.providerName)
+                    if (!meta.releaseGroupOrServer.isNullOrBlank() && meta.releaseGroupOrServer != meta.providerName) {
+                        add(meta.releaseGroupOrServer!!)
+                    }
+                    meta.codecAndContainerTags.forEach { add(it) }
+                    if (!meta.languageOrAudioLabel.isNullOrBlank()) add(meta.languageOrAudioLabel!!)
+                    if (!meta.subtitleLabel.isNullOrBlank()) add(meta.subtitleLabel!!)
                 }.joinToString(" • ")
                 TvCinemaTrackCard(
                     title = srcTitle,
@@ -1197,7 +1386,7 @@ private fun TvCinemaDockEpisodesButton(
         horizontalArrangement = Arrangement.spacedBy(7.dp * scale)
     ) {
         Icon(
-            imageVector = Icons.Outlined.VideoLibrary,
+            imageVector = Icons.Outlined.Layers,
             contentDescription = "Episodes",
             tint = if (focused) Color.Black else Color.White,
             modifier = Modifier.size(18.dp * scale)

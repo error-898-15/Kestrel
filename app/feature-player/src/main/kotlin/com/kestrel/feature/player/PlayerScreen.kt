@@ -157,6 +157,9 @@ import com.kestrel.core.designsystem.EmptyStateView
 import com.kestrel.core.designsystem.KestrelOutlinedButton
 import com.kestrel.core.designsystem.KestrelPrimaryButton
 import com.kestrel.core.designsystem.KestrelImageLoading
+import com.kestrel.core.designsystem.AuthenticServerMetadataParser
+import com.kestrel.core.designsystem.KestrelCinematicLoader
+import com.kestrel.core.designsystem.KestrelCinematicLoadingOverlay
 import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.TvDisplayPerformanceController
 import com.kestrel.core.designsystem.glassPanel
@@ -303,6 +306,9 @@ fun PlayerScreen(
         mutableStateOf(false)
     }
     var hasCustomAudioOverride by remember(session.selectedSource.id, session.selectedEpisode?.id) {
+        mutableStateOf(false)
+    }
+    var hasCustomVideoOverride by remember(session.selectedSource.id, session.selectedEpisode?.id) {
         mutableStateOf(false)
     }
     var audioGainDb by remember { mutableIntStateOf(0) }
@@ -1409,6 +1415,16 @@ fun PlayerScreen(
             }
         }
 
+        val activeSourceMeta = remember(session.selectedSource, session.selectedEpisode) {
+            AuthenticServerMetadataParser.parse(session.selectedSource, session.selectedEpisode)
+        }
+        val loadingStageStatus = remember(activeSourceMeta) {
+            val resPart = activeSourceMeta.resolutionBadge?.let { " ($it)" }.orEmpty()
+            val targetName = activeSourceMeta.releaseGroupOrServer
+                ?: activeSourceMeta.providerName.ifBlank { session.selectedSource.extractorName }
+            "Connecting to ${targetName.ifBlank { "video server" }}$resPart..."
+        }
+
         // TV Cinematic Loading Overlay (before first frame renders)
         val showTvLoadingOverlay = isTvLayout && appCustomize.tvLoadingOverlay &&
             isBuffering && !hasReachedReadyForSource && playerError == null
@@ -1418,26 +1434,36 @@ fun PlayerScreen(
                 title = session.details.title,
                 subtitle = episodeSubtitle,
                 backdropUrl = session.details.backdropUrl ?: session.details.posterUrl,
-                statusText = if (appCustomize.tvShowLoadingStatus) {
-                    "Connecting to ${session.selectedSource.extractorName} (${session.selectedSource.qualityLabel})..."
-                } else {
-                    null
-                }
+                statusText = if (appCustomize.tvShowLoadingStatus) loadingStageStatus else null
             )
         }
 
-        // Center buffering spinner (when controls hidden or buffering during playback)
-        if (isBuffering && playerError == null && !showTvLoadingOverlay && (!controlsVisible || isControlsLocked)) {
-            val activeBufferingPack = if (!isTvLayout) plugState.activeBufferingUiPack else null
-            if (activeBufferingPack != null) {
+        // Phone / Tablet Full-Screen Cinematic Loading Overlay before first frame renders
+        val phoneBufferingPack = if (!isTvLayout) plugState.activeBufferingUiPack else null
+        val showPhoneCinematicOverlay = !isTvLayout && phoneBufferingPack == null &&
+            isBuffering && !hasReachedReadyForSource && playerError == null
+        if (!isTvLayout) {
+            KestrelCinematicLoadingOverlay(
+                visible = showPhoneCinematicOverlay,
+                title = session.details.title,
+                subtitle = episodeSubtitle,
+                statusText = loadingStageStatus
+            )
+        }
+
+        // Center buffering indicator (when controls hidden or re-buffering mid-playback)
+        if (isBuffering && playerError == null && !showTvLoadingOverlay && !showPhoneCinematicOverlay &&
+            (!controlsVisible || isControlsLocked)
+        ) {
+            if (phoneBufferingPack != null) {
                 PlugAnimatedBufferingOverlay(
-                    pack = activeBufferingPack,
+                    pack = phoneBufferingPack,
                     modifier = Modifier.align(Alignment.Center)
                 )
             } else {
-                CircularProgressIndicator(
-                    color = Color.White,
-                    strokeWidth = 3.dp,
+                KestrelCinematicLoader(
+                    statusText = "Buffering stream…",
+                    compact = false,
                     modifier = Modifier.align(Alignment.Center)
                 )
             }
@@ -1728,6 +1754,7 @@ fun PlayerScreen(
             }
             val audioOpts = remember(currentTracks) { extractTracks(currentTracks, C.TRACK_TYPE_AUDIO) }
             val subOpts = remember(currentTracks) { extractTracks(currentTracks, C.TRACK_TYPE_TEXT) }
+            val videoQualityOpts = remember(currentTracks) { extractVideoQualityTracks(currentTracks) }
             val anySubSelected = subOpts.any { it.isSelected }
 
             val handleTvSeek: (Long) -> Unit = { targetMs ->
@@ -1762,6 +1789,34 @@ fun PlayerScreen(
                     .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
                     .build()
                 exoPlayer.volume = 1f
+            }
+            val handleTvSelectVideoQuality: (TrackOption) -> Unit = { opt ->
+                val group = currentTracks.groups.getOrNull(opt.groupIndex)
+                if (group != null) {
+                    hasCustomVideoOverride = true
+                    tvPlaybackManager?.notifyTrackOrLanguageChange()
+                    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                        .buildUpon()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false)
+                        .clearVideoSizeConstraints()
+                        .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, opt.trackIndex))
+                        .build()
+                }
+            }
+            val handleTvAutoVideoQuality: () -> Unit = {
+                hasCustomVideoOverride = false
+                tvPlaybackManager?.notifyTrackOrLanguageChange()
+                val autoBuilder = exoPlayer.trackSelectionParameters
+                    .buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false)
+                    .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+                val capHeight = playerCust.defaultPlaybackQuality.targetHeight
+                if (capHeight > 0) {
+                    autoBuilder.setMaxVideoSize(Int.MAX_VALUE, capHeight)
+                } else {
+                    autoBuilder.clearVideoSizeConstraints()
+                }
+                exoPlayer.trackSelectionParameters = autoBuilder.build()
             }
             val handleTvSelectSubtitle: (TrackOption) -> Unit = { opt ->
                 val group = currentTracks.groups.getOrNull(opt.groupIndex)
@@ -1803,6 +1858,8 @@ fun PlayerScreen(
                     subtitleTracks = subOpts,
                     disableSubtitles = !anySubSelected,
                     hasCustomAudioOverride = hasCustomAudioOverride,
+                    videoQualityTracks = videoQualityOpts,
+                    hasCustomVideoQuality = hasCustomVideoOverride,
                     activePopup = tvPopup,
                     onChangePopup = { popup ->
                         tvPopup = popup
@@ -1832,6 +1889,8 @@ fun PlayerScreen(
                     },
                     onSelectAudio = handleTvSelectAudio,
                     onResetAudioDefault = handleTvResetAudioDefault,
+                    onSelectVideoQuality = handleTvSelectVideoQuality,
+                    onAutoVideoQuality = handleTvAutoVideoQuality,
                     onSelectSubtitle = handleTvSelectSubtitle,
                     onDisableSubtitles = handleTvDisableSubtitles,
                     formatTimeFn = ::formatTime,
@@ -3254,6 +3313,20 @@ private fun PlayerDrawerContent(
                     key = { idx, src -> "${idx}_${src.id}" }
                 ) { idx, src ->
                     val active = src.id == session.selectedSource.id
+                    val meta = remember(src, session.selectedEpisode) {
+                        AuthenticServerMetadataParser.parse(src, session.selectedEpisode)
+                    }
+                    val headline = buildList {
+                        add(meta.releaseTitle)
+                        if (!meta.resolutionBadge.isNullOrBlank()) add(meta.resolutionBadge!!)
+                    }.joinToString(" • ")
+                    val detailsLine = buildList {
+                        if (meta.providerName.isNotBlank()) add(meta.providerName)
+                        if (!meta.sizeLabel.isNullOrBlank()) add(meta.sizeLabel!!)
+                        meta.codecAndContainerTags.forEach { add(it) }
+                        if (!meta.languageOrAudioLabel.isNullOrBlank()) add(meta.languageOrAudioLabel!!)
+                        if (!meta.subtitleLabel.isNullOrBlank()) add(meta.subtitleLabel!!)
+                    }.joinToString(" • ")
                     DrawerSelectableCard(
                         selected = active,
                         onClick = { onSelectSource(src) }
@@ -3272,20 +3345,22 @@ private fun PlayerDrawerContent(
                             )
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
-                                    text = "${src.extractorName} • ${src.qualityLabel}",
+                                    text = headline,
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = DrawerInkPrimary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                Text(
-                                    text = src.providerName,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = DrawerInkSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                if (detailsLine.isNotEmpty()) {
+                                    Text(
+                                        text = detailsLine,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = DrawerInkSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                             if (active) {
                                 Icon(
@@ -3318,6 +3393,9 @@ private fun PlayerDrawerContent(
                     key = { idx, src -> "q_${idx}_${src.id}" }
                 ) { _, src ->
                     val active = src.id == session.selectedSource.id
+                    val meta = remember(src, session.selectedEpisode) {
+                        AuthenticServerMetadataParser.parse(src, session.selectedEpisode)
+                    }
                     DrawerSelectableCard(
                         selected = active,
                         onClick = { onSelectSource(src) }
@@ -3329,13 +3407,16 @@ private fun PlayerDrawerContent(
                         ) {
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
-                                    text = src.qualityLabel,
+                                    text = meta.resolutionBadge ?: meta.primaryLabel,
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = DrawerInkPrimary
                                 )
                                 Text(
-                                    text = "${src.extractorName} • ${src.providerName}",
+                                    text = buildList {
+                                        add(meta.releaseTitle)
+                                        if (meta.providerName.isNotBlank()) add(meta.providerName)
+                                    }.joinToString(" • "),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = DrawerInkSecondary,
                                     maxLines = 1,
@@ -3346,11 +3427,13 @@ private fun PlayerDrawerContent(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Text(
-                                    text = src.format.name,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = DrawerAmber
-                                )
+                                if (meta.codecAndContainerTags.isNotEmpty()) {
+                                    Text(
+                                        text = meta.codecAndContainerTags.first(),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = DrawerAmber
+                                    )
+                                }
                                 if (active) {
                                     Icon(
                                         imageVector = Icons.Outlined.Check,
@@ -3812,6 +3895,45 @@ private fun extractTracks(tracks: Tracks, trackType: Int): List<TrackOption> {
         }
     }
     return out
+}
+
+private fun extractVideoQualityTracks(tracks: Tracks): List<TrackOption> {
+    val ranked = mutableListOf<Pair<TrackOption, Long>>()
+    tracks.groups.forEachIndexed { gIdx, group ->
+        if (group.type != C.TRACK_TYPE_VIDEO) return@forEachIndexed
+        for (tIdx in 0 until group.length) {
+            if (!group.isTrackSupported(tIdx, true)) continue
+            val fmt = group.getTrackFormat(tIdx)
+            if (fmt.height <= 0) continue
+            val fps = if (fmt.frameRate > 0f) fmt.frameRate.toInt() else 0
+            val label = if (fps >= 50) "${fmt.height}p ${fps}fps" else "${fmt.height}p"
+            val bitrate = fmt.bitrate.takeIf { it > 0 } ?: fmt.averageBitrate.takeIf { it > 0 } ?: 0
+            val mbps = if (bitrate > 0) String.format(Locale.US, "%.1f Mbps", bitrate / 1_000_000f) else null
+            val mime = fmt.sampleMimeType.orEmpty().lowercase(Locale.US)
+            val codec = when {
+                mime.contains("dolby-vision") -> "Dolby Vision"
+                mime.contains("av01") || mime.contains("av1") -> "AV1"
+                mime.contains("hevc") || mime.contains("h265") -> "HEVC"
+                mime.contains("avc") || mime.contains("h264") -> "H.264"
+                mime.contains("vp9") -> "VP9"
+                mime.contains("vp8") -> "VP8"
+                else -> null
+            }
+            val subLabel = listOfNotNull(mbps, codec).joinToString(" | ").ifBlank { null }
+            val resolution = if (fmt.width > 0) "${fmt.width}x${fmt.height}" else null
+            val option = TrackOption(
+                id = "$gIdx:$tIdx",
+                label = label,
+                groupIndex = gIdx,
+                trackIndex = tIdx,
+                isSelected = group.isTrackSelected(tIdx),
+                subLabel = subLabel,
+                channelTag = resolution
+            )
+            ranked.add(option to (fmt.height.toLong() * 1_000_000_000L + bitrate.toLong()))
+        }
+    }
+    return ranked.sortedByDescending { it.second }.map { it.first }
 }
 
 private fun inferStreamMime(src: StreamSource): String? {

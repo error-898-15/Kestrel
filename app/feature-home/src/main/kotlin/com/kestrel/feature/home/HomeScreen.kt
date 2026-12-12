@@ -167,6 +167,7 @@ fun HomeScreen(
             continueWatching = continueWatching,
             watchlist = watchlist,
             onOpenExtensions = onOpenExtensions,
+            onOpenSearch = onOpenSearch,
             onOpenMedia = onOpenMedia,
             onSelectService = { svc ->
                 if (svc != StreamingServiceFilter.ALL) {

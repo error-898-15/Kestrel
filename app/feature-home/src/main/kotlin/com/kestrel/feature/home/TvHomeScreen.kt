@@ -103,6 +103,7 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import com.kestrel.core.designsystem.KestrelCinematicLoader
 import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.LocalTvOpenSidebar
 import com.kestrel.core.designsystem.TvModalFocusScope
@@ -203,6 +204,7 @@ fun TvHomeScreen(
     onSelectService: (StreamingServiceFilter) -> Unit,
     onSelectProvider: (String?) -> Unit,
     onRefresh: () -> Unit,
+    onOpenSearch: () -> Unit = {},
     modifier: Modifier = Modifier,
     onLoadMoreService: (StreamingServiceFilter) -> Unit = {},
     homeViewModel: HomeViewModel = hiltViewModel()
@@ -556,6 +558,7 @@ fun TvHomeScreen(
                         onRequestHeroMetadata = requestHeroMetadataOnly,
                         onToggleWatchlist = { media, det -> homeViewModel.toggleWatchlist(media, det) },
                         onOpenProviderPicker = { providerPickerOpen = true },
+                        onOpenSearch = onOpenSearch,
                         onOpenMedia = onOpenMedia
                     )
                 }
@@ -585,6 +588,7 @@ fun TvHomeScreen(
                         onLoadMoreService = { if (selectedService.usesFeed()) onLoadMoreService(selectedService) },
                         onRetryService = { onSelectService(selectedService) },
                         onClickServiceBrand = { brand -> openService(brand.filter) },
+                        onOpenSearch = onOpenSearch,
                         onOpenMedia = onOpenMedia
                     )
                 }
@@ -1103,6 +1107,7 @@ private fun TvHomeModernSidebarLayout(
     onLoadMoreService: () -> Unit,
     onRetryService: () -> Unit,
     onClickServiceBrand: (TvServiceBrand) -> Unit,
+    onOpenSearch: () -> Unit,
     onOpenMedia: (MediaSummary) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1137,7 +1142,47 @@ private fun TvHomeModernSidebarLayout(
             )
             val useCinematicHeader = customizeSettings.tvHomeHeaderStyle == TvHomeHeaderStyle.CINEMATIC_HERO
 
-            if (useCinematicHeader && focusedServiceBrand == null && activeHeroMedia != null) {
+            if (customizeSettings.tvHomeHeaderStyle.isShowcaseStyle && focusedServiceBrand == null && activeHeroMedia != null) {
+                val activeDotIndex = spotlightItems.indexOfFirst {
+                    it.id == activeHeroMedia.id && it.providerId == activeHeroMedia.providerId
+                }.let { found -> if (found >= 0) found else homeManager.spotlightIndex }
+
+                TvShowcaseHeroHeader(
+                    style = customizeSettings.tvHomeHeaderStyle,
+                    media = activeHeroMedia,
+                    enrichedDetails = focusedDetails,
+                    spotlightItems = spotlightItems,
+                    activeSpotlightIndex = activeDotIndex,
+                    headerScale = headerScale,
+                    rootBg = rootBg,
+                    remainingMs = focusedRemainingMs,
+                    activeProvider = activeProvider,
+                    providerCount = state.providers.size,
+                    providerLoading = state.isLoading,
+                    showTopProvider = showTopProvider,
+                    onOpenSidebar = openSidebar,
+                    onOpenSearch = onOpenSearch,
+                    onOpenProviderPicker = onOpenProviderPicker,
+                    providerButtonFocusRequester = providerButtonFocusRequester,
+                    playFocusRequester = heroPlayFocusRequester,
+                    firstRowFocusRequester = if (rows.isNotEmpty()) firstRowFocusRequester else null,
+                    onRequestMetadata = { onRequestHeroMetadata(activeHeroMedia) },
+                    onStepSpotlight = { delta ->
+                        homeManager.stepSpotlight(delta, spotlightItems.size)
+                        spotlightItems.getOrNull(homeManager.spotlightIndex)?.let { nextItem ->
+                            onRequestHeroMetadata(nextItem)
+                        }
+                    },
+                    onSelectSpotlight = { idx ->
+                        homeManager.selectSpotlight(idx, spotlightItems.size)
+                        spotlightItems.getOrNull(homeManager.spotlightIndex)?.let { nextItem ->
+                            onRequestHeroMetadata(nextItem)
+                        }
+                    },
+                    onPlayClick = { onOpenMedia(activeHeroMedia) },
+                    onInfoClick = { onOpenMedia(activeHeroMedia) }
+                )
+            } else if (useCinematicHeader && focusedServiceBrand == null && activeHeroMedia != null) {
                 val screenHeightDp = LocalConfiguration.current.screenHeightDp.dp
                 val baseCinematicHeight = if (customizeSettings.tvFullscreenHero) {
                     (screenHeightDp * 0.72f).coerceIn(390.dp, 680.dp)
@@ -1303,23 +1348,11 @@ private fun TvHomeModernSidebarLayout(
                             onInfoClick = { onOpenMedia(activeHeroMedia) }
                         )
                     } else if (state.isLoading) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 28.dp, vertical = 18.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            CircularProgressIndicator(
-                                color = colors.accent,
-                                strokeWidth = 2.5.dp,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = "Loading ${activeProvider?.name ?: "catalogs"}…",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colors.textSecondary
-                            )
-                        }
+                        KestrelCinematicLoader(
+                            statusText = "Loading ${activeProvider?.name ?: "catalogs"}…",
+                            compact = true,
+                            modifier = Modifier.padding(horizontal = 28.dp, vertical = 18.dp)
+                        )
                     }
                 }
             }
@@ -1917,6 +1950,7 @@ private fun TvHomeClassicBillboardLayout(
     onRequestHeroMetadata: (MediaSummary) -> Unit,
     onToggleWatchlist: (MediaSummary, MediaDetails?) -> Unit,
     onOpenProviderPicker: () -> Unit,
+    onOpenSearch: () -> Unit,
     onOpenMedia: (MediaSummary) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1946,7 +1980,46 @@ private fun TvHomeClassicBillboardLayout(
                     activeHeroMedia = activeHeroMedia,
                     defaultContinueEntry = defaultContinueEntry
                 )
-                if (customizeSettings.tvHomeHeaderStyle == TvHomeHeaderStyle.CINEMATIC_HERO && activeHeroMedia != null) {
+                if (customizeSettings.tvHomeHeaderStyle.isShowcaseStyle && activeHeroMedia != null) {
+                    val activeDotIndex = spotlightItems.indexOfFirst {
+                        it.id == activeHeroMedia.id && it.providerId == activeHeroMedia.providerId
+                    }.let { found -> if (found >= 0) found else homeManager.spotlightIndex }
+                    TvShowcaseHeroHeader(
+                        style = customizeSettings.tvHomeHeaderStyle,
+                        media = activeHeroMedia,
+                        enrichedDetails = focusedDetails,
+                        spotlightItems = spotlightItems,
+                        activeSpotlightIndex = activeDotIndex,
+                        headerScale = headerScale,
+                        rootBg = rootBg,
+                        remainingMs = focusedRemainingMs,
+                        activeProvider = activeProvider,
+                        providerCount = state.providers.size,
+                        providerLoading = state.isLoading,
+                        showTopProvider = customizeSettings.showProviderButton && state.providers.isNotEmpty(),
+                        onOpenSidebar = null,
+                        onOpenSearch = onOpenSearch,
+                        onOpenProviderPicker = onOpenProviderPicker,
+                        providerButtonFocusRequester = providerButtonFocusRequester,
+                        playFocusRequester = null,
+                        firstRowFocusRequester = null,
+                        onRequestMetadata = { onRequestHeroMetadata(activeHeroMedia) },
+                        onStepSpotlight = { delta ->
+                            homeManager.stepSpotlight(delta, spotlightItems.size)
+                            spotlightItems.getOrNull(homeManager.spotlightIndex)?.let { nextItem ->
+                                onRequestHeroMetadata(nextItem)
+                            }
+                        },
+                        onSelectSpotlight = { idx ->
+                            homeManager.selectSpotlight(idx, spotlightItems.size)
+                            spotlightItems.getOrNull(homeManager.spotlightIndex)?.let { nextItem ->
+                                onRequestHeroMetadata(nextItem)
+                            }
+                        },
+                        onPlayClick = { onOpenMedia(activeHeroMedia) },
+                        onInfoClick = { onOpenMedia(activeHeroMedia) }
+                    )
+                } else if (customizeSettings.tvHomeHeaderStyle == TvHomeHeaderStyle.CINEMATIC_HERO && activeHeroMedia != null) {
                     val inWatchlist = watchlist.any {
                         it.mediaId == activeHeroMedia.id && it.providerId == activeHeroMedia.providerId
                     }
@@ -2251,7 +2324,11 @@ private fun TvHomeGridDiscoveryLayout(
 
         if ((state.isLoading || serviceLoading) && flatItems.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = colors.accent)
+                KestrelCinematicLoader(
+                    statusText = "Loading ${selectedService.tvTitle()}…",
+                    subtitle = activeProvider?.name,
+                    compact = false
+                )
             }
         } else if (flatItems.isEmpty() && selectedService != StreamingServiceFilter.ALL) {
             TvServiceStatus(title = selectedService.tvTitle(), loading = false, onRetry = null)
@@ -2504,10 +2581,9 @@ private fun TvServicePage(
                                     .padding(vertical = 18.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                CircularProgressIndicator(
-                                    color = colors.accent,
-                                    strokeWidth = 3.dp,
-                                    modifier = Modifier.size(26.dp)
+                                KestrelCinematicLoader(
+                                    statusText = "Loading more titles…",
+                                    compact = true
                                 )
                             }
                         }
@@ -2568,22 +2644,10 @@ private fun TvServiceStatus(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         if (loading) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                CircularProgressIndicator(
-                    color = colors.accent,
-                    strokeWidth = 3.dp,
-                    modifier = Modifier.size(26.dp)
-                )
-                Text(
-                    text = "Loading $title…",
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colors.textPrimary
-                )
-            }
+            KestrelCinematicLoader(
+                statusText = "Loading $title…",
+                compact = true
+            )
         } else {
             Text(
                 text = "No titles found for $title",
