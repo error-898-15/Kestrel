@@ -868,7 +868,7 @@ class AidokuWasmRuntime(
         delegate: WasmFunctionHandle,
         fnType: FunctionType
     ): WasmFunctionHandle = WasmFunctionHandle { inst, args ->
-        val raw = delegate.apply(inst, args)
+        val raw = delegate.apply(inst, *args)
         val expected = fnType.returns().size
         when {
             expected == 0 -> null

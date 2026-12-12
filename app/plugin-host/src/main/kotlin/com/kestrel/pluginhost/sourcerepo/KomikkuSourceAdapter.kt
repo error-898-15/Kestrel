@@ -6,6 +6,7 @@ import com.kestrel.domain.model.MangaPluginKind
 import com.kestrel.domain.model.MangaSourceDescriptor
 import com.kestrel.domain.provider.MangaSourceProvider
 import com.kestrel.pluginhost.aniyomi.AniyomiExtensionLoader
+import com.kestrel.pluginhost.aniyomi.LoadedAniyomiExtension
 import com.kestrel.pluginhost.aniyomi.LnReaderAndKotatsuRuntime
 import java.io.File
 import javax.inject.Inject
@@ -24,7 +25,7 @@ class KomikkuSourceAdapter @Inject constructor(
     fun registerKotatsuParser(ext: MangaExtensionMetadata, parserFile: File?): MangaSourceProvider =
         lnKotatsuRuntime.registerKotatsuParser(ext, parserFile)
 
-    suspend fun loadAniyomiExtension(ext: MangaExtensionMetadata): Result<AniyomiExtensionLoader.LoadedExtension> =
+    suspend fun loadAniyomiExtension(ext: MangaExtensionMetadata): Result<LoadedAniyomiExtension> =
         aniyomiExtensionLoader.loadExtension(ext)
 
     fun unload(extensionId: String) {

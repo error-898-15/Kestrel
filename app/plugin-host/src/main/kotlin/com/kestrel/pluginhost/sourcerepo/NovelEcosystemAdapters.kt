@@ -9,6 +9,7 @@ import com.kestrel.domain.model.MangaSummary
 import com.kestrel.domain.model.NovelChapterContent
 import com.kestrel.domain.provider.MangaSourceProvider
 import com.kestrel.pluginhost.aniyomi.AniyomiExtensionLoader
+import com.kestrel.pluginhost.aniyomi.LoadedAniyomiExtension
 import com.kestrel.pluginhost.aniyomi.LnReaderAndKotatsuRuntime
 import com.kestrel.pluginhost.aniyomi.LoadedNovelSource
 import com.kestrel.pluginhost.aniyomi.TsundokuNovelSourceProvider
@@ -16,6 +17,7 @@ import com.kestrel.pluginhost.anymex.AnymeXAndLegadoRuntimeBridge
 import com.kestrel.pluginhost.anymex.AnymeXMangaNovelAdapter
 import com.kestrel.pluginhost.ireader.IReaderExtensionLoader
 import com.kestrel.pluginhost.ireader.IReaderNovelProvider
+import com.kestrel.pluginhost.ireader.LoadedIReaderExtension
 import com.kestrel.pluginhost.legado.LegadoNovelProvider
 import com.kestrel.pluginhost.suwatte.SuwattePaperbackAidokuEngine
 import java.io.File
@@ -44,10 +46,10 @@ class NovelEcosystemAdapters @Inject constructor(
     fun registerLnReaderPlugin(ext: MangaExtensionMetadata, jsFile: File): LoadedNovelSource =
         lnKotatsuRuntime.registerNovelPlugin(ext, jsFile)
 
-    suspend fun loadIReaderExtension(ext: MangaExtensionMetadata): Result<IReaderExtensionLoader.LoadedIReaderExtension> =
+    suspend fun loadIReaderExtension(ext: MangaExtensionMetadata): Result<LoadedIReaderExtension> =
         ireaderExtensionLoader.loadExtension(ext)
 
-    suspend fun loadTsundokuExtension(ext: MangaExtensionMetadata): Result<AniyomiExtensionLoader.LoadedExtension> =
+    suspend fun loadTsundokuExtension(ext: MangaExtensionMetadata): Result<LoadedAniyomiExtension> =
         aniyomiExtensionLoader.loadExtension(ext)
 
     suspend fun loadAnymeXOrLegado(ext: MangaExtensionMetadata): Result<MangaSourceProvider> {

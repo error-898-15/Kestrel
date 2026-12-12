@@ -145,8 +145,8 @@ class SeanimeSourceAdapter @Inject constructor(
             delegate.load(url)
         }
 
-        override suspend fun loadStreams(data: String): Result<ResolvedLinks> = mutex.withLock {
-            delegate.loadStreams(data)
+        override suspend fun getLinks(data: String): Result<ResolvedLinks> = mutex.withLock {
+            delegate.getLinks(data)
         }
     }
 }

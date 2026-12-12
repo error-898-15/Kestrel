@@ -155,7 +155,7 @@ class SourceRepoHandlerEngine @Inject constructor(
             SourceEcosystem.IREADER -> {
                 val loaded = novelAdapters.loadIReaderExtension(ext).getOrThrow()
                 if (loaded.descriptors.isNotEmpty()) loaded.descriptors
-                else loaded.providers.map(::descriptorOf)
+                else loaded.providers.map { descriptorOf(it) }
             }
             SourceEcosystem.ANIYOMI, SourceEcosystem.TSUNDOKU -> {
                 val loaded = if (ext.pluginKind == MangaPluginKind.TSUNDOKU) {
@@ -163,7 +163,7 @@ class SourceRepoHandlerEngine @Inject constructor(
                 } else {
                     komikkuAdapter.loadAniyomiExtension(ext).getOrThrow()
                 }
-                val resolved = loaded.providers.map(::descriptorOf)
+                val resolved = (loaded.mangaProviders + loaded.novelProviders).map { descriptorOf(it) }
                 if (resolved.isNotEmpty()) resolved else loaded.descriptors
             }
             else -> emptyList()
